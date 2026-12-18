@@ -614,11 +614,12 @@ def write_synthetic(
   step_days: int = 1,
   seed: int = 0,
   measured: bool = False,
+  lead_hours: tuple[int, ...] = (24, 12),
 ) -> None:
   """Write a synthetic ``x.nc`` and ``y.nc`` in the application's layout.
 
   Every station has a forecast per initialization date from ``start`` to
-  ``end``, ``step_days`` apart, at midnight with a 24 h lead, plus two that
+  ``end``, ``step_days`` apart. By default it has a midnight 24 h lead, plus two that
   :class:`CaseSelection`'s defaults leave out: a 12 h lead from midnight and
   a 24 h lead from noon. Rows are shuffled, so selection has to sort them.
 
@@ -646,6 +647,8 @@ def write_synthetic(
       humidity (some of it exactly 100, none 0) and pressure on a 0.1 grid,
       the dew point and the mixing ratio computed from them. Otherwise each
       is drawn with noise of its own.
+  lead_hours : tuple of int, default=(24, 12)
+      Scheduled leads at midnight. A 24 h lead from noon is always included.
   """
   if n_stations < 1 or step_days < 1:
     raise ValueError(
@@ -658,8 +661,8 @@ def write_synthetic(
     np.datetime64(end, "D") + np.timedelta64(1, "D"),
     np.timedelta64(step_days, "D"),
   )
-  # (init hour, lead): the cases, then two forecasts the selection excludes.
-  kinds = ((0, 24), (0, 12), (12, 24))
+  # Include a second initialization hour to exercise selection.
+  kinds = (*((0, h) for h in lead_hours), (12, 24))
   station = np.repeat(np.arange(n_stations), len(days) * len(kinds))
   day = np.tile(np.repeat(days, len(kinds)), n_stations)
   init = np.tile(np.array([k[0] for k in kinds]), n_stations * len(days))

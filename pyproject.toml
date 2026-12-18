@@ -49,7 +49,7 @@ pytabkit = ["pytabkit>=1.5"]
 # Synthefy Nori. Pinned to the tvatter fork (see [tool.uv.sources]) until the
 # torch-uncapping fix lands on upstream PyPI; then this becomes a plain pin.
 nori = ["synthefy-nori>=0.12"]
-# Umbrella of every non-TabPFN backend, installable alongside a CUDA flavor,
+# Optional tabular backends, installable alongside a CUDA flavor,
 # e.g. `uv sync --extra cu130 --extra backends`.
 backends = [
   "ngboost>=0.5.0",
@@ -60,6 +60,10 @@ backends = [
   "catboost>=1.2",
   "pytabkit>=1.5",
   "synthefy-nori>=0.12",
+]
+# The A3 adapter uses private 0.3.1 inference hooks, checked before each run.
+tsicl = [
+  "tsicl==0.3.1 ; python_full_version >= '3.12'",
 ]
 
 [project.scripts]
@@ -108,6 +112,9 @@ interactive = [
 [tool.uv]
 default-groups = ["dev", "interactive"]
 conflicts = [
+  # TS-ICL requires Torch <2.10. Those builds stop at CUDA 13.0.
+  # Separate its lock resolution so other installs retain their Torch version.
+  [{extra = "tsicl"}, {extra = "cu132"}],
   [
     { extra = "cpu" },
     { extra = "cu126" },
@@ -195,7 +202,7 @@ ignore = ["TC001", "TC002", "TC003"]
 
 # Type checking with ty
 [tool.ty.environment]
-python = ".venv"
+# Resolve imports in the environment selected by uv, including UV_PROJECT_ENVIRONMENT.
 python-version = "3.11"
 
 [tool.ty.src]
@@ -230,6 +237,7 @@ allowed-unresolved-imports = [
   "pytabkit",
   "synthefy_nori",
   "tabicl",
+  "tsicl",
   "xgboost",
 ]
 # The same optional backends, for the case where they *are* installed: none
@@ -244,6 +252,7 @@ replace-imports-with-any = [
   "pytabkit",
   "synthefy_nori",
   "tabicl",
+  "tsicl",
 ]
 
 [tool.pytest.ini_options]

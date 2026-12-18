@@ -44,6 +44,7 @@ _OPTIONAL = (
   "pytabkit",
   "synthefy_nori",
   "tabicl",
+  "tsicl",
   "xgboost",
 )
 
@@ -86,7 +87,12 @@ def test_importing_npcc_needs_no_optional_extra() -> None:
 
 def test_listing_the_backends_needs_no_optional_extra() -> None:
   """Naming what is available must not construct any of it."""
-  assert _imported_by("import npcc; npcc.available_backends()") == set()
+  assert (
+    _imported_by(
+      "import npcc; npcc.available_backends(); npcc.available_sequence_backends()"
+    )
+    == set()
+  )
 
 
 def test_validating_backend_kwargs_needs_no_optional_extra() -> None:
