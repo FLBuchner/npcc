@@ -9,6 +9,9 @@ construction only needs a regressor that can produce a conditional
 predictive distribution (`pdf`, `cdf`, `icdf`), so classical and
 foundation-model regressors slot in on equal footing.
 
+For ordered histories and multihorizon forecasts, see the
+[time-series API and eight-lead weather example](docs/time-series.md).
+
 ---
 
 ## Rosenblatt conditional bivariate copula
@@ -101,7 +104,10 @@ name:
 backend's supported sample-size range, and `register_backend(name, factory)`
 adds your own — with `kwarg_types={"depth": int, ...}` if its
 `backend_kwargs` should be checked when a study config loads.
-`npcc[backends]` installs every non-TabPFN extra at once.
+`npcc[backends]` installs all the optional tabular backends above.
+For time series, install `npcc[tsicl]` in a separate environment and
+use `create_sequence_backend("tsicl", ...)`. See the
+[sequence setup and checkpoint requirements](docs/time-series.md#install).
 
 `"lightgbm"`, `"xgboost"` and `"catboost"` are the gradient-boosting backends,
 all on the CPU. LightGBM fits the 21 levels of a quantile table concurrently,
@@ -113,7 +119,7 @@ than each library's own deeper defaults at these sample sizes.
 
 ### One base class
 
-Every backend subclasses `ConditionalMargin`, whose interface is
+Every tabular backend subclasses `ConditionalMargin`, whose interface is
 `fit(y, x=w)`, `pdf(y, x=w)`, `cdf(y, x=w)`, `icdf(alphas, x=w)`, plus the
 Cartesian-grid fast paths `pdf_grid(y_grid, x=w)` / `cdf_grid(y_grid, x=w)`,
 and implements two hooks: `_fit_model(w, z)` and
@@ -175,15 +181,20 @@ leaves this class writes, so every knob is a setting.
 | `tau(x_row=None, *, n=1000, seeds=None)` | Kendall's $\tau(x)$ via [pyvinecopulib](https://github.com/vinecopulib/pyvinecopulib)'s recipe: `ghalton(n, 2)` + inverse-Rosenblatt + `wdm`. |
 | `plot(plot_type="surface", margin_type="unif", xylim=None, grid_size=None, *, x=None)` | Contour or surface plot, inherited from `BicopBase`. |
 
-`npcc.__all__` carries 21 names, and `npcc.core` re-exports all but the
-concrete TabPFN backend leaf — either import path works.  Briefly: the four
-estimators (`RosenblattBicop`, `RosenblattVinecop`, `RosenblattVinedist`,
+`npcc.core` re-exports all public names from `npcc` except the concrete
+TabPFN backend. The tabular API includes the four estimators
+(`RosenblattBicop`, `RosenblattVinecop`, `RosenblattVinedist`,
 `ConditionalMargin`), the fit controls (`FitControlsRosenblattBicop`,
 `FitControlsRosenblattVinecop`, `Transform`), the quantile-table
 configuration (`QuantileTableConfig`), the registry (`BackendSpec`,
 `available_backends`, `create_backend`, `documented_n_range`,
 `register_backend`, `validate_backend_kwargs`), the `TabPFNQuantileBackend`
 leaf, and a six-member error taxonomy rooted at `NpccError`.
+
+The sequence API uses `SequenceContext` for ordered inputs and
+`SequenceMargin.forecast` to produce a `ForecastDistribution` from
+`NativeQuantiles`. A shared `SequenceBackend` also powers
+`SequenceRosenblattBicop` and `SequenceRosenblattVinecop`.
 
 ### Quick start
 
@@ -460,7 +471,7 @@ uv sync --extra cpu
 uv sync --extra cpu --extra ngboost --extra lightgbm --extra tabicl
 ```
 
-The declared dependencies are `pyvinecopulib>=1.0.0`, `tabpfn>=8.0` and
+The declared dependencies are `pyvinecopulib>=1.0.0`, `tabpfn>=9.0` and
 `torch>=2.5`; the flavor extras only pin which PyTorch build is installed.
 All three resolve from PyPI, so nothing here builds a C++ extension.
 

@@ -1,0 +1,19 @@
+# One three-dimensional distribution per lead of the 00 UTC forecast.
+[sequence]
+data_dir = "~/npcc-data/meteoswiss_zanetta2023"
+model_path = "~/.cache/npcc/tsicl-v2.ckpt"
+verify = true
+stations = "all"
+lead_hours = [3, 6, 9, 12, 15, 18, 21, 24]
+warmup_start = 2016-06-01
+train = [2017-01-01, 2020-12-31]
+test = [2021-01-01, 2021-12-31]
+# Omit reporting_lag_hours to require verification strictly before issue.
+context_length = 256
+min_history = 64
+device = "cpu"
+batch_size = 8
+block_size = 16
+base_seed = 317
+n_draws = 500
+save_draws = true

@@ -386,3 +386,109 @@ def test_rejects_invalid_configuration(settings: dict[str, object]) -> None:
   """
   with pytest.raises(ValueError, match="must"):
     QuantileTableConfig(**settings)  # ty: ignore[invalid-argument-type] - some wrong types are the point
+
+
+@pytest.mark.parametrize("smoothing", [0.0, 0.65, 4.0])
+def test_native_levels_keep_their_normal_score_locations(
+  smoothing: float,
+) -> None:
+  """Nonuniform native levels cannot be relabeled as an evenly spaced grid."""
+  levels = torch.tensor([0.02, 0.13, 0.4, 0.5, 0.71, 0.91], dtype=torch.float64)
+  scores = torch.special.ndtri(levels)
+  q = (1.2 + 2.3 * scores).unsqueeze(0)
+  table = QuantileTable(
+    q,
+    levels=levels,
+    limit=LIMIT,
+    transform=resolve_transform("identity"),
+    eps=1e-12,
+    smoothing=smoothing,
+    min_slope=0.2,
+  )
+  torch.testing.assert_close(table.knots, q)
+  torch.testing.assert_close(table.cdf(q), levels.unsqueeze(0))
+  torch.testing.assert_close(table.icdf(levels.unsqueeze(0)), q)
+
+
+@pytest.mark.parametrize("transform", ["identity", "log", "logit"])
+def test_asymmetric_native_tails_invert_and_integrate(transform: str) -> None:
+  """Each native endpoint needs its own tail mass, including transformed tails."""
+  levels = torch.tensor([0.1, 0.2, 0.45, 0.75, 0.95], dtype=torch.float64)
+  q = (0.2 + 0.7 * torch.special.ndtri(levels)).unsqueeze(0)
+  table = QuantileTable(
+    q,
+    levels=levels,
+    limit=LIMIT,
+    transform=resolve_transform(transform),
+    eps=1e-12,
+    smoothing=0.0,
+    min_slope=0.2,
+  )
+  p = torch.tensor(
+    [[1e-7, 0.01, 0.15, 0.5, 0.9, 0.99, 1.0 - 1e-7]],
+    dtype=torch.float64,
+  )
+  torch.testing.assert_close(table.cdf(table.icdf(p)), p, atol=1e-12, rtol=1e-9)
+  ends = resolve_transform(transform).inverse(q[:, [0, -1]])
+  torch.testing.assert_close(table.cdf(ends), levels[[0, -1]].unsqueeze(0))
+  # Integrate on a probability-spaced response grid to retain transformed tails.
+  grid = torch.linspace(1e-7, 1.0 - 1e-7, 100_001, dtype=torch.float64)[None]
+  y = table.icdf(grid)
+  mass = torch.trapezoid(table.pdf(y), y, dim=1)
+  torch.testing.assert_close(mass, torch.ones_like(mass), atol=2e-4, rtol=0)
+  assert bool((torch.diff(table.cdf(y), dim=1) > 0).all())
+
+
+@pytest.mark.parametrize(
+  "levels",
+  [
+    [0.1, 0.5],
+    [0.1, 0.5, 0.5],
+    [0.0, 0.5, 0.9],
+    [0.1, 0.5, 1.0],
+    [0.5, 0.1, 0.9],
+    [0.1, math.nan, 0.9],
+  ],
+)
+def test_invalid_native_levels_are_refused(levels: list[float]) -> None:
+  """A malformed probability grid must fail before interpolation or smoothing."""
+  with pytest.raises(ValueError, match="QuantileTable levels must"):
+    QuantileTable(
+      torch.tensor([[-1.0, 0.0, 1.0]], dtype=torch.float64),
+      levels=torch.tensor(levels, dtype=torch.float64),
+      limit=LIMIT,
+      transform=resolve_transform("identity"),
+      eps=1e-12,
+      smoothing=0.65,
+      min_slope=0.2,
+    )
+
+
+def test_explicit_regular_grid_matches_existing_reconstruction() -> None:
+  """Native-grid support cannot move the established tabular interpolation."""
+  q = (0.2 + 1.4 * SCORES).unsqueeze(0)
+  old = make_table(q, "identity", smoothing=0.0)
+  native = QuantileTable(
+    q,
+    levels=normal_cdf(SCORES),
+    limit=LIMIT,
+    transform=resolve_transform("identity"),
+    eps=1e-12,
+    smoothing=0.0,
+    min_slope=0.2,
+  )
+  y = torch.linspace(-10.0, 10.0, 501, dtype=torch.float64)[None]
+  p = torch.linspace(0.00001, 0.99999, 501, dtype=torch.float64)[None]
+  torch.testing.assert_close(native.pdf(y), old.pdf(y))
+  torch.testing.assert_close(native.cdf(y), old.cdf(y))
+  torch.testing.assert_close(native.icdf(p), old.icdf(p))
+
+
+@pytest.mark.parametrize("transform", ["log", "logit", "probit"])
+def test_density_is_zero_outside_response_support(transform: str) -> None:
+  """Uniform finite tails must stop at the declared response support."""
+  table = make_table((0.2 + SCORES).unsqueeze(0), transform)
+  y = torch.tensor([[-1.0, -0.1]], dtype=torch.float64)
+  if transform != "log":
+    y = torch.cat([y, 1.0 - y], dim=1)
+  torch.testing.assert_close(table.pdf(y), torch.zeros_like(y))
