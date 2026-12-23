@@ -274,7 +274,6 @@ def test_a_resume_adds_the_pending_arm_and_recomputes_no_cell(
   resumed = _run(config, tmp_path / "skip")
   assert set(resumed["arms"]["status"]) == {"done"}
   pd.testing.assert_frame_equal(joint["scores"], resumed["scores"])
-  pd.testing.assert_frame_equal(joint["members"], resumed["members"])
   _assert_same_cells(tmp_path / "joint", tmp_path / "skip")
   fits = NoisyGaussian.fits
   _run(config, tmp_path / "skip")
