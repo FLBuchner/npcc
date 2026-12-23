@@ -29,6 +29,7 @@ import copy
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import NoReturn, Self, TypedDict
 
 import numpy as np
@@ -73,6 +74,11 @@ def auxiliary_nodes(
   return torch.special.ndtri(levels).to(dtype=dtype, device=device)
 
 
+#: How far a requested native level may lie from the native level it keeps.
+#: The native grids in use are 0.01 or more apart, so none is ambiguous.
+NATIVE_LEVEL_TOLERANCE: float = 1e-6
+
+
 @dataclass(frozen=True)
 class QuantileTableConfig:
   """Configuration for the quantile-table reconstruction.
@@ -95,15 +101,44 @@ class QuantileTableConfig:
   min_slope
     Floor on every quantile slope, as a fraction of the row's mean slope. It
     bounds the density a crossed or tied pair of quantiles can produce.
+  native_levels
+    The probability levels to keep from a backend's native quantile grid --
+    the fixed levels of a forecaster's quantile head, such as TimesFM's nine
+    (0.1 to 0.9), Timestral's 21 or TS-ICL's 99 (0.01 to 0.99). The model is
+    still called once on its whole grid, and the table is read from the kept
+    columns alone, so backends with different heads can be compared on one
+    grid. Each level must equal a native level to within ``1e-6``; there are
+    at least two, strictly increasing inside ``(0, 1)``. ``None`` keeps every
+    native level. A backend without a native head -- TabPFN, TabICL, Nori --
+    refuses any other value: its levels are the normal grid set by
+    ``n_quantiles`` and ``normal_limit``.
   """
 
   n_quantiles: int = 21
   normal_limit: float = 3.25
   smoothing: float = 0.65
   min_slope: float = 0.2
+  native_levels: tuple[float, ...] | None = None
 
   def __post_init__(self) -> None:
     """Validate the quantile-table configuration."""
+    if self.native_levels is not None:
+      levels = tuple(float(level) for level in self.native_levels)
+      # Stored as a tuple of floats, so the caches keyed on this
+      # configuration compare a subset by value whatever sequence it came in.
+      object.__setattr__(self, "native_levels", levels)
+      if len(levels) < 2:
+        raise ValueError(
+          f"native_levels must hold at least two levels; got {levels}"
+        )
+      if not all(0.0 < level < 1.0 for level in levels) or any(
+        upper <= lower for lower, upper in pairwise(levels)
+      ):
+        raise ValueError(
+          "native_levels must be strictly increasing inside (0, 1); "
+          f"got {levels}"
+        )
+
     if self.n_quantiles < 5:
       raise ValueError(
         f"n_quantiles must be at least 5; got {self.n_quantiles}"
@@ -574,6 +609,10 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     x_t = self._conditioning(y_t, x=x)
     features = x_t if x is not None else self._unconditional_features(y_t)
     z_t = self._transform_y(y_t)
+    # Checked here as well as at every read-out, so a subset this backend
+    # cannot read is refused before its model is fitted.
+    if self.quantile_table_config.native_levels is not None:
+      self._native_subset(self._native_levels(z_t))
 
     self._fitted = False
     self._auxiliary = x is None and self.noise_feature_seed is not None
@@ -833,11 +872,65 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     """Supply the fixed probability grid for a model with a quantile head."""
     return None
 
+  def _native_subset(
+    self, levels: torch.Tensor | None
+  ) -> tuple[torch.Tensor, torch.Tensor] | None:
+    """The native columns :attr:`QuantileTableConfig.native_levels` keeps.
+
+    Parameters
+    ----------
+    levels : torch.Tensor or None
+        The backend's native levels, or ``None`` for a backend without a
+        native quantile head.
+
+    Returns
+    -------
+    tuple of torch.Tensor or None
+        The indices of the kept columns and the native levels at them, or
+        ``None`` when the configuration keeps every level.
+
+    Raises
+    ------
+    ValueError
+        If the backend has no native head, or a requested level is not one
+        of its native levels to within :data:`NATIVE_LEVEL_TOLERANCE`.
+    """
+    wanted = self.quantile_table_config.native_levels
+    if wanted is None:
+      return None
+    name = type(self).__name__
+    if levels is None:
+      raise ValueError(
+        f"{name} must have a native quantile head to keep native_levels "
+        f"of; got native_levels={wanted}. Its levels are the normal grid: "
+        "leave native_levels at None and set n_quantiles and normal_limit."
+      )
+    requested = levels.new_tensor(wanted)
+    distance, index = (requested[:, None] - levels[None, :]).abs().min(dim=1)
+    off = distance > NATIVE_LEVEL_TOLERANCE
+    if bool(off.any()):
+      raise ValueError(
+        f"native_levels must be levels of {name}'s native grid, to within "
+        f"{NATIVE_LEVEL_TOLERANCE:g}; got {requested[off].tolist()}, which "
+        f"are not. Choose among its native levels {levels.tolist()}."
+      )
+    return index, levels[index]
+
   def _reconstruct(
     self, table: torch.Tensor, levels: torch.Tensor | None
   ) -> QuantileTable:
-    """Apply the same response scale to shared and independent histories."""
+    """Read a predicted table as a distribution, on the response's scale.
+
+    Every read-out passes through here -- prediction at new rows, the
+    pseudo-observations of the fitted rows and, for a forecaster, the
+    forecasts at fitted rows -- so this is where the configured subset of a
+    native grid is kept.
+    """
     cfg = self.quantile_table_config
+    subset = self._native_subset(levels)
+    if subset is not None:
+      index, levels = subset
+      table = table[:, index]
     return QuantileTable(
       table,
       limit=cfg.normal_limit,

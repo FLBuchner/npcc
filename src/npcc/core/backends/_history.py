@@ -101,11 +101,14 @@ class OneStepMargin(ConditionalMargin):
       with fewer has no prequential value, so the next level is not fitted on
       forecasts from a near-empty context.
   **margin : MarginOptions
-      Common margin settings. Leave the probability grid at its defaults,
-      and ``pit_folds`` too: the fitted rows' readings are always
-      prequential, never cross-fitted nor in sample. ``noise_feature_seed``
-      stays ``None``: a forecast's context is the series' own past, which an
-      unconditional fit needs no auxiliary feature to read.
+      Common margin settings. Leave ``n_quantiles`` and ``normal_limit`` at
+      their defaults, since the levels are the model's own; ``native_levels``
+      keeps a subset of them. Leave ``pit_folds`` at its default too: the
+      fitted rows' readings are always prequential, never cross-fitted nor in
+      sample.
+      ``noise_feature_seed`` stays ``None``: a forecast's context is the
+      series' own past, which an unconditional fit needs no auxiliary feature
+      to read.
   """
 
   supports_missing_history = True
