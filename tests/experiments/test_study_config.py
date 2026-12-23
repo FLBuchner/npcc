@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from dataclasses import replace
 from pathlib import Path
 
@@ -366,7 +367,10 @@ def test_the_tll_reference_is_an_arm_not_a_cell(
       "example",
       "p0",
       "s1",
+      "s1_d20",
       "s1_d20_rep0",
+      "s1_tabicl",
+      "s1_tabpfn_nori",
       "s2",
       "s3",
       "s3_d3",
@@ -447,3 +451,75 @@ def test_s1_runs_its_decided_grid_replicate_major() -> None:
   per_rep = {r: [c for c in cells if c.rep == r] for r in range(s1.reps)}
   first = [replace(c, rep=0) for c in per_rep[0]]
   assert all([replace(c, rep=0) for c in per_rep[r]] == first for r in per_rep)
+
+
+_S1_PARTS = ("s1_tabicl", "s1_d20", "s1_tabpfn_nori")
+
+
+def test_s1s_parts_hold_its_cells_once_under_any_split_by_replicate() -> None:
+  """S1's parts, split between machines by replicate, must hold S1 once.
+
+  The machines' output directories do not see each other, so a cell two
+  parts held would be computed twice, and one no part held would leave a
+  hole. A part whose signature or seeds drifted from S1's would make S1's
+  resume on the merged directory refuse it, or pair a cell with another
+  truth. Replicates move between machines as their throughput is measured,
+  so this must hold for any assignment, not only the first; and the d = 20
+  pilot, run first, must be a cell of one part, the one that leaves it out.
+  """
+  root = _ROOT / "configs"
+  s1 = load_study(root / "study_s1.toml")
+  parts = {name: load_study(root / f"study_{name}.toml") for name in _S1_PARTS}
+  by_key = {c.key: c for c in s1.cells()}
+  for part in parts.values():
+    assert part.signature(317) == s1.signature(317)
+    for cell in part.cells():
+      assert cell_seeds(cell, part, 317) == cell_seeds(
+        by_key[cell.key], s1, 317
+      )
+
+  rng = random.Random(0)
+  reps = range(s1.reps)
+  assignments = [
+    {(name, r): 0 for name in parts for r in reps},
+    {
+      (name, r): int(name == "s1_tabpfn_nori" and r >= 5)
+      for name in parts
+      for r in reps
+    },
+    *(
+      {(name, r): rng.randrange(2) for name in parts for r in reps}
+      for _ in range(20)
+    ),
+  ]
+  for assignment in assignments:
+    held = [
+      cell.key
+      for name, part in parts.items()
+      for machine in (0, 1)
+      for cell in part.cells(
+        [r for r in reps if assignment[name, r] == machine]
+      )
+    ]
+    assert len(held) == len(set(held))
+    assert set(held) == set(by_key)
+
+  pilot = load_study(root / "study_s1_d20_rep0.toml")
+  holders = [
+    name
+    for name, part in parts.items()
+    if {c.key for c in pilot.cells()} <= {c.key for c in part.cells()}
+  ]
+  assert holders == ["s1_d20"]
+
+
+def test_a_replicate_outside_the_study_is_refused() -> None:
+  """A part launched for a replicate the study lacks must fail at once.
+
+  Kept silently, ``--reps 10`` on a ten-replicate study would compute no
+  cell and report success, and the replicate meant would never run.
+  """
+  s1 = load_study(_ROOT / "configs" / "study_s1.toml")
+  assert {c.rep for c in s1.cells([3, 7])} == {3, 7}
+  with pytest.raises(ValueError, match=r"reps must be in range\(10\)"):
+    s1.cells([9, 10])

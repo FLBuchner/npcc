@@ -51,7 +51,7 @@ import hashlib
 import json
 import logging
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -887,8 +887,15 @@ class StudyConfig:
     """
     return tuple(sorted({*self.test_prefixes, self.test_points}))
 
-  def cells(self) -> list[Cell]:
+  def cells(self, reps: Collection[int] | None = None) -> list[Cell]:
     """Every cell of the study, in a fixed order.
+
+    Parameters
+    ----------
+    reps : collection of int, or None, default=None
+        The replicates to keep, each in ``range(reps)``; ``None`` keeps them
+        all. The kept cells are in the same order, so a study split by
+        replicate computes each cell exactly once between its parts.
 
     Returns
     -------
@@ -896,7 +903,25 @@ class StudyConfig:
         The product of the axes, keeping each backend only in the settings
         it serves and up to its :attr:`backend_max_d`, replicate-major:
         every cell of replicate 0 comes before any of replicate 1.
+
+    Raises
+    ------
+    ValueError
+        If ``reps`` names a replicate outside ``range(reps)``.
     """
+    if reps is None:
+      return self._all_cells()
+    keep = set(reps)
+    outside = sorted(keep - set(range(self.reps)))
+    if outside:
+      raise ValueError(
+        f"reps must be in range({self.reps}) for study {self.name!r}; got "
+        f"{outside}"
+      )
+    return [c for c in self._all_cells() if c.rep in keep]
+
+  def _all_cells(self) -> list[Cell]:
+    """Every cell of the study, in the order :meth:`cells` documents."""
     if self.forecasting is not None:
       return self._forecasting_cells(self.forecasting)
     grid = [
