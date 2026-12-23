@@ -49,7 +49,12 @@ cell's chain, whose ratio has mean one, as control variate (`mean_cv`). A
 replicate's mass is kept if the ESS of its ratios is at least 10% of the
 test points, and an entry is reported if at least 80% of its replicates are
 kept (E12's rule). A replicate below the ESS rule has no mass: its row in
-`mass_units.csv` is `nan` with `estimable = False`, never a number. Every chain - vine table comes raw and mass-corrected,
+`mass_units.csv` is `nan` with `estimable = False`, never a number. The
+plain mean is skewed low on a design of 2^13 points (a few points carry
+much of it), and its test-point SE understates the spread over designs, so
+no plain test-point SE is reported; `mass_side.csv` sets each cell's chain
+mass, whose true value is one, beside the vine's plain and control-variate
+masses and the independence copula's, also exactly one. Every chain - vine table comes raw and mass-corrected,
 KL + log(mass) within each replicate before averaging, with either estimate
 (`*_mass_corrected.csv`, `*_mass_cv_corrected.csv`).
 

@@ -309,16 +309,18 @@ MIN_ESS_SHARE = 0.1
 def _mass_row(
   log_ratio: np.ndarray, control: np.ndarray | None
 ) -> dict[str, float]:
-  """Mass, its test-point error and ESS share from copula log ratios.
+  """Mass and ESS share from copula log ratios, and the controlled mass.
 
   ``control`` is a chain's copula log ratio at the same points: its ratio
-  has mean one, so it serves as a control variate for the mass.
+  has mean one, so it serves as a control variate for the mass. The plain
+  mean carries no test-point error: the ratios are skewed, a few points
+  carry much of the mean, and its sample error understates the spread over
+  test designs.
   """
   w = np.exp(log_ratio)
   m = w.shape[0]
   row = {
     "mass": float(w.mean()),
-    "mass_se": float(w.std(ddof=1) / math.sqrt(m)),
     "ess_share": float(w.sum() ** 2 / (m * np.square(w).sum())),
     "mass_cv": math.nan,
     "mass_cv_se": math.nan,
@@ -359,11 +361,11 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
   -------
   pandas.DataFrame
       One row per cell (and ``part``), arm and member -- ``member`` a
-      number, or ``"mixture"`` for the full mixture --: ``mass`` and
-      ``mass_se`` over the test points, ``mass_cv`` and ``mass_cv_se``
+      number, or ``"mixture"`` for the full mixture --: ``mass``, the
+      plain mean over the test points, ``mass_cv`` and ``mass_cv_se``
       with the control variate, ``ess_share``, ``(sum w)^2 / (m sum w^2)``
       of the ratios ``w``, and ``estimable``, whether it reaches
-      :data:`MIN_ESS_SHARE`. The four estimates are ``nan`` where it does
+      :data:`MIN_ESS_SHARE`. The three estimates are ``nan`` where it does
       not: such a unit's mass is not estimable.
   """
   rows: list[dict[str, object]] = []
@@ -411,6 +413,6 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
     frame["estimable"] = frame["ess_share"] >= MIN_ESS_SHARE
     # Below the ESS rule the sample mean is set by a handful of points, so
     # it is no estimate of the mass and is withheld rather than reported.
-    estimates = ["mass", "mass_se", "mass_cv", "mass_cv_se"]
+    estimates = ["mass", "mass_cv", "mass_cv_se"]
     frame[estimates] = frame[estimates].where(frame["estimable"])
   return frame

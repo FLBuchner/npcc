@@ -373,6 +373,10 @@ def mass_tables(
       the estimable replicates of the plain estimate (``mean``, ``se``) and
       of the control-variate one (``mean_cv``, ``se_cv``), ``nan`` unless
       at least :data:`MIN_REPORTED_SHARE` of the replicates are estimable.
+      The plain mean is skewed low on a design of a few thousand points;
+      ``mass_side`` sets it beside the chain's, whose mass is one: per
+      cell, each arm's full-mixture mass, plain (column ``<arm>``) and
+      controlled (``<arm>_cv``).
       ``corrected`` and ``corrected_cv``: the full-mixture scores with
       ``value`` replaced by ``value + log(mass)`` -- the divergence of the
       renormalized density -- for each estimate, on the estimable
@@ -409,6 +413,7 @@ def mass_tables(
   out = {
     "mass_units": units.drop(columns=["ok_mass", "ok_mass_cv"]),
     "mass": table,
+    "mass_side": _mass_side(table),
   }
   for name, column in (
     ("corrected", "ok_mass"),
@@ -422,6 +427,30 @@ def mass_tables(
     fixed["value"] = fixed["value"] + np.log(fixed[column])
     out[name] = cast("pd.DataFrame", fixed.drop(columns=column))
   return out
+
+
+def _mass_side(table: pd.DataFrame) -> pd.DataFrame:
+  """The full mixtures' masses side by side, one row per cell.
+
+  The chain is normalized, so its plain mass shows how far the skewed
+  importance ratios pull the plain mean below one on that design; the
+  independence copula's is the same check with a mass of exactly one.
+  """
+  mixture = table[table["member"] == "mixture"]
+  if mixture.empty:
+    return pd.DataFrame()
+  keys = [c for c in mixture.columns if c in _CELL_AXES]
+  plain = mixture.groupby([*keys, "arm"], dropna=False)["mean"].first()
+  controlled = mixture.groupby([*keys, "arm"], dropna=False)["mean_cv"].first()
+  wide = pd.concat(
+    [
+      plain.unstack("arm"),
+      controlled.unstack("arm").add_suffix("_cv"),
+    ],
+    axis=1,
+  )
+  units = mixture.groupby(keys, dropna=False)["units"].max().rename("units")
+  return wide.join(units).reset_index()
 
 
 def _reported(
@@ -505,6 +534,7 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   if masses:
     out["mass"] = masses["mass"]
     out["mass_units"] = masses["mass_units"]
+    out["mass_side"] = masses["mass_side"]
     versions = _chain_vine_versions(scores, masses, by_s1b)
     out["table_s1b_mass_corrected"] = versions["corrected"]
     out["table_s1b_mass_cv_corrected"] = versions["corrected_cv"]
@@ -546,7 +576,7 @@ def _copula_per_term(arms: pd.DataFrame) -> pd.DataFrame:
     default=np.nan,
   )
   out["per_term"] = out["mean"] / terms
-  return out.reset_index(drop=True)
+  return cast("pd.DataFrame", out.reset_index(drop=True))
 
 
 #: The smallest dimension of the high-dimensional view of S1.
@@ -570,7 +600,9 @@ def _high_d(arms: pd.DataFrame, scores: pd.DataFrame) -> pd.DataFrame:
   )
   out["gain_lo"] = out["gain"] - 2.0 * out["gain_se"]
   out["gain_hi"] = out["gain"] + 2.0 * out["gain_se"]
-  return out.sort_values([*cell, "arm"]).reset_index(drop=True)
+  return cast(
+    "pd.DataFrame", out.sort_values([*cell, "arm"]).reset_index(drop=True)
+  )
 
 
 def _per_dgp_and_all(
@@ -595,6 +627,7 @@ def _mass_outputs(
   return {
     "mass": masses["mass"],
     "mass_units": masses["mass_units"],
+    "mass_side": masses["mass_side"],
     "chain_vine": versions["raw"],
     "chain_vine_mass_corrected": versions["corrected"],
     "chain_vine_mass_cv_corrected": versions["corrected_cv"],

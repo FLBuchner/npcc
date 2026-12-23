@@ -145,7 +145,8 @@ def check_cells(
   dict of str to pandas.DataFrame
       ``check_table``: each arm's joint and copula divergence per cell, with
       ``units``, ``mean`` and ``se``, and its full mixture's mass, plain
-      (``mass``, ``mass_se``) and with the chain as control variate
+      (``mass``, ``mass_se`` over replicates) and with the chain as control
+      variate
       (``mass_cv``, ``mass_cv_se``), the replicates with a mass
       (``mass_units``) and passing the ESS rule (``mass_estimable``), and
       the median ``mass_ess_share`` (see

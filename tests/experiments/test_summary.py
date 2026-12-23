@@ -483,13 +483,15 @@ def test_a_mass_corrects_the_divergence_and_needs_its_ess(
   units = tables["mass_units"]
   unit = units[(units["arm"] == "vine") & (units["member"] == "mixture")]
   assert not unit["estimable"].any()
-  assert unit[["mass", "mass_se", "mass_cv", "mass_cv_se"]].isna().all(None)
+  assert unit[["mass", "mass_cv", "mass_cv_se"]].isna().all(None)
 
 
 def test_the_chain_is_the_control_variate_of_a_mass(tmp_path: Path) -> None:
   """The chain's ratio has mean one, so a vine's mass estimated against it
   loses the test-point noise they share; an estimate that ignored the
-  control would carry the chain's sampling error into every correction."""
+  control would carry the chain's sampling error into every correction.
+  The chain's plain mass sits beside the vine's in the side-by-side table,
+  so the skew of the plain mean is read off a normalized density."""
   rng = np.random.default_rng(8)
   chain = 0.3 * rng.standard_normal((1, 64))
   arms = {
@@ -498,12 +500,17 @@ def test_the_chain_is_the_control_variate_of_a_mass(tmp_path: Path) -> None:
     ("independence", "none"): (_noisy(rng, 0.6), _noisy(rng, 0.4)),
   }
   write_cell(tmp_path, arms)
-  mass = simulation.s1_tables(collect([tmp_path]))["mass"]
+  tables = simulation.s1_tables(collect([tmp_path]))
+  mass = tables["mass"]
   mixture = mass[mass["member"] == "mixture"].set_index("arm")
   assert mixture.loc["vine", "mean_cv"] == pytest.approx(1.02)
   assert mixture.loc["chain", "mean_cv"] == pytest.approx(1.0)
   plain = 1.02 * np.exp(chain).mean()
   assert mixture.loc["vine", "mean"] == pytest.approx(plain)
+  side = tables["mass_side"].iloc[0]
+  assert side["chain"] == pytest.approx(np.exp(chain).mean())
+  assert side["vine"] == pytest.approx(plain)
+  assert side["vine_cv"] == pytest.approx(1.02)
 
 
 def test_s4_runs_pair_with_s1_under_their_own_labels(tmp_path: Path) -> None:
