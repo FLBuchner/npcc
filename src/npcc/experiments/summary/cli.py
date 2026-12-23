@@ -87,6 +87,14 @@ def progress(collected: Collected, configs: Sequence[Path]) -> pd.DataFrame:
   return cast("pd.DataFrame", table.reset_index())
 
 
+def _labeled(text: str) -> tuple[str, Path]:
+  """Parse ``--in [LABEL=]DIR``: a label is a word before ``=``."""
+  label, sep, path = text.partition("=")
+  if sep and label.isidentifier():
+    return label, Path(path)
+  return "", Path(text)
+
+
 def _projections(path: Path | None) -> pd.DataFrame | None:
   """Read a projections file, CSV or tab-separated by its suffix."""
   if path is None:
@@ -117,12 +125,15 @@ def main(argv: list[str] | None = None) -> int:
   parser.add_argument(
     "--in",
     dest="inputs",
-    type=Path,
+    type=_labeled,
     action="append",
     required=True,
+    metavar="[LABEL=]DIR",
     help=(
       "An output directory of the study, read only; repeat for the parts "
-      "run elsewhere. A cell in two of them is read from the first."
+      "run elsewhere. A cell in two directories of one label is read from "
+      "the first. Runs that reuse another's cell keys under other settings "
+      "take their own label: S4's are s1, k, svine and pit."
     ),
   )
   parser.add_argument("--out", type=Path, required=True)
@@ -154,14 +165,15 @@ def main(argv: list[str] | None = None) -> int:
     level=args.log_level,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
   )
-  inputs = [p.resolve() for p in args.inputs]
+  labels = [label for label, _ in args.inputs]
+  inputs = [path.resolve() for _, path in args.inputs]
   if any(
     args.out.resolve() == p or p in args.out.resolve().parents for p in inputs
   ):
     parser.error("--out must lie outside every --in directory")
   application = args.study == "a1"
   collected = collect(
-    inputs, A1_TABLES if application else STUDY_TABLES, args.fmt
+    inputs, A1_TABLES if application else STUDY_TABLES, args.fmt, labels
   )
   logger.info(
     "%s: %d finished cells from %d directories",
@@ -171,7 +183,18 @@ def main(argv: list[str] | None = None) -> int:
   )
   tables = BUILDERS[args.study](collected)
   if not application:
-    tables.update(check_cells(collected, _projections(args.projections)))
+    projections = _projections(args.projections)
+    checks: dict[str, list[pd.DataFrame]] = {}
+    for label in collected.labels():
+      part = check_cells(collected.part(label), projections)
+      for name, frame in part.items():
+        checks.setdefault(name, []).append(frame.assign(part=label))
+    tables.update(
+      {
+        name: pd.concat(frames, ignore_index=True)
+        for name, frames in checks.items()
+      }
+    )
     tables["cells"] = cell_costs(collected)
     if args.configs:
       tables["progress"] = progress(collected, args.configs)
@@ -181,7 +204,10 @@ def main(argv: list[str] | None = None) -> int:
   manifest = {
     "study": args.study,
     "written": datetime.now().astimezone().isoformat(timespec="seconds"),
-    "inputs": [str(p) for p in inputs],
+    "inputs": [
+      {"label": label, "dir": str(p)}
+      for label, p in zip(labels, inputs, strict=True)
+    ],
     "configs": [str(p) for p in args.configs],
     "cells": len(collected.sources),
     "duplicates": collected.duplicates,

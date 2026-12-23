@@ -49,12 +49,14 @@ class Collected:
   Attributes
   ----------
   tables : dict of str to pandas.DataFrame
-      Each row table stacked over the cells, empty when no cell has it.
+      Each row table stacked over the cells, empty when no cell has it, with
+      a ``part`` column naming the input it came from.
   sources : pandas.DataFrame
-      One row per cell kept: ``cell``, its key, and ``source``, the
-      directory it was read from.
+      One row per cell kept: ``cell``, its key, ``part``, the label of its
+      input, and ``source``, the directory it was read from.
   duplicates : list of str
-      Keys found in more than one directory; the first copy is kept.
+      Keys found in more than one directory of one part; the first copy is
+      kept.
   fmt : str
       The cells' table format.
   """
@@ -70,7 +72,7 @@ class Collected:
     Parameters
     ----------
     key : str
-        The cell's key.
+        The cell's key; within one part, every key is read once.
 
     Returns
     -------
@@ -80,23 +82,61 @@ class Collected:
     row = self.sources.loc[self.sources["cell"] == key, "source"]
     return Path(str(row.iloc[0])) / "cells" / key
 
+  def part(self, label: str) -> Collected:
+    """The cells of one part alone.
+
+    Parameters
+    ----------
+    label : str
+        The part's label.
+
+    Returns
+    -------
+    Collected
+        Its tables and sources, which hold every key once.
+    """
+    tables = {
+      name: frame[frame["part"] == label].reset_index(drop=True)
+      if "part" in frame.columns
+      else frame
+      for name, frame in self.tables.items()
+    }
+    sources = self.sources[self.sources["part"] == label]
+    return Collected(tables, sources.reset_index(drop=True), [], self.fmt)
+
+  def labels(self) -> list[str]:
+    """The parts' labels, in input order.
+
+    Returns
+    -------
+    list of str
+        Each label once.
+    """
+    return list(dict.fromkeys(self.sources["part"]))
+
 
 def collect(
   dirs: Sequence[Path],
   tables: Sequence[str] = STUDY_TABLES,
   fmt: str = "parquet",
+  labels: Sequence[str] | None = None,
 ) -> Collected:
   """Stack the row tables of every finished cell under ``dirs``.
 
   Parameters
   ----------
   dirs : sequence of pathlib.Path
-      Output directories, each with a ``cells`` folder; earlier ones win a
-      key found twice.
+      Output directories, each with a ``cells`` folder.
   tables : sequence of str, optional
       The row tables to read from each cell.
   fmt : str, default="parquet"
       The cells' table format.
+  labels : sequence of str, or None, default=None
+      A part's label per directory; ``None`` puts every directory in one
+      part, ``""``. A key is read once per part, from the first directory
+      of that part holding it, so the parts of one run split between
+      machines share a label, and runs that reuse another's cell keys under
+      other settings -- S4's reruns of S1's cells -- each take their own.
 
   Returns
   -------
@@ -107,11 +147,19 @@ def collect(
   ------
   FileNotFoundError
       If a directory has no ``cells`` folder.
+  ValueError
+      If ``labels`` does not give one label per directory.
   """
-  seen: dict[str, Path] = {}
+  names = [""] * len(dirs) if labels is None else list(labels)
+  if len(names) != len(dirs):
+    raise ValueError(
+      f"labels must give one label per directory; got {len(names)} for "
+      f"{len(dirs)}"
+    )
+  seen: dict[tuple[str, str], Path] = {}
   duplicates: list[str] = []
   parts: dict[str, list[pd.DataFrame]] = {name: [] for name in tables}
-  for root in dirs:
+  for label, root in zip(names, dirs, strict=True):
     cells = Path(root) / "cells"
     if not cells.is_dir():
       raise FileNotFoundError(
@@ -121,17 +169,17 @@ def collect(
       if not (cell_dir / "DONE").exists():
         continue
       key = cell_dir.name
-      if key in seen:
+      if (label, key) in seen:
         duplicates.append(key)
         continue
-      seen[key] = Path(root)
+      seen[(label, key)] = Path(root)
       for name in tables:
         frame = read_table(cell_dir / name, fmt)
         if not frame.empty:
-          parts[name].append(frame)
+          parts[name].append(frame.assign(part=label))
   if duplicates:
     logger.warning(
-      "%d cells found in more than one directory; kept the first copy",
+      "%d cells found in more than one directory of a part; kept the first",
       len(duplicates),
     )
   stacked = {
@@ -141,7 +189,11 @@ def collect(
     for name, frames in parts.items()
   }
   sources = pd.DataFrame(
-    {"cell": list(seen), "source": [str(p) for p in seen.values()]}
+    {
+      "cell": [key for _, key in seen],
+      "part": [label for label, _ in seen],
+      "source": [str(p) for p in seen.values()],
+    }
   )
   return Collected(stacked, sources, duplicates, fmt)
 
@@ -203,15 +255,17 @@ def pointwise_pairs(collected: Collected) -> pd.DataFrame:
   Returns
   -------
   pandas.DataFrame
-      One row per cell, pair and metric: ``cell``, ``arm_a`` and ``arm_b``
+      One row per cell, pair and metric: ``cell``, ``part``, ``arm_a`` and ``arm_b``
       as ``decomposition:copula_backend``, ``metric``, ``n_test``,
       ``diff_mean`` -- the divergence of ``a`` less that of ``b`` -- and
       ``diff_se``. Empty when no cell has a ``pointwise`` table.
   """
   rows: list[dict[str, object]] = []
-  for key in collected.sources["cell"]:
+  for key, part, source in collected.sources[
+    ["cell", "part", "source"]
+  ].itertuples(index=False):
     pointwise = read_table(
-      collected.cell_dir(str(key)) / "pointwise", collected.fmt
+      Path(str(source)) / "cells" / str(key) / "pointwise", collected.fmt
     )
     if pointwise.empty:
       continue
@@ -231,6 +285,7 @@ def pointwise_pairs(collected: Collected) -> pd.DataFrame:
         rows.append(
           {
             "cell": key,
+            "part": part,
             "arm_a": f"{a[0]}:{a[1]}",
             "arm_b": f"{b[0]}:{b[1]}",
             "metric": metric,
@@ -249,17 +304,31 @@ def pointwise_pairs(collected: Collected) -> pd.DataFrame:
 MIN_ESS_SHARE = 0.1
 
 
-def _mass_row(log_ratio: np.ndarray) -> dict[str, float]:
-  """Mass, its test-point error and ESS share from copula log ratios."""
-  top = float(np.max(log_ratio))
-  w = np.exp(log_ratio - top)
+def _mass_row(
+  log_ratio: np.ndarray, control: np.ndarray | None
+) -> dict[str, float]:
+  """Mass, its test-point error and ESS share from copula log ratios.
+
+  ``control`` is a chain's copula log ratio at the same points: its ratio
+  has mean one, so it serves as a control variate for the mass.
+  """
+  w = np.exp(log_ratio)
   m = w.shape[0]
-  scale = math.exp(top) if math.isfinite(top) else math.nan
-  return {
-    "mass": float(w.mean() * scale),
-    "mass_se": float(w.std(ddof=1) / math.sqrt(m) * scale),
+  row = {
+    "mass": float(w.mean()),
+    "mass_se": float(w.std(ddof=1) / math.sqrt(m)),
     "ess_share": float(w.sum() ** 2 / (m * np.square(w).sum())),
+    "mass_cv": math.nan,
+    "mass_cv_se": math.nan,
   }
+  if control is not None:
+    v = np.exp(control)
+    var = float(v.var(ddof=1))
+    beta = float(np.cov(w, v, ddof=1)[0, 1] / var) if var > 0 else 0.0
+    adjusted = w - beta * (v - 1.0)
+    row["mass_cv"] = float(adjusted.mean())
+    row["mass_cv_se"] = float(adjusted.std(ddof=1) / math.sqrt(m))
+  return row
 
 
 def pointwise_masses(collected: Collected) -> pd.DataFrame:
@@ -273,6 +342,12 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
   chain is, and its mass is a control at 1. The mixture's mass is the mean
   of its members'.
 
+  The same mass is also estimated with the cell's chain mixture on the same
+  copula backend (any chain for the independence copula) as a control
+  variate: ``mean(w - beta (w_chain - 1))``, ``beta`` the regression
+  coefficient of ``w`` on ``w_chain``, since the chain's ratio has mean one.
+  A cell without a chain has no such estimate.
+
   Parameters
   ----------
   collected : Collected
@@ -281,24 +356,36 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
   Returns
   -------
   pandas.DataFrame
-      One row per cell, arm and member -- ``member`` a number, or
-      ``"mixture"`` for the full mixture --: ``mass``, ``mass_se`` over the
-      test points, ``ess_share``, ``(sum w)^2 / (m sum w^2)`` of the ratios
-      ``w``, and ``estimable``, whether it reaches :data:`MIN_ESS_SHARE`.
+      One row per cell (and ``part``), arm and member -- ``member`` a
+      number, or ``"mixture"`` for the full mixture --: ``mass`` and
+      ``mass_se`` over the test points, ``mass_cv`` and ``mass_cv_se``
+      with the control variate, ``ess_share``, ``(sum w)^2 / (m sum w^2)``
+      of the ratios ``w``, and ``estimable``, whether it reaches
+      :data:`MIN_ESS_SHARE`.
   """
   rows: list[dict[str, object]] = []
-  for key in collected.sources["cell"]:
+  for key, part, source in collected.sources[
+    ["cell", "part", "source"]
+  ].itertuples(index=False):
     pointwise = read_table(
-      collected.cell_dir(str(key)) / "pointwise", collected.fmt
+      Path(str(source)) / "cells" / str(key) / "pointwise", collected.fmt
     )
     if pointwise.empty:
       continue
     ordered = pointwise.sort_values(["member", "test_index"])
+    arms: dict[tuple[str, str], np.ndarray] = {}
     for names, frame in ordered.groupby(
       ["decomposition", "copula_backend"], sort=True
     ):
       k = int(frame["member"].max()) + 1
       ratios = frame["copula_log_ratio"].to_numpy(dtype=float).reshape(k, -1)
+      arms[(str(names[0]), str(names[1]))] = ratios
+    chains = {b: log_mean_exp(r) for (d, b), r in arms.items() if d == "chain"}
+    for (decomposition, backend), ratios in arms.items():
+      control = chains.get(backend)
+      if control is None and chains and decomposition == "independence":
+        control = next(iter(chains.values()))
+      k = ratios.shape[0]
       members: list[tuple[str, np.ndarray]] = [
         (str(j), ratios[j]) for j in range(k)
       ]
@@ -307,11 +394,12 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
         rows.append(
           {
             "cell": key,
-            "decomposition": str(names[0]),
-            "copula_backend": str(names[1]),
+            "part": part,
+            "decomposition": decomposition,
+            "copula_backend": backend,
             "member": member,
             "k": k,
-            **_mass_row(ratio),
+            **_mass_row(ratio, control),
           }
         )
   frame = pd.DataFrame(rows)

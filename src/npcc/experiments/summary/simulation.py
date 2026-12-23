@@ -26,19 +26,22 @@ full test design, except in the curve over the mixture size (S4).
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from pathlib import Path
 from typing import cast
 
 import numpy as np
 import pandas as pd
 
 from npcc.experiments._study import read_table
+from npcc.experiments.study.compare import member_agreement
 from npcc.experiments.summary.collect import Collected, pointwise_masses
 
 __all__ = [
   "INDEPENDENCE",
   "MIN_REPORTED_SHARE",
   "REFERENCES",
+  "S4_PARTS",
   "against",
   "cell_costs",
   "describe",
@@ -325,7 +328,7 @@ def cell_costs(collected: Collected) -> pd.DataFrame:
   timing = collected.tables.get("timing", pd.DataFrame())
   if timing.empty:
     return pd.DataFrame()
-  keys = _present(timing, ("cell", *_CELL_AXES, "rep"))
+  keys = _present(timing, ("cell", "part", *_CELL_AXES, "rep"))
   out = cast(
     "pd.DataFrame",
     timing.groupby(keys, as_index=False, dropna=False).agg(
@@ -354,22 +357,24 @@ def mass_tables(
   Parameters
   ----------
   collected : Collected
-      The cells, with their ``pointwise`` tables.
+      The cells of one part, with their ``pointwise`` tables.
   scores : pandas.DataFrame
       :func:`full_scores` of the cells.
 
   Returns
   -------
   dict of str to pandas.DataFrame
-      ``mass_units``: per replicate, arm and member (or ``"mixture"``), the
-      mass, its test-point error, ESS share and whether it is estimable.
+      ``mass_units``: per replicate, arm and member (or ``"mixture"``),
+      :func:`~npcc.experiments.summary.collect.pointwise_masses`' row.
       ``mass``: per cell, arm and member, ``units``, ``estimable`` (how many
-      pass the ESS rule), the median ESS share, and ``mean`` and ``se`` of
-      the mass over the estimable replicates, ``nan`` unless at least
-      :data:`MIN_REPORTED_SHARE` of them are. ``corrected``: the full-mixture
-      scores with ``value`` replaced by ``value + log(mass)`` -- the
-      divergence of the renormalized density -- where the replicate's mass
-      is estimable, the others left out. Empty without pointwise tables.
+      pass the ESS rule), the median ESS share, and the mean and error over
+      the estimable replicates of the plain estimate (``mean``, ``se``) and
+      of the control-variate one (``mean_cv``, ``se_cv``), ``nan`` unless
+      at least :data:`MIN_REPORTED_SHARE` of the replicates are estimable.
+      ``corrected`` and ``corrected_cv``: the full-mixture scores with
+      ``value`` replaced by ``value + log(mass)`` -- the divergence of the
+      renormalized density -- for each estimate, on the estimable
+      replicates alone. Empty without pointwise tables.
   """
   masses = pointwise_masses(collected)
   cells = collected.tables.get("cells", pd.DataFrame())
@@ -379,6 +384,7 @@ def mass_tables(
   units = masses.merge(cells[axes], on="cell", how="inner")
   units["arm"] = _arm(units)
   units["ok_mass"] = units["mass"].where(units["estimable"])
+  units["ok_mass_cv"] = units["mass_cv"].where(units["estimable"])
   by = [*_present(units, _CELL_AXES[1:]), "arm", "member"]
   table = cast(
     "pd.DataFrame",
@@ -388,25 +394,71 @@ def mass_tables(
       ess_share=("ess_share", "median"),
       mean=("ok_mass", "mean"),
       sd=("ok_mass", "std"),
+      mean_cv=("ok_mass_cv", "mean"),
+      sd_cv=("ok_mass_cv", "std"),
     ),
   )
   table["se"] = table["sd"] / np.sqrt(table["estimable"])
-  table = table.drop(columns="sd")
+  table["se_cv"] = table["sd_cv"] / np.sqrt(table["estimable"])
+  table = table.drop(columns=["sd", "sd_cv"])
   shy = table["estimable"] < MIN_REPORTED_SHARE * table["units"]
-  table.loc[shy, ["mean", "se"]] = math.nan
-  mixture = units[units["member"] == "mixture"][
-    ["cell", "decomposition", "copula_backend", "ok_mass"]
-  ]
-  corrected = scores.merge(
-    mixture, on=["cell", "decomposition", "copula_backend"], how="inner"
-  )
-  corrected = corrected[corrected["ok_mass"].notna()].copy()
-  corrected["value"] = corrected["value"] + np.log(corrected["ok_mass"])
-  return {
-    "mass_units": cast("pd.DataFrame", units.drop(columns="ok_mass")),
+  table.loc[shy, ["mean", "se", "mean_cv", "se_cv"]] = math.nan
+  mixture = units[units["member"] == "mixture"]
+  out = {
+    "mass_units": cast(
+      "pd.DataFrame", units.drop(columns=["ok_mass", "ok_mass_cv"])
+    ),
     "mass": table,
-    "corrected": cast("pd.DataFrame", corrected.drop(columns="ok_mass")),
   }
+  for name, column in (
+    ("corrected", "ok_mass"),
+    ("corrected_cv", "ok_mass_cv"),
+  ):
+    mass = mixture[["cell", "decomposition", "copula_backend", column]]
+    fixed = scores.merge(
+      mass, on=["cell", "decomposition", "copula_backend"], how="inner"
+    )
+    fixed = fixed[fixed[column].notna()].copy()
+    fixed["value"] = fixed["value"] + np.log(fixed[column])
+    out[name] = cast("pd.DataFrame", fixed.drop(columns=column))
+  return out
+
+
+def _reported(
+  corrected: pd.DataFrame, raw: pd.DataFrame, by: Sequence[str]
+) -> pd.DataFrame:
+  """A corrected table, ``nan`` where too few replicates have a mass.
+
+  ``raw`` is the same table on every replicate; an entry is kept where at
+  least :data:`MIN_REPORTED_SHARE` of its replicates are corrected.
+  """
+  keys = _present(raw, by)
+  counts = raw[[*keys, "units"]].rename(columns={"units": "all_units"})
+  out = corrected.merge(counts, on=keys, how="right")
+  out["units"] = out["units"].fillna(0).astype(int)
+  shy = out["units"] < MIN_REPORTED_SHARE * out["all_units"]
+  out.loc[shy, ["mean", "se"]] = math.nan
+  return cast("pd.DataFrame", out)
+
+
+def _chain_vine_versions(
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  by: Sequence[str],
+) -> dict[str, pd.DataFrame]:
+  """Chain less vine raw, and on the densities renormalized by each mass.
+
+  Each replicate's divergences are corrected before the difference is
+  taken and averaged, and only replicates whose two masses are estimable
+  enter a corrected entry.
+  """
+  raw = describe(_chain_minus_vine(scores), by, "diff")
+  out = {"raw": raw}
+  for name in ("corrected", "corrected_cv"):
+    if name in masses:
+      diff = describe(_chain_minus_vine(masses[name]), by, "diff")
+      out[name] = _reported(diff, raw, by)
+  return out
 
 
 def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
@@ -431,8 +483,10 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       margins, pooled alike. ``s1_margin_kl``: the margins' divergence,
       summed over the variables, by DGP, ``d``, ``n`` and backend, and as
       ``dgp = "all"`` pooled over DGPs and ``n``. ``mass`` and
-      ``mass_units``: see :func:`mass_tables`; ``table_s1b_mass_corrected``:
-      chain less vine after each mixture is renormalized by its mass.
+      ``mass_units``: see :func:`mass_tables`; ``table_s1b_mass_corrected``
+      and ``table_s1b_mass_cv_corrected``: chain less vine after each
+      replicate's mixtures are renormalized by their plain or
+      control-variate mass.
   """
   scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
   if scores.empty:
@@ -444,9 +498,9 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   if masses:
     out["mass"] = masses["mass"]
     out["mass_units"] = masses["mass_units"]
-    out["table_s1b_mass_corrected"] = describe(
-      _chain_minus_vine(masses["corrected"]), by_s1b, "diff"
-    )
+    versions = _chain_vine_versions(scores, masses, by_s1b)
+    out["table_s1b_mass_corrected"] = versions["corrected"]
+    out["table_s1b_mass_cv_corrected"] = versions["corrected_cv"]
   versus = against(scores, REFERENCES["iid"], _pairing("pit_folds"))
   out["table_s1c"] = _per_dgp_and_all(
     versus, ("d", "backend", "arm", "metric"), "diff"
@@ -481,14 +535,15 @@ def _mass_outputs(
   masses = mass_tables(collected, scores)
   if not masses:
     return {}
-  by = (*by, "copula_backend", "metric")
+  versions = _chain_vine_versions(
+    scores, masses, (*by, "copula_backend", "metric")
+  )
   return {
     "mass": masses["mass"],
     "mass_units": masses["mass_units"],
-    "chain_vine": describe(_chain_minus_vine(scores), by, "diff"),
-    "chain_vine_mass_corrected": describe(
-      _chain_minus_vine(masses["corrected"]), by, "diff"
-    ),
+    "chain_vine": versions["raw"],
+    "chain_vine_mass_corrected": versions["corrected"],
+    "chain_vine_mass_cv_corrected": versions["corrected_cv"],
   }
 
 
@@ -724,12 +779,10 @@ def a1_backend_choice(
   return table
 
 
-def _in_sample_less_out_of_fold(scores: pd.DataFrame) -> pd.DataFrame:
+def _in_sample_less_out_of_fold(top: pd.DataFrame) -> pd.DataFrame:
   """Table S4-a: ``pit_folds`` 1 less 5 within an arm, at the same ``k``."""
-  top = scores[
-    scores["n_test"] == scores.groupby("cell")["n_test"].transform("max")
-  ].copy()
-  top["arm"] = _arm(top)
+  if top.empty:
+    return pd.DataFrame()
   inside = top[top["pit_folds"] == 1]
   if inside.empty:
     return pd.DataFrame()
@@ -747,58 +800,158 @@ def _in_sample_less_out_of_fold(scores: pd.DataFrame) -> pd.DataFrame:
   )
 
 
+#: The parts of S4's inputs: S1's cells, and the three reruns of them.
+S4_PARTS: tuple[str, ...] = ("s1", "k", "svine", "pit")
+
+
+def _restrict(collected: Collected, keys: Collection[str]) -> Collected:
+  """The cells of ``collected`` whose keys are in ``keys``."""
+  wanted = set(keys)
+  tables = {
+    name: frame[frame["cell"].isin(wanted)].reset_index(drop=True)
+    if "cell" in frame.columns
+    else frame
+    for name, frame in collected.tables.items()
+  }
+  sources = collected.sources[collected.sources["cell"].isin(wanted)]
+  return Collected(tables, sources.reset_index(drop=True), [], collected.fmt)
+
+
+def _top(scores: pd.DataFrame) -> pd.DataFrame:
+  """Every mixture size of every arm on the full test design, named."""
+  if scores.empty:
+    return scores
+  top = scores[
+    scores["n_test"] == scores.groupby("cell")["n_test"].transform("max")
+  ].copy()
+  top["arm"] = _arm(top)
+  return cast("pd.DataFrame", top)
+
+
 def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
-  """S4, the ablations: Table S4-a and Figure S4-b.
+  """S4, the ablations: Tables S4-a and S4-c, Figure S4-b, from S1's cells.
+
+  S4's three runs rerun S1's cells under S1's keys and seeds, so each comes
+  as its own part (:data:`S4_PARTS`): ``s1`` for S1's output directories
+  (an unlabeled input counts as ``s1``), ``k`` for the ``K = 10`` slice,
+  ``svine`` for the simplified vine and ``pit`` for the in-sample
+  transforms. Each is paired with S1's cells of the same replicate.
 
   Parameters
   ----------
   collected : Collected
-      The ablations' cells: the PIT ablation, S1's cells for the curve over
-      ``K``, and the ``K = 10`` slice.
+      The parts' cells.
 
   Returns
   -------
   dict of str to pandas.DataFrame
       ``table_s4a``: in-sample less out-of-fold transforms (``pit_folds`` 1
-      less 5), paired within an arm at the in-sample cells' mixture size
-      ``k`` -- read from S1's stored mixtures of the first ``k`` members
-      when the in-sample run fits fewer --, by DGP, ``d``, ``n``, backend,
-      arm and ``k``. ``mass``, ``chain_vine`` and the mass-corrected
-      ``chain_vine_mass_corrected``: as in S1.
-      ``table_s4a_pit_sd``: the spread of the training transforms, by the
-      same and ``pit_folds``, averaged over the variables (uniform: 0.289).
-      ``figure_s4b``: each mixture's divergence against its size ``k``.
+      less 5), paired within an arm at the in-sample run's mixture size,
+      ``k = 1``, read for ``pit_folds = 5`` from S1's stored mixture of its
+      first member, by DGP, ``d``, ``n``, backend and arm.
+      ``table_s4a_pit_sd``: the spread of each margin's training transforms
+      by ``pit_folds`` (uniform: 0.289). ``figure_s4b``: each mixture's
+      divergence against its size ``k``, from S1's stored members up to
+      ``k = 5`` and from the ``K = 10`` slice beyond. ``s4b_agreement``:
+      :func:`~npcc.experiments.study.compare.member_agreement` of the
+      slice's members against S1's. ``table_s4c``: the vine less the
+      simplified vine (non-simplified less simplified), paired, raw and as
+      ``table_s4c_mass_corrected`` and ``table_s4c_mass_cv_corrected``;
+      ``mass`` of the simplified vines.
   """
-  scores = collected.tables.get("scores", pd.DataFrame())
-  if scores.empty:
-    return {}
-  full = full_scores(scores)
+  labels = collected.labels()
+  s1 = collected.part("s1" if "s1" in labels else "")
+  parts = {label: collected.part(label) for label in labels}
+  s1_scores = _top(s1.tables.get("scores", pd.DataFrame()))
   out: dict[str, pd.DataFrame] = {}
-  out["table_s4a"] = _in_sample_less_out_of_fold(scores)
-  pits = collected.tables.get("pits", pd.DataFrame())
-  if not pits.empty:
-    per_cell = cast(
-      "pd.DataFrame",
-      pits.groupby(
-        ["cell", *_present(pits, (*_CELL_AXES, "rep"))], as_index=False
-      )["sd"].mean(),
+
+  if "pit" in parts:
+    pit = parts["pit"]
+    out["table_s4a"] = _in_sample_less_out_of_fold(
+      pd.concat(
+        [_top(pit.tables.get("scores", pd.DataFrame())), s1_scores],
+        ignore_index=True,
+      )
     )
-    out["table_s4a_pit_sd"] = describe(
-      per_cell, ("dgp", "d", "n", "backend", "pit_folds"), "sd"
+    pits = pd.concat(
+      [
+        pit.tables.get("pits", pd.DataFrame()),
+        s1.tables.get("pits", pd.DataFrame()),
+      ],
+      ignore_index=True,
     )
-  out.update(_mass_outputs(collected, full, ("dgp", "d", "n", "backend")))
-  top = scores[
-    scores["n_test"] == scores.groupby("cell")["n_test"].transform("max")
-  ]
-  curve = top[top["decomposition"] != INDEPENDENCE].copy()
-  curve["arm"] = _arm(curve)
-  out["figure_s4b"] = _with_bounds(
-    describe(
-      curve,
-      ("dgp", "d", "n", "backend", "pit_folds", "arm", "k", "metric"),
-    )
+    if not pits.empty:
+      within = pit.tables["cells"][
+        ["dgp", "d", "n", "backend"]
+      ].drop_duplicates()
+      pits = pits.merge(within, on=["dgp", "d", "n", "backend"], how="inner")
+      out["table_s4a_pit_sd"] = describe(
+        pits, ("dgp", "d", "n", "backend", "pit_folds", "variable"), "sd"
+      )
+
+  curve = (
+    s1_scores[
+      (s1_scores["decomposition"] != INDEPENDENCE) & (s1_scores["k"] <= 5)
+    ]
+    if not s1_scores.empty
+    else s1_scores
   )
+  if "k" in parts:
+    slice_scores = _top(parts["k"].tables.get("scores", pd.DataFrame()))
+    beyond = slice_scores[
+      (slice_scores["decomposition"] != INDEPENDENCE) & (slice_scores["k"] > 5)
+    ]
+    curve = pd.concat([curve, beyond], ignore_index=True)
+    agreement = [
+      member_agreement(
+        Path(base), Path(other), base_fmt=collected.fmt, other_fmt=collected.fmt
+      )
+      for base in s1.sources["source"].unique()
+      for other in parts["k"].sources["source"].unique()
+    ]
+    frames = [a for a in agreement if not a.empty]
+    if frames:
+      out["s4b_agreement"] = pd.concat(
+        frames, ignore_index=True
+      ).drop_duplicates(["cell", "decomposition", "copula_backend"])
+  if not curve.empty:
+    out["figure_s4b"] = _with_bounds(
+      describe(curve, ("dgp", "d", "n", "backend", "arm", "k", "metric"))
+    )
+
+  if "svine" in parts:
+    svine = parts["svine"]
+    keys = set(svine.sources["cell"])
+    paired_s1 = _restrict(s1, keys)
+    simple = full_scores(svine.tables.get("scores", pd.DataFrame()))
+    full = full_scores(paired_s1.tables.get("scores", pd.DataFrame()))
+    by = ("dgp", "d", "n", "backend", "metric")
+    raw = _vine_less_svine(pd.concat([simple, full], ignore_index=True), by)
+    out["table_s4c"] = raw
+    s_mass = mass_tables(svine, simple)
+    v_mass = mass_tables(paired_s1, full)
+    if s_mass and v_mass:
+      out["mass"] = s_mass["mass"]
+      for name, table in (
+        ("corrected", "table_s4c_mass_corrected"),
+        ("corrected_cv", "table_s4c_mass_cv_corrected"),
+      ):
+        both = pd.concat([s_mass[name], v_mass[name]], ignore_index=True)
+        out[table] = _reported(_vine_less_svine(both, by), raw, by)
   return out
+
+
+def _vine_less_svine(scores: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
+  """Table S4-c: the vine's divergence less the simplified vine's."""
+  if scores.empty:
+    return pd.DataFrame()
+  pair = scores[scores["decomposition"].isin(["vine", "svine"])]
+  versus = against(
+    pair,
+    {"decomposition": "svine"},
+    _pairing("backend", "pit_folds", "copula_backend"),
+  )
+  return describe(versus[versus["decomposition"] == "vine"], by, "diff")
 
 
 #: The timing steps of a copula fit and of its test evaluation.

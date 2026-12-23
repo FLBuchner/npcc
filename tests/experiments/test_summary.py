@@ -319,9 +319,12 @@ def test_the_curve_over_k_keeps_every_mixture_size(tmp_path: Path) -> None:
   assert sorted(curve.loc[curve["metric"] == "kl", "k"]) == [1, 2, 3, 4]
 
 
-def test_a1_errors_are_over_station_means(tmp_path: Path) -> None:
-  """A1's unit is the station: an error over station-days would count each
-  day of one station as independent and shrink the error many times over."""
+def test_a1_pairs_by_station_and_passes_the_bootstrap_through(
+  tmp_path: Path,
+) -> None:
+  """A1's arms are compared station by station, and the uncertainty is the
+  application's date-block bootstrap: recomputing an error here, over
+  station means, would put a second, inconsistent interval in the paper."""
   rng = np.random.default_rng(7)
   rows = []
   for station in range(5):
@@ -344,6 +347,8 @@ def test_a1_errors_are_over_station_means(tmp_path: Path) -> None:
   folder.mkdir(parents=True)
   pd.DataFrame(rows).to_parquet(folder / "log_scores.parquet")
   (folder / "DONE").write_text("")
+  paired = pd.DataFrame({"score": ["joint_nll"], "low": [-0.2], "high": [0.0]})
+  paired.to_parquet(tmp_path / "summary_paired.parquet")
   tables = application.a1_tables(collect([tmp_path], application.A1_TABLES))
   row = tables["table_a1a"].set_index("arm").loc["chain-mixture"]
   assert row["pairs"] == 5
@@ -351,7 +356,9 @@ def test_a1_errors_are_over_station_means(tmp_path: Path) -> None:
   diff = station.xs("chain-mixture", level="arm") - station.xs(
     "vine-mixture", level="arm"
   )
-  assert row["diff_se"] == pytest.approx(diff.std(ddof=1) / np.sqrt(5))
+  assert row["diff_mean"] == pytest.approx(diff.mean())
+  assert "diff_se" not in tables["table_a1a"].columns
+  assert tables["a1_paired"]["low"].tolist() == [-0.2]
   gains = tables["figure_a1b"]
   assert len(gains) == 5
   assert (gains["vine-mixture"] > 0).all()
@@ -413,3 +420,71 @@ def test_a_mass_corrects_the_divergence_and_needs_its_ess(
   vine = mass[(mass["arm"] == "vine") & (mass["member"] == "mixture")]
   assert vine["estimable"].tolist() == [0]
   assert vine["mean"].isna().all()
+
+
+def test_the_chain_is_the_control_variate_of_a_mass(tmp_path: Path) -> None:
+  """The chain's ratio has mean one, so a vine's mass estimated against it
+  loses the test-point noise they share; an estimate that ignored the
+  control would carry the chain's sampling error into every correction."""
+  rng = np.random.default_rng(8)
+  chain = 0.3 * rng.standard_normal((1, 64))
+  arms = {
+    ("chain", TABPFN): (chain, chain),
+    ("vine", TABPFN): (chain + np.log(1.02), chain + np.log(1.02)),
+    ("independence", "none"): (_noisy(rng, 0.6), _noisy(rng, 0.4)),
+  }
+  write_cell(tmp_path, arms)
+  mass = simulation.s1_tables(collect([tmp_path]))["mass"]
+  mixture = mass[mass["member"] == "mixture"].set_index("arm")
+  assert mixture.loc["vine", "mean_cv"] == pytest.approx(1.02)
+  assert mixture.loc["chain", "mean_cv"] == pytest.approx(1.0)
+  plain = 1.02 * np.exp(chain).mean()
+  assert mixture.loc["vine", "mean"] == pytest.approx(plain)
+
+
+def test_s4_runs_pair_with_s1_under_their_own_labels(tmp_path: Path) -> None:
+  """S4's runs reuse S1's cell keys; read without labels, a rerun would be
+  dropped as a copy of S1's cell, and each comparison would pair a run
+  with itself."""
+  s1, svine, pit, k10 = (tmp_path / name for name in ("s1", "sv", "pit", "k"))
+  for rep in range(2):
+    base = 0.1 * rep
+    s1_arms = {
+      ("chain", TABPFN): (_const(0.3 + base, k=5), _const(0.1, k=5)),
+      ("vine", TABPFN): (_const(0.2 + base, k=5), _const(0.05, k=5)),
+      ("independence", "none"): (_const(0.6 + base), _const(0.4)),
+    }
+    write_cell(s1, s1_arms, rep=rep)
+    write_cell(
+      svine,
+      {("svine", TABPFN): (_const(0.25 + base, k=5), _const(0.08, k=5))},
+      rep=rep,
+    )
+    write_cell(
+      pit,
+      {
+        ("chain", TABPFN): (_const(0.5 + base), _const(0.3)),
+        ("vine", TABPFN): (_const(0.45 + base), _const(0.25)),
+        ("independence", "none"): (_const(0.7 + base), _const(0.4)),
+      },
+      rep=rep,
+      pit_folds=1,
+    )
+    write_cell(
+      k10,
+      {("vine", TABPFN): (_const(0.2 + base, k=7), _const(0.05, k=7))},
+      rep=rep,
+    )
+  collected = collect([s1, svine, pit, k10], labels=["s1", "svine", "pit", "k"])
+  tables = simulation.s4_tables(collected)
+  s4c = tables["table_s4c"].set_index("metric")
+  assert s4c.loc["kl", "units"] == 2
+  assert s4c.loc["kl", "mean"] == pytest.approx(-0.05)
+  s4a = tables["table_s4a"].set_index(["arm", "metric"])
+  assert s4a.loc[("vine", "kl"), "k"] == 1
+  assert s4a.loc[("vine", "kl"), "mean"] == pytest.approx(0.25)
+  curve = tables["figure_s4b"]
+  vine = curve[(curve["arm"] == "vine") & (curve["metric"] == "kl")]
+  assert sorted(vine["k"]) == [1, 2, 3, 4, 5, 6, 7]
+  agreement = tables["s4b_agreement"]
+  assert agreement["max_abs_log_ratio"].max() == pytest.approx(0.0)

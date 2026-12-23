@@ -144,9 +144,11 @@ def check_cells(
   -------
   dict of str to pandas.DataFrame
       ``check_table``: each arm's joint and copula divergence per cell, with
-      ``units``, ``mean`` and ``se``, and its full mixture's ``mass``,
-      ``mass_se``, ``mass_estimable`` replicates and median
-      ``mass_ess_share`` (see
+      ``units``, ``mean`` and ``se``, and its full mixture's mass, plain
+      (``mass``, ``mass_se``) and with the chain as control variate
+      (``mass_cv``, ``mass_cv_se``), the replicates with a mass
+      (``mass_units``) and passing the ESS rule (``mass_estimable``), and
+      the median ``mass_ess_share`` (see
       :func:`~npcc.experiments.summary.simulation.mass_tables`). ``check_units``: the same per
       replicate, with its test-point ``se``. ``check_costs``: each
       replicate's ``seconds``, ``projected`` and their ``ratio``, its peak
@@ -169,12 +171,23 @@ def check_cells(
       columns={
         "mean": "mass",
         "se": "mass_se",
+        "mean_cv": "mass_cv",
+        "se_cv": "mass_cv_se",
+        "units": "mass_units",
         "estimable": "mass_estimable",
         "ess_share": "mass_ess_share",
       }
     )
     keys = [c for c in arm if c != "metric" and c in mass.columns]
-    columns = ["mass", "mass_se", "mass_estimable", "mass_ess_share"]
+    columns = [
+      "mass",
+      "mass_se",
+      "mass_cv",
+      "mass_cv_se",
+      "mass_units",
+      "mass_estimable",
+      "mass_ess_share",
+    ]
     table = table.merge(mass[[*keys, *columns]], on=keys, how="left")
 
   # Rule 1: any score of any mixture size or test size, not only the full.
