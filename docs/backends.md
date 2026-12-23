@@ -120,8 +120,15 @@ read over the window alone, and a query carries zero placeholders for them.
   numbers, and so does a longer horizon whose later covariates are `NaN`.
   With the later covariates set to the query's value, the RMSE is 3.1 and
   1.4 at H = 2, and 0.22–0.24 and 0.18–0.20 for every H from 3 to 32. The
-  horizon is a constant, kept above the smallest one that works, and not a
-  setting. No later row's covariate enters a forecast:
+  step-1 forecast still moves slightly with H, mostly in the lower tail. On
+  the same toy (tsicl 0.3.1, `tsicl-v2.ckpt`, 48 windows, all 99 levels),
+  the largest single-quantile shift was at the 0.01 level in both cases. For
+  an i.i.d. `x` it was 1.01 noise sd between H = 4 and 8, and 1.31 between
+  8 and 16. For a smooth `x` it was 0.11 and 0.23. The median moved by at
+  most 0.06 / 0.15 (i.i.d.) and 0.03 / 0.05 (smooth), and by 0.011–0.018 on
+  average. Since the forecast depends a little on H, the horizon is a
+  constant, kept above the smallest one that works, and not a setting. No
+  later row's covariate enters a forecast:
   `tests/test_tsicl.py::test_horizon_repeats_the_query` pins the call, and
   the no-look-ahead tests in `test_forecasting.py` and `test_prequential.py`
   run on this call path through a fake model.
