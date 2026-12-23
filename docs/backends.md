@@ -190,12 +190,24 @@ The tests that pin the rule: `test_iid_cross_fitting_never_puts_a_rows_response_
 `test_one_step_margin_refuses_other_fold_counts`
 (`tests/test_forecasting.py`).
 
-## Known gap
+## Unconditional margins
 
-With no covariates, a margin's only feature is one constant column
-(`ConditionalMargin._conditioning`), and all three i.i.d. learners refuse
-such a fit: TabPFN 9.2 and Nori 0.12.0 with "All features are constant",
-TabICL 2.1.1 with an `IndexError` (checked 2026-12-23, CPU). So no
-unconditional margin comes from an in-context learner yet; the chain
-factors and pair-copula directions are unaffected, since their features
-include copula scores.
+With no covariates, TabPFN 9.2, TabICL 2.1.1 and Nori 0.12.0 all refuse a
+margin's fit: each drops a feature constant across the fit rows and cannot be
+fitted on none (TabPFN and Nori with "All features are constant", TabICL with
+an `IndexError`), and none documents an option for it. Their adapters declare
+`requires_features`, and an unconditional fit on one is refused unless the
+margin's `noise_feature_seed` is set. With it, the backend is fitted on one
+auxiliary feature, $\xi_i \sim N(0, 1)$ i.i.d., drawn on a CPU generator
+seeded with `noise_feature_seed` and independent of the responses, and every
+prediction (pointwise, and at the cross-fitted folds) averages the backend's
+quantile functions at the five nodes $\Phi^{-1}((k - 1/2)/5)$. Since $\xi$
+is independent of $Y$, $F_{Y \mid \xi} = F_Y$: the feature leaves the
+estimand unchanged. Such a margin is evaluated without `x`, and refuses one.
+The chain factors and pair-copula directions need no such feature, since
+theirs include copula scores, and a one-step forecaster refuses the setting.
+
+Averaging rather than reading at $\xi = 0$ was measured for each backend on
+three laws (normal, gamma, Student $t_3$), $n \in \{500, 2000\}$, and three
+seeds: equal for TabPFN, slightly better for TabICL, and for Nori at $n = 500$ an excess log score of 0.007 rather
+than 0.038 nats on a normal law, with a third of the seed-to-seed spread.

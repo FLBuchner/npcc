@@ -24,7 +24,7 @@ The package builds on [pyvinecopulib](https://github.com/vinecopulib/pyvinecopul
 
 | Setting | $\mathbf Z$ | `x=` | Backends |
 | --- | --- | --- | --- |
-| Unconditional | constant | `None` | i.i.d. learners (margins: see the known gap below) |
+| Unconditional | constant | `None` | i.i.d. learners (margins: `noise_feature_seed`, below) |
 | i.i.d. regression | the covariates $\mathbf X$ | `X`, shape `(n, p)` | i.i.d. learners |
 | One-step forecasting | the past window, with $\mathbf X_{t+1}$ when known | see [Time series](#time-series) | forecasters |
 
@@ -150,18 +150,23 @@ draws = dist.sample(100, x=x[400:], seeds=[1])  # one draw per covariate row
 ```
 
 The covariates reach every margin, chain factor and pair copula. Drop `x=`
-everywhere for the unconditional setting, with the margins below. `RosenblattDist` also has `pdf`,
+everywhere for the unconditional setting, and give each margin a
+`noise_feature_seed`, as below. `RosenblattDist` also has `pdf`,
 `loglik` and the marginal transforms, and `rosenblatt` and
 `inverse_rosenblatt` when the copula is not a mixture. A copula can be fitted
 on its own, on copula-scale data, with the same `fit(u, controls, x=x)`.
 
-**Known gap.** With no covariates, a `ConditionalMargin`'s only feature is
-constant, and TabPFN, TabICL and Nori all refuse such a fit. Until that is
-fixed, the unconditional setting takes margins from another method: any
-pyvinecopulib margin, such as `Kde1d()` from `pyvinecopulib.core`, passed as
-`RosenblattDist(copula, Kde1d())`. The copula is still the in-context
-learners'. The [unconditional notebook](notebooks/unconditional.ipynb) does
-this.
+**Unconditional margins.** TabPFN, TabICL and Nori cannot be fitted on no
+feature, nor on a constant one, so a margin fitted without `x` on one of
+them needs `noise_feature_seed`, and refuses the fit without it. The margin
+is then fitted on one auxiliary feature $\xi_i \sim N(0, 1)$, drawn
+independently of the responses from that seed, and every prediction averages
+the backend's quantile functions over five fixed quantiles of $N(0, 1)$.
+Since $\xi$ is independent of $\mathbf Y$, it leaves $F_{Y_j}$ unchanged.
+The chain factors and pair copulas need nothing: their features include
+copula scores. Any pyvinecopulib margin, such as `Kde1d()`, also works,
+passed as `RosenblattDist(copula, Kde1d())`. The
+[unconditional notebook](notebooks/unconditional.ipynb) uses TabPFN margins.
 
 ## Time series
 
