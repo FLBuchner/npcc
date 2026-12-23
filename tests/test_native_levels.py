@@ -16,6 +16,7 @@ import pyvinecopulib as pv
 import torch
 
 from npcc import (
+  ConditionalMargin,
   FitControlsRosenblattBicop,
   QuantileTableConfig,
   RosenblattChaincop,
@@ -332,17 +333,44 @@ def test_a_backend_without_a_native_head_refuses_a_subset() -> None:
 @pytest.mark.usefixtures("register_ar_forecaster")
 @pytest.mark.parametrize("decomposition", ["chain", "vine"])
 def test_a_subset_reaches_every_margin_factor_and_pair_direction(
-  decomposition: Literal["chain", "vine"],
+  decomposition: Literal["chain", "vine"], monkeypatch: pytest.MonkeyPatch
 ) -> None:
   """Every regression of a fit must read the subset its controls carry.
 
   Pair copulas and chain factors build their own forecasters from the
   controls, so a setting that stopped at the margins would compare thinned
-  margins on top of a copula read on the full grid.
+  margins on top of a copula read on the full grid. Every table read during
+  the fit and after it -- the prequential readings of each margin, chain
+  factor and pair direction, and their forecasts -- is checked against the
+  table built from the subset's columns alone.
   """
   d = 3
   y, x = _series(40, d)
   subset = QuantileTableConfig(smoothing=0, native_levels=TIMESFM)
+  columns = [round(100 * level) - 1 for level in TIMESFM]
+  read_by: set[int] = set()
+  reconstruct = ConditionalMargin._reconstruct
+
+  def spy(
+    self: ConditionalMargin, table: torch.Tensor, levels: torch.Tensor | None
+  ) -> QuantileTable:
+    out = reconstruct(self, table, levels)
+    assert levels is not None
+    assert table.shape[1] == len(NATIVE)
+    expected = QuantileTable(
+      table[:, columns],
+      limit=subset.normal_limit,
+      levels=levels[columns],
+      transform=resolve_transform("identity"),
+      eps=self.eps,
+      smoothing=subset.smoothing,
+      min_slope=subset.min_slope,
+    )
+    assert torch.equal(out.knots, expected.knots)
+    read_by.add(id(self))
+    return out
+
+  monkeypatch.setattr(ConditionalMargin, "_reconstruct", spy)
   margins = [
     ARForecaster(
       context_length=CONTEXT,
@@ -370,6 +398,7 @@ def test_a_subset_reaches_every_margin_factor_and_pair_direction(
     batch_size=5,
   )
   dist = RosenblattDist(copula, margins).fit(y, controls, x=x)
+  assert dist.fitted_logpdf()[-10:].isfinite().all()
 
   forecasters: list[object] = list(dist.margins)
   if isinstance(copula, RosenblattChaincop):
@@ -384,12 +413,15 @@ def test_a_subset_reaches_every_margin_factor_and_pair_direction(
   for margin in forecasters:
     assert isinstance(margin, OneStepMargin)
     assert margin.quantile_table_config == subset
+    # Read through the spy, whether computed now or during the fit.
+    assert margin.fitted_cdf()[-10:].isfinite().all()
+    assert margin._prequential is not None
     assert margin._fit_rows is not None
     features = margin._fit_rows[0]
     with forecast_at([s]):
       table = margin._predict_quantile_table(features[s : s + 1])
     assert table.knots.shape == (1, len(TIMESFM))
-  assert dist.fitted_logpdf()[-10:].isfinite().all()
+  assert read_by == {id(margin) for margin in forecasters}
 
 
 def _kl_to_the_normal(
