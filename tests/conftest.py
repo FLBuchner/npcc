@@ -193,7 +193,12 @@ class LinearGaussianBackend(ConditionalMargin):
 
   def _fit_model(self, x: torch.Tensor, z: torch.Tensor) -> None:
     design = torch.cat([torch.ones_like(z).unsqueeze(1), x], dim=1)
-    beta = torch.linalg.lstsq(design, z.unsqueeze(1)).solution.squeeze(1)
+    # The minimum-norm solution, through the SVD. An unconditional fit's
+    # design holds the zero column, so it is rank deficient, and lstsq's CPU
+    # default `gelsy` reads a pivot array that torch through 2.11 leaves
+    # uninitialized (pytorch#187436): now and then it pivots the zero column
+    # first, ranks the design 0 and returns all-zero coefficients.
+    beta = torch.linalg.pinv(design) @ z
     self._beta = beta
     self._sd = (z - design @ beta).std()
 

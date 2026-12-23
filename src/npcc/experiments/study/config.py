@@ -1191,9 +1191,6 @@ def load_study(path: str | Path) -> StudyConfig:
       If a table holds another type than a table.
   UnknownBackendError
       If a backend is not registered.
-  NotImplementedError
-      If the study reads out a subset of the native levels, which this
-      version's quantile tables cannot.
   """
   with Path(path).open("rb") as fh:
     data = tomllib.load(fh)

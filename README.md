@@ -191,11 +191,18 @@ the example.
 [`notebooks/iid_regression.ipynb`](notebooks/iid_regression.ipynb) fit the
 chain, the vine and both mixtures with TabPFN at $d = 3$, score them on
 held-out rows against the true density, sample from them, and compare
-`pit_folds`. They run on a CPU in minutes; `make test-notebooks` executes
-them and needs a TabPFN token.
+`pit_folds`. `make test-notebooks` executes them and needs a TabPFN token.
+On eight idle CPU cores, each takes one to one and a half minutes.
+On cores shared with other heavy jobs, the same run can take many times
+longer.
 
-The experiments of the paper's earlier drafts, and their descriptions, are
-at commit `bb9b686`.
+## Experiments
+
+`npcc-study` runs the paper's simulation study from a config in `configs/`
+([docs/running-the-study.md](docs/running-the-study.md)), and
+`npcc-application` runs the weather application. Both need the
+`experiments` extra. The experiments of the paper's earlier drafts, and their
+descriptions, are at commit `bb9b686`.
 
 ## Setup
 
