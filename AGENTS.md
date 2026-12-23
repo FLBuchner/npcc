@@ -63,8 +63,17 @@ must be zero-error before a pull request.
       |         |
       v         v
   npcc.core                                 estimators and contracts
+      |   dist.py        RosenblattDist: margins + a copula
+      |   chaincop.py    the chain rule      \  the two decompositions,
+      |   vinecop.py     the vine            /  and mixture.py over either
+      |   bicop.py       a vine's pair copula
+      |   margin.py      ConditionalMargin, read off _quantile_table.py
+      |   registry.py    backend names -> lazy factories
       |
       +--> npcc.core.backends               one adapter per third-party model
+      |       tabpfn_quantile.py, tabicl.py, nori.py      i.i.d. learners
+      |       _history.py  OneStepMargin                  forecasters' base
+      |       timesfm.py, tsicl.py, timestral.py          forecasters
       |
       v
   pyvinecopulib.core                        the four extension points
@@ -98,8 +107,9 @@ would pin a fact about someone else's dependency tree.
   `mixture.py`, `dist.py`, `margin.py`, `controls.py`, `errors.py`,
   `registry.py`.
 - **An underscore-prefixed module is internal, and is named for what it
-  does** — `_placement.py`, `_interp.py`, `_trim.py`, `_crossfit.py` —
-  following pyvinecopulib's `_<level>_<thing>` scheme.
+  does** — `_placement.py`, `_interp.py`, `_trim.py`, `_crossfit.py`,
+  `_forecast.py`, `_quantile_table.py`, `backends/_history.py` — following
+  pyvinecopulib's `_<level>_<thing>` scheme.
 - **Names inside an underscore-prefixed module carry no second underscore.**
   `_placement.py` exports `resolve_device`, not `_resolve_device`. The
   module's prefix already says "not an import path".
@@ -266,6 +276,38 @@ through `ConditionalMargin._quantile_rows`, and **states** the library's
 orientation with `levels_first` rather than letting the shape decide. A chunk
 with as many rows as there are levels is square, and reads either way.
 
+## Settings and pseudo-observations
+
+One target, `F_{Y | Z}`, in three settings: unconditional (`Z` constant,
+`x=None`), i.i.d. regression (`x=X`), and one-step forecasting (`Z` the past
+window). Its copula has two competing decompositions, the chain rule and the
+vine, each alone or in a `RosenblattMixture`. The settings differ only in `Z`
+and in the backend, so no estimator branches on the setting.
+
+- **Every pseudo-observation is out of sample by default.** Whatever a level
+  is fitted on — the margins' transforms, a vine tree's h-functions — is read
+  through `fitted_cdf` (`ConditionalMargin.fitted_cdf`,
+  `RosenblattBicop.fitted_hfunc1` / `fitted_hfunc2`), never through `cdf` or
+  `hfunc*` at the training rows, which read each response off a context that
+  holds it. An i.i.d. backend cross-fits over `pit_folds`, 5 by default,
+  where `1` is the explicit in-sample choice; a chronological one reads them
+  prequentially. A new level or decomposition reads its training responses
+  the same way.
+- **A backend declares its setting in the registry**:
+  `requires_chronological_history` when its fit rows are a series, oldest
+  first, and `supports_missing_history` when a `NaN` response row may stay in
+  that series, a flag its margin class declares too. A chronological backend
+  subclasses `OneStepMargin`, whose `fitted_cdf` is the prequential one; the
+  recipe is the module docstring of `backends/_history.py`.
+- **`context_length` is explicit.** It has no default, and a window longer
+  than the model's maximum is refused rather than truncated.
+- **One read-out for every grid.** A backend returns quantiles, at the
+  requested levels or at its own fixed ones (`_native_levels`), and
+  `_quantile_table.py` reads them with the same `QuantileTableConfig` settings
+  for every backend. No backend tunes the smoothing, the tails or the levels
+  for itself; one with a fixed grid refuses a configuration that would change
+  its levels, beyond keeping a subset of them (`native_levels`).
+
 ## Docstrings and prose
 
 - **numpydoc**, validated in `make lint`. Sections in the numpydoc order;
@@ -340,6 +382,8 @@ with as many rows as there are levels is square, and reads either way.
 | what to do with a setting you cannot honor | *Estimator API shape* |
 | whether to place, check, or clamp an input | *Placement, layout, domain* |
 | how to get a tensor to a third-party model, or its quantiles back | *Placement, layout, domain* |
+| what a new level or decomposition is fitted on | *Settings and pseudo-observations* |
+| what a new backend declares, and what it subclasses | *Settings and pseudo-observations* |
 | whether an `Any` is allowed | *Code style* |
 | how to word an error | *Docstrings and prose* |
 | whether a comment should exist | *Code style* |

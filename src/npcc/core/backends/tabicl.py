@@ -37,6 +37,9 @@ class TabICLBackend(ConditionalMargin):
       Forwarded to :class:`~npcc.core.margin.ConditionalMargin`.
   """
 
+  #: TabICL drops a constant feature and cannot be fitted on none.
+  requires_features = True
+
   model_: TabICLRegressor | None
 
   def __init__(

@@ -206,7 +206,7 @@ def test_no_look_ahead_at_every_level(
         read(new)[:s], read(old)[:s], equal_nan=True, rtol=0, atol=1e-12
       )
     assert new._fit_rows is not None
-    features, responses, _ = new._fit_rows
+    features, responses, _, _ = new._fit_rows
     with forecast_at([s]):
       pit = old.cdf(responses[s : s + 1], x=features[s : s + 1])
     torch.testing.assert_close(new.fitted_cdf()[s : s + 1], pit)

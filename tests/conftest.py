@@ -16,6 +16,10 @@ that distribution exactly, whatever its smoothing:
   ``"normal-quantile"``, which proves the registry and the vine cascade
   without any third-party model.
 
+Every fake that stands in for a tabular in-context learner refuses, as the
+real ones do, to be fitted on features that are all constant
+(:func:`refuse_constant_features`).
+
 :class:`ARForecaster` is the chronological counterpart, a closed-form
 Gaussian AR(1) one-step forecaster registered as ``"ar-forecaster"``.
 
@@ -77,6 +81,18 @@ def pytest_configure(config: pytest.Config) -> None:
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
 
+def refuse_constant_features(X: np.ndarray | torch.Tensor) -> None:
+  """Raise as TabPFN, TabICL and Nori do on features that are all constant.
+
+  Each drops a feature constant across the fit rows and fails when none is
+  left, so a fake that skipped the check would accept an unconditional fit
+  no real backend can make.
+  """
+  X_t = torch.as_tensor(X)
+  if X_t.shape[0] == 0 or bool((X_t == X_t[:1]).all()):
+    raise ValueError("All features are constant and would have been removed!")
+
+
 def normal_quantiles(levels: torch.Tensor) -> torch.Tensor:
   """``Phi^{-1}`` of ``levels``, the ground truth every fake predicts."""
   return cast("torch.Tensor", torch.special.ndtri(levels))
@@ -101,6 +117,7 @@ class FakeTabPFNRegressor:
     return cls(**overrides)
 
   def fit(self, X: np.ndarray, y: np.ndarray) -> FakeTabPFNRegressor:
+    refuse_constant_features(X)
     self.fitted_ = True
     return self
 
@@ -186,6 +203,35 @@ class LinearGaussianBackend(ConditionalMargin):
     ones = torch.ones(x.shape[0], 1, dtype=x.dtype, device=x.device)
     mean = torch.cat([ones, x], dim=1) @ self._beta
     return mean.unsqueeze(1) + self._sd * normal_quantiles(alphas)
+
+
+class FeatureHungryBackend(LinearGaussianBackend):
+  """:class:`LinearGaussianBackend` behind a tabular learner's feature check.
+
+  It declares :attr:`~npcc.core.ConditionalMargin.requires_features` and
+  refuses constant features the way the real learners do. Its answers depend
+  on the features it was fitted on, so an auxiliary feature drawn differently
+  shows, and every fit's and prediction's features are kept, in call order,
+  in :attr:`fitted_on` and :attr:`predicted_at`.
+  """
+
+  requires_features = True
+
+  def __init__(self, **margin: Unpack[MarginOptions]) -> None:
+    super().__init__(**margin)
+    self.fitted_on: list[torch.Tensor] = []
+    self.predicted_at: list[torch.Tensor] = []
+
+  def _fit_model(self, x: torch.Tensor, z: torch.Tensor) -> None:
+    refuse_constant_features(x)
+    self.fitted_on.append(x.clone())
+    super()._fit_model(x, z)
+
+  def _predict_quantiles(
+    self, x: torch.Tensor, alphas: torch.Tensor
+  ) -> torch.Tensor:
+    self.predicted_at.append(x.clone())
+    return super()._predict_quantiles(x, alphas)
 
 
 def normal_quantile_factory(**kwargs: object) -> NormalQuantileBackend:

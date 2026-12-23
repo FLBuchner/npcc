@@ -354,6 +354,53 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
       "select_structure and call fit instead."
     )
 
+  def marginal_cdf(
+    self, y: torch.Tensor, *, x: torch.Tensor | None = None
+  ) -> torch.Tensor:
+    """Apply each margin's ``cdf`` to its column.
+
+    Upstream answers on the array namespace the margins answer in; this
+    distribution answers in ``float64`` torch on its own device whatever its
+    margins are, so a pyvinecopulib margin that answers in NumPy, such as
+    ``Kde1d``, changes no return type.
+
+    Parameters
+    ----------
+    y : torch.Tensor, shape (n, d)
+        Observations on the original scale.
+    x : torch.Tensor, shape (n, p), or None, optional
+        Covariates, forwarded to every margin that reads them.
+
+    Returns
+    -------
+    torch.Tensor, shape (n, d)
+        Marginal distribution values.
+    """
+    return self._prep(super().marginal_cdf(y, x=x))
+
+  def marginal_icdf(
+    self, u: torch.Tensor, *, x: torch.Tensor | None = None
+  ) -> torch.Tensor:
+    """Apply each margin's ``icdf`` to its column.
+
+    What :meth:`sample`, ``sample_conditional`` and ``inverse_rosenblatt``
+    return, so it answers in ``float64`` torch on this distribution's device
+    whatever its margins are; see :meth:`marginal_cdf`.
+
+    Parameters
+    ----------
+    u : torch.Tensor, shape (n, d)
+        Copula-scale values.
+    x : torch.Tensor, shape (n, p), or None, optional
+        Covariates, forwarded to every margin that reads them.
+
+    Returns
+    -------
+    torch.Tensor, shape (n, d)
+        Observations on the original scale.
+    """
+    return self._prep(super().marginal_icdf(u, x=x))
+
   def fitted_logpdf(self) -> torch.Tensor:
     """The joint log density at each fitted row, out of fold.
 

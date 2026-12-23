@@ -30,7 +30,7 @@ import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from itertools import pairwise
-from typing import NoReturn, Self, TypedDict
+from typing import NoReturn, Self, TypedDict, cast
 
 import numpy as np
 import torch
@@ -41,6 +41,39 @@ from npcc.core._crossfit import PIT_FOLDS, check_pit_folds, fold_assignment
 from npcc.core._placement import TensorPlacement, default_batch_size
 from npcc.core._quantile_table import QuantileTable, normal_scores
 from npcc.core._transform import Transform, normal_cdf, resolve_transform
+
+#: Number of points the auxiliary feature of an unconditional fit is averaged
+#: over at prediction; see :class:`ConditionalMargin`.
+AUXILIARY_NODES = 5
+
+
+def auxiliary_nodes(
+  *, dtype: torch.dtype, device: torch.device
+) -> torch.Tensor:
+  """The points the auxiliary feature is averaged over at prediction.
+
+  The ``K`` quantiles ``Phi^{-1}((k - 1/2) / K)`` of ``N(0, 1)``, the
+  auxiliary feature's law, with ``K`` = :data:`AUXILIARY_NODES`: an
+  equal-weight quadrature of that law, symmetric about its median.
+
+  Parameters
+  ----------
+  dtype : torch.dtype
+      Floating dtype of the result.
+  device : torch.device
+      Device of the result.
+
+  Returns
+  -------
+  torch.Tensor
+      The nodes, ascending, shape ``(AUXILIARY_NODES,)``.
+  """
+  levels = (
+    torch.arange(AUXILIARY_NODES, dtype=torch.float64) + 0.5
+  ) / AUXILIARY_NODES
+  nodes = cast("torch.Tensor", torch.special.ndtri(levels))
+  return nodes.to(dtype=dtype, device=device)
+
 
 #: How far a requested native level may lie from the native level it keeps.
 #: The native grids in use are 0.01 or more apart, so none is ambiguous.
@@ -201,6 +234,7 @@ class MarginOptions(TypedDict, total=False):
   device: str | torch.device | None
   batch_size: int | None
   pit_folds: int
+  noise_feature_seed: int | None
 
 
 def _read(
@@ -244,6 +278,32 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
       included. Each fold's model is fitted on about ``(pit_folds - 1) /
       pit_folds`` of the rows, which must lie in the backend's documented
       sample-size range as well as ``n`` does.
+  noise_feature_seed
+      Seed of the auxiliary feature an unconditional fit conditions on, or
+      ``None`` for no auxiliary feature. It matters only when :meth:`fit` is
+      given no ``x``, and a backend that :attr:`requires_features` refuses
+      such a fit unless it is set.
+
+  Notes
+  -----
+  **Unconditional margins.** A margin fitted without ``x`` estimates ``F_Y``.
+  A tabular in-context learner cannot be fitted on no feature, nor on a
+  constant one, which it drops, and is left with none. Such a backend
+  declares :attr:`requires_features`, and is then fitted on one auxiliary
+  feature: ``xi_1, ..., xi_n`` drawn independently and identically from
+  ``N(0, 1)``, independently of the responses, by a CPU generator seeded with
+  :attr:`noise_feature_seed`. Since ``xi`` is independent of ``Y``,
+  ``F_{Y | xi} = F_Y`` for every ``xi``, so the feature leaves the estimand
+  unchanged: the backend is handed an uninformative input it needs, not a
+  conditioning variable. A fitted backend's answer still varies with the
+  ``xi`` it is read at, so every prediction averages it out: the quantile
+  function is the mean of the backend's quantile functions at the
+  :data:`AUXILIARY_NODES` points ``xi_k = Phi^{-1}((k - 1/2) / K)``,
+  ``k = 1, ..., K``, which is again a quantile function. Such a margin is
+  evaluated without ``x``, and refuses one. The feature is a function of
+  ``n`` and the seed alone, so the fit is as deterministic as the backend
+  is. A backend that does not require features is fitted on a constant
+  column instead, unless the seed is set.
   """
 
   supports_covariates: bool = True
@@ -253,17 +313,30 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
   #: backend keeps in its series to preserve the spacing of its windows. It
   #: mirrors the registry's ``supports_missing_history``.
   supports_missing_history: bool = False
+  #: Whether the backend needs a feature that varies across fit rows. One
+  #: that does refuses an unconditional fit unless
+  #: :attr:`noise_feature_seed` is set; see the class's notes.
+  requires_features: bool = False
+  #: Whether the last fit drew the auxiliary feature, which every prediction
+  #: then averages out.
+  _auxiliary: bool = False
 
   transform: Transform
   quantile_table_config: QuantileTableConfig
   eps: float
   batch_size: int
   pit_folds: int
+  noise_feature_seed: int | None
   _device: torch.device
   _fitted: bool
-  #: What the last fit saw: the conditioning rows, the responses and their
-  #: transforms, which :meth:`fitted_cdf` cross-fits over.
-  _fit_rows: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None
+  #: What the last fit saw: the conditioning rows, the responses, their
+  #: transforms and the features the backend was fitted on, which
+  #: :meth:`fitted_cdf` cross-fits over. The features are the conditioning
+  #: rows themselves unless the fit was unconditional and drew the auxiliary
+  #: feature.
+  _fit_rows: (
+    tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor] | None
+  ) = None
   #: :meth:`fitted_cdf`'s and :meth:`fitted_logpdf`'s answers, computed
   #: together once per fit, with the fold count, ``eps`` and configuration
   #: they were computed under.
@@ -287,12 +360,21 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     device: str | torch.device | None = None,
     batch_size: int | None = None,
     pit_folds: int = PIT_FOLDS,
+    noise_feature_seed: int | None = None,
   ) -> None:
     if not 0.0 < eps < 0.5:
       raise ValueError("eps must lie strictly between 0 and 0.5.")
 
     check_pit_folds(pit_folds)
     self.pit_folds = pit_folds
+    if noise_feature_seed is not None and (
+      type(noise_feature_seed) is not int or noise_feature_seed < 0
+    ):
+      raise ValueError(
+        "noise_feature_seed must be a nonnegative integer or None; got "
+        f"{noise_feature_seed!r}"
+      )
+    self.noise_feature_seed = noise_feature_seed
 
     self._response_transform = resolve_transform(transform)
     self.transform = transform
@@ -393,10 +475,12 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
   ) -> torch.Tensor:
     """Place conditioning features and check they are row-aligned.
 
-    An absent ``x`` becomes a single constant column rather than a zero-width
+    An absent ``x`` becomes a single column of zeros rather than a zero-width
     one: the inner regressors are third-party estimators that require at least
-    one feature, so an unconditional margin is fitted as a conditional one on a
-    covariate that carries no information.
+    one feature. It is the row every unconditional prediction is read at:
+    the constant the backend was fitted on, or, when the fit drew the
+    auxiliary feature, a placeholder each prediction replaces by the nodes
+    it averages over; see the class's notes.
 
     The layout is upstream's:
     :func:`pyvinecopulib.core.extend.prepare_covariates` performs the check
@@ -445,8 +529,10 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     Raises
     ------
     ValueError
-        If ``x`` is not two-dimensional.
+        If ``x`` is not two-dimensional, or the margin was fitted without
+        covariates, on the auxiliary feature.
     """
+    self._refuse_unconditional_x(x)
     x_t = self._prep(x)
 
     if x_t.ndim != 2:
@@ -522,6 +608,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
       )
 
     x_t = self._conditioning(y_t, x=x)
+    features = x_t if x is not None else self._unconditional_features(y_t)
     z_t = self._transform_y(y_t)
     # Checked here as well as at every read-out, so a subset this backend
     # cannot read is refused before its model is fitted.
@@ -529,17 +616,41 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
       self._native_subset(self._native_levels(z_t))
 
     self._fitted = False
+    self._auxiliary = x is None and self.noise_feature_seed is not None
     self._last_table = None
     self._fit_rows = None
     self._fitted_values = None
-    self._fit_model(x_t, z_t)
+    self._fit_model(features, z_t)
     self._nobs = y_t.shape[0]
     # Copies, so a caller who edits its tensors in place after the fit cannot
     # change what the folds are refitted on.
-    self._fit_rows = (x_t.clone(), y_t.clone(), z_t)
+    self._fit_rows = (x_t.clone(), y_t.clone(), z_t, features.clone())
     self._fitted = True
 
     return self
+
+  def _unconditional_features(self, y: torch.Tensor) -> torch.Tensor:
+    """The features of an unconditional fit; see the class's notes.
+
+    The auxiliary feature is drawn on the CPU and then moved, so the same seed
+    gives the same column on every device.
+    """
+    n = y.shape[0]
+    seed = self.noise_feature_seed
+    if seed is None:
+      if self.requires_features:
+        raise ValueError(
+          f"{type(self).__name__} must be fitted on a feature that varies "
+          "across rows; got no x. Its backend drops a constant feature and "
+          "cannot be fitted on none. Set noise_feature_seed to fit an "
+          "unconditional margin on an auxiliary N(0, 1) feature drawn "
+          "independently of the responses, or pass x."
+        )
+      return torch.zeros((n, 1), dtype=torch.float64, device=self._device)
+    generator = torch.Generator().manual_seed(seed)
+    return torch.randn((n, 1), generator=generator, dtype=torch.float64).to(
+      self._device
+    )
 
   def fitted_cdf(self) -> torch.Tensor:
     """The CDF of each fitted row at its own response, out of fold.
@@ -645,7 +756,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     """Read each fold off a copy of the backend fitted without it."""
     if self._fit_rows is None:
       raise RuntimeError("The model is not fitted.")
-    x, y, z = self._fit_rows
+    x, y, z, features = self._fit_rows
     n = y.shape[0]
 
     if self.pit_folds == 1:
@@ -665,7 +776,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     for fold in range(n_folds):
       held = folds == fold
       model = self._fold_copy()
-      model._fit_model(x[~held], z[~held])
+      model._fit_model(features[~held], z[~held])
       table = model._predict_quantile_table(x[held])
       cdf[held], logpdf[held] = _read(table, y[held])
       del model, table
@@ -884,7 +995,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     for start in range(0, n_obs, effective_batch_size):
       end = min(start + effective_batch_size, n_obs)
 
-      quantiles = self._predict_quantiles(distinct[start:end], alphas)
+      quantiles = self._predict_rows(distinct[start:end], alphas)
 
       expected_shape = (end - start, n_alphas)
 
@@ -915,6 +1026,39 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     )
     return out
 
+  def _predict_rows(
+    self, x: torch.Tensor, alphas: torch.Tensor
+  ) -> torch.Tensor:
+    """Predict a chunk's quantiles, averaging out the auxiliary feature.
+
+    After an unconditional fit on the auxiliary feature, every row is the
+    unconditional query, so each gets the mean of the quantile rows predicted
+    at the :data:`AUXILIARY_NODES` nodes, each sorted first so the mean is a
+    quantile function; see the class's notes.
+    """
+    if not self._auxiliary:
+      return self._predict_quantiles(x, alphas)
+    nodes = auxiliary_nodes(dtype=x.dtype, device=x.device).unsqueeze(1)
+    quantiles = self._predict_quantiles(nodes, alphas)
+    expected = (nodes.shape[0], alphas.shape[0])
+    if quantiles.shape != expected:
+      raise RuntimeError(
+        "_predict_quantiles must return shape (n_chunk, n_alphas); "
+        f"got {tuple(quantiles.shape)}, expected {expected}."
+      )
+    mean = quantiles.sort(dim=1).values.mean(dim=0, keepdim=True)
+    return mean.expand(x.shape[0], -1)
+
+  def _refuse_unconditional_x(self, x: torch.Tensor | None) -> None:
+    """Refuse covariates at a margin fitted on the auxiliary feature."""
+    if x is not None and self._auxiliary:
+      raise ValueError(
+        f"{type(self).__name__} fitted without x must be evaluated without "
+        f"x; got x of shape {tuple(x.shape)}. It was fitted on the auxiliary "
+        "feature, which every prediction averages out; refit it on the "
+        "covariates to condition on them."
+      )
+
   def _rows(
     self, values: torch.Tensor, x: torch.Tensor | None, name: str
   ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -923,6 +1067,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     The values are placed as well as the rows: the table is predicted on this
     margin's device, so a response left on another one would meet it there.
     """
+    self._refuse_unconditional_x(x)
     values_t = self._prep(values).reshape(-1)
     x_t = self._conditioning(values_t, x)
 
