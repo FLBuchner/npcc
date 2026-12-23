@@ -25,7 +25,8 @@ timesfm = { model_path = "~/.cache/npcc/timesfm-3.0-pytorch" }
 label = "seasonal"
 kind = "seasonal"
 
+# The summaries' reference: TimesFM's vine at the longer window.
 [study.reference]
-backend = "tsicl"
+backend = "timesfm"
 decomposition = "vine"
 context_length = 730

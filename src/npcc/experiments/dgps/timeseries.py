@@ -18,11 +18,18 @@ Variable ``j`` of the ``d``-variate series is
   unrotated), with Kendall's tau
   ``tau_e(t) = kappa_{S_t} tbar(a_t) decay^(tree - 1)``,
   ``tbar(a) = tau_lo + (tau_hi - tau_lo)(1 + cos(2 pi (a - rho)))/2``,
-  ``rho ~ Unif[0, 1]``, defaults ``tau_lo = 0.1``, ``tau_hi = 0.6``,
-  ``decay = 0.7`` and strengths ``kappa = (0.4, 1.0)``;
+  ``rho ~ Unif[0, 1]``, defaults ``tau_lo = 0.2``, ``tau_hi = 0.7``,
+  ``decay = 0.7`` and strengths ``kappa = (0.6, 1.0)``;
 * ``S_t`` is a two-state Markov chain (calm 0, strong 1) with staying
   probabilities ``(0.97, 0.93)``, started from its stationary law and never
   observed.
+
+**Dependence by default.** The stationary law spends 70% of days in the calm
+regime, so the copula's signal is mostly the calm regime's: its tree-1 tau
+spans 0.12--0.42 over the year, and the strong regime's 0.2--0.7, whose top
+is S1's largest tree-1 tau. A calm regime much weaker than that -- a tree-1
+tau of at most 0.24, say -- leaves the copula little to estimate: the
+independence copula then scores close to every estimate of it.
 
 The covariate of day ``t`` is known one day ahead and has ``d + 1`` columns:
 the forecast ``X_{t,j} = m_j(t) + s_j(t) k_j G_{t,j}``, which sees the new
@@ -559,10 +566,10 @@ def draw_series_dgp(
   ar: tuple[float, float] = (0.4, 0.8),
   forecast_share: float = 0.5,
   families: tuple[str, ...] = SERIES_FAMILIES,
-  tau_lo: float = 0.1,
-  tau_hi: float = 0.6,
+  tau_lo: float = 0.2,
+  tau_hi: float = 0.7,
   tree_decay: float = 0.7,
-  strengths: tuple[float, float] = (0.4, 1.0),
+  strengths: tuple[float, float] = (0.6, 1.0),
   stay: tuple[float, float] = (0.97, 0.93),
 ) -> SeasonalRegimeSeries:
   """Draw one S3 truth.
@@ -585,11 +592,11 @@ def draw_series_dgp(
       ``q``.
   families : tuple of str, default SERIES_FAMILIES
       The pair families drawn from.
-  tau_lo, tau_hi : float
+  tau_lo, tau_hi : float, default 0.2 and 0.7
       The seasonal tau's range in the strong regime.
   tree_decay : float, default 0.7
       The tau factor per tree.
-  strengths : tuple of float, default (0.4, 1.0)
+  strengths : tuple of float, default (0.6, 1.0)
       ``kappa`` of the calm and the strong regime.
   stay : tuple of float, default (0.97, 0.93)
       The regimes' staying probabilities.

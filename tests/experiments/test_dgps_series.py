@@ -142,6 +142,25 @@ def test_the_forecast_and_the_regime_are_informative() -> None:
   assert strong[regime == 1].mean() > strong[regime == 0].mean() + 0.1
 
 
+def test_the_default_truth_has_copula_signal_in_both_regimes() -> None:
+  """A calm regime with almost no dependence leaves no copula to estimate.
+
+  The calm regime holds 70% of days, and at a tree-1 tau of at most 0.24
+  there the independence copula scores close to every estimate. Tree 1
+  must span 0.2--0.7 in the strong regime and 0.12--0.42 in the calm one,
+  with tau decaying by 0.7 per tree.
+  """
+  series = draw_series_dgp(3, seed=1)
+  tbar = series.seasonal_tau(np.linspace(0.0, 365.25, 20001))
+  for kappa, (lo, hi) in zip(
+    series.strengths, ((0.12, 0.42), (0.2, 0.7)), strict=True
+  ):
+    assert (kappa * tbar).min() == pytest.approx(lo, abs=1e-6)
+    assert (kappa * tbar).max() == pytest.approx(hi, abs=1e-6)
+  assert series.stationary[0] == pytest.approx(0.7)
+  assert series.tree_decay == pytest.approx(0.7)
+
+
 def test_series_seeds_reproduce() -> None:
   """A truth that changed between runs of one seed breaks the paired design."""
   a, b = draw_series_dgp(3, seed=7), draw_series_dgp(3, seed=7)
