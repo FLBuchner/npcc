@@ -175,7 +175,7 @@ def _copula_data(n: int, d: int, seed: int = 0) -> torch.Tensor:
   gen = torch.Generator().manual_seed(seed)
   z = torch.randn(n, d, generator=gen, dtype=torch.float64)
   z = z + 0.7 * z[:, [0]]
-  return torch.special.ndtr(z / z.std(dim=0))
+  return cast("torch.Tensor", torch.special.ndtr(z / z.std(dim=0)))
 
 
 def test_the_pair_reads_its_h_functions_out_of_fold(

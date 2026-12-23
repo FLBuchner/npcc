@@ -206,7 +206,9 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
       if fitted is not None:
         column = torch.as_tensor(fitted())
       elif x is not None and getattr(margin, "supports_covariates", False):
-        column = torch.as_tensor(margin.cdf(y[:, j], x=x))
+        # `MarginLike.cdf` declares no `x`; the flag is what says it reads one.
+        reads_x: Any = margin
+        column = torch.as_tensor(reads_x.cdf(y[:, j], x=x))
       else:
         column = torch.as_tensor(margin.cdf(y[:, j]))
       if column.shape != (y.shape[0],):
@@ -275,7 +277,7 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
         f"y has {d} columns but this {cls.__name__} has {self.dim} "
         f"variables; construct a {cls.__name__} of that dimension instead."
       )
-    x_t = cast("torch.Tensor | None", prepare_covariates(data, x, n))
+    x_t = prepare_covariates(data, x, n)
     self._check_covariates(x_t, n)
 
     labels = [getattr(m, "name", None) for m in self._margins]
