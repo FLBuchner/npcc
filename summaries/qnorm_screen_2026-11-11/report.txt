@@ -1,0 +1,55 @@
+
+== pdf KL, tabpfn-quantiles-v3-qnorm-probit minus tabpfn-quantiles-v3-probit, by stratum (decides) ==
+study     n  pairs    base     arm     diff      se  relative    wins
+   E1   200     20 0.07187 0.06628 -0.00559 0.00101  -0.07771 0.90000
+   E1   500     20 0.03440 0.03239 -0.00200 0.00033  -0.05823 0.95000
+   E1  1000     20 0.02085 0.01910 -0.00175 0.00026  -0.08386 0.90000
+   E1  2000     20 0.01215 0.01107 -0.00107 0.00018  -0.08825 0.95000
+  E3a  2000     45 0.00596 0.00506 -0.00090 0.00017  -0.15091 0.84444
+  E3a 10000     45 0.00317 0.00271 -0.00046 0.00009  -0.14628 0.77778
+
+== pdf KL: groups, equal weight over strata ==
+  group    level  strata  pairs    score       se         z
+overall      all       6    170 -0.00196 +0.00019 -10.43179
+      n      200       1     20 -0.00559 +0.00101  -5.51805
+      n      500       1     20 -0.00200 +0.00033  -6.11025
+      n     1000       1     20 -0.00175 +0.00026  -6.62041
+      n     2000       2     65 -0.00099 +0.00013  -7.86394
+      n    10000       1     45 -0.00046 +0.00009  -4.92228
+ family  clayton       6     60 -0.00244 +0.00029  -8.31296
+ family    frank       2     10 +0.00091 +0.00016  +5.71172
+ family gaussian       6     60 -0.00167 +0.00020  -8.36120
+ family   gumbel       2     10 -0.00117 +0.00012  -9.94021
+ family    indep       2     10 +0.00001 +0.00001  +0.74229
+ family      joe       2     10 -0.00131 +0.00019  -6.72288
+ family  student       2     10 -0.00070 +0.00008  -9.10835
+
+== pdf IAE, tabpfn-quantiles-v3-qnorm-probit minus tabpfn-quantiles-v3-probit, by stratum (reported, does not decide) ==
+study     n  pairs    base     arm     diff      se  relative    wins
+   E1   200     20 0.22855 0.22198 -0.00657 0.00134  -0.02876 0.85000
+   E1   500     20 0.14821 0.14562 -0.00258 0.00092  -0.01744 0.80000
+   E1  1000     20 0.11186 0.10934 -0.00251 0.00063  -0.02246 0.75000
+   E1  2000     20 0.08345 0.08272 -0.00072 0.00045  -0.00868 0.65000
+  E3a  2000     45 0.06145 0.06073 -0.00072 0.00059  -0.01167 0.80000
+  E3a 10000     45 0.04349 0.04300 -0.00049 0.00025  -0.01132 0.73333
+
+== pdf IAE: groups, equal weight over strata ==
+  group    level  strata  pairs    score       se         z
+overall      all       6    170 -0.00227 +0.00032  -7.10848
+      n      200       1     20 -0.00657 +0.00134  -4.90512
+      n      500       1     20 -0.00258 +0.00092  -2.80565
+      n     1000       1     20 -0.00251 +0.00063  -3.95615
+      n     2000       2     65 -0.00072 +0.00037  -1.93612
+      n    10000       1     45 -0.00049 +0.00025  -2.00112
+ family  clayton       6     60 -0.00232 +0.00042  -5.48808
+ family    frank       2     10 +0.00621 +0.00048 +12.87193
+ family gaussian       6     60 -0.00330 +0.00042  -7.89093
+ family   gumbel       2     10 -0.00095 +0.00028  -3.41040
+ family    indep       2     10 +0.00021 +0.00019  +1.08128
+ family      joe       2     10 -0.00114 +0.00027  -4.25034
+ family  student       2     10 -0.00083 +0.00032  -2.54756
+
+E1 run from ['a42716a']; E3a fits from ['a42716a']
+170 pairs -> /home/thibault/npcc/results/qnorm_screen_2026-11-11/analysis/pairs.csv, /home/thibault/npcc/results/qnorm_screen_2026-11-11/analysis/groups.csv
+
+-- verdict: KEEP u: gain overall (z = -10.43), but loss beyond 2 SE in family frank --

@@ -263,6 +263,31 @@ def test_the_scores_are_means_of_the_stored_log_ratios(
   )
 
 
+def test_the_points_keep_each_margins_divergence_and_transform(
+  backends: list[int],
+) -> None:
+  """Each variable's margin must be scorable on its own after the cell.
+
+  The scores hold the margins' divergence only summed over the variables
+  (the independence arm's joint less copula divergence); the per-variable
+  divergence and the test transforms' spread need each margin's fitted and
+  true log-density, and its transform, at every test point. Columns that
+  did not add up to the summed ones would report another divergence.
+  """
+  config = _config()
+  fitted = _fit(config, _cell(config))
+  _, (points, _) = runner.score_cell(fitted, config, base_seed=1)
+  d = fitted.cell.d
+  fitted_sum = sum(points[f"margin_logpdf_{j}"] for j in range(d))
+  true_sum = sum(points[f"true_margin_logpdf_{j}"] for j in range(d))
+  assert np.allclose(fitted_sum, points["margin_logpdf"])
+  assert np.allclose(
+    true_sum, points["true_logpdf"] - points["true_copula_logpdf"]
+  )
+  u = np.column_stack([points[f"u_{j}"] for j in range(d)])
+  assert np.allclose(u, fitted.u_test.numpy())
+
+
 def test_every_step_has_a_timing_row(backends: list[int]) -> None:
   """Each step of a cell must leave one timed row, labeled to its arm.
 

@@ -69,6 +69,10 @@ class ConditionalDGP(Protocol):
     """True PITs ``F_j(y_j | x)``, ``(n, d)``."""
     ...
 
+  def margin_logpdf(self, y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """Exact marginal log densities ``log f_j(y_j | x)``, ``(n, d)``."""
+    ...
+
   def copula_logpdf(self, u: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
     """Exact copula log density ``log c(u | x)``, ``(n,)``."""
     ...
@@ -241,6 +245,26 @@ class CopulaDGP(abc.ABC):
     yn = _check("y", y, self.d, owner)
     xn = _check("x", x, self.p, owner)
     return torch.from_numpy(self.margins.cdf(yn, xn))
+
+  def margin_logpdf(self, y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """Exact marginal log densities ``log f_j(y_j | x)``.
+
+    Parameters
+    ----------
+    y : torch.Tensor
+        Observations, ``(n, d)``.
+    x : torch.Tensor
+        Covariates, ``(n, p)``.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(n, d)``.
+    """
+    owner = type(self).__name__
+    yn = _check("y", y, self.d, owner)
+    xn = _check("x", x, self.p, owner)
+    return torch.from_numpy(self.margins.logpdf(yn, xn))
 
   def copula_logpdf(self, u: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
     """Exact copula log density ``log c(u | x)``.
@@ -437,6 +461,23 @@ class FixedCovariateDGP:
         ``(n, d)``.
     """
     return self.base.margin_cdf(y, self._expand(x))
+
+  def margin_logpdf(self, y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """Exact marginal log densities ``log f_j(y_j | x0)``.
+
+    Parameters
+    ----------
+    y : torch.Tensor
+        Observations, ``(n, d)``.
+    x : torch.Tensor
+        ``(n, 0)``.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(n, d)``.
+    """
+    return self.base.margin_logpdf(y, self._expand(x))
 
   def copula_logpdf(self, u: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
     """Exact copula log density ``log c(u | x0)``.

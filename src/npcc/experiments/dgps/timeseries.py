@@ -497,6 +497,30 @@ class OneStepLaw:
     z = (yn - self.mean[rows]) / self.sd[rows]
     return torch.from_numpy(clip_open(special.ndtr(z)))
 
+  def margin_logpdf(
+    self, y: torch.Tensor, t: int | None = None
+  ) -> torch.Tensor:
+    """The exact one-step marginal log densities ``log f_j(y_j | F_{t-1})``.
+
+    Parameters
+    ----------
+    y : torch.Tensor
+        Points, ``(m, d)``.
+    t : int, optional
+        As in :meth:`copula_logpdf`.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(m, d)``.
+    """
+    yn = as_numpy(y)
+    rows = self._rows(t, yn.shape[0])
+    z = (yn - self.mean[rows]) / self.sd[rows]
+    return torch.from_numpy(
+      -0.5 * z * z - _HALF_LOG_2PI - np.log(self.sd[rows])
+    )
+
   def logpdf(self, y: torch.Tensor, t: int | None = None) -> torch.Tensor:
     """``log f(y | F_{t-1})``, the exact one-step log density.
 
@@ -512,10 +536,7 @@ class OneStepLaw:
     torch.Tensor
         ``(m,)``.
     """
-    yn = as_numpy(y)
-    rows = self._rows(t, yn.shape[0])
-    z = (yn - self.mean[rows]) / self.sd[rows]
-    marg = (-0.5 * z * z - _HALF_LOG_2PI - np.log(self.sd[rows])).sum(axis=1)
+    marg = self.margin_logpdf(y, t).numpy().sum(axis=1)
     cop = self.copula_logpdf(self.margin_cdf(y, t), t).numpy()
     return torch.from_numpy(cop + marg)
 

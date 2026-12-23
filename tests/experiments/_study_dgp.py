@@ -100,6 +100,10 @@ class GaussianTruth:
     mean, _ = self._law(x)
     return _std_normal_cdf(y - mean)
 
+  def margin_logpdf(self, y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    mean, _ = self._law(x)
+    return -0.5 * ((y - mean).square() + _LOG_2PI)
+
   def copula_logpdf(self, u: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
     z = _std_normal_icdf(u)
     _, chol = self._law(x)
@@ -139,9 +143,12 @@ class ARSeriesLaw:
   def margin_cdf(self, y: torch.Tensor) -> torch.Tensor:
     return _std_normal_cdf((y - self.mean) / self.sd)
 
-  def logpdf(self, y: torch.Tensor) -> torch.Tensor:
+  def margin_logpdf(self, y: torch.Tensor) -> torch.Tensor:
     z = (y - self.mean) / self.sd
-    return (-0.5 * (z.square() + _LOG_2PI) - math.log(self.sd)).sum(dim=1)
+    return -0.5 * (z.square() + _LOG_2PI) - math.log(self.sd)
+
+  def logpdf(self, y: torch.Tensor) -> torch.Tensor:
+    return self.margin_logpdf(y).sum(dim=1)
 
   def copula_logpdf(self, u: torch.Tensor) -> torch.Tensor:
     return torch.zeros(u.shape[0], dtype=u.dtype)

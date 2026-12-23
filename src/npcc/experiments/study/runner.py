@@ -167,7 +167,9 @@ TABLES: tuple[str, ...] = ("cells", "pits", "members", "scores", "timing")
 #: The tables kept in each cell's directory, one row per test point:
 #:
 #: - ``points``: its covariates, the margins' joint log-density, and the
-#:   truth's joint and copula log-densities;
+#:   truth's joint and copula log-densities; and per variable ``j``, from 0,
+#:   the fitted and true marginal log-densities, ``margin_logpdf_<j>`` and
+#:   ``true_margin_logpdf_<j>``, and the fitted margin's transform ``u_<j>``;
 #: - ``pointwise``: one row per arm, member and point, the member's joint
 #:   log ratio to the truth, ``log f_hat - log f``, and its copula's at the
 #:   true transforms, ``log c_hat - log c``.
@@ -203,6 +205,10 @@ class SeriesLaw(Protocol):
 
   def margin_cdf(self, y: torch.Tensor) -> torch.Tensor:
     """The true one-step transforms of each step, ``(T, d)``."""
+    ...
+
+  def margin_logpdf(self, y: torch.Tensor) -> torch.Tensor:
+    """The marginal log densities of each step, ``(T, d)``."""
     ...
 
   def copula_logpdf(self, u: torch.Tensor) -> torch.Tensor:
@@ -473,6 +479,8 @@ class TestDesign:
       Their true transforms, clamped inside ``(0, 1)``.
   true_copula_logpdf : torch.Tensor, shape (n_test,)
       The truth's copula log-density at the true transforms.
+  true_margin_logpdf : torch.Tensor, shape (n_test, d)
+      The truth's marginal log-densities.
   """
 
   x: torch.Tensor
@@ -480,6 +488,7 @@ class TestDesign:
   true_logpdf: torch.Tensor
   u_true: torch.Tensor
   true_copula_logpdf: torch.Tensor
+  true_margin_logpdf: torch.Tensor
 
 
 @dataclass
@@ -757,12 +766,14 @@ def _test_design(
     u_true = truth.margin_cdf(y, x).clamp(_TRIM, 1.0 - _TRIM)
     true_logpdf = truth.logpdf(y, x)
     true_copula_logpdf = truth.copula_logpdf(u_true, x)
+    true_margin_logpdf = truth.margin_logpdf(y, x)
   return TestDesign(
     x=x,
     y=y,
     true_logpdf=true_logpdf,
     u_true=u_true,
     true_copula_logpdf=true_copula_logpdf,
+    true_margin_logpdf=true_margin_logpdf,
   )
 
 
@@ -1117,6 +1128,7 @@ def _fit_series(
       true_logpdf=law.logpdf(y)[rows],
       u_true=u_true[rows],
       true_copula_logpdf=law.copula_logpdf(u_true)[rows],
+      true_margin_logpdf=law.margin_logpdf(y)[rows],
     )
   y_dev, x_dev = y.to(device), x.to(device)
   margins = [
@@ -1329,6 +1341,12 @@ def _points(fitted: FittedCell) -> pd.DataFrame:
   columns["margin_logpdf"] = fitted.margin_logs.sum(dim=1).numpy()
   columns["true_logpdf"] = test.true_logpdf.numpy()
   columns["true_copula_logpdf"] = test.true_copula_logpdf.numpy()
+  u_test = fitted.u_test.detach().cpu().numpy()
+  true_margins = test.true_margin_logpdf.numpy()
+  for j in range(u_test.shape[1]):
+    columns[f"margin_logpdf_{j}"] = fitted.margin_logs[:, j].numpy()
+    columns[f"true_margin_logpdf_{j}"] = true_margins[:, j]
+    columns[f"u_{j}"] = u_test[:, j]
   return pd.DataFrame(columns)
 
 
