@@ -150,8 +150,12 @@ an unconditional study with ICL backends must set `noise_feature_seed`, the
 seed of the auxiliary `N(0, 1)` feature each margin is fitted on. A study
 without unconditional ICL margins must leave it out. Each DGP fixes its covariate through
 `unconditional_params`, as `study_s2.toml` does with `fixed_x`.
-`references = ["tll"]` adds cells under the backend name `tll`. They use
-kernel-density margins and a TLL vine from pyvinecopulib.
+`references = ["tll"]` adds an arm to every unconditional cell: a TLL vine from
+pyvinecopulib (Dissmann's structure, TLL pairs), fitted on the out-of-fold
+transforms the chain and vine are fitted on. It shares the cell's margins, so
+its joint score differs from theirs in the copula alone. Its rows read
+`decomposition = "vine"` and `copula_backend = "tll"`, and `[study.reference]`
+can name it with `copula_backend = "tll"`.
 
 ## Forecasting cells
 
@@ -177,5 +181,11 @@ each level must be one of the backend's own.
 
 Run `study_s3_smoke.toml` first; it checks the pipeline in minutes on a GPU.
 `study_s3_d3.toml` is S3's `d = 3` part under S3's name, so `study_s3.toml`
-resumes on its cells in the same `--out`. `study_s3b.toml` reads TS-ICL out
-at the coarser grids, under S3's seeds.
+resumes on its cells in the same `--out`. Both compare every arm with
+TimesFM's vine at `L = 730`. `study_s3b.toml` reads TS-ICL out at the coarser
+grids, under S3's seeds.
+
+A cell's key hashes the DGP's parameters as the config writes them, not the
+DGP's defaults. If those defaults change, as S3's dependence did, cells from
+before the change keep their keys: run into a fresh `--out` and never resume
+onto them.
