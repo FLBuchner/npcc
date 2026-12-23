@@ -14,13 +14,14 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
 
 from npcc.experiments._study import code_provenance
+from npcc.experiments.study.cli import parse_reps
 from npcc.experiments.study.config import load_study
 from npcc.experiments.summary.application import A1_TABLES, a1_tables
 from npcc.experiments.summary.collect import (
@@ -54,7 +55,11 @@ BUILDERS: dict[str, Callable[[Collected], dict[str, pd.DataFrame]]] = {
 }
 
 
-def progress(collected: Collected, configs: Sequence[Path]) -> pd.DataFrame:
+def progress(
+  collected: Collected,
+  configs: Sequence[Path],
+  reps: Collection[int] | None = None,
+) -> pd.DataFrame:
   """Replicates finished against replicates configured, per cell.
 
   Parameters
@@ -63,6 +68,9 @@ def progress(collected: Collected, configs: Sequence[Path]) -> pd.DataFrame:
       The finished cells.
   configs : sequence of pathlib.Path
       Study configurations whose cells, together, are the study's.
+  reps : collection of int, or None, default=None
+      The replicates expected; ``None`` expects every one a configuration
+      runs.
 
   Returns
   -------
@@ -76,6 +84,7 @@ def progress(collected: Collected, configs: Sequence[Path]) -> pd.DataFrame:
       {k: v for k, v in cell.axes().items() if k != "cell"}
       for path in configs
       for cell in load_study(path).cells()
+      if reps is None or cell.rep in reps
     ]
   ).drop_duplicates()
   if expected.empty:
@@ -182,6 +191,16 @@ def main(argv: list[str] | None = None) -> int:
       "other such arm is left out."
     ),
   )
+  parser.add_argument(
+    "--reps",
+    type=parse_reps,
+    default=None,
+    help=(
+      "Summarize only these replicates, such as 3-12: a study whose first "
+      "replicates chose one of its settings is scored on the others. "
+      "Restricts progress.csv the same way. Not for a1."
+    ),
+  )
   parser.add_argument("--format", dest="fmt", default="parquet")
   parser.add_argument(
     "--log-level",
@@ -200,6 +219,8 @@ def main(argv: list[str] | None = None) -> int:
   ):
     parser.error("--out must lie outside every --in directory")
   application = args.study == "a1"
+  if application and args.reps is not None:
+    parser.error("--reps must be left out for a1, whose units are stations")
   collected = collect(
     inputs,
     A1_TABLES if application else STUDY_TABLES,
@@ -207,6 +228,8 @@ def main(argv: list[str] | None = None) -> int:
     labels,
     arms=args.arms,
   )
+  if args.reps is not None:
+    collected = collected.restrict(args.reps)
   logger.info(
     "%s: %d finished cells from %d directories",
     args.study,
@@ -237,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
       )
       tables["pending_arms"] = waiting
     if args.configs:
-      tables["progress"] = progress(collected, args.configs)
+      tables["progress"] = progress(collected, args.configs, args.reps)
   args.out.mkdir(parents=True, exist_ok=True)
   for name, frame in tables.items():
     frame.to_csv(args.out / f"{name}.csv", index=False)

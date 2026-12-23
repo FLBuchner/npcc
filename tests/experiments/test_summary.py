@@ -500,6 +500,40 @@ def test_the_command_writes_its_tables_and_progress_outside_the_inputs(
     cli.main(["s1", "--in", str(runs), "--out", str(runs / "summary")])
 
 
+def test_reps_keeps_the_choosing_replicates_out_of_every_table(
+  tmp_path: Path,
+) -> None:
+  """A replicate that chose one of a study's settings must not score it.
+
+  S3's reps 0-2 chose its feature transform; a summary that read them would
+  score the choice on the data that made it, in the tables and in the cost
+  rows alike, and its progress would count them as missing.
+  """
+  runs = tmp_path / "runs"
+  write_cell(runs, _arms(9.0, 9.0, 9.0), rep=0)
+  kept = write_cell(runs, _arms(0.3, 0.2, 0.6), rep=1)
+  config = tmp_path / "s1.toml"
+  config.write_text(
+    "[study]\n"
+    'name = "s1"\nsettings = ["iid"]\nd = [3]\nn = [500]\nreps = 2\n'
+    f'backends = ["{TABPFN}"]\n'
+    '[[study.dgps]]\nlabel = "vine"\nkind = "vine"\n'
+  )
+  out = tmp_path / "summary"
+  argv = ["s1", "--in", str(runs), "--out", str(out), "--config", str(config)]
+  assert cli.main([*argv, "--reps", "1"]) == 0
+
+  restricted = collect([runs]).restrict([1])
+  assert list(restricted.sources["cell"]) == [kept]
+  assert set(restricted.tables["scores"]["cell"]) == {kept}
+  assert set(pd.read_csv(out / "cells.csv")["cell"]) == {kept}
+  assert restricted.tables["scores"]["value"].max() < 1.0
+  progress = pd.read_csv(out / "progress.csv")
+  assert progress[["expected", "done"]].to_numpy().tolist() == [[1, 1]]
+  with pytest.raises(SystemExit):
+    cli.main(["a1", "--in", str(runs), "--out", str(out), "--reps", "1"])
+
+
 def test_a_mass_corrects_the_divergence_and_needs_its_ess(
   tmp_path: Path,
 ) -> None:

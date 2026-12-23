@@ -901,7 +901,9 @@ def _restrict(collected: Collected, keys: Collection[str]) -> Collected:
     for name, frame in collected.tables.items()
   }
   sources = collected.sources[collected.sources["cell"].isin(wanted)]
-  return Collected(tables, sources.reset_index(drop=True), [], collected.fmt)
+  return Collected(
+    tables, sources.reset_index(drop=True), [], collected.fmt, collected.arms
+  )
 
 
 def _top(scores: pd.DataFrame) -> pd.DataFrame:

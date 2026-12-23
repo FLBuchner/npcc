@@ -477,6 +477,12 @@ class StudyConfig:
       The margins' registered backends.
   dgps : tuple of DgpSpec
       The data-generating processes.
+  first_rep : int, default=0
+      The first replicate the study runs and summarizes: those below it keep
+      their seeds and keys but form no cell. A study whose first replicates
+      chose one of its own settings starts after them, so neither a run, a
+      resume nor its summaries can score the setting on the data that chose
+      it.
   pit_folds : tuple of int, default=(5,)
       Cross-fitting folds of every pseudo-observation -- the margins', the
       vine's h-functions' -- an axis; 1 reads them in sample.
@@ -553,6 +559,7 @@ class StudyConfig:
   reps: int
   backends: tuple[str, ...]
   dgps: tuple[DgpSpec, ...]
+  first_rep: int = 0
   pit_folds: tuple[int, ...] = (5,)
   test_points: int = 16384
   test_prefixes: tuple[int, ...] = ()
@@ -594,6 +601,12 @@ class StudyConfig:
     for n in self.ns:
       _positive("n", n, 2)
     _positive("reps", self.reps)
+    _positive("first_rep", self.first_rep, 0)
+    if self.first_rep >= self.reps:
+      raise ValueError(
+        f"study.first_rep must be below reps={self.reps}, or the study runs "
+        f"no replicate; got {self.first_rep}"
+      )
     _distinct("pit_folds", self.pit_folds)
     for folds in self.pit_folds:
       _positive("pit_folds", folds)
@@ -900,8 +913,8 @@ class StudyConfig:
     Parameters
     ----------
     reps : collection of int, or None, default=None
-        The replicates to keep, each in ``range(reps)``; ``None`` keeps them
-        all. The kept cells are in the same order, so a study split by
+        The replicates to keep, each in ``range(first_rep, reps)``; ``None``
+        keeps them all. The kept cells are in the same order, so a study split by
         replicate computes each cell exactly once between its parts.
 
     Returns
@@ -909,21 +922,22 @@ class StudyConfig:
     list of Cell
         The product of the axes, keeping each backend only in the settings
         it serves and up to its :attr:`backend_max_d`, replicate-major:
-        every cell of replicate 0 comes before any of replicate 1.
+        every cell of a replicate comes before any of the next one.
 
     Raises
     ------
     ValueError
-        If ``reps`` names a replicate outside ``range(reps)``.
+        If ``reps`` names a replicate outside ``range(first_rep, reps)``.
     """
     if reps is None:
       return self._all_cells()
     keep = set(reps)
-    outside = sorted(keep - set(range(self.reps)))
+    outside = sorted(keep - set(self._reps()))
     if outside:
+      span = f"{self.first_rep}, " if self.first_rep else ""
       raise ValueError(
-        f"reps must be in range({self.reps}) for study {self.name!r}; got "
-        f"{outside}"
+        f"reps must be in range({span}{self.reps}) for study {self.name!r}; "
+        f"got {outside}"
       )
     return [c for c in self._all_cells() if c.rep in keep]
 
@@ -943,7 +957,11 @@ class StudyConfig:
     ]
     for backend, n in sorted({(g[4], g[3]) for g in grid}):
       _warn_outside_range(backend, n)
-    return [Cell(*point, rep) for rep in range(self.reps) for point in grid]
+    return [Cell(*point, rep) for rep in self._reps() for point in grid]
+
+  def _reps(self) -> range:
+    """The replicates the study runs, from :attr:`first_rep` on."""
+    return range(self.first_rep, self.reps)
 
   def _forecasting_cells(self, spec: ForecastingSpec) -> list[Cell]:
     """The forecasting study's cells, the product of its axes, by replicate."""
@@ -959,7 +977,7 @@ class StudyConfig:
         context_length=length,
         native_levels=levels,
       )
-      for rep in range(self.reps)
+      for rep in self._reps()
       for dgp in self.dgps
       for d in self.dims
       for n in self.ns
@@ -1081,6 +1099,7 @@ class StudyConfig:
       "d": list(self.dims),
       "n": list(self.ns),
       "reps": self.reps,
+      "first_rep": self.first_rep,
       "backends": list(self.backends),
       "pit_folds": list(self.pit_folds),
       "test_points": self.test_points,
@@ -1138,6 +1157,7 @@ _LIST_KEYS: dict[str, str] = {
 _SCALAR_KEYS: tuple[str, ...] = (
   "name",
   "reps",
+  "first_rep",
   "test_points",
   "k_max",
   "independence",

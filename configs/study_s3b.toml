@@ -4,6 +4,15 @@
 # seeds are S3's (seed_name), so each cell faces the truth, series and
 # mixture members of its S3 counterpart, and the 99-level arm is the S3 run
 # itself: pair the two through the cells' dgp, d, n and rep.
+#
+# Replicates 0-2 chose two of these settings and are never scored here:
+# the feature transform, probit, by the pilot in summaries/ft_pilot_2026-12-23
+# (scripts/paper/README.md), and TS-ICL's test-time augmentation, "none" (the
+# adapter's own, src/npcc/core/backends/tsicl.py), per the WS-AUD probe on
+# rep 0. first_rep = 3 keeps them out of every run, resume and summary: the
+# study's replicates are 3-12, under the seeds and keys they have at reps =
+# 13. Every forecaster waits for 64 observed steps before it forecasts
+# (min_history = 64, as A1).
 
 [study]
 name = "s3b"
@@ -11,9 +20,10 @@ seed_name = "s3"
 settings = ["forecasting"]
 d = [3]
 n = [1460]
-reps = 10
+reps = 13
+first_rep = 3
 backends = ["tsicl"]
-feature_transform = "logit"
+feature_transform = "probit"
 
 [study.forecasting]
 context_lengths = [730]
@@ -22,7 +32,7 @@ history = "pit"
 native_levels = ["timestral21", "timesfm9"]
 
 [study.backend_kwargs]
-tsicl = { model_path = "~/.cache/npcc/tsicl-v2.ckpt" }
+tsicl = { model_path = "~/.cache/npcc/tsicl-v2.ckpt", min_history = 64 }
 
 [[study.dgps]]
 label = "seasonal"
