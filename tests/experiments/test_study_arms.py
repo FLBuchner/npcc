@@ -43,7 +43,7 @@ TRUTHS = runner.Truths(
 )
 
 #: The tables a full run and a run completed by an added arm must hold
-#: byte for byte; ``timing`` holds seconds and ``arms`` times and devices.
+#: to the byte; ``timing`` holds seconds and ``arms`` times and devices.
 SAME_TABLES = ("cells", "pits", "members", "scores", "pointwise", "points")
 
 
