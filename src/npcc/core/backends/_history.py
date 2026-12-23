@@ -220,8 +220,9 @@ class OneStepMargin(ConditionalMargin):
       gaps = (~observed).to(torch.uint8)
       missing = gaps.unfold(0, window, 1)[full - window]
       _, group = torch.unique(missing, dim=0, return_inverse=True)
-      for g in range(int(group.max()) + 1):
-        members = full[group == g]
+      order = group.argsort(stable=True)
+      sizes = group.bincount().tolist()
+      for members in full[order].split(sizes):
         for chunk in members.split(self.batch_size):
           self._prequential_cdf(out, responses, chunk, window)
 

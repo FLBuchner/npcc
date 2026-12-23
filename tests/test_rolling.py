@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from typing import cast
 
 import pytest
 import torch
@@ -12,6 +13,8 @@ from npcc import (
   RosenblattBicop,
   fit_rolling_vines,
 )
+from npcc.core.margin import MarginOptions
+from tests.conftest import NormalQuantileBackend
 
 
 @pytest.fixture
@@ -85,11 +88,22 @@ def test_unavailable_days(
   """Missing days must retain their time slots in both edge histories."""
   from npcc.core import registry
 
+  class GappedNormal(NormalQuantileBackend):
+    supports_missing_history = True
+
+  def factory(**kwargs: object) -> GappedNormal:
+    margin = {
+      k: v for k, v in kwargs.items() if k in MarginOptions.__annotations__
+    }
+    return GappedNormal(**cast("MarginOptions", margin))
+
   monkeypatch.setitem(
     registry._REGISTRY,
     "gapped-normal",
     replace(
-      registry.backend_spec("normal-quantile"), supports_missing_history=True
+      registry.backend_spec("normal-quantile"),
+      factory=factory,
+      supports_missing_history=True,
     ),
   )
   options = FitControlsRosenblattVinecop(backend="gapped-normal")
