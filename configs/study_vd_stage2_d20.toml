@@ -1,0 +1,20 @@
+# Stage 2 of the vine-fold check at d = 20: S1's vine-DGP cell at n = 1000 on
+# TabPFN, K = 1, for replicate 10, which S1 does not draw (run with --reps 10).
+# The study's name is S1's, so the truth, training sample and test points are
+# the ones S1 would draw. The cell is computed with --skip-arms vine; the vine
+# is then added on the stored margins as vine, vine-folds10 and vine-folds20.
+
+[study]
+name = "s1"
+settings = ["iid"]
+d = [20]
+n = [1000]
+reps = 13
+backends = ["tabpfn-quantiles"]
+k_max = 1
+test_points = 8192
+test_prefixes = [2048, 4096]
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
