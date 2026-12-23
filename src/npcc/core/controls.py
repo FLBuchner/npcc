@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 import torch
 
-from npcc.core._crossfit import check_pit_folds
+from npcc.core._crossfit import PIT_FOLDS, check_pit_folds
 from npcc.core._transform import TRANSFORMS, Transform
 from npcc.core.margin import QuantileTableConfig
 from npcc.core.registry import validate_backend_kwargs
@@ -62,7 +62,9 @@ class FitControlsRosenblattBicop:
     probability integral transforms over (see
     :meth:`~npcc.core.margin.ConditionalMargin.fitted_cdf`). They are the
     pseudo-observations a vine's next tree is fitted on. ``1`` reads them in
-    sample.
+    sample. Each fold's backend sees about ``(pit_folds - 1) / pit_folds`` of
+    an edge's rows, and that size must lie in the backend's documented range
+    (:func:`~npcc.core.registry.documented_n_range`).
   """
 
   backend: str = "tabpfn-quantiles"
@@ -78,7 +80,7 @@ class FitControlsRosenblattBicop:
   sinkhorn_iters: int | None = None
   projection_grid_size: int = 101
   cdf_n_int: int = 12
-  pit_folds: int = 5
+  pit_folds: int = PIT_FOLDS
 
   def __post_init__(self) -> None:
     """Validate and normalize the controls.
