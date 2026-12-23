@@ -251,7 +251,7 @@ def _gain(scores: pd.DataFrame) -> pd.DataFrame:
   paired = against(scores, {"decomposition": INDEPENDENCE}, fixed)
   paired = paired[paired["decomposition"] != INDEPENDENCE].copy()
   paired["gain"] = -paired["diff"]
-  return paired
+  return cast("pd.DataFrame", paired)
 
 
 def _chain_minus_vine(scores: pd.DataFrame) -> pd.DataFrame:
