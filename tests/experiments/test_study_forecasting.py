@@ -18,11 +18,17 @@ import pandas as pd
 import pytest
 import torch
 
-from npcc.core import RosenblattDist, RosenblattMixture, registry
+from npcc.core import (
+  RosenblattChaincop,
+  RosenblattDist,
+  RosenblattMixture,
+  registry,
+)
 from npcc.experiments._study import RunConfig
 from npcc.experiments.dgps import sobol_test_points
 from npcc.experiments.study import runner
 from npcc.experiments.study.config import (
+  NATIVE_LEVEL_PRESETS,
   DgpSpec,
   ForecastingSpec,
   History,
@@ -308,3 +314,33 @@ def test_a_forecasting_study_runs_and_summarizes(tmp_path: Path) -> None:
   assert np.abs(ref["diff_mean"]).max() == pytest.approx(0.0, abs=1e-12)
   assert paired["diff_mean"].notna().all()
   assert not summary["timing_summary"].empty
+
+
+@pytest.mark.usefixtures("forecasters")
+def test_a_native_level_subset_reaches_every_regression() -> None:
+  """Every margin, chain factor and pair direction must read the subset.
+
+  S3b compares read-outs of the whole decomposition; a level left on the
+  full grid would mix the two read-outs in one arm.
+  """
+  timesfm9 = NATIVE_LEVEL_PRESETS["timesfm9"]
+  spec = ForecastingSpec(
+    context_lengths=(8,), test_steps=TEST_STEPS, native_levels=(timesfm9,)
+  )
+  config = _config(forecasting=spec)
+  fitted = _fit(config)
+  assert fitted.cell.key.endswith("__timesfm9__r0")
+  regressions: list[Any] = list(fitted.margins)
+  for arm in fitted.arms:
+    for member in arm.members:
+      if isinstance(member, RosenblattChaincop):
+        regressions += member.factors_
+      else:
+        for row in member.pair_copulas:
+          for pair in row:
+            regressions += [pair.v_given_ux_, pair.u_given_vx_]
+  assert len(regressions) == 3 + 5 * 2 + 3 * 6
+  for regression in regressions:
+    assert regression.quantile_table_config.native_levels == timesfm9
+  native = _fit(_config())
+  assert not torch.equal(fitted.margin_logs, native.margin_logs)

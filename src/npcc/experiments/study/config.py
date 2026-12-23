@@ -48,9 +48,7 @@ import json
 import logging
 import tomllib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
-from dataclasses import fields as dataclass_fields
-from itertools import pairwise
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal, cast, get_args
@@ -240,13 +238,6 @@ def levels_label(levels: tuple[float, ...] | None) -> str:
   return f"q{len(cast('tuple[float, ...]', levels))}"
 
 
-def _supports_native_levels() -> bool:
-  """Whether the core read-out can keep a subset of a backend's levels."""
-  return "native_levels" in {
-    f.name for f in dataclass_fields(QuantileTableConfig)
-  }
-
-
 def native_table_config(
   levels: tuple[float, ...] | None,
 ) -> QuantileTableConfig:
@@ -262,12 +253,7 @@ def native_table_config(
   QuantileTableConfig
       The default configuration, keeping ``levels`` of the native grid.
   """
-  if levels is None:
-    return QuantileTableConfig()
-  # Through `replace`, which takes the field by name, so this module reads
-  # the same whether or not the core read-out has the field yet; the spec
-  # refuses a subset where it does not.
-  return replace(QuantileTableConfig(), native_levels=levels)
+  return QuantileTableConfig(native_levels=levels)
 
 
 @dataclass(frozen=True)
@@ -314,23 +300,8 @@ class ForecastingSpec:
     object.__setattr__(self, "native_levels", levels)
     _distinct("forecasting.native_levels", [levels_label(v) for v in levels])
     for subset in levels:
-      if subset is None:
-        continue
-      if (
-        len(subset) < 2
-        or not all(0.0 < v < 1.0 for v in subset)
-        or any(b <= a for a, b in pairwise(subset))
-      ):
-        raise ValueError(
-          "study.forecasting.native_levels must hold presets or at least two "
-          f"levels strictly increasing inside (0, 1); got {list(subset)}"
-        )
-      if not _supports_native_levels():
-        raise NotImplementedError(
-          "study.forecasting.native_levels must be 'native' with this version "
-          "of npcc: QuantileTableConfig has no native_levels field, so a "
-          "subset of the native levels cannot be read out."
-        )
+      # The core read-out's own checks, at load rather than in a cell.
+      native_table_config(subset)
 
 
 @dataclass(frozen=True)

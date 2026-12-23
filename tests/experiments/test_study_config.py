@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from npcc.core import QuantileTableConfig, UnknownBackendError
+from npcc.core import UnknownBackendError
 from npcc.experiments.study.config import (
   Cell,
   DgpSpec,
@@ -223,28 +223,22 @@ def test_forecasting_runs_in_a_study_of_its_own(
     load_study(_write(tmp_path, text=stray))
 
 
-def test_a_native_level_subset_waits_on_the_core_read_out(
+def test_native_level_read_outs_are_named_axes(
   register_ar_forecaster: None, tmp_path: Path
 ) -> None:
-  """A subset of native levels must reach every regression, or be refused.
+  """Each read-out must be its own cell, named by its preset or its size.
 
-  Where the core quantile table cannot keep a subset, running the cell
-  would score the full read-out under the subset's name.
+  Two read-outs under one name would share a cell directory, and the second
+  would resume on the first's results.
   """
   table = "native_levels = ['native', 'timesfm9', [0.1, 0.5, 0.9]]"
-  fields = getattr(QuantileTableConfig, "__dataclass_fields__", {})
-  if "native_levels" not in fields:
-    with pytest.raises(NotImplementedError, match="native_levels"):
-      load_study(_forecasting(tmp_path, table=table))
-    return
   config = load_study(_forecasting(tmp_path, table=table))
   labels = {c.key.split("__")[-2] for c in config.cells()}
   assert labels == {"native", "timesfm9", "q3"}
   subset = next(
     c.native_levels for c in config.cells() if c.key.endswith("q3__r0")
   )
-  kept = getattr(native_table_config(subset), "native_levels", None)
-  assert kept == (0.1, 0.5, 0.9)
+  assert native_table_config(subset).native_levels == (0.1, 0.5, 0.9)
 
 
 def test_a_reference_arm_the_study_does_not_run_is_refused(
@@ -355,11 +349,6 @@ def test_the_s3_configs_pair_their_cells() -> None:
   d3 = load_study(root / "study_s3_d3.toml")
   assert d3.signature(0) == s3.signature(0)
   assert {c.key for c in d3.cells()} <= {c.key for c in s3.cells()}
-  fields = getattr(QuantileTableConfig, "__dataclass_fields__", {})
-  if "native_levels" not in fields:
-    with pytest.raises(NotImplementedError, match="native_levels"):
-      load_study(root / "study_s3b.toml")
-    return
   s3b = load_study(root / "study_s3b.toml")
   assert s3b.seed_root == s3.seed_root == "s3"
   assert {c.dgp.key for c in s3b.cells()} == {c.dgp.key for c in s3.cells()}
