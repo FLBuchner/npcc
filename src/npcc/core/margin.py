@@ -266,9 +266,9 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     """Zero -- these backends estimate no free parameters in this sense.
 
     A distributional-regression backend has no well-defined count of freely
-    estimated parameters: a gradient-boosted ensemble's is a function of its
-    tree structure, and a pretrained foundation model does not estimate any at
-    fit time at all. ``MarginBase`` derives its information criteria from this
+    estimated parameters: a pretrained in-context learner does not estimate
+    any at fit time at all, since its fit only stores the context it
+    conditions on. ``MarginBase`` derives its information criteria from this
     number, so rather than let it silently stand for one, :meth:`aic`,
     :meth:`bic` and :meth:`aicc` are refused below.
 
