@@ -275,9 +275,14 @@ def _margin_kl(scores: pd.DataFrame) -> pd.DataFrame:
   """
   indep = scores[scores["decomposition"] == INDEPENDENCE]
   keys = [*_present(indep, ("cell", *_CELL_AXES, "rep")), "n_test"]
-  wide = indep.pivot_table(
-    index=keys, columns="metric", values="value", dropna=False
-  ).reset_index()
+  # A groupby keeps the iid cells' missing forecasting axes without the
+  # Cartesian product of the keys a pivot table builds when told to keep them.
+  wide = (
+    indep.groupby([*keys, "metric"], dropna=False)["value"]
+    .mean()
+    .unstack("metric")
+    .reset_index()
+  )
   if "kl" not in wide or "copula_kl" not in wide:
     return pd.DataFrame(columns=[*keys, "value"])
   wide["value"] = wide["kl"] - wide["copula_kl"]

@@ -143,11 +143,18 @@ def test_the_margin_divergence_is_independences_joint_less_copula(
 ) -> None:
   """Every arm shares its margins, so the independence arm's joint less
   copula divergence is the margins' summed divergence; reading it off any
-  other arm would mix in that arm's copula error."""
+  other arm would mix in that arm's copula error. Each cell is one unit of
+  its own group: crossing the axes of cells that differ in ``d`` and ``n``
+  would invent empty groups and count every cell in each of them."""
   write_cell(tmp_path, _arms(0.4, 0.35, 0.7, copula=(0.05, 0.02, 0.2)))
+  write_cell(tmp_path, _arms(0.4, 0.35, 0.9, copula=(0.05, 0.02, 0.2)), d=5)
+  write_cell(tmp_path, _arms(0.4, 0.35, 0.8, copula=(0.05, 0.02, 0.2)), n=1000)
   table = simulation.s1_tables(collect([tmp_path]))["s1_margin_kl"]
-  row = table[table["dgp"] == "vine"].iloc[0]
-  assert row["mean"] == pytest.approx(0.5)
+  cells = table[table["dgp"] == "vine"].set_index(["d", "n"])
+  assert len(cells) == 3
+  assert cells["units"].eq(1).all()
+  assert cells.loc[(3, 500), "mean"] == pytest.approx(0.5)
+  assert cells.loc[(5, 500), "mean"] == pytest.approx(0.7)
 
 
 def test_pointwise_pairs_agree_with_the_scores(tmp_path: Path) -> None:
