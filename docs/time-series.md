@@ -148,8 +148,9 @@ independence copula, all on the same margins. The chain mixture holds
 $K = 5$ orders; the vine mixture holds $\min(K, \text{number of vines})$
 distinct structures, drawn as the simulation study draws them, which at
 $d = 3$ is all three. Structures come from training rows verified before the
-first test issue. A relative humidity of exactly
-100 % is moved to 99.95 % when the series is built. `past_observations`
+first test issue. Relative humidity is modeled as a fraction on the probit
+scale, so no draw exceeds saturation; a humidity of exactly 100 % is moved
+to 99.95 % when the series is built. `past_observations`
 chooses $Z$. The copulas are fitted with the simulation study's controls:
 the probit response, the default read-out of every quantile table (the
 margins' too), and `feature_transform`, `"identity"` or `"probit"`, which the

@@ -28,6 +28,7 @@ from npcc.experiments.application.derived import (
 )
 from npcc.experiments.application.forecast import (
   ARMS,
+  MARGINS,
   SAMPLED,
   Margins,
   common_uniforms,
@@ -52,7 +53,7 @@ from npcc.experiments.application.series import (
 )
 from npcc.experiments.study import runner as study_runner
 from npcc.experiments.study._timing import StepTimer
-from npcc.experiments.study.config import load_study
+from npcc.experiments.study.config import load_study, native_table_config
 from tests.conftest import ARForecaster, normal_quantiles
 
 if TYPE_CHECKING:
@@ -179,7 +180,7 @@ def _run(config: Path, *extra: str, folder: str = "run") -> Path:
 
 @pytest.mark.usefixtures("register_ar_forecaster")
 def test_saturation_is_moved_at_loading(config: Path) -> None:
-  """A humidity of exactly 100 % has no density on the logit scale.
+  """A humidity of exactly 100 % has no density on the probit scale.
 
   The series every regression and score reads must hold
   :data:`HUMIDITY_CAP` where the data holds 100, and nothing else may move:
@@ -484,6 +485,33 @@ def test_the_arms_draw_from_common_random_numbers(
   np.testing.assert_array_equal(later_levels, levels[1:])
 
 
+def test_humidity_draws_stay_below_saturation(
+  fitted: tuple[DailySeries, Margins, dict[str, RosenblattMixture]],
+) -> None:
+  """No draw may put the humidity outside ``(0, 100)`` or Td above T.
+
+  A humidity margin on an unbounded scale draws above 100 % in its upper
+  tail, and such a draw derives a dew point above the air temperature, a
+  state the atmosphere does not reach, which the energy score and the dew
+  point's CRPS then reward or punish as if it could. Every sampled arm's
+  draws, the copula's own and the extreme levels ``1e-6`` and ``1 - 1e-6``,
+  must keep the humidity strictly inside the interval and the dew point at
+  most the temperature.
+  """
+  series, margins, mixtures = fitted
+  rows = scored_issues(series)
+  uniforms = simulate(series, mixtures, rows, "cpu", _timer())
+  extremes = np.array([1e-6, 0.5, 1.0 - 1e-6])[None, :, None]
+  uniforms["extremes"] = np.tile(extremes, (len(rows), 1, len(MODELED)))
+  # Columns: temperature, humidity, pressure, then the dew point.
+  temperature, humidity, dew = 0, 1, len(MODELED)
+  for name, u in uniforms.items():
+    draws = inverse_margins(series, margins, u, rows, "cpu")
+    rh = draws[..., humidity]
+    assert ((rh > 0.0) & (rh < 100.0)).all(), name
+    assert (draws[..., dew] <= draws[..., temperature] + 1e-9).all(), name
+
+
 def test_the_draws_come_from_the_margins_read_out(
   fitted: tuple[DailySeries, Margins, dict[str, RosenblattMixture]],
 ) -> None:
@@ -503,51 +531,71 @@ def test_the_draws_come_from_the_margins_read_out(
   draws = inverse_margins(series, margins, uniforms, rows, "cpu")
   x = torch.as_tensor(series.features())
   at = torch.as_tensor(rows).repeat_interleave(7)
-  for j, (model, scale) in enumerate(zip(margins.models, (1.0, 100.0, 1.0))):
-    y = torch.as_tensor(draws[..., j].reshape(-1) / scale)
+  for j, (model, spec) in enumerate(zip(margins.models, MARGINS, strict=True)):
+    y = torch.as_tensor(draws[..., j].reshape(-1) / spec.scale)
     with forecast_at(at):
       back = to_numpy(model.cdf(y, x=x[at])).reshape(len(rows), 7)
     np.testing.assert_allclose(back, uniforms[..., j], atol=1e-6)
 
 
-@pytest.mark.parametrize("feature_transform", ["identity", "probit"])
-def test_the_copula_controls_are_the_studys(feature_transform: str) -> None:
-  """A1's copulas must be fitted as S3's forecasting cells fit theirs.
+@pytest.mark.parametrize("study_config", ["study_s3.toml", "study_s3b.toml"])
+def test_a1_runs_the_estimator_s3_selects(study_config: str) -> None:
+  """A1 must fit the estimator S3 selects its backend with, one window apart.
 
-  The paper reads both with one design: the probit response, one feature
-  transform, the default read-out of every quantile table and the same
-  ``eps``. Two copies of those settings drift apart one edit at a time; the
-  shipped configurations, given the same feature transform, must build the
-  same controls, and the transform the study does not offer is refused.
+  A1's estimator drifted from S3's -- its feature transform, its read-out
+  and its warm-up each changed on one side only -- and nothing noticed. Read
+  from the shipped configurations, every setting of the estimator must
+  agree: the copulas' controls (response and feature transforms, read-out,
+  ``eps``), each regression's backend settings (``min_history``, the
+  checkpoint and any test-time averaging a backend takes; TS-ICL's ``tta``
+  is fixed in its adapter, so both read the same), the margins' read-out,
+  the mixture size, and the margins' response transform. The differences
+  allowed are the pending row, which A1's reporting delay holds out of every
+  window and S3's series does not have, and relative humidity's margin,
+  modeled on the probit of its fraction rather than S3's identity since it
+  is bounded where S3's series are not.
   """
   root = Path(__file__).parents[2] / "configs"
-  study = replace(
-    load_study(root / "study_s3_d3.toml"), feature_transform=feature_transform
-  )
-  cell = next(c for c in study.cells() if c.setting == "forecasting")
-  assert cell.context_length is not None
-  s3 = study_runner.copula_controls(
-    study, cell, cell.backend, torch.device("cpu")
-  )
-  cfg = replace(
-    load_config(root / "application_a1.toml"),
-    feature_transform=feature_transform,
-  )
-  a1 = copula_controls(cfg, cell.context_length, "cpu")
-  for name in (
-    "transform",
-    "feature_transform",
-    "quantile_table_config",
-    "eps",
-    "sinkhorn_iters",
-  ):
-    assert getattr(a1, name) == getattr(s3, name), name
-  assert a1.backend_kwargs is not None and s3.backend_kwargs is not None
-  assert (
-    a1.backend_kwargs["context_length"] == s3.backend_kwargs["context_length"]
-  )
+  study = load_study(root / study_config)
+  a1 = load_config(root / "application_a1.toml")
+  assert a1.k == study.k_max
+  assert a1.feature_transform == study.feature_transform
+  for spec, name in zip(MARGINS, MODELED, strict=True):
+    assert spec.eps == study.eps
+    if name != MODELED[1]:
+      assert spec.transform == study.margin_transform, name
+  assert MARGINS[1].transform == "probit"
+  assert MARGINS[1].transform != study.margin_transform
+  cells = [c for c in study.cells() if c.setting == "forecasting"]
+  assert cells
+  for cell in cells:
+    assert cell.context_length is not None
+    cfg = a1.with_backend(cell.backend)
+    s3 = study_runner.copula_controls(
+      study, cell, cell.backend, torch.device("cpu")
+    )
+    mine = copula_controls(cfg, cell.context_length, "cpu")
+    for name in (
+      "backend",
+      "transform",
+      "feature_transform",
+      "eps",
+      "sinkhorn_iters",
+    ):
+      assert getattr(mine, name) == getattr(s3, name), name
+    if cell.native_levels is None:
+      assert mine.quantile_table_config == s3.quantile_table_config
+      for spec in MARGINS:
+        assert spec.quantile_table_config == native_table_config(None)
+    theirs = dict(study_runner.regression_kwargs(study, cell, cell.backend))
+    ours = cfg.backend_kwargs(cell.context_length)
+    assert ours.pop("pending_rows") == 1
+    assert theirs.pop("pending_rows", 0) == 0
+    path = Path(str(theirs.pop("model_path"))).expanduser()
+    assert Path(str(ours.pop("model_path"))) == path
+    assert ours == theirs
   with pytest.raises(ValueError, match="feature_transform"):
-    replace(cfg, feature_transform="logit")
+    replace(a1, feature_transform="logit")
 
 
 def test_the_backend_is_one_value(
