@@ -1703,6 +1703,7 @@ def _arm_rows(fitted: FittedCell, config: StudyConfig, *, added: bool) -> Rows:
       "decomposition": arm.decomposition,
       "copula_backend": arm.copula_backend,
       "training": None if arm.spec is None else arm.spec.training,
+      "settings": None if arm.spec is None else json.dumps(arm.spec.settings),
       "arm_key": None if arm.spec is None else arm.spec.key,
       "status": "done",
       "added": added,
@@ -1720,6 +1721,7 @@ def _arm_rows(fitted: FittedCell, config: StudyConfig, *, added: bool) -> Rows:
       "decomposition": spec.label,
       "copula_backend": backend,
       "training": spec.training,
+      "settings": json.dumps(spec.settings),
       "arm_key": spec.key,
       "status": "pending",
       "added": False,
@@ -1795,7 +1797,7 @@ def _write_copula_data(cell_dir: Path, fitted: FittedCell) -> None:
   """Write :data:`COPULA_DATA`, whole or not at all."""
   partial = cell_dir / f".{COPULA_DATA}.partial"
   with partial.open("wb") as f:
-    np.savez(f, **_copula_data(fitted))
+    np.savez(f, allow_pickle=False, **_copula_data(fitted))
   os.replace(partial, cell_dir / COPULA_DATA)
 
 
@@ -1876,10 +1878,11 @@ def read_cell_tables(
 
 
 def _arm_order(config: StudyConfig, cell: Cell) -> list[tuple[str, str]]:
-  """The study's arms of a cell, as (decomposition, copula backend), in the
-  order a run without skips fits them."""
+  """A cell's arms, (decomposition, copula backend), in a full run's order."""
   backends = config.copula_backends_for(cell.backend)
-  order = [(g, b) for g in config.decompositions_at(cell.d) for b in backends]
+  order: list[tuple[str, str]] = [
+    (g, b) for g in config.decompositions_at(cell.d) for b in backends
+  ]
   if cell.setting == "unconditional" and TLL in config.references:
     order.append(("vine", TLL))
   if config.independence:
@@ -1902,9 +1905,7 @@ def _in_arm_order(
   arms = zip(frame["decomposition"], frame["copula_backend"], strict=True)
   rank = [position.get((str(g), str(b)), len(order)) for g, b in arms]
   ordered = frame.assign(_rank=rank).sort_values("_rank", kind="stable")
-  return cast(
-    "pd.DataFrame", ordered.drop(columns="_rank").reset_index(drop=True)
-  )
+  return ordered.drop(columns="_rank").reset_index(drop=True)
 
 
 def _write_whole(frame: pd.DataFrame, base: Path, fmt: str) -> None:

@@ -379,6 +379,55 @@ def test_two_trainings_of_a_vine_start_from_one_random_state(
 
 
 @pytest.mark.usefixtures("noisy")
+def test_a_variant_with_its_own_h_folds_leaves_u_and_the_chain_alone(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, training: str
+) -> None:
+  """A vine trained over other folds must not touch what the chain saw.
+
+  The variant overrides the copula's fold count, which partitions the
+  pseudo-observations its higher trees train on; the margins' transforms
+  keep their own five folds. Were the override to reach the stored
+  transforms or the chain's rows, chain less vine would compare a chain
+  that moved with the vine.
+  """
+  folds: list[int] = []
+  fit = RosenblattVinecop.fit
+
+  def spy(
+    self: RosenblattVinecop, data: torch.Tensor, controls: Any, **kw: Any
+  ) -> Any:
+    folds.append(controls.pit_folds)
+    return fit(self, data, controls, **kw)
+
+  config = _config(settings=("iid",), references=(), noise_feature_seed=None)
+  _run(config, tmp_path / "joint")
+  _run(config, tmp_path / "skip", skip=("vine",))
+  (cell,) = _cells(tmp_path / "skip")
+  before = {
+    name: (cell / name).read_bytes()
+    for name in (runner.COPULA_DATA, "points.csv", "cells.csv", "pits.csv")
+  }
+  monkeypatch.setattr(RosenblattVinecop, "fit", spy)
+  _add(config, tmp_path / "skip", runner.ArmSpec("vine", training))
+  assert set(folds) == {2}
+  for name, content in before.items():
+    assert (cell / name).read_bytes() == content, name
+  stored = runner.read_copula_data(cell)
+  assert stored is not None
+  assert set(np.unique(stored["margin_folds"])) == set(range(5))
+  (joint,) = _cells(tmp_path / "joint")
+  for name in ("members", "scores", "pointwise"):
+    mine = pd.read_csv(cell / f"{name}.csv")
+    theirs = pd.read_csv(joint / f"{name}.csv")
+    for frame in (mine, theirs):
+      frame.drop(frame.index[frame["decomposition"] != "chain"], inplace=True)
+    assert mine.to_csv(index=False) == theirs.to_csv(index=False), name
+  arms = pd.read_csv(cell / "arms.csv")
+  mine = arms[arms["decomposition"] == f"vine-{training}"]
+  assert set(mine["settings"]) == {'{"pit_folds": 2}'}
+
+
+@pytest.mark.usefixtures("noisy")
 def test_an_arm_retrained_under_its_old_name_is_refused(
   tmp_path: Path, monkeypatch: pytest.MonkeyPatch, training: str
 ) -> None:
