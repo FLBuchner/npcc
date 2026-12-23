@@ -317,8 +317,13 @@ def test_the_tll_vine_is_fitted_on_the_cells_own_transforms(
   controls = pv.FitControlsVinecop(
     family_set=[pv.BicopFamily.tll], num_threads=1
   )
-  again = pv.Vinecop.from_data(fitted.u.numpy(), controls=controls)
-  want = np.log(np.asarray(again.pdf(fitted.u_test.numpy())))
+  eps = config.eps
+  again = pv.Vinecop.from_data(
+    fitted.u.clamp(eps, 1 - eps).numpy(), controls=controls
+  )
+  want = np.log(
+    np.asarray(again.pdf(fitted.u_test.clamp(eps, 1 - eps).numpy()))
+  )
   np.testing.assert_allclose(tll.member_logs[0].numpy(), want, rtol=1e-12)
   rows, _ = runner.score_cell(fitted, config, base_seed=1)
   scores = pd.DataFrame(rows[runner.TABLES.index("scores")])

@@ -857,27 +857,31 @@ def _fit_members(
   )
 
 
-def _fit_tll(fitted: FittedCell) -> Arm:
+def _fit_tll(fitted: FittedCell, eps: float) -> Arm:
   """Fit the TLL vine on the cell's copula-scale data, on the CPU.
 
   Its structure is Dissmann's and every pair copula pyvinecopulib's TLL,
   fitted on the out-of-fold transforms the ICL arms are fitted on, so the
-  arm differs from them in the copula alone. Every argument it is evaluated
-  at is already clamped inside ``(0, 1)``: the transforms by
-  :class:`~npcc.core.RosenblattDist`, the true ones by the test design.
+  arm differs from them in the copula alone. Every argument it is fitted on
+  or evaluated at is clamped into ``[eps, 1 - eps]``, where the ICL arms'
+  pair copulas clamp theirs.
   """
   timer = fitted.timer
   controls = pv.FitControlsVinecop(
     family_set=[pv.BicopFamily.tll], num_threads=1
   )
-  u = fitted.u_train.detach().cpu().numpy()
-  u_test = fitted.u_test.detach().cpu().numpy()
+
+  def clamped(u: torch.Tensor) -> np.ndarray:
+    return u.detach().cpu().clamp(eps, 1.0 - eps).numpy()
+
+  u, u_test = clamped(fitted.u_train), clamped(fitted.u_test)
+  u_true = clamped(fitted.test.u_true)
   with timer.step("copula_fit", decomposition="vine", copula_backend=TLL):
     vine = pv.Vinecop.from_data(u, controls=controls)
   with timer.step("copula_eval", decomposition="vine", copula_backend=TLL):
     logs = np.log(np.asarray(vine.pdf(u_test)))
   with timer.step("copula_eval_true", decomposition="vine", copula_backend=TLL):
-    at_truth = np.log(np.asarray(vine.pdf(fitted.test.u_true.numpy())))
+    at_truth = np.log(np.asarray(vine.pdf(u_true)))
   return Arm(
     "vine",
     TLL,
@@ -966,7 +970,7 @@ def _fit_arms(fitted: FittedCell, config: StudyConfig, base_seed: int) -> None:
       )
       release_gpu()
   if cell.setting == "unconditional" and TLL in config.references:
-    fitted.arms.append(_fit_tll(fitted))
+    fitted.arms.append(_fit_tll(fitted, config.eps))
   if config.independence:
     zeros = torch.zeros(1, fitted.test.y.shape[0], dtype=torch.float64)
     fitted.arms.append(Arm(INDEPENDENCE, NO_BACKEND, zeros, zeros.clone()))
