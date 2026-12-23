@@ -40,6 +40,7 @@ class _PyTabKitBackend(ConditionalMargin):
     eps: float = 1e-6,
     device: str | torch.device | None = None,
     batch_size: int | None = None,
+    pit_folds: int = 5,
     hpo: bool = False,
     **model_kwargs: Any,  # noqa: ANN401 - forwarded to PyTabKit
   ) -> None:
@@ -49,6 +50,7 @@ class _PyTabKitBackend(ConditionalMargin):
       eps=eps,
       device=device,
       batch_size=batch_size,
+      pit_folds=pit_folds,
     )
     self.hpo = hpo
     self.model_kwargs = dict(model_kwargs)

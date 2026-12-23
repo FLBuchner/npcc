@@ -313,6 +313,7 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
     self.sinkhorn_iters = controls.sinkhorn_iters
     self.projection_grid_size = controls.projection_grid_size
     self.cdf_n_int = controls.cdf_n_int
+    self.pit_folds = controls.pit_folds
 
     self.v_given_ux_: ConditionalMargin = self._make_distribution(
       controls.batch_size
@@ -339,6 +340,7 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
       device=self._device,
       batch_size=batch_size,
       backend_kwargs=self.backend_kwargs,
+      pit_folds=self.pit_folds,
     )
 
   def _projection_axis(self) -> torch.Tensor:
@@ -859,6 +861,43 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
   # Equivalently, hfunc1 = dC/du and hfunc2 = dC/dv.
   # -------------------------------------------------------------------
 
+  def fitted_hfunc1(self) -> torch.Tensor:
+    """``h_1`` at each fitted row, out of fold.
+
+    ``F_{V | U, X}(v_i | u_i, x_i)`` for the rows :meth:`fit` was given, each
+    read off the V|U backend without ``v_i`` in its context -- the
+    :meth:`~npcc.core.margin.ConditionalMargin.fitted_cdf` of that direction.
+    These are the pseudo-observations a vine's next tree is fitted on where
+    this pair's ``hfunc1`` feeds it; :meth:`hfunc1` at the same rows reads them
+    off the model that has seen them.
+
+    Returns
+    -------
+    torch.Tensor, shape (n,)
+        One value per fitted row, kept ``eps`` inside ``(0, 1)``; ``nan``
+        where the backend has none.
+    """
+    return self._kept_inside(self.v_given_ux_.fitted_cdf())
+
+  def fitted_hfunc2(self) -> torch.Tensor:
+    """``h_2`` at each fitted row, out of fold.
+
+    The counterpart of :meth:`fitted_hfunc1`:
+    ``F_{U | V, X}(u_i | v_i, x_i)``, read off the U|V backend without
+    ``u_i`` in its context.
+
+    Returns
+    -------
+    torch.Tensor, shape (n,)
+        One value per fitted row, kept ``eps`` inside ``(0, 1)``; ``nan``
+        where the backend has none.
+    """
+    return self._kept_inside(self.u_given_vx_.fitted_cdf())
+
+  def _kept_inside(self, values: torch.Tensor) -> torch.Tensor:
+    """Clamp ``eps`` inside ``(0, 1)``, as every h-function value is."""
+    return torch.clamp(values, self.eps, 1.0 - self.eps)
+
   def _hfunc1_raw(
     self,
     u: torch.Tensor,
@@ -974,8 +1013,7 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
   ) -> torch.Tensor:
     """One direction's conditional distribution, kept inside ``(0, 1)``."""
     features = self._features(given, self._covariates(x, value.shape[0]))
-    out = margin.cdf(value, x=features)
-    return torch.clamp(out, self.eps, 1.0 - self.eps)
+    return self._kept_inside(margin.cdf(value, x=features))
 
   def _hinv(
     self,

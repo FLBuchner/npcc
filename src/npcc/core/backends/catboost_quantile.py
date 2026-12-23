@@ -71,6 +71,9 @@ class CatBoostQuantileBackend(ConditionalMargin):
     Device used for returned tensors. CatBoost itself runs on the host.
   batch_size
     Maximum number of conditioning rows evaluated in one prediction call.
+  pit_folds
+    Number of folds the fitted rows' probability integral transforms are
+    cross-fitted over.
   iterations
     Number of boosting iterations.
   thread_count
@@ -96,6 +99,7 @@ class CatBoostQuantileBackend(ConditionalMargin):
     eps: float = 1e-6,
     device: str | torch.device | None = None,
     batch_size: int | None = None,
+    pit_folds: int = 5,
     iterations: int = 100,
     thread_count: int | None = None,
     **catboost_params: Any,  # noqa: ANN401 - forwarded to CatBoostRegressor
@@ -106,6 +110,7 @@ class CatBoostQuantileBackend(ConditionalMargin):
       eps=eps,
       device=device,
       batch_size=batch_size,
+      pit_folds=pit_folds,
     )
 
     reserved = sorted(_RESERVED & set(catboost_params))

@@ -82,6 +82,9 @@ class LightGBMQuantileBackend(ConditionalMargin):
     Device used for returned tensors. LightGBM itself runs on the host.
   batch_size
     Maximum number of conditioning rows evaluated in one prediction call.
+  pit_folds
+    Number of folds the fitted rows' probability integral transforms are
+    cross-fitted over.
   n_estimators
     Number of boosting rounds for every booster.
   n_jobs
@@ -110,6 +113,7 @@ class LightGBMQuantileBackend(ConditionalMargin):
     eps: float = 1e-6,
     device: str | torch.device | None = None,
     batch_size: int | None = None,
+    pit_folds: int = 5,
     n_estimators: int = 100,
     n_jobs: int | None = None,
     **lgbm_params: Any,  # noqa: ANN401 - forwarded to lightgbm.train
@@ -120,6 +124,7 @@ class LightGBMQuantileBackend(ConditionalMargin):
       eps=eps,
       device=device,
       batch_size=batch_size,
+      pit_folds=pit_folds,
     )
 
     reserved = sorted(_RESERVED & set(lgbm_params))

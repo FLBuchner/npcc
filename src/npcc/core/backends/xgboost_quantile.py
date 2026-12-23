@@ -68,6 +68,9 @@ class XGBoostQuantileBackend(ConditionalMargin):
     Device used for returned tensors. XGBoost itself runs on the host.
   batch_size
     Maximum number of conditioning rows evaluated in one prediction call.
+  pit_folds
+    Number of folds the fitted rows' probability integral transforms are
+    cross-fitted over.
   n_estimators
     Number of boosting rounds.
   n_jobs
@@ -93,6 +96,7 @@ class XGBoostQuantileBackend(ConditionalMargin):
     eps: float = 1e-6,
     device: str | torch.device | None = None,
     batch_size: int | None = None,
+    pit_folds: int = 5,
     n_estimators: int = 100,
     n_jobs: int | None = None,
     **xgb_params: Any,  # noqa: ANN401 - forwarded to XGBRegressor
@@ -103,6 +107,7 @@ class XGBoostQuantileBackend(ConditionalMargin):
       eps=eps,
       device=device,
       batch_size=batch_size,
+      pit_folds=pit_folds,
     )
 
     reserved = sorted(_RESERVED & set(xgb_params))

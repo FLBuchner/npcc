@@ -43,6 +43,9 @@ class NGBoostBackend(ConditionalMargin):
     Device used for returned tensors.
   batch_size
     Maximum number of conditioning rows evaluated in one prediction call.
+  pit_folds
+    Number of folds the fitted rows' probability integral transforms are
+    cross-fitted over.
   dist
     NGBoost distribution class. The default is ``Normal``.
   **ngb_kwargs
@@ -59,6 +62,7 @@ class NGBoostBackend(ConditionalMargin):
     eps: float = 1e-6,
     device: str | torch.device | None = None,
     batch_size: int | None = None,
+    pit_folds: int = 5,
     dist: type | None = None,
     **ngb_kwargs: object,
   ) -> None:
@@ -68,6 +72,7 @@ class NGBoostBackend(ConditionalMargin):
       eps=eps,
       device=device,
       batch_size=batch_size,
+      pit_folds=pit_folds,
     )
     self._dist = dist if dist is not None else Normal
     self.ngb_kwargs = dict(ngb_kwargs)
