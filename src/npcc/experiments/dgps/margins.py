@@ -3,7 +3,7 @@
 Variable ``j`` given ``X = x`` is ``Y_j = mu_j(x) + sigma_j(x) eps_j`` with
 
 * ``mu_j(x) = a_j (x1 - 1/2)``, ``a_j ~ Unif[-a_max, a_max]``;
-* ``sigma_j(x) = exp(b_j (x2 - 1/2))``, ``b_j ~ Unif[-b_max, b_max]``;
+* ``sigma_j(x) = exp(b_j (x3 - 1/2))``, ``b_j ~ Unif[-b_max, b_max]``;
 * ``eps_j`` standardized (mean 0, variance 1) and cycling over
   :data:`NOISES`: a standard normal, a Student t with 5 degrees of freedom
   scaled by ``sqrt(3/5)``, and a skew-normal with shape ``alpha = 4``
@@ -263,7 +263,7 @@ class LocationScaleMargins:
     a = np.asarray(self.location_slopes)
     b = np.asarray(self.log_scale_slopes)
     mu = (x[:, :1] - 0.5) * a
-    sigma = np.exp((x[:, 1:2] - 0.5) * b)
+    sigma = np.exp((x[:, 2:3] - 0.5) * b)
     return mu, sigma
 
   def cdf(self, y: np.ndarray, x: np.ndarray) -> np.ndarray:
@@ -274,7 +274,8 @@ class LocationScaleMargins:
     y : numpy.ndarray
         Observations, ``(n, d)``.
     x : numpy.ndarray
-        Covariates, ``(n, p)`` with ``p >= 2``: ``x1`` and ``x2`` first.
+        Covariates, ``(n, p)`` with ``p >= 3``: ``x1`` moves the location
+        and ``x3`` the scale.
 
     Returns
     -------
@@ -296,7 +297,7 @@ class LocationScaleMargins:
     y : numpy.ndarray
         Observations, ``(n, d)``.
     x : numpy.ndarray
-        Covariates, ``(n, p)`` with ``p >= 2``.
+        Covariates, ``(n, p)`` with ``p >= 3``.
 
     Returns
     -------
@@ -318,7 +319,7 @@ class LocationScaleMargins:
     u : numpy.ndarray
         Probabilities, ``(n, d)``, in the open unit interval.
     x : numpy.ndarray
-        Covariates, ``(n, p)`` with ``p >= 2``.
+        Covariates, ``(n, p)`` with ``p >= 3``.
 
     Returns
     -------

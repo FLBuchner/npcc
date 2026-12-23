@@ -32,12 +32,11 @@ FAMILIES: tuple[str, ...] = ("clayton", "gumbel", "frank", "gaussian", "joe")
 #: The rotations, in degrees, in the order a truth draws them by index.
 ROTATIONS: tuple[int, ...] = (0, 90, 180, 270)
 
-#: The smallest ``|tau|`` a pair may take. Every truth here stays above it:
-#: the deepest tree of a ``d = 20`` vine sits near ``0.7 ** 19 = 1.1e-3``.
-TAU_MIN: float = 1e-4
+#: The smallest ``|tau|`` the maps accept; the truths stay at 0.05 or above.
+TABLE_TAU_MIN: float = 1e-4
 
-#: The largest ``|tau|`` a pair may take.
-TAU_MAX: float = 0.85
+#: The largest ``|tau|`` the maps accept; the truths stay at 0.70 or below.
+TABLE_TAU_MAX: float = 0.85
 
 _PV_FAMILY: dict[str, pv.BicopFamily] = {
   "clayton": pv.BicopFamily.clayton,
@@ -73,7 +72,7 @@ def tau_to_parameter(family: str, tau: np.ndarray) -> np.ndarray:
   family : str
       One of :data:`FAMILIES`.
   tau : numpy.ndarray
-      Kendall's tau magnitudes in ``[TAU_MIN, TAU_MAX]``, any shape.
+      Kendall's tau magnitudes in ``[TABLE_TAU_MIN, TABLE_TAU_MAX]``, any shape.
 
   Returns
   -------
@@ -81,10 +80,13 @@ def tau_to_parameter(family: str, tau: np.ndarray) -> np.ndarray:
       The parameters, the shape of ``tau``.
   """
   tau = np.asarray(tau, dtype=np.float64)
-  lo, hi = float(tau.min(initial=TAU_MIN)), float(tau.max(initial=TAU_MIN))
-  if lo < TAU_MIN or hi > TAU_MAX:
+  lo, hi = (
+    float(tau.min(initial=TABLE_TAU_MIN)),
+    float(tau.max(initial=TABLE_TAU_MIN)),
+  )
+  if lo < TABLE_TAU_MIN or hi > TABLE_TAU_MAX:
     raise ValueError(
-      f"tau must lie in [{TAU_MIN}, {TAU_MAX}]; got the range [{lo}, {hi}]"
+      f"tau must lie in [{TABLE_TAU_MIN}, {TABLE_TAU_MAX}]; got the range [{lo}, {hi}]"
     )
   match family:
     case "clayton":
