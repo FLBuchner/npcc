@@ -894,15 +894,9 @@ def _normal_scores(u: np.ndarray) -> np.ndarray:
   return to_numpy(torch.special.ndtri(torch.from_numpy(u)), dtype=np.float64)
 
 
-def _gaussian(name: str, inputs: _Inputs) -> CopulaResult:
-  """The Gaussian copula with the training normal scores' correlation.
-
-  The sample correlation is projected onto the positive definite matrices,
-  its eigenvalues floored at ``_EIGEN_FLOOR``, and rescaled to a unit
-  diagonal.
-  """
-  t0 = perf_counter()
-  z = _normal_scores(inputs.u_train)
+def _gaussian_correlation(name: str, pits: np.ndarray) -> np.ndarray:
+  """Fit the same positive definite correlation in both weather studies."""
+  z = _normal_scores(pits)
   sd = np.std(z, axis=0)
   if (sd < _CONSTANT_SD).any():
     raise CopulaFailure(
@@ -913,7 +907,18 @@ def _gaussian(name: str, inputs: _Inputs) -> CopulaResult:
   values, vectors = np.linalg.eigh(sample)
   floored = (vectors * np.maximum(values, _EIGEN_FLOOR)) @ vectors.T
   unit = np.sqrt(np.diag(floored))
-  correlation = floored / unit[:, None] / unit[None, :]
+  return floored / unit[:, None] / unit[None, :]
+
+
+def _gaussian(name: str, inputs: _Inputs) -> CopulaResult:
+  """The Gaussian copula with the training normal scores' correlation.
+
+  The sample correlation is projected onto the positive definite matrices,
+  its eigenvalues floored at ``_EIGEN_FLOOR``, and rescaled to a unit
+  diagonal.
+  """
+  t0 = perf_counter()
+  correlation = _gaussian_correlation(name, inputs.u_train)
   timings = {"fit": perf_counter() - t0}
 
   t0 = perf_counter()

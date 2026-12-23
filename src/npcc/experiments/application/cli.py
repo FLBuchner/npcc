@@ -171,8 +171,11 @@ def main(argv: list[str] | None = None) -> int:
     stations = _stations(getattr(args, "stations", None))
   except argparse.ArgumentTypeError as exc:
     parser.error(str(exc))
-  config = load_config(args.config)
+  from npcc.experiments.application.rolling_data import load_rolling_config
+
+  rolling = load_rolling_config(args.config)
   if args.stage == "fetch":
+    config = rolling or load_config(args.config)
     try:
       digests = fetch_data(config.data_dir, verify_only=args.verify_only)
     except (OSError, RuntimeError, ValueError) as exc:
@@ -191,6 +194,17 @@ def main(argv: list[str] | None = None) -> int:
     device=getattr(args, "device", None),
     min_free_gb=getattr(args, "min_free_gb", None),
   )
+  if rolling is not None:
+    from npcc.experiments.application.rolling_runner import run_rolling
+
+    try:
+      for line in run_rolling(args.stage, rolling, options):
+        print(line)
+    except LowDiskSpaceError as exc:
+      print(f"npcc-application copulas: {exc}", file=sys.stderr)
+      return 3
+    return 0
+  config = load_config(args.config)
   match args.stage:
     case "preflight":
       for line in preflight(config, options):

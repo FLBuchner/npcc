@@ -9,6 +9,10 @@ construction only needs a regressor that can produce a conditional
 predictive distribution (`pdf`, `cdf`, `icdf`), so classical and
 foundation-model regressors slot in on equal footing.
 
+[Single-horizon weather forecasts](docs/rolling-weather.md) use TS-ICL or
+TimesFM 3 for the margins and pair copulas. The three rooted vines share
+first-tree estimates and produce a five-variable forecast by physical derivation.
+
 ---
 
 ## Rosenblatt conditional bivariate copula

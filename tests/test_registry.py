@@ -8,15 +8,19 @@ import pytest
 
 from npcc.core import (
   ConditionalMargin,
+  FitControlsRosenblattBicop,
   InvalidBackendKwargsError,
   MissingBackendDependencyError,
   QuantileTableConfig,
+  RosenblattBicop,
   UnknownBackendError,
   available_backends,
   create_backend,
   documented_n_range,
+  register_backend,
   validate_backend_kwargs,
 )
+from npcc.core.registry import backend_spec
 from tests.conftest import NormalQuantileBackend, hermetic_backend
 
 _BUILTINS = (
@@ -30,6 +34,8 @@ _BUILTINS = (
   "tabicl-finetune",
   "tabpfn-finetune",
   "tabpfn-quantiles",
+  "tsicl",
+  "timesfm",
   "xgboost",
 )
 
@@ -138,3 +144,30 @@ def test_documented_n_range() -> None:
   """The documented sample-size range is reported where one is declared."""
   assert documented_n_range("tabicl") == (300, 48000)
   assert documented_n_range("lightgbm") is None
+
+
+@pytest.mark.parametrize("name", ["tsicl", "timesfm"])
+def test_sequence_capabilities(name: str) -> None:
+  """A time-series model used as a tabular model would read shuffled rows."""
+  spec = backend_spec(name)
+  assert spec.supports_missing_history
+  assert spec.requires_chronological_history
+  assert spec.default_batch_size == 16
+
+
+def test_backend_batch_size() -> None:
+  """Pair construction must not replace a backend limit with the device default."""
+  with hermetic_backend("chunked"):
+    factory = backend_spec("chunked").factory
+    with pytest.raises(ValueError, match="positive integer"):
+      register_backend("chunked", factory, default_batch_size=0)
+    register_backend("chunked", factory, default_batch_size=7)
+    assert create("chunked").batch_size == 7
+    for requested, expected in ((None, 7), (3, 3)):
+      pair = RosenblattBicop(
+        FitControlsRosenblattBicop(backend="chunked", batch_size=requested)
+      )
+      assert pair.batch_size == expected
+      assert (
+        pair.u_given_vx_.batch_size == pair.v_given_ux_.batch_size == expected
+      )

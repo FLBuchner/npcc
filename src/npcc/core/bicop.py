@@ -53,6 +53,7 @@ device before the Cartesian-grid fast path evaluates it.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from copy import copy
 from dataclasses import fields
 from typing import NamedTuple, Self
 
@@ -66,7 +67,7 @@ from pyvinecopulib.core.extend import (
 from pyvinecopulib.utils import ghalton, wdm
 
 from npcc.core._interp import interp
-from npcc.core._placement import TensorPlacement, default_batch_size
+from npcc.core._placement import TensorPlacement
 from npcc.core._transform import TRANSFORMS
 from npcc.core._trim import check_open_unit
 from npcc.core.controls import FitControlsRosenblattBicop
@@ -308,16 +309,27 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
     self.transform = controls.transform
     self.feature_transform = controls.feature_transform
     self._set_placement(controls.device)
-    self.batch_size = controls.batch_size or default_batch_size(self._device)
     self.backend_kwargs = dict(controls.backend_kwargs or {})
     self.sinkhorn_iters = controls.sinkhorn_iters
     self.projection_grid_size = controls.projection_grid_size
     self.cdf_n_int = controls.cdf_n_int
 
-    self.v_given_ux_: ConditionalMargin = self._make_distribution()
-    self.u_given_vx_: ConditionalMargin = self._make_distribution()
+    self.v_given_ux_: ConditionalMargin = self._make_distribution(
+      controls.batch_size
+    )
+    self.u_given_vx_: ConditionalMargin = self._make_distribution(
+      controls.batch_size
+    )
 
-  def _make_distribution(self) -> ConditionalMargin:
+    self.batch_size = self.v_given_ux_.batch_size
+
+  def _reversed(self) -> Self:
+    """Return a view sharing the fitted margins in opposite directions."""
+    view = copy(self)
+    view.v_given_ux_, view.u_given_vx_ = self.u_given_vx_, self.v_given_ux_
+    return view
+
+  def _make_distribution(self, batch_size: int | None) -> ConditionalMargin:
     """Construct one conditional estimator from the active controls."""
     return create_backend(
       self.backend,
@@ -325,7 +337,7 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
       quantile_table_config=self.quantile_table_config,
       eps=self.eps,
       device=self._device,
-      batch_size=self.batch_size,
+      batch_size=batch_size,
       backend_kwargs=self.backend_kwargs,
     )
 
@@ -620,7 +632,7 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
 
     with torch.inference_mode():
       v_given_u, u_given_v = self._directional_pdfs(uv, x)
-      unprojected = 0.5 * (v_given_u + u_given_v)
+      unprojected = self._mean_density(v_given_u, u_given_v)
 
       out: dict[int | None, torch.Tensor] = {}
       grids: _ProjectionGrids | None = None
@@ -667,6 +679,13 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
     x_t = self._covariates(x, uv_t.shape[0])
     with torch.inference_mode():
       return self._directional_pdfs(uv_t, x_t)
+
+  @staticmethod
+  def _mean_density(
+    forward: torch.Tensor, reverse: torch.Tensor
+  ) -> torch.Tensor:
+    """Combine the two directional estimates before any projection."""
+    return 0.5 * (forward + reverse)
 
   def _directional_pdfs(
     self, uv: torch.Tensor, x: torch.Tensor
@@ -973,8 +992,10 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
     a value no copula argument can take.
     """
     features = self._features(given, self._covariates(x, level.shape[0]))
-    out = margin.icdf(level, x=features)
+    return self._checked_inverse(margin.icdf(level, x=features))
 
+  def _checked_inverse(self, out: torch.Tensor) -> torch.Tensor:
+    """Keep scalar and batched inversions on the same copula domain."""
     if not torch.isfinite(out).all():
       raise ValueError("Inverse h-function returned non-finite values.")
     if torch.any((out < 0) | (out > 1)):

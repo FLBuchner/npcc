@@ -5,7 +5,7 @@ A quantile backend predicts, for every conditioning row, the quantiles
 where such a table becomes a distribution -- a density, a distribution function
 and a quantile function that agree with one another -- in three steps.
 
-**The levels are a normal grid.** ``alpha_k = Phi(t_k)`` with ``t_k`` equally
+**The default levels are a normal grid.** ``alpha_k = Phi(t_k)`` with ``t_k`` equally
 spaced on ``[-L, L]``. This is pyvinecopulib's grid for nonparametric pair
 copulas, laid on the probability axis instead of the unit square: the levels
 crowd into the tails, where a quantile function bends, and thin out in the
@@ -17,7 +17,9 @@ in ``alpha``, so between knots
 hold exactly and in closed form: the density is the derivative of the
 distribution function, the quantile function is its inverse, and a normal
 distribution on the modeled scale -- a straight line in ``t`` -- is reproduced
-exactly.
+exactly. Explicit native levels instead use their actual normal scores,
+including unequal spacing; their endpoint probabilities determine each tail
+mass separately. No native prediction is relabeled as a normal-grid level.
 
 **The table is smoothed.** A fitted table is noisy across levels, the more so
 when each level is a separate model, and the density -- ``phi(t)`` over the
@@ -132,8 +134,71 @@ def smoother(m: int, limit: float, bandwidth: float) -> torch.Tensor:
   return cast("torch.Tensor", torch.linalg.solve(w + penalty, w))
 
 
+def native_smoother(
+  levels: torch.Tensor, scores: torch.Tensor, bandwidth: float
+) -> torch.Tensor:
+  """Build the divided-difference smoother for an irregular grid.
+
+  Parameters
+  ----------
+  levels : torch.Tensor
+      Native probabilities.
+  scores : torch.Tensor
+      Normal scores of the probabilities.
+  bandwidth : float
+      Bandwidth in normal-score units.
+
+  Returns
+  -------
+  torch.Tensor
+      Square smoothing matrix on the grid's device.
+  """
+  weight = normal_pdf(scores).square() / (levels * (1.0 - levels))
+  w = torch.diag(weight / weight.max())
+  eye = torch.eye(len(levels), dtype=levels.dtype, device=levels.device)
+  first = torch.diff(eye, dim=0) / torch.diff(scores).unsqueeze(1)
+  widths = (scores[2:] - scores[:-2]) / 2.0
+  second = torch.diff(first, dim=0) / widths.unsqueeze(1)
+  penalty = bandwidth**4 * second.T @ second
+  return cast("torch.Tensor", torch.linalg.solve(w + penalty, w))
+
+
+@lru_cache(maxsize=16)
+@torch.inference_mode(False)
+def cached_native_smoother(
+  levels: tuple[float, ...],
+  bandwidth: float,
+  dtype: torch.dtype,
+  device: torch.device,
+) -> torch.Tensor:
+  """Reuse the matrix across forecasts with the same native probabilities.
+
+  Even when first requested under inference mode, the matrix must be a
+  regular tensor so autograd can save it for differentiating quantiles.
+
+  Parameters
+  ----------
+  levels : tuple of float
+      Native probabilities in increasing order.
+  bandwidth : float
+      Bandwidth in normal-score units.
+  dtype : torch.dtype
+      Working precision of the quantile table.
+  device : torch.device
+      Placement of the quantile table.
+
+  Returns
+  -------
+  torch.Tensor
+      Shared smoothing matrix.
+  """
+  grid = torch.tensor(levels, dtype=dtype, device=device)
+  scores = cast("torch.Tensor", torch.special.ndtri(grid))
+  return native_smoother(grid, scores, bandwidth)
+
+
 class QuantileTable:
-  """A distribution per row, from a table of quantiles at normal-grid levels.
+  """A distribution per row, from quantiles at declared probability levels.
 
   Parameters
   ----------
@@ -151,6 +216,11 @@ class QuantileTable:
       none.
   min_slope : float
       Floor on every slope, as a fraction of the row's mean slope.
+  levels : torch.Tensor, optional
+      Actual strictly increasing probability levels, shape ``(m,)``, inside
+      ``(0, 1)``. If omitted, use the normal grid described by ``limit``.
+      Native levels use a divided-difference smoothing penalty, which leaves
+      straight lines in normal scores unchanged.
   """
 
   def __init__(
@@ -162,18 +232,52 @@ class QuantileTable:
     eps: float,
     smoothing: float,
     min_slope: float,
+    levels: torch.Tensor | None = None,
   ) -> None:
     q = torch.sort(quantiles, dim=1).values
     n_rows, m = q.shape
-    step = 2.0 * limit / (m - 1)
+    if levels is None:
+      scores = normal_scores(m, limit, device=q.device, dtype=q.dtype)
+      step: float | torch.Tensor = 2.0 * limit / (m - 1)
+      span: float | torch.Tensor = 2.0 * limit
+      lower_mass = upper_mass = 0.5 * math.erfc(limit / math.sqrt(2.0))
+    else:
+      levels = levels.to(q)
+      if (
+        levels.ndim != 1
+        or levels.numel() != m
+        or m < 2
+        or not bool(torch.isfinite(levels).all())
+        or not bool(((levels > 0) & (levels < 1)).all())
+        or not bool((torch.diff(levels) > 0).all())
+      ):
+        raise ValueError(
+          "QuantileTable levels must be a strictly increasing vector in "
+          f"(0, 1) with {m} entries; got {levels}"
+        )
+      scores = cast("torch.Tensor", torch.special.ndtri(levels))
+      step = torch.diff(scores)
+      span = scores[-1] - scores[0]
+      lower_mass, upper_mass = levels[0].clone(), 1.0 - levels[-1]
     mid = m // 2
 
     fitted = q
     if smoothing > 0.0:
-      fitted = q @ smoother(m, limit, smoothing).to(q).T
+      if levels is None:
+        fitted = q @ smoother(m, limit, smoothing).to(q).T
+      else:
+        # Differentiable grids need a fresh graph. Keep unusually large
+        # matrices out of the cache so it holds at most 8 MiB in float64.
+        if levels.requires_grad or m > 256:
+          matrix = native_smoother(levels, scores, smoothing)
+        else:
+          matrix = cached_native_smoother(
+            tuple(levels.tolist()), smoothing, q.dtype, q.device
+          )
+        fitted = q @ matrix.T
 
     slope = (fitted[:, 1:] - fitted[:, :-1]) / step
-    mean_slope = (q[:, -1:] - q[:, :1]) / (2.0 * limit)
+    mean_slope = (q[:, -1:] - q[:, :1]) / span
     # The last line of defense against a row with no spread at all, which a
     # relative floor cannot lift: below this a slope is rounding noise.
     resolution = torch.finfo(q.dtype).eps * (1.0 + q[:, mid : mid + 1].abs())
@@ -190,18 +294,25 @@ class QuantileTable:
     self._transform = transform
     self._eps = eps
     self._limit = limit
-    self._step = step
-    self._scores = normal_scores(m, limit, device=q.device, dtype=q.dtype)
+    self._uniform = levels is None
+    self._step = 2.0 * limit / (m - 1)
+    self._scores = scores
     self._knots = knots.contiguous()
     self._slope = slope
     self._n_rows = n_rows
-    # Mass beyond each end of the table; the grid is symmetric.
-    self._tail_mass = 0.5 * math.erfc(limit / math.sqrt(2.0))
+    self._lower_mass = lower_mass
+    self._upper_mass = upper_mass
 
     lo, hi = transform.support
     cells = min(TAIL_CELLS, m - 1)
     tail_floor = torch.maximum(TAIL_MIN_SLOPE * mean_slope, resolution)
-    edge_density = math.exp(-0.5 * limit * limit) / math.sqrt(2.0 * math.pi)
+    if levels is None:
+      lower_density = upper_density = math.exp(
+        -0.5 * limit * limit
+      ) / math.sqrt(2.0 * math.pi)
+    else:
+      lower_density = normal_pdf(scores[0])
+      upper_density = normal_pdf(scores[-1])
     tiny = torch.finfo(q.dtype).tiny
 
     self._lower_finite = math.isfinite(lo)
@@ -210,10 +321,10 @@ class QuantileTable:
       self._lower_width = (y_first - lo).clamp_min(tiny)
     else:
       lower_slope = (knots[:, cells : cells + 1] - knots[:, :1]) / (
-        cells * step
+        cells * step if levels is None else scores[cells] - scores[0]
       )
       lower_slope = torch.maximum(lower_slope, tail_floor)
-      self._lower_rate = edge_density / (lower_slope * self._tail_mass)
+      self._lower_rate = lower_density / (lower_slope * lower_mass)
 
     self._upper_finite = math.isfinite(hi)
     if self._upper_finite:
@@ -221,10 +332,10 @@ class QuantileTable:
       self._upper_width = (hi - y_last).clamp_min(tiny)
     else:
       upper_slope = (knots[:, -1:] - knots[:, -1 - cells : m - cells]) / (
-        cells * step
+        cells * step if levels is None else scores[-1] - scores[-1 - cells]
       )
       upper_slope = torch.maximum(upper_slope, tail_floor)
-      self._upper_rate = edge_density / (upper_slope * self._tail_mass)
+      self._upper_rate = upper_density / (upper_slope * upper_mass)
 
   @property
   def knots(self) -> torch.Tensor:
@@ -277,15 +388,15 @@ class QuantileTable:
     lo, hi = self._transform.support
     y_in = y.clamp(lo, hi)
     first, last = self._knots[:, :1], self._knots[:, -1:]
-    mass = self._tail_mass
+    lower_mass, upper_mass = self._lower_mass, self._upper_mass
     if self._lower_finite:
-      lower = mass * (y_in - lo) / self._lower_width
+      lower = lower_mass * (y_in - lo) / self._lower_width
     else:
-      lower = mass * torch.exp(self._lower_rate * (z - first))
+      lower = lower_mass * torch.exp(self._lower_rate * (z - first))
     if self._upper_finite:
-      upper = 1.0 - mass * (hi - y_in) / self._upper_width
+      upper = 1.0 - upper_mass * (hi - y_in) / self._upper_width
     else:
-      upper = 1.0 - mass * torch.exp(-self._upper_rate * (z - last))
+      upper = 1.0 - upper_mass * torch.exp(-self._upper_rate * (z - last))
 
     out = torch.where(z < first, lower, out)
     return torch.where(z > last, upper, out)
@@ -311,20 +422,22 @@ class QuantileTable:
     out = normal_pdf(score) / slope * jacobian
 
     first, last = self._knots[:, :1], self._knots[:, -1:]
-    mass = self._tail_mass
+    lower_mass, upper_mass = self._lower_mass, self._upper_mass
     if self._lower_finite:
-      lower = (mass / self._lower_width).expand_as(out)
+      lower = (lower_mass / self._lower_width).expand_as(out)
     else:
       rate = self._lower_rate
-      lower = mass * rate * torch.exp(rate * (z - first)) * jacobian
+      lower = lower_mass * rate * torch.exp(rate * (z - first)) * jacobian
     if self._upper_finite:
-      upper = (mass / self._upper_width).expand_as(out)
+      upper = (upper_mass / self._upper_width).expand_as(out)
     else:
       rate = self._upper_rate
-      upper = mass * rate * torch.exp(-rate * (z - last)) * jacobian
+      upper = upper_mass * rate * torch.exp(-rate * (z - last)) * jacobian
 
     out = torch.where(z < first, lower, out)
-    return torch.where(z > last, upper, out)
+    out = torch.where(z > last, upper, out)
+    lo, hi = self._transform.support
+    return torch.where((y < lo) | (y > hi), torch.zeros_like(out), out)
 
   def icdf(self, p: torch.Tensor) -> torch.Tensor:
     """Evaluate the quantile function at levels ``p``, on the response scale.
@@ -343,28 +456,32 @@ class QuantileTable:
     self._check_rows(p)
     m = self._knots.shape[1]
     score = torch.special.ndtri(p)
-    cell = torch.floor((score + self._limit) / self._step).long()
+    if self._uniform:
+      cell = torch.floor((score + self._limit) / self._step).long()
+    else:
+      cell = torch.searchsorted(self._scores, score.contiguous()) - 1
     cell = cell.clamp(0, m - 2)
     z = self._knots.gather(1, cell) + self._slope.gather(1, cell) * (
       score - self._scores[cell]
     )
     out = self._transform.inverse(z)
 
-    mass = self._tail_mass
+    lower_mass, upper_mass = self._lower_mass, self._upper_mass
     if self._lower_finite:
       lo = self._transform.support[0]
-      lower = lo + p / mass * self._lower_width
+      lower = lo + p / lower_mass * self._lower_width
     else:
       lower = self._transform.inverse(
-        self._knots[:, :1] + torch.log(p / mass) / self._lower_rate
+        self._knots[:, :1] + torch.log(p / lower_mass) / self._lower_rate
       )
     if self._upper_finite:
       hi = self._transform.support[1]
-      upper = hi - (1.0 - p) / mass * self._upper_width
+      upper = hi - (1.0 - p) / upper_mass * self._upper_width
     else:
       upper = self._transform.inverse(
-        self._knots[:, -1:] - torch.log((1.0 - p) / mass) / self._upper_rate
+        self._knots[:, -1:]
+        - torch.log((1.0 - p) / upper_mass) / self._upper_rate
       )
 
-    out = torch.where(score < -self._limit, lower, out)
-    return torch.where(score > self._limit, upper, out)
+    out = torch.where(score < self._scores[0], lower, out)
+    return torch.where(score > self._scores[-1], upper, out)

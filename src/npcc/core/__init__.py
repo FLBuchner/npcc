@@ -29,6 +29,7 @@ from npcc.core.registry import (
   register_backend,
   validate_backend_kwargs,
 )
+from npcc.core.rolling import RollingVines, fit_rolling_vines
 from npcc.core.vinecop import RosenblattVinecop
 from npcc.core.vinedist import RosenblattVinedist
 
@@ -43,6 +44,7 @@ __all__ = [
   "MissingBackendDependencyError",
   "NpccError",
   "QuantileTableConfig",
+  "RollingVines",
   "RosenblattBicop",
   "RosenblattVinecop",
   "RosenblattVinedist",
@@ -51,6 +53,7 @@ __all__ = [
   "available_backends",
   "create_backend",
   "documented_n_range",
+  "fit_rolling_vines",
   "register_backend",
   "validate_backend_kwargs",
 ]

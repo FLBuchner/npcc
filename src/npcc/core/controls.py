@@ -44,8 +44,8 @@ class FitControlsRosenblattBicop:
     available and CPU otherwise; input data is placed onto the resolved device
     rather than read for one.
   batch_size
-    Default backend inference batch size. If omitted, 400 is used on CPU and
-    2000 on CUDA.
+    Inference batch size. If omitted, use the backend default or, when
+    none is declared, 400 on CPU and 2000 on CUDA.
   backend_kwargs
     Backend-specific constructor arguments.
   sinkhorn_iters

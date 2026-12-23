@@ -34,6 +34,8 @@ from npcc.core.margin import ConditionalMargin, QuantileTableConfig
 
 BackendFactory = Callable[..., ConditionalMargin]
 
+ONE_STEP_BATCH_SIZE = 16
+
 _JSON_SCALARS = (bool, int, float, str)
 
 
@@ -47,11 +49,27 @@ class BackendSpec:
   own, and checks each value against the type it names, so typos fail at
   config-load time instead of hours into a run. ``n_range`` is the backend's
   documented sample-size range.
+
+  A backend requiring chronological history cannot fit shuffled rows.
+  Support for missing slots is separate, as some sequence models require
+  complete histories. A declared batch size overrides the device default
+  when the caller leaves batch size unset.
   """
 
   factory: BackendFactory
   kwarg_types: Mapping[str, type] | None = None
   n_range: tuple[int | None, int | None] | None = None
+  supports_missing_history: bool = False
+  requires_chronological_history: bool = False
+  default_batch_size: int | None = None
+
+  def __post_init__(self) -> None:
+    if self.default_batch_size is not None and (
+      type(self.default_batch_size) is not int or self.default_batch_size < 1
+    ):
+      raise ValueError(
+        f"BackendSpec.default_batch_size must be a positive integer; got {self.default_batch_size}"
+      )
 
 
 _REGISTRY: dict[str, BackendSpec] = {}
@@ -63,12 +81,18 @@ def register_backend(
   *,
   kwarg_types: Mapping[str, type] | None = None,
   n_range: tuple[int | None, int | None] | None = None,
+  supports_missing_history: bool = False,
+  requires_chronological_history: bool = False,
+  default_batch_size: int | None = None,
 ) -> None:
   """Register ``factory`` under ``name`` (overwrites any existing entry)."""
   _REGISTRY[name] = BackendSpec(
     factory=factory,
     kwarg_types=None if kwarg_types is None else dict(kwarg_types),
     n_range=n_range,
+    supports_missing_history=supports_missing_history,
+    requires_chronological_history=requires_chronological_history,
+    default_batch_size=default_batch_size,
   )
 
 
@@ -77,7 +101,8 @@ def available_backends() -> list[str]:
   return sorted(_REGISTRY)
 
 
-def _spec(name: str) -> BackendSpec:
+def backend_spec(name: str) -> BackendSpec:
+  """Read a registered backend's capabilities without loading its adapter."""
   try:
     return _REGISTRY[name]
   except KeyError:
@@ -111,7 +136,7 @@ def validate_backend_kwargs(name: str, kwargs: Mapping[str, object]) -> None:
   Always checks JSON shape; when the spec declares ``kwarg_types`` it also
   rejects unknown keys and type-checks the rest.
   """
-  spec = _spec(name)
+  spec = backend_spec(name)
   for key, value in kwargs.items():
     if not _is_json(value):
       raise InvalidBackendKwargsError(
@@ -136,7 +161,7 @@ def validate_backend_kwargs(name: str, kwargs: Mapping[str, object]) -> None:
 
 def documented_n_range(name: str) -> tuple[int | None, int | None] | None:
   """Return the backend's documented ``(min_n, max_n)`` range, if declared."""
-  return _spec(name).n_range
+  return backend_spec(name).n_range
 
 
 def create_backend(
@@ -155,7 +180,7 @@ def create_backend(
   (unknown or mis-typed keys raise :class:`InvalidBackendKwargsError`) and then
   forwarded to the factory alongside the common construction kwargs.
   """
-  spec = _spec(name)
+  spec = backend_spec(name)
   kwargs = dict(backend_kwargs or {})
   validate_backend_kwargs(name, kwargs)
   return spec.factory(
@@ -163,7 +188,7 @@ def create_backend(
     quantile_table_config=quantile_table_config,
     eps=eps,
     device=device,
-    batch_size=batch_size,
+    batch_size=spec.default_batch_size if batch_size is None else batch_size,
     **kwargs,
   )
 
@@ -181,6 +206,9 @@ def _register_builtin(
   install_hint: str | None = None,
   kwarg_types: Mapping[str, type] | None = None,
   n_range: tuple[int | None, int | None] | None = None,
+  supports_missing_history: bool = False,
+  requires_chronological_history: bool = False,
+  default_batch_size: int | None = None,
 ) -> None:
   """Register a factory that imports its adapter when called, not now.
 
@@ -199,6 +227,12 @@ def _register_builtin(
       A message to raise instead of the generic missing-extra one.
   kwarg_types : mapping of str to type, optional
       Forwarded to :func:`register_backend`.
+  supports_missing_history : bool
+      Allow all-missing rows in historical windows.
+  requires_chronological_history : bool
+      Require rows in temporal order.
+  default_batch_size : int, optional
+      Inference batch size when the caller does not specify one.
   n_range : tuple, optional
       Forwarded to :func:`register_backend`.
   """
@@ -223,7 +257,15 @@ def _register_builtin(
       raise MissingBackendDependencyError(install_hint) from exc
     return backend_class(**kwargs)
 
-  register_backend(name, factory, kwarg_types=kwarg_types, n_range=n_range)
+  register_backend(
+    name,
+    factory,
+    kwarg_types=kwarg_types,
+    n_range=n_range,
+    supports_missing_history=supports_missing_history,
+    requires_chronological_history=requires_chronological_history,
+    default_batch_size=default_batch_size,
+  )
 
 
 _FINETUNE_KWARGS: dict[str, type] = {
@@ -260,6 +302,32 @@ _register_builtin(
     "mae_loss_weight": float,
   },
   n_range=(None, 50_000),
+)
+_register_builtin(
+  "timesfm",
+  "npcc.core.backends.timesfm:TimesFMBackend",
+  extra="timesfm",
+  supports_missing_history=True,
+  requires_chronological_history=True,
+  default_batch_size=ONE_STEP_BATCH_SIZE,
+  kwarg_types={
+    "model_path": str,
+    "context_length": int,
+    "history_columns": int,
+  },
+)
+_register_builtin(
+  "tsicl",
+  "npcc.core.backends.tsicl:TSICLBackend",
+  install_hint="TS-ICL requires Python >=3.12 and pip install npcc[tsicl].",
+  supports_missing_history=True,
+  requires_chronological_history=True,
+  default_batch_size=ONE_STEP_BATCH_SIZE,
+  kwarg_types={
+    "model_path": str,
+    "context_length": int,
+    "history_columns": int,
+  },
 )
 _register_builtin(
   "ngboost",

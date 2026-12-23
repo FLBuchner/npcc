@@ -32,6 +32,7 @@ import torch
 
 from npcc.core.controls import Transform
 from npcc.core.errors import EstimatorConfigError
+from npcc.core.registry import backend_spec
 from npcc.experiments.application.data import (
   DATA_SHA256,
   DEFAULT_DATA_DIR,
@@ -407,6 +408,12 @@ class ApplicationConfig:
         f"pair is an npcc backend; got the external {external}"
       )
     backends = [e.backend for e in self.estimators]
+    if any(
+      backend_spec(name).requires_chronological_history for name in backends
+    ):
+      raise EstimatorConfigError(
+        "Time-series backends require chronological histories. Use a [rolling] study."
+      )
     if len(set(backends)) != len(backends):
       raise EstimatorConfigError(
         f"estimators must name each backend once, since a marginal model "

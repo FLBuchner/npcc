@@ -5,12 +5,13 @@ A conditional margin represents the distribution of a univariate response
 :class:`MarginBase` contract and adds the Cartesian-grid evaluation methods
 NPCC pair copulas use.
 
-Every backend says what it knows about ``Y | X`` the same way: as the
+By default, backends describe ``Y | X`` through the
 conditional quantiles
 
     Q(alpha_k | x),   alpha_k = Phi(t_k),   t_k equally spaced on [-L, L],
 
-of the modeled response, and the margin -- density, distribution function and
+of the modeled response. A fixed-grid backend supplies its own probability
+levels. The margin -- density, distribution function and
 quantile function -- is read off that table. How it is read, and how its tails
 are closed, is described in :mod:`npcc.core._quantile_table`.
 
@@ -527,11 +528,34 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
         shape the library documents.
     """
     table = torch.as_tensor(
-      np.asarray(predicted), dtype=x.dtype, device=x.device
+      predicted
+      if isinstance(predicted, torch.Tensor)
+      else np.asarray(predicted),
+      dtype=x.dtype,
+      device=x.device,
     )
     if table.ndim == 1:
       return table.reshape(1, -1)
     return table.T if levels_first and table.ndim == 2 else table
+
+  def _native_levels(self, x: torch.Tensor) -> torch.Tensor | None:
+    """Supply the fixed probability grid for a model with a quantile head."""
+    return None
+
+  def _reconstruct(
+    self, table: torch.Tensor, levels: torch.Tensor | None
+  ) -> QuantileTable:
+    """Apply the same response scale to shared and independent histories."""
+    cfg = self.quantile_table_config
+    return QuantileTable(
+      table,
+      limit=cfg.normal_limit,
+      levels=levels,
+      transform=self._response_transform,
+      eps=self.eps,
+      smoothing=cfg.smoothing,
+      min_slope=cfg.min_slope,
+    )
 
   def _predict_quantile_table(
     self,
@@ -573,7 +597,10 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
       and torch.equal(last[0], x)
     ):
       return last[5]
-    alphas = cfg.alphas(device=x.device, dtype=x.dtype)
+    levels = self._native_levels(x)
+    alphas = (
+      cfg.alphas(device=x.device, dtype=x.dtype) if levels is None else levels
+    )
     n_alphas = alphas.shape[0]
     distinct, inverse = torch.unique(x, dim=0, return_inverse=True)
     n_obs = distinct.shape[0]
@@ -601,14 +628,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
       else torch.empty((0, n_alphas), dtype=torch.float64, device=self._device)
     )
 
-    out = QuantileTable(
-      table,
-      limit=cfg.normal_limit,
-      transform=self._response_transform,
-      eps=self.eps,
-      smoothing=cfg.smoothing,
-      min_slope=cfg.min_slope,
-    )
+    out = self._reconstruct(table, levels)
     # A copy of the rows, so a caller that later edits its tensor in place
     # cannot make a stale table look current.
     self._last_table = (

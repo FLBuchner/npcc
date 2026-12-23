@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from npcc.core import registry
 from npcc.core.errors import EstimatorConfigError
 from npcc.experiments.application.config import (
   EMOS_MODEL,
@@ -432,3 +433,20 @@ def test_a_selection_with_empty_or_shared_splits_is_refused(
       train=train or (dt.date(2017, 1, 1), dt.date(2020, 12, 31)),
       test=test or (dt.date(2021, 1, 1), dt.date(2021, 12, 31)),
     )
+
+
+@pytest.mark.usefixtures("register_linear_gaussian_backend")
+def test_chronological_estimator(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """Even a newly registered sequence model must bypass shuffled tabular folds."""
+  name = "linear-gaussian"
+  monkeypatch.setitem(
+    registry._REGISTRY,
+    name,
+    dataclasses.replace(
+      registry.backend_spec(name), requires_chronological_history=True
+    ),
+  )
+  with pytest.raises(EstimatorConfigError, match="chronological histories"):
+    load_config(_write(tmp_path, config_text(Path("data"))))

@@ -44,6 +44,9 @@ _OPTIONAL = (
   "pytabkit",
   "synthefy_nori",
   "tabicl",
+  "timesfm",
+  "timesfm3",
+  "tsicl",
   "xgboost",
 )
 
