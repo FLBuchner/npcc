@@ -237,11 +237,8 @@ def test_the_scores_are_means_of_the_stored_log_ratios(
   scores = pd.DataFrame(rows[runner.TABLES.index("scores")])
   assert sorted(set(scores["n_test"])) == [8, 16, 32]
   assert len(points) == 32
-  for (decomposition, member), frame in pointwise.groupby(
-    ["decomposition", "member"]
-  ):
-    if member != 0:
-      continue
+  first = pointwise[pointwise["member"] == 0]
+  for decomposition, frame in first.groupby("decomposition"):
     ratios = frame.sort_values("test_index")
     for size in (8, 16, 32):
       row = scores[
@@ -442,20 +439,17 @@ def test_the_prefix_summary_pairs_arms_point_by_point(
   summary = runner.prefix_summary(tables["cells"], config, tmp_path, "csv")
   scores = tables["scores"]
   assert sorted(set(summary["n_test"])) == [8, 16, 32]
-  for row in summary.itertuples():
-    picked = []
-    for side in ("a", "b"):
-      decomposition = getattr(row, f"decomposition_{side}")
-      k = getattr(row, f"k_{side}")
-      picked.append(
-        scores[
-          (scores["decomposition"] == decomposition)
-          & (scores["k"] == k)
-          & (scores["metric"] == row.metric)
-          & (scores["n_test"] == row.n_test)
-        ]["value"].iloc[0]
-      )
-    assert row.diff_mean == pytest.approx(picked[0] - picked[1], abs=1e-10)
+  for row in summary.to_dict("records"):
+    picked = [
+      scores[
+        (scores["decomposition"] == row[f"decomposition_{side}"])
+        & (scores["k"] == row[f"k_{side}"])
+        & (scores["metric"] == row["metric"])
+        & (scores["n_test"] == row["n_test"])
+      ]["value"].iloc[0]
+      for side in ("a", "b")
+    ]
+    assert row["diff_mean"] == pytest.approx(picked[0] - picked[1], abs=1e-10)
 
 
 _TOML = """

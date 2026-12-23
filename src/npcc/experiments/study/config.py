@@ -476,7 +476,8 @@ class StudyConfig:
     for folds in self.pit_folds:
       _positive("pit_folds", folds)
     _positive("test_points", self.test_points, 2)
-    _distinct("test_prefixes", self.test_prefixes)
+    if self.test_prefixes:
+      _distinct("test_prefixes", self.test_prefixes)
     for size in self.test_prefixes:
       if type(size) is not int or not 2 <= size < self.test_points:
         raise ValueError(

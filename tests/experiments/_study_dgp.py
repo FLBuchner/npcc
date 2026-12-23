@@ -28,7 +28,10 @@ def _std_normal_icdf(u: torch.Tensor) -> torch.Tensor:
 
 def _gaussian_logpdf(z: torch.Tensor, chol: torch.Tensor) -> torch.Tensor:
   """Centered Gaussian log density of rows ``z`` given Cholesky factors."""
-  white = torch.linalg.solve_triangular(chol, z.unsqueeze(-1), upper=False)
+  white = cast(
+    "torch.Tensor",
+    torch.linalg.solve_triangular(chol, z.unsqueeze(-1), upper=False),
+  )
   half_logdet = torch.diagonal(chol, dim1=-2, dim2=-1).log().sum(dim=-1)
   quad = white.squeeze(-1).square().sum(dim=-1)
   return -0.5 * (quad + z.shape[-1] * _LOG_2PI) - half_logdet
@@ -60,7 +63,7 @@ class GaussianTruth:
     eye = torch.eye(self.d, dtype=torch.float64)
     corr = (1.0 - r) * eye + r
     mean = (full[:, 1:2] - 0.5).expand(-1, self.d)
-    return mean, torch.linalg.cholesky(corr)
+    return mean, cast("torch.Tensor", torch.linalg.cholesky(corr))
 
   def sample_x(self, n: int, generator: torch.Generator) -> torch.Tensor:
     return torch.rand(n, self.p, generator=generator, dtype=torch.float64)
@@ -124,8 +127,7 @@ def sobol_test_points(
   engine = torch.quasirandom.SobolEngine(
     dgp.p + dgp.d, scramble=True, seed=seed
   )
-  q = cast("torch.Tensor", engine.draw(m, dtype=torch.float64))
-  q = q.clamp(1e-12, 1.0 - 1e-12)
+  q = engine.draw(m, dtype=torch.float64).clamp(1e-12, 1.0 - 1e-12)
   x = q[:, : dgp.p]
   z = math.sqrt(2.0) * torch.erfinv(2.0 * q[:, dgp.p :] - 1.0)
   return x, dgp.from_normal_scores(z, x)

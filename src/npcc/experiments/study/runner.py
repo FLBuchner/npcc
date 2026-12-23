@@ -1285,7 +1285,7 @@ def paired_summary(scores: pd.DataFrame, config: StudyConfig) -> pd.DataFrame:
   )
   diffs["diff_se"] = diffs["diff_sd"] / np.sqrt(diffs["pairs"])
   diffs = diffs.drop(columns=["diff_sd", "pairs"])
-  return cast("pd.DataFrame", arms.merge(diffs, on=keys, how="left"))
+  return arms.merge(diffs, on=keys, how="left")
 
 
 def _replicate_ratios(
@@ -1300,7 +1300,8 @@ def _replicate_ratios(
     by_arm = pointwise.sort_values(["member", "test_index"]).groupby(
       ["decomposition", "copula_backend"], sort=False
     )
-    for (decomposition, copula_backend), frame in by_arm:
+    for names, frame in by_arm:
+      decomposition, copula_backend = cast("tuple[str, str]", names)
       k = int(frame["member"].max()) + 1
       ratios = {
         metric: mixture_log_density(
