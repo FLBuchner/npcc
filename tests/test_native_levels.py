@@ -398,7 +398,8 @@ def _kl_to_the_normal(
   """KL divergence from ``Normal(mean, scale)`` to its table on ``levels``.
 
   The table is the normal's 99 native quantiles, read through a forecaster's
-  read-out with ``levels`` kept and the default smoothing.
+  read-out with ``levels`` kept, all 99 for ``None``, and the default
+  smoothing.
   """
   native = torch.tensor(NATIVE, dtype=torch.float64)
   quantiles = (mean + scale * torch.special.ndtri(native)).unsqueeze(0)
