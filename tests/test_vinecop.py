@@ -463,9 +463,17 @@ def _plain_fit_edge(
   return fit_edge
 
 
-def _same_pairs(a: RosenblattVinecop, b: RosenblattVinecop) -> None:
+def _same_pairs(
+  a: RosenblattVinecop, b: RosenblattVinecop, *, covariates: int = 0
+) -> None:
+  """Both vines answer alike, and their pairs hold the same fitted readings."""
   u = random_tensor((7, a.d), low=0.1, high=0.9, seed=9)
-  torch.testing.assert_close(a.pdf(u), b.pdf(u))
+  x = (
+    random_tensor((7, covariates), low=-1.0, high=1.0, seed=10)
+    if covariates
+    else None
+  )
+  torch.testing.assert_close(a.pdf(u, x=x), b.pdf(u, x=x))
   for tree, (row_a, row_b) in enumerate(
     zip(a.pair_copulas, b.pair_copulas, strict=True)
   ):
@@ -503,7 +511,7 @@ def test_in_sample_default_fit_is_the_plain_cascade(
     u, controls, x=x, fit_edge=_plain_fit_edge(controls)
   )
 
-  _same_pairs(default, plain)
+  _same_pairs(default, plain, covariates=1)
 
 
 def test_from_data_fits_the_vine_it_evaluates(
