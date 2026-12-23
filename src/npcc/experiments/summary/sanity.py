@@ -149,12 +149,12 @@ def check_cells(
       (``mass_cv``, ``mass_cv_se``), the replicates with a mass
       (``mass_units``) and passing the ESS rule (``mass_estimable``), and
       the median ``mass_ess_share`` (see
-      :func:`~npcc.experiments.summary.simulation.mass_tables`). ``check_units``: the same per
-      replicate, with its test-point ``se``. ``check_costs``: each
-      replicate's ``seconds``, ``projected`` and their ``ratio``, its peak
-      GPU and resident memory and its device. ``check_flags``: one row per
-      rule that fired, with ``rule``, ``where`` and ``detail``; empty when
-      none did.
+      :func:`~npcc.experiments.summary.simulation.mass_tables`).
+      ``check_units``: the same per replicate, with its test-point ``se``.
+      ``check_costs``: each replicate's ``seconds``, ``projected`` and
+      their ``ratio``, its peak GPU and resident memory and its device.
+      ``check_flags``: one row per rule that fired, with ``rule``,
+      ``where`` and ``detail``; empty when none did.
   """
   scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
   flags: list[dict[str, object]] = []
@@ -199,7 +199,9 @@ def check_cells(
     flags.append(
       {
         "rule": 1,
-        "where": f"{row['cell']} {row['decomposition']}:{row['copula_backend']}",
+        "where": (
+          f"{row['cell']} {row['decomposition']}:{row['copula_backend']}"
+        ),
         "detail": f"{row['metric']} = {row['value']} (k = {row['k']}, "
         f"n_test = {row['n_test']})",
       }

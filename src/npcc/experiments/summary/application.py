@@ -82,8 +82,9 @@ def a1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       ``units`` stations, and ``diff_mean``, the arm less the vine mixture,
       paired by station. ``a1_<name>``: each ``summary_<name>`` table the
       application wrote in an input directory, with its ``source``: the
-      paired differences' intervals among them. ``figure_a1b``: per station and ``L``, the log-score gain
-      of the vine and chain mixtures over independence. ``a1_margins``: per
+      paired differences' intervals among them. ``figure_a1b``: per station
+      and ``L``, the log-score gain of the vine and chain mixtures over
+      independence. ``a1_margins``: per
       ``L`` and variable, the mean CRPS and log score over stations, and the
       counts of the margins' test transforms in ten equal bins.
       ``a1_violations``: the share of draws breaking each physical check,

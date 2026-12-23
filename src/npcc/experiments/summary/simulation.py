@@ -486,7 +486,14 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       ``mass_units``: see :func:`mass_tables`; ``table_s1b_mass_corrected``
       and ``table_s1b_mass_cv_corrected``: chain less vine after each
       replicate's mixtures are renormalized by their plain or
-      control-variate mass.
+      control-variate mass. ``s1_copula_per_term``: the copula rows of
+      ``figure_s1a`` with the divergence per pair-copula edge,
+      ``d (d - 1) / 2`` of them, and per chain factor, ``d - 1``, for
+      every arm, and ``per_term``, the vine's per edge and the chain's per
+      factor. ``s1_high_d``: for ``d >= 10``, by DGP, ``d``, ``n``, backend
+      and metric, each arm's divergence beside independence's, and its
+      paired gain over independence with ``gain_lo`` and ``gain_hi`` at
+      two standard errors over replicates.
   """
   scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
   if scores.empty:
@@ -508,6 +515,8 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   out["table_s1c_gain"] = _per_dgp_and_all(
     _gain(scores), ("d", "backend", "arm", "metric"), "gain"
   )
+  out["s1_copula_per_term"] = _copula_per_term(out["figure_s1a"])
+  out["s1_high_d"] = _high_d(out["figure_s1a"], scores)
   margin = _margin_kl(scores)
   out["s1_margin_kl"] = pd.concat(
     [
@@ -517,6 +526,51 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
     ignore_index=True,
   )
   return out
+
+
+def _copula_per_term(arms: pd.DataFrame) -> pd.DataFrame:
+  """The copula divergence per vine edge and per chain factor."""
+  out = arms[arms["metric"] == "copula_kl"].drop(columns=["lo", "hi"])
+  d = out["d"].astype(float)
+  edges = d * (d - 1.0) / 2.0
+  factors = d - 1.0
+  out = out.assign(
+    per_edge=out["mean"] / edges,
+    se_per_edge=out["se"] / edges,
+    per_factor=out["mean"] / factors,
+    se_per_factor=out["se"] / factors,
+  )
+  terms = np.select(
+    [out["decomposition"] == "vine", out["decomposition"] == "chain"],
+    [edges, factors],
+    default=np.nan,
+  )
+  out["per_term"] = out["mean"] / terms
+  return out.reset_index(drop=True)
+
+
+#: The smallest dimension of the high-dimensional view of S1.
+HIGH_D = 10
+
+
+def _high_d(arms: pd.DataFrame, scores: pd.DataFrame) -> pd.DataFrame:
+  """Each arm beside independence for ``d >= HIGH_D``, with its gain."""
+  cell = ["dgp", "d", "n", "backend", "metric"]
+  big = arms[arms["d"] >= HIGH_D]
+  indep = big[big["arm"] == INDEPENDENCE][[*cell, "mean"]].rename(
+    columns={"mean": "independence"}
+  )
+  rows = big[big["arm"] != INDEPENDENCE][[*cell, "arm", "units", "mean", "se"]]
+  gains = _gain(scores)
+  gains = gains[gains["d"] >= HIGH_D]
+  gain = describe(gains, (*cell, "arm"), "gain")[[*cell, "arm", "mean", "se"]]
+  gain = gain.rename(columns={"mean": "gain", "se": "gain_se"})
+  out = rows.merge(indep, on=cell, how="left").merge(
+    gain, on=[*cell, "arm"], how="left"
+  )
+  out["gain_lo"] = out["gain"] - 2.0 * out["gain_se"]
+  out["gain_hi"] = out["gain"] + 2.0 * out["gain_se"]
+  return out.sort_values([*cell, "arm"]).reset_index(drop=True)
 
 
 def _per_dgp_and_all(

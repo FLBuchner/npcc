@@ -48,7 +48,8 @@ at the true transforms of the test points, plain (`mean`) and with the
 cell's chain, whose ratio has mean one, as control variate (`mean_cv`). A
 replicate's mass is kept if the ESS of its ratios is at least 10% of the
 test points, and an entry is reported if at least 80% of its replicates are
-kept (E12's rule). Every chain - vine table comes raw and mass-corrected,
+kept (E12's rule). A replicate below the ESS rule has no mass: its row in
+`mass_units.csv` is `nan` with `estimable = False`, never a number. Every chain - vine table comes raw and mass-corrected,
 KL + log(mass) within each replicate before averaging, with either estimate
 (`*_mass_corrected.csv`, `*_mass_cv_corrected.csv`).
 
@@ -96,6 +97,14 @@ npcc-summary s1 --in $R/s1 --out summaries/s1 \
 - **Margin KL by backend** (supplement): `s1_margin_kl.csv`, summed over
   the variables, per cell and as `dgp = all`. It is the independence arm's
   joint KL less its copula KL, so every cell has it.
+- **Copula KL per term** (supplement): `s1_copula_per_term.csv`, each arm's
+  copula KL per pair-copula edge, d(d-1)/2, and per chain factor, d-1;
+  `per_term` is the vine's per edge and the chain's per factor, and the
+  independence arm carries both for comparison.
+- **High-dimensional view**: `s1_high_d.csv`, for d >= 10, per DGP x d x n
+  x backend x metric, each arm beside the independence arm, with its paired
+  gain over independence (`gain`, `gain_lo`, `gain_hi` at two SE): whether
+  the vine still beats independence in every DGP and at every n.
 
 ## S2, unconditional (supplement)
 

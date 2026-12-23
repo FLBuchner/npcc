@@ -257,8 +257,8 @@ def pointwise_pairs(collected: Collected) -> pd.DataFrame:
   Returns
   -------
   pandas.DataFrame
-      One row per cell, pair and metric: ``cell``, ``part``, ``arm_a`` and ``arm_b``
-      as ``decomposition:copula_backend``, ``metric``, ``n_test``,
+      One row per cell, pair and metric: ``cell``, ``part``, ``arm_a`` and
+      ``arm_b`` as ``decomposition:copula_backend``, ``metric``, ``n_test``,
       ``diff_mean`` -- the divergence of ``a`` less that of ``b`` -- and
       ``diff_se``. Empty when no cell has a ``pointwise`` table.
   """
@@ -363,7 +363,8 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
       ``mass_se`` over the test points, ``mass_cv`` and ``mass_cv_se``
       with the control variate, ``ess_share``, ``(sum w)^2 / (m sum w^2)``
       of the ratios ``w``, and ``estimable``, whether it reaches
-      :data:`MIN_ESS_SHARE`.
+      :data:`MIN_ESS_SHARE`. The four estimates are ``nan`` where it does
+      not: such a unit's mass is not estimable.
   """
   rows: list[dict[str, object]] = []
   for key, part, source in collected.sources[
@@ -408,4 +409,8 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
   frame = pd.DataFrame(rows)
   if not frame.empty:
     frame["estimable"] = frame["ess_share"] >= MIN_ESS_SHARE
+    # Below the ESS rule the sample mean is set by a handful of points, so
+    # it is no estimate of the mass and is withheld rather than reported.
+    estimates = ["mass", "mass_se", "mass_cv", "mass_cv_se"]
+    frame[estimates] = frame[estimates].where(frame["estimable"])
   return frame

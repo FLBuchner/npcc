@@ -158,6 +158,43 @@ def test_the_margin_divergence_is_independences_joint_less_copula(
   assert cells.loc[(5, 500), "mean"] == pytest.approx(0.7)
 
 
+def test_copula_divergence_is_shared_over_the_edges_and_the_factors(
+  tmp_path: Path,
+) -> None:
+  """A vine on ``d`` variables has ``d (d - 1) / 2`` pair copulas and a chain
+  ``d - 1`` factors; dividing either by the other's count, or by ``d``,
+  would make the per-term divergences of the two decompositions
+  incomparable."""
+  write_cell(tmp_path, _arms(0.4, 0.35, 0.7, copula=(0.2, 0.3, 0.6)), d=4)
+  table = simulation.s1_tables(collect([tmp_path]))["s1_copula_per_term"]
+  rows = table.set_index("arm")
+  assert rows.loc["vine", "per_term"] == pytest.approx(0.3 / 6)
+  assert rows.loc["chain", "per_term"] == pytest.approx(0.2 / 3)
+  assert np.isnan(rows.loc["independence", "per_term"])
+  assert rows.loc["independence", "per_edge"] == pytest.approx(0.6 / 6)
+  assert rows.loc["independence", "per_factor"] == pytest.approx(0.6 / 3)
+
+
+def test_the_high_dimensional_view_pairs_each_arm_with_independence(
+  tmp_path: Path,
+) -> None:
+  """Whether the vine still beats independence at ``d >= 10`` is read per
+  DGP, ``n`` and backend: a low-dimensional cell in the view, or a gain
+  taken against another cell's independence arm, would answer it wrongly."""
+  write_cell(tmp_path, _arms(0.4, 0.35, 0.7, copula=(0.2, 0.9, 0.6)), d=10)
+  write_cell(
+    tmp_path, _arms(0.4, 0.35, 0.7, copula=(0.2, 0.3, 0.6)), d=10, n=1000
+  )
+  write_cell(tmp_path, _arms(0.4, 0.35, 0.7))
+  view = simulation.s1_tables(collect([tmp_path]))["s1_high_d"]
+  assert set(view["d"]) == {10}
+  copula = view[(view["metric"] == "copula_kl") & (view["arm"] == "vine")]
+  gains = copula.set_index("n")["gain"]
+  assert gains[500] == pytest.approx(-0.3)
+  assert gains[1000] == pytest.approx(0.3)
+  assert copula["independence"].eq(0.6).all()
+
+
 def test_pointwise_pairs_agree_with_the_scores(tmp_path: Path) -> None:
   """A one-replicate check pairs two arms point by point; a pairing built
   from another member, or the wrong sign, would not reproduce the
@@ -417,7 +454,8 @@ def test_a_mass_corrects_the_divergence_and_needs_its_ess(
   """A vine is not normalized, so its divergence is understated by the log
   of its mass, the size of the chain - vine gaps; the mass-corrected table
   must remove that. A mass whose importance ratios rest on a few points is
-  no estimate and must not be reported (E12's ESS rule)."""
+  no estimate and must not be reported (E12's ESS rule), neither in the
+  table nor as a number in the unit's own row."""
   arms = {
     ("chain", TABPFN): (_const(0.3), _const(0.1)),
     ("vine", TABPFN): (_const(0.2), _const(0.25)),
@@ -437,10 +475,15 @@ def test_a_mass_corrects_the_divergence_and_needs_its_ess(
   arms[("chain", TABPFN)] = (_const(0.3, m=64), _const(0.1, m=64))
   arms[("independence", "none")] = (_const(0.6, m=64), _const(0.4, m=64))
   write_cell(tmp_path, arms)
-  mass = simulation.s1_tables(collect([tmp_path]))["mass"]
+  tables = simulation.s1_tables(collect([tmp_path]))
+  mass = tables["mass"]
   vine = mass[(mass["arm"] == "vine") & (mass["member"] == "mixture")]
   assert vine["estimable"].tolist() == [0]
   assert vine["mean"].isna().all()
+  units = tables["mass_units"]
+  unit = units[(units["arm"] == "vine") & (units["member"] == "mixture")]
+  assert not unit["estimable"].any()
+  assert unit[["mass", "mass_se", "mass_cv", "mass_cv_se"]].isna().all(None)
 
 
 def test_the_chain_is_the_control_variate_of_a_mass(tmp_path: Path) -> None:
