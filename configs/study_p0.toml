@@ -4,9 +4,11 @@
 # prefix_summary -- every two arms' paired differences on the nested first
 # 2^11 to 2^14 test points -- picks the size of the test design.
 #
-# d = 20 is not run here: its timing comes from S1's d = 20 cells (rep 0,
-# n = 1000, vine DGP; study_s1_d20_rep0.toml) on a Baobab A100 80 GB, whose
-# timing rows name the device; they score the same test prefixes.
+# d = 20 is not run here. TabPFN's d = 20 timing comes from S1's cell at
+# the vine DGP, n = 1000, rep 0 (study_s1_d20_rep0.toml), on a Baobab A100
+# 80 GB, whose timing rows name the device; that cell scores 2^13 test
+# points, with prefixes 2^11 and 2^12. TabICL and Nori run in S1 at d <= 10
+# only, so they have no d = 20 timing.
 
 [study]
 name = "p0"

@@ -364,21 +364,20 @@ def test_the_s3_configs_pair_their_cells() -> None:
 
 
 def test_s1_d20_rep0_runs_s1s_own_cells() -> None:
-  """The d = 20 pilot must compute cells S1 itself would, and resume into S1.
+  """The d = 20 pilot must compute a cell S1 itself would, and resume into S1.
 
   It runs on a GPU of its own ahead of S1, into S1's output directory; a
   signature that drifted from S1's would make S1's resume refuse the whole
-  directory, and a seed or key that drifted would make S1 recompute the cells
-  or pair them with a different truth.
+  directory, and a seed or key that drifted would make S1 recompute the cell
+  or pair it with a different truth.
   """
   root = _ROOT / "configs"
   s1 = load_study(root / "study_s1.toml")
   pilot = load_study(root / "study_s1_d20_rep0.toml")
   assert pilot.signature(317) == s1.signature(317)
-  assert [(c.dgp.label, c.d, c.n, c.rep) for c in pilot.cells()] == [
-    ("vine", 20, 1000, 0)
-  ] * 3
-  assert [c.backend for c in pilot.cells()] == list(s1.backends)
+  assert [(c.dgp.label, c.d, c.n, c.backend, c.rep) for c in pilot.cells()] == [
+    ("vine", 20, 1000, "tabpfn-quantiles", 0)
+  ]
   by_key = {c.key: c for c in s1.cells()}
   assert {c.key for c in pilot.cells()} <= set(by_key)
   for cell in pilot.cells():
