@@ -25,6 +25,7 @@ from tests.conftest import (
   LinearGaussianBackend,
   NormalQuantileBackend,
   normal_density_y,
+  normal_quantiles,
 )
 
 #: The nodes the auxiliary feature is averaged over, as a column of rows.
@@ -102,7 +103,7 @@ class ScaleByFeature(ConditionalMargin):
     self, x: torch.Tensor, alphas: torch.Tensor
   ) -> torch.Tensor:
     scale = 1.0 + x[:, :1].square()
-    return scale * torch.special.ndtri(alphas).unsqueeze(0)
+    return scale * normal_quantiles(alphas).unsqueeze(0)
 
 
 def test_a_prediction_averages_the_quantile_functions_over_the_nodes() -> None:
