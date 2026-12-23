@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import pytest
 import torch
@@ -20,6 +20,7 @@ from npcc.core import (
   select_structure,
   weighted_random_structure,
 )
+from npcc.core.mixture import _structure_key
 
 
 def _controls() -> FitControlsRosenblattVinecop:
@@ -173,23 +174,90 @@ def test_orders_are_drawn_from_the_seed_and_kept_on_refit(
   assert all(a is b for a, b in zip(first, mixture.members, strict=True))
 
 
+def _structures(mixture: RosenblattMixture) -> list[RVineStructure]:
+  return [cast("RosenblattVinecop", m).structure for m in mixture.members]
+
+
 def test_structures_are_the_selected_one_and_weighted_random_ones(
   register_linear_gaussian_backend: None,
 ) -> None:
   """A mixture over structures starts from the one Dissmann selects.
 
-  The rest are weighted random spanning trees seeded ``seed + 1``, ... --
-  members all on one structure would make the mixture a single vine at
+  The rest are weighted random spanning trees seeded ``seed + 1``, ``seed +
+  2``, ..., in seed order, a draw repeating a structure already held skipped
+  -- members all on one structure would make the mixture a single vine at
   ``k`` times the cost.
   """
   u, _ = _sample(150)
   mixture = RosenblattMixture(d=3, k=3, seed=10).fit(u, _controls())
 
-  structures = [cast("RosenblattVinecop", m).structure for m in mixture.members]
-  assert structures[0] == select_structure(u)
-  assert structures[1] == weighted_random_structure(u, 11)
-  assert structures[2] == weighted_random_structure(u, 12)
+  expected = [select_structure(u)]
+  for seed in range(11, 51):
+    drawn = weighted_random_structure(u, seed)
+    if all(_structure_key(drawn) != _structure_key(s) for s in expected):
+      expected.append(drawn)
+  assert _structures(mixture) == expected[:3]
   assert all(isinstance(m, RosenblattVinecop) for m in mixture.members)
+
+
+@pytest.mark.parametrize(("d", "expected"), [(3, 3), (5, 5)])
+def test_drawn_structures_are_distinct(
+  register_linear_gaussian_backend: None, d: int, expected: int
+) -> None:
+  """No two members of a mixture over structures are the same vine.
+
+  A structure drawn twice weighs twice in an equal-weight mixture, so the
+  mixture would be another estimator than the one documented, at the cost
+  of a redundant member. At ``d = 3`` there are only three vines, and five
+  draws repeated some of them; asking for five then gives the three.
+  """
+  u, _ = _sample(150, d=d)
+  mixture = RosenblattMixture(d=d, k=5).fit(u, _controls())
+
+  keys = {_structure_key(s) for s in _structures(mixture)}
+  assert len(mixture.members) == expected
+  assert len(keys) == expected
+
+
+def test_a_vine_and_its_reversal_are_one_structure() -> None:
+  """Structures are compared as vines, not as the arrays that store them.
+
+  The D-vines 1-2-3 and 3-2-1 have different R-vine arrays and the same
+  edges, so comparing arrays would keep both as distinct members.
+  """
+  forward = RVineStructure.from_order([1, 2, 3])
+  backward = RVineStructure.from_order([3, 2, 1])
+  other = RVineStructure.from_order([2, 1, 3])
+  assert forward != backward
+  assert _structure_key(forward) == _structure_key(backward)
+  assert _structure_key(forward) != _structure_key(other)
+
+
+def test_the_distribution_function_is_the_members_mean(
+  register_linear_gaussian_backend: None,
+) -> None:
+  """The mixture's ``cdf`` is the plain mean of its members' ``cdf``.
+
+  Equal weights make the mixture's distribution function the members'
+  average, each estimated by Monte Carlo from the same seeds; reading one
+  member's, or dropping the seeds on the way, would answer for another
+  distribution or not repeat.
+  """
+  u, _ = _sample(200)
+  members = [RosenblattChaincop([1, 2, 3]), RosenblattChaincop([3, 1, 2])]
+  mixture = RosenblattMixture(members).fit(u, _controls())
+  query = torch.tensor(
+    [[0.3, 0.4, 0.5], [0.7, 0.6, 0.8], [0.9, 0.9, 0.9]], dtype=torch.float64
+  )
+
+  value = mixture.cdf(query, N=400, seeds=[3])
+  each = torch.stack([m.cdf(query, N=400, seeds=[3]) for m in members])
+  torch.testing.assert_close(value, each.mean(dim=0), rtol=0, atol=0)
+  torch.testing.assert_close(
+    mixture.cdf(query, N=400, seeds=[3]), value, rtol=0, atol=0
+  )
+  assert bool(((value >= 0) & (value <= 1)).all())
+  assert float(value[0]) < float(value[1]) < float(value[2])
 
 
 def test_a_mixture_has_no_rosenblatt_transform(
@@ -234,7 +302,7 @@ def test_the_constructor_refuses_what_it_cannot_draw_or_hold() -> None:
     RosenblattMixture(d=3, k=0)
   with pytest.raises(ValueError, match="context must be None"):
     RosenblattMixture(d=3, decomposition="chain", context=SimplifiedContext())
-  with pytest.raises(ValueError, match="needs its members, or d"):
+  with pytest.raises(ValueError, match="must be given its members, or d"):
     RosenblattMixture()
   with pytest.raises(ValueError, match="d must be at least 2"):
     RosenblattMixture(d=1)
@@ -242,7 +310,35 @@ def test_the_constructor_refuses_what_it_cannot_draw_or_hold() -> None:
     RosenblattMixture(
       [RosenblattChaincop([1, 2]), RosenblattChaincop([1, 2, 3])]
     )
-  with pytest.raises(ValueError, match="d is 4"):
+  with pytest.raises(ValueError, match="d must equal the members' dimension"):
     RosenblattMixture([RosenblattChaincop([1, 2, 3])], d=4)
+  with pytest.raises(ValueError, match="members must hold at least one"):
+    RosenblattMixture([])
   vine = RosenblattVinecop(None, RVineStructure.from_order([1, 2, 3]))
   assert RosenblattMixture([vine]).dim == 3
+
+
+@pytest.mark.parametrize(
+  ("setting", "value"),
+  [
+    ("k", 3),
+    ("seed", 7),
+    ("decomposition", "chain"),
+    ("context", SimplifiedContext()),
+    ("device", "cpu"),
+  ],
+)
+def test_given_members_refuse_the_settings_of_drawn_ones(
+  setting: str, value: object
+) -> None:
+  """A drawing setting passed beside given members is refused, not dropped.
+
+  ``k``, ``seed``, ``decomposition``, ``context`` and ``device`` configure
+  the members drawn at fit; given members are used as they are, so a caller
+  asking for three of them, or for a simplified context, would get neither
+  and not know it.
+  """
+  vine = RosenblattVinecop(None, RVineStructure.from_order([1, 2, 3]))
+  kwargs = cast("dict[str, Any]", {setting: value})
+  with pytest.raises(ValueError, match=f"{setting} must be left at its"):
+    RosenblattMixture([vine], **kwargs)

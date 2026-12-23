@@ -15,10 +15,13 @@ mixture; it draws them itself when given only their number:
   (:func:`~npcc.core.chaincop.draw_orders`), one
   :class:`~npcc.core.chaincop.RosenblattChaincop` each;
 - **over structures**, the structure Dissmann's algorithm selects
-  (:func:`~npcc.core.vinecop.select_structure`) and ``K - 1`` weighted random
-  spanning-tree structures
+  (:func:`~npcc.core.vinecop.select_structure`) and up to ``K - 1`` distinct
+  weighted random spanning-tree structures
   (:func:`~npcc.core.vinecop.weighted_random_structure`), one
   :class:`~npcc.core.vinecop.RosenblattVinecop` each.
+
+Members are distinct either way, since a member drawn twice would weigh twice
+in an equal-weight mixture.
 
 Simulating from the mixture draws a member at random for each draw, so the
 draws and the density, the members' mean, describe one distribution.
@@ -32,6 +35,7 @@ from typing import Literal, Self, TypeAlias
 
 import numpy as np
 import torch
+from pyvinecopulib import RVineStructure
 from pyvinecopulib.core import ConditioningContext, ControlsLike
 from pyvinecopulib.core.extend import prepare_covariates
 
@@ -43,10 +47,41 @@ from npcc.core.vinecop import (
   weighted_random_structure,
 )
 
-__all__ = ["RosenblattMixture", "mixture_log_density"]
+__all__ = ["MixtureMember", "RosenblattMixture", "mixture_log_density"]
 
 #: A mixture member: either decomposition of the conditional copula.
 MixtureMember: TypeAlias = RosenblattChaincop | RosenblattVinecop
+
+#: Random structures drawn per member wanted before a mixture over structures
+#: settles for fewer members than asked: a draw repeating a structure already
+#: held is skipped, and some structures are drawn with tiny probability.
+_DRAWS_PER_MEMBER = 20
+
+#: An edge of a vine structure: its tree, its conditioned pair and its
+#: conditioning set, as 1-based variable labels.
+_Edge: TypeAlias = tuple[int, frozenset[int], frozenset[int]]
+
+
+def _structure_key(structure: RVineStructure) -> frozenset[_Edge]:
+  """The edges of a structure, which two equal vines share.
+
+  Two R-vine arrays can describe the same vine -- a D-vine and its reversal,
+  for one -- so structures are compared on what a vine is: the set of edges
+  in each tree, each a conditioned pair and a conditioning set.
+  """
+  order = [int(v) for v in structure.order]
+  edges: set[_Edge] = set()
+  for tree in range(int(structure.trunc_lvl)):
+    for edge in range(len(order) - 1 - tree):
+      partner = int(structure.struct_array(tree, edge))
+      given = {int(structure.struct_array(t, edge)) for t in range(tree)}
+      edges.add((tree, frozenset({order[edge], partner}), frozenset(given)))
+  return frozenset(edges)
+
+
+def _n_vines(d: int) -> int:
+  """The number of regular vines on ``d`` labeled variables."""
+  return math.factorial(d) // 2 << ((d - 2) * (d - 3) // 2)
 
 
 def mixture_log_density(member_logs: torch.Tensor) -> torch.Tensor:
@@ -86,11 +121,19 @@ class RosenblattMixture(TensorPlacement):
       Which decomposition the drawn members are: vines over structures, or
       chain-rule densities over orders.
   k : int, default=5
-      How many members to draw. Over orders, at most ``d!`` are distinct, and
-      ``min(k, d!)`` are drawn.
+      How many members to draw, all distinct. Over orders, at most ``d!``
+      exist, and ``min(k, d!)`` are drawn. Over structures, at most
+      ``(d! / 2) 2^((d - 2)(d - 3) / 2)`` exist -- 3 at ``d = 3``, 24 at
+      ``d = 4`` -- and drawing stops short of ``k`` once all are drawn, or
+      after ``20 (k - 1)`` random draws, so :attr:`members` may hold fewer
+      than ``k``.
   seed : int, default=0
-      Seed of the draws: member ``j`` (0-based) is drawn with the seed
-      ``seed + j``, the first vine being the selected one, which needs none.
+      Seed of the draws. Over orders, member ``j`` (0-based) is drawn with
+      the seed ``seed + j`` (see :func:`~npcc.core.chaincop.draw_orders`).
+      Over structures, the first member is the selected one, which needs
+      none, and random structures are drawn with the seeds ``seed + 1``,
+      ``seed + 2``, ... in turn, a draw repeating a structure already held
+      being skipped.
   context : ConditioningContext, or None, optional
       The drawn vines' conditioning context; ``None`` means non-simplified.
       Refused for chain-rule members, which condition on every earlier score
@@ -103,7 +146,9 @@ class RosenblattMixture(TensorPlacement):
   ------
   ValueError
       If neither ``members`` nor ``d`` is given, if both are and disagree, if
-      the members differ in dimension, or if ``k`` is below 1.
+      the members differ in dimension, if ``k`` is below 1, or if members
+      are given beside a setting that only configures drawn ones --
+      ``decomposition``, ``k``, ``seed``, ``context`` or ``device``.
   """
 
   supports_covariates: bool = True
@@ -128,9 +173,26 @@ class RosenblattMixture(TensorPlacement):
       raise ValueError(f"k must be a positive integer; got {k!r}")
     if decomposition == "chain" and context is not None:
       raise ValueError(
-        "context must be None for a mixture over orders: a chain-rule "
-        "factor conditions on every earlier score by construction."
+        f"context must be None for a mixture over orders; got {context!r}. "
+        "A chain-rule factor conditions on every earlier score by "
+        "construction."
       )
+    if members is not None:
+      drawing: tuple[tuple[str, object, bool], ...] = (
+        ("decomposition", decomposition, decomposition != "vine"),
+        ("k", k, k != 5),
+        ("seed", seed, seed != 0),
+        ("context", context, context is not None),
+        ("device", device, device is not None),
+      )
+      for name, value, changed in drawing:
+        if changed:
+          raise ValueError(
+            f"{name} must be left at its default when members are given; "
+            f"got {name}={value!r}. It configures the members drawn at fit, "
+            "and given members are used as they are: configure them before "
+            "passing them, or pass d instead of members to draw them."
+          )
     self.decomposition = decomposition
     self.k = k
     self.seed = seed
@@ -139,7 +201,8 @@ class RosenblattMixture(TensorPlacement):
     if members is None:
       if d is None:
         raise ValueError(
-          "RosenblattMixture needs its members, or d to draw them at fit."
+          "RosenblattMixture must be given its members, or d to draw them at "
+          "fit; got neither."
         )
       if d < 2:
         raise ValueError(f"d must be at least 2; got {d}")
@@ -151,13 +214,18 @@ class RosenblattMixture(TensorPlacement):
   def _install(self, members: list[MixtureMember], d: int | None) -> None:
     """Adopt a list of members, checking their number and dimension."""
     if not members:
-      raise ValueError("members must hold at least one copula.")
+      raise ValueError(
+        "members must hold at least one copula; got an empty sequence."
+      )
     dims = {member.dim for member in members}
     if len(dims) > 1:
       raise ValueError(f"members must share one dimension; got {sorted(dims)}")
     (dim,) = dims
     if d is not None and d != dim:
-      raise ValueError(f"d is {d}, but the members have dimension {dim}.")
+      raise ValueError(
+        f"d must equal the members' dimension, {dim}; got {d}. Leave d out "
+        "when members are given."
+      )
     self._d = dim
     self._members = members
     self._set_placement(members[0]._device)
@@ -184,15 +252,25 @@ class RosenblattMixture(TensorPlacement):
 
   def _draw(self, u: torch.Tensor) -> list[MixtureMember]:
     """Draw the members from copula-scale data, as the class docstring says."""
-    seeds = [self.seed + j for j in range(self.k)]
     if self.decomposition == "chain":
+      seeds = [self.seed + j for j in range(self.k)]
       return [
         RosenblattChaincop(order, device=self._device)
         for order in draw_orders(self._d, seeds)
       ]
-    structures = [select_structure(u)] + [
-      weighted_random_structure(u, s) for s in seeds[1:]
-    ]
+    structures = [select_structure(u)]
+    held = {_structure_key(structures[0])}
+    wanted = min(self.k, _n_vines(self._d))
+    for seed in range(
+      self.seed + 1, self.seed + 1 + _DRAWS_PER_MEMBER * (self.k - 1)
+    ):
+      if len(structures) >= wanted:
+        break
+      drawn = weighted_random_structure(u, seed)
+      key = _structure_key(drawn)
+      if key not in held:
+        held.add(key)
+        structures.append(drawn)
     return [
       RosenblattVinecop(
         None, structure, device=self._device, context=self._context

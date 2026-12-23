@@ -22,6 +22,7 @@ from typing import Any
 import torch
 from synthefy_nori import NoriRegressor
 
+from npcc.core._crossfit import PIT_FOLDS
 from npcc.core._transform import Transform
 from npcc.core.margin import ConditionalMargin, QuantileTableConfig
 
@@ -60,7 +61,7 @@ class NoriBackend(ConditionalMargin):
     eps: float = 1e-6,
     device: str | torch.device | None = None,
     batch_size: int | None = None,
-    pit_folds: int = 5,
+    pit_folds: int = PIT_FOLDS,
     **nori_kwargs: Any,  # noqa: ANN401 - forwarded to NoriRegressor
   ) -> None:
     super().__init__(

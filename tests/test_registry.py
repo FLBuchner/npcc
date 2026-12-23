@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import sys
 
 import pytest
@@ -20,7 +21,7 @@ from npcc.core import (
   register_backend,
   validate_backend_kwargs,
 )
-from npcc.core.registry import backend_spec
+from npcc.core.registry import _BUILTIN_TARGETS, backend_spec
 from tests.conftest import NormalQuantileBackend, hermetic_backend
 
 _BUILTINS = (
@@ -180,3 +181,35 @@ def test_backend_batch_size() -> None:
       assert (
         pair.u_given_vx_.batch_size == pair.v_given_ux_.batch_size == expected
       )
+
+
+@pytest.mark.parametrize("name", sorted(_BUILTIN_TARGETS))
+def test_a_spec_declares_what_its_adapter_declares(name: str) -> None:
+  """A built-in's spec and its adapter class agree on missing history.
+
+  The spec is read without importing the adapter -- that is what keeps
+  ``import npcc`` free of the extras -- so the two declarations are written
+  twice, and a mismatch would let a caller plan a fit with gaps that the
+  adapter then refuses, or drop rows the adapter would have kept. An
+  adapter whose extra is not installed is skipped.
+  """
+  module_name, class_name = _BUILTIN_TARGETS[name].split(":")
+  try:
+    module = importlib.import_module(module_name)
+  except ImportError as exc:
+    pytest.skip(f"{name}'s adapter is not importable here: {exc}")
+  adapter = getattr(module, class_name)
+  assert issubclass(adapter, ConditionalMargin)
+  assert (
+    backend_spec(name).supports_missing_history
+    == adapter.supports_missing_history
+  )
+
+
+def test_every_builtin_names_its_adapter() -> None:
+  """Every built-in backend is covered by the declaration check above.
+
+  A built-in registered without its adapter's path would drop out of that
+  check silently.
+  """
+  assert sorted(_BUILTIN_TARGETS) == sorted(_BUILTINS)
