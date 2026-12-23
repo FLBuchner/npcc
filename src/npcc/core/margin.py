@@ -25,6 +25,7 @@ All public numerical inputs and outputs are torch tensors.
 
 from __future__ import annotations
 
+import copy
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -35,7 +36,7 @@ import torch
 from pyvinecopulib.core import MarginBase
 from pyvinecopulib.core.extend import prepare_covariates
 
-from npcc.core._crossfit import check_pit_folds, fold_assignment
+from npcc.core._crossfit import PIT_FOLDS, check_pit_folds, fold_assignment
 from npcc.core._placement import TensorPlacement, default_batch_size
 from npcc.core._quantile_table import QuantileTable, normal_scores
 from npcc.core._transform import Transform, normal_cdf, resolve_transform
@@ -198,7 +199,9 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
   pit_folds
       Number of folds :meth:`fitted_cdf` cross-fits over. ``1`` reads every
       fitted row off the model fitted on all of them, its own response
-      included.
+      included. Each fold's model is fitted on about ``(pit_folds - 1) /
+      pit_folds`` of the rows, which must lie in the backend's documented
+      sample-size range as well as ``n`` does.
   """
 
   supports_covariates: bool = True
@@ -219,8 +222,11 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
   #: What the last fit saw: the conditioning rows, the responses and their
   #: transforms, which :meth:`fitted_cdf` cross-fits over.
   _fit_rows: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None
-  #: :meth:`fitted_cdf`'s answer, computed once per fit.
-  _fitted_pits: torch.Tensor | None = None
+  #: :meth:`fitted_cdf`'s answer, computed once per fit, with the fold count,
+  #: ``eps`` and configuration it was computed under.
+  _fitted_pits: tuple[int, float, QuantileTableConfig, torch.Tensor] | None = (
+    None
+  )
   #: The last table predicted, with what it was predicted from: the rows, the
   #: chunk size, the configuration and ``eps`` it was built with, and whether
   #: inference mode was on.
@@ -237,7 +243,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     eps: float = 1e-6,
     device: str | torch.device | None = None,
     batch_size: int | None = None,
-    pit_folds: int = 5,
+    pit_folds: int = PIT_FOLDS,
   ) -> None:
     if not 0.0 < eps < 0.5:
       raise ValueError("eps must lie strictly between 0 and 0.5.")
@@ -494,19 +500,33 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     These are the pseudo-observations of the fitted rows: the probability
     integral transforms a copula fitted on top of this margin is estimated
     from. Row ``i``'s value is ``F(y_i | x_i)`` read off a model whose context
-    did not contain ``y_i``, since a model that has seen a response places it
-    better than it places a new one, and the copula would then be fitted on
-    transforms more uniform than any it is evaluated on.
+    did not contain ``y_i``. A model that has seen a response places it
+    better than it places a new one, so in-sample transforms crowd towards
+    ``0.5``, and the copula would be fitted on transforms less dispersed than
+    any it is evaluated on.
 
     **Cross-fitting.** The rows are split into :attr:`pit_folds` folds, and
-    each fold is read off the backend refitted on the other folds; the margin
-    is then refitted on every row, so its other methods are unchanged. The
-    folds are a uniformly random partition into near-equal parts, drawn from
-    a generator with a fixed seed, so the same rows always split the same
-    way. With :attr:`pit_folds` ``1`` every row is read off the
-    model fitted on all of them: the in-sample transforms, equal to
-    ``cdf(y, x=x)`` at the fitted rows. With fewer than two rows there is no
-    fold to hold out, and the result is ``nan``.
+    each fold is read off the backend fitted on the other folds. Each fold's
+    backend is fitted on a copy of this margin, so the margin's own model, and
+    every other method, is the one :meth:`fit` produced. The folds are a
+    uniformly random partition into near-equal parts, drawn from a generator
+    with a fixed seed, so the same rows always split the same way; rows equal
+    in both features and response share a fold, since a duplicate in another
+    fold would put the response in the context after all. With
+    :attr:`pit_folds` ``1`` every row is read off the model fitted on all of
+    them: the in-sample transforms, equal to ``cdf(y, x=x)`` at the fitted
+    rows. With fewer distinct rows than :attr:`pit_folds` there is one fold
+    per distinct row, and with fewer than two there is no fold to hold out,
+    and the result is ``nan``.
+
+    A fold's backend is fitted on about ``(pit_folds - 1) / pit_folds`` of the
+    ``n`` rows, so that is the sample size that must lie in the backend's
+    documented range: a backend documented from 300 rows needs ``n >= 375``
+    at five folds.
+
+    The result is computed once per fit, fold count, ``eps`` and
+    configuration, and a copy is returned. It is not kept when computed under
+    :func:`torch.inference_mode`, whose tensors autograd refuses to save.
 
     A backend whose context is a row's own past rather than the fitted rows
     overrides this, reading each row off its past alone.
@@ -523,12 +543,34 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
         If the margin has not been fitted.
     """
     self._check_fitted()
-    if self._fitted_pits is None:
-      self._fitted_pits = self._cross_fitted_cdf()
-    return self._fitted_pits
+    check_pit_folds(self.pit_folds)
+    key = (self.pit_folds, self.eps, self.quantile_table_config)
+    cached = self._fitted_pits
+    if cached is not None and cached[:3] == key:
+      return cached[3].clone()
+    pits = self._cross_fitted_cdf()
+    if torch.is_inference_mode_enabled():
+      self._fitted_pits = None
+    else:
+      self._fitted_pits = (*key, pits)
+    return pits.clone()
+
+  def _fold_copy(self) -> Self:
+    """A copy of this margin to fit one fold's backend on.
+
+    A shallow copy, with the caches that belong to this margin's own model
+    dropped. :meth:`_fit_model` binds the fold's fitted state to the copy, so
+    the margin's model is never touched -- which is why that hook must bind
+    new objects rather than mutate ones the margin already holds.
+    """
+    fold = copy.copy(self)
+    fold._last_table = None
+    fold._fit_rows = None
+    fold._fitted_pits = None
+    return fold
 
   def _cross_fitted_cdf(self) -> torch.Tensor:
-    """Read each fold off the backend fitted without it, then refit on all."""
+    """Read each fold off a copy of the backend fitted without it."""
     if self._fit_rows is None:
       raise RuntimeError("The model is not fitted.")
     x, y, z = self._fit_rows
@@ -542,19 +584,19 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     if n < 2:
       return out
 
-    folds = fold_assignment(n, min(self.pit_folds, n)).to(y.device)
-    try:
-      for fold in range(int(folds.max()) + 1):
-        held = folds == fold
-        # The table cache is keyed on the rows alone, not on the model they
-        # were predicted by, so it is dropped whenever the model changes.
-        self._last_table = None
-        self._fit_model(x[~held], z[~held])
-        table = self._predict_quantile_table(x[held])
-        out[held] = table.cdf(y[held].unsqueeze(1)).squeeze(1)
-    finally:
-      self._last_table = None
-      self._fit_model(x, z)
+    folds = fold_assignment(
+      torch.cat([x, y.unsqueeze(1)], dim=1), self.pit_folds
+    ).to(y.device)
+    n_folds = int(folds.max()) + 1
+    if n_folds < 2:
+      return out
+    for fold in range(n_folds):
+      held = folds == fold
+      model = self._fold_copy()
+      model._fit_model(x[~held], z[~held])
+      table = model._predict_quantile_table(x[held])
+      out[held] = table.cdf(y[held].unsqueeze(1)).squeeze(1)
+      del model, table
     return out
 
   def _honors(self, support: tuple[float | None, float | None]) -> bool:
@@ -571,6 +613,11 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
 
     A third-party backend that requires host-side inputs is responsible for
     detaching and moving these tensors to CPU within its own adapter.
+
+    The fitted state must be bound to fresh objects -- a new model assigned
+    to ``self.model_``, say -- rather than written into an object the margin
+    already holds: :meth:`fitted_cdf` fits each fold on a
+    shallow copy of the margin, which shares those objects with it.
     """
 
   @abstractmethod
