@@ -30,7 +30,7 @@ import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from itertools import pairwise
-from typing import NoReturn, Self, TypedDict
+from typing import NoReturn, Self, TypedDict, cast
 
 import numpy as np
 import torch
@@ -71,7 +71,8 @@ def auxiliary_nodes(
   levels = (
     torch.arange(AUXILIARY_NODES, dtype=torch.float64) + 0.5
   ) / AUXILIARY_NODES
-  return torch.special.ndtri(levels).to(dtype=dtype, device=device)
+  nodes = cast("torch.Tensor", torch.special.ndtri(levels))
+  return nodes.to(dtype=dtype, device=device)
 
 
 #: How far a requested native level may lie from the native level it keeps.
