@@ -1,4 +1,4 @@
-"""The harness both studies run on: checkpointed sweeps, tables, the CLI.
+"""The harness the studies run on: checkpointed sweeps, tables, the CLI.
 
 A study is a list of cells, each of which computes a fixed set of row tables
 from its own seeds. :func:`sweep` runs the pending ones, checkpoints each cell's
@@ -24,7 +24,7 @@ import os
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import fields
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
@@ -33,15 +33,63 @@ from typing import Any, Protocol, TypeVar, cast
 import pandas as pd
 import torch
 
-from npcc.experiments.config import GridConfig, RunConfig
-from npcc.experiments.covariate_config import CovariateGridConfig
-from npcc.experiments.vine_config import VineGridConfig
-
 logger = logging.getLogger(__name__)
 
 pd.options.future.infer_string = False
 
 Rows = list[dict[str, Any]]
+
+
+@dataclass
+class RunConfig:
+  """Run-level options of a study, not part of what a cell computes.
+
+  Attributes
+  ----------
+  out : pathlib.Path
+      The output directory.
+  device : str, or None, default=None
+      The torch device; ``None`` leaves it to the study.
+  workers : int, default=1
+      Cells computed at once, in threads.
+  base_seed : int, default=317
+      The seed every cell's seeds are derived from.
+  fmt : {"parquet", "csv"}, default="parquet"
+      The tables' format.
+  gpu_mem_fraction : float, or None, default=None
+      The share of the GPU's memory this process may allocate.
+  shard : tuple of int, or None, default=None
+      ``(index, count)``: compute only the cells whose position in the
+      study's fixed order is ``index`` modulo ``count``, and stop before
+      collecting the tables.
+  """
+
+  out: Path
+  device: str | None = None
+  workers: int = 1
+  base_seed: int = 317
+  fmt: str = "parquet"
+  gpu_mem_fraction: float | None = None
+  shard: tuple[int, int] | None = None
+
+  def __post_init__(self) -> None:
+    if self.workers < 1:
+      raise ValueError(f"workers must be >= 1; got {self.workers}")
+    if self.shard is not None:
+      index, count = self.shard
+      if not 0 <= index < count:
+        raise ValueError(
+          f"shard must be I/K with 0 <= I < K; got {index}/{count}"
+        )
+    if self.fmt not in {"csv", "parquet"}:
+      raise ValueError(f"fmt must be 'csv' or 'parquet'; got {self.fmt!r}")
+    if self.gpu_mem_fraction is not None and not (
+      0.0 < self.gpu_mem_fraction <= 1.0
+    ):
+      raise ValueError(
+        f"gpu_mem_fraction must be in (0, 1]; got {self.gpu_mem_fraction}"
+      )
+
 
 SUMMARY_STATS: tuple[str, ...] = (
   "rep_mean",
@@ -431,56 +479,6 @@ def summary_stats(
   return cast("pd.DataFrame", stats)
 
 
-def summarize(
-  df: pd.DataFrame,
-  metrics: Sequence[str],
-  group: Sequence[str],
-  *,
-  x_axes: Sequence[str],
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-  """Fixed-``x`` metrics summarized over repetitions, per ``x`` and over it.
-
-  Parameters
-  ----------
-  df : pandas.DataFrame
-      One row per ``(group, rep, x)``, one column per metric.
-  metrics : sequence of str
-      The metric columns.
-  group : sequence of str
-      The columns that identify an estimate.
-  x_axes : sequence of str
-      The columns that identify an evaluation ``x``.
-
-  Returns
-  -------
-  by_x : pandas.DataFrame
-      Per ``(group, x_axes, metric)``: the metric summarized over repetitions.
-  over_x : pandas.DataFrame
-      Per ``(group, metric)``: the metric averaged over ``x`` within each
-      repetition, then summarized over repetitions.
-  """
-  by_x: list[pd.DataFrame] = []
-  over_x: list[pd.DataFrame] = []
-  for metric in metrics:
-    g = summary_stats(df, [*group, *x_axes], metric)
-    g["metric"] = metric
-    by_x.append(g)
-    averaged = df.groupby([*group, "rep"], as_index=False, dropna=False).agg(
-      value=(metric, "mean")
-    )
-    g = summary_stats(averaged, list(group), "value")
-    g["metric"] = metric
-    over_x.append(g)
-  return pd.concat(by_x, ignore_index=True), pd.concat(
-    over_x, ignore_index=True
-  )
-
-
-# ---------------------------------------------------------------------------
-# Command line
-# ---------------------------------------------------------------------------
-
-
 def _shard(text: str) -> tuple[int, int]:
   """Parse ``--shard I/K`` into ``(I, K)``."""
   index, sep, count = text.partition("/")
@@ -704,41 +702,3 @@ def sorted_frame(frame: pd.DataFrame, by: list[str]) -> pd.DataFrame:
   if frame.empty:
     return frame
   return frame.sort_values(by).reset_index(drop=True)
-
-
-def config_echo(
-  grid: GridConfig | VineGridConfig | CovariateGridConfig,
-  run: RunConfig,
-  wall: float,
-) -> dict[str, Any]:
-  """The resolved configuration of a finished run, as written to JSON.
-
-  Parameters
-  ----------
-  grid : GridConfig, VineGridConfig or CovariateGridConfig
-      The swept grid.
-  run : RunConfig
-      The run-level options.
-  wall : float
-      Seconds the sweep took.
-
-  Returns
-  -------
-  dict
-      ``grid`` (every field, each estimator with its ``estimator_id``),
-      ``run`` (every option but the output directory) and ``wall_seconds``.
-  """
-  grid_echo: dict[str, Any] = {
-    f.name: getattr(grid, f.name) for f in fields(grid)
-  }
-  grid_echo["estimators"] = [
-    {"label": e.label, "estimator_id": e.estimator_id, **e.canonical_dict()}
-    for e in grid.estimators
-  ]
-  return {
-    "grid": grid_echo,
-    "run": {
-      f.name: getattr(run, f.name) for f in fields(run) if f.name != "out"
-    },
-    "wall_seconds": wall,
-  }

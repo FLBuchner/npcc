@@ -51,8 +51,8 @@ from npcc.experiments.study._timing import StepTimer
 if TYPE_CHECKING:
   from pathlib import Path
 
+  from npcc.experiments._study import RunConfig
   from npcc.experiments.application.config import ApplicationConfig
-  from npcc.experiments.config import RunConfig
 
 logger = logging.getLogger(__name__)
 

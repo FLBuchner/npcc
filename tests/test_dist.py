@@ -7,7 +7,7 @@ from typing import Any, cast
 import pytest
 import torch
 from pyvinecopulib import RVineStructure
-from pyvinecopulib.core import VinedistBase
+from pyvinecopulib.core import Kde1d, VinedistBase
 
 from npcc.core import (
   ConditionalMargin,
@@ -238,6 +238,31 @@ def test_unconditional_sample_returns_original_scale_tensor(
   assert first.device.type == "cpu"
   torch.testing.assert_close(first, second)
   assert torch.all((first >= -2.0) & (first <= 2.0))
+
+
+def test_numpy_margins_still_give_torch_draws(
+  register_hermetic_backends: None,
+) -> None:
+  """A distribution answers in torch whatever namespace its margins use.
+
+  pyvinecopulib's ``Kde1d`` answers in NumPy, and the marginal transforms
+  upstream answer in the margins' namespace, so the draws, the inverse
+  Rosenblatt transform and the marginal CDF of such a distribution came back
+  as NumPy arrays from a torch estimator.
+  """
+  del register_hermetic_backends
+  distribution = RosenblattDist(
+    RosenblattVinecop(None, make_structure()), Kde1d()
+  ).fit(make_data(), make_controls())
+
+  draws = distribution.sample(8, seeds=[42])
+  u = distribution.marginal_cdf(make_data())
+
+  for value in (draws, u, distribution.inverse_rosenblatt(u)):
+    assert isinstance(value, torch.Tensor)
+    assert value.dtype == torch.float64
+    assert value.device.type == "cpu"
+  assert draws.shape == (8, 3)
 
 
 def test_fit_places_foreign_data_on_the_controls_device(

@@ -961,9 +961,8 @@ class TestTheBicopBaseContract:
   ) -> None:
     """The study sweeps the projection over one fit and must not refit.
 
-    `sinkhorn_iters` moved from a per-call keyword onto the controls, so the
-    sweep in `npcc.experiments.runner` now writes the setting between
-    evaluations. That only works because nothing about the projection is
+    `sinkhorn_iters` is a setting on the controls, so a sweep over it writes
+    the setting between evaluations. That only works because nothing about the projection is
     fixed at fit time, and a sweep that silently returned the unprojected
     density would compare a setting against itself.
     """

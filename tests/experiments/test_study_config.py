@@ -11,9 +11,9 @@ from npcc.core import UnknownBackendError
 from npcc.experiments.study.config import (
   Cell,
   DgpSpec,
-  ForecastingSpec,
   StudyConfig,
   load_study,
+  native_table_config,
 )
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -26,6 +26,7 @@ d = [3, 5]
 n = [100]
 reps = 2
 backends = ["normal-quantile"]
+noise_feature_seed = 0
 {extra}
 
 [[study.dgps]]
@@ -116,37 +117,132 @@ def test_a_backend_no_setting_serves_is_refused(
     load_study(_write(tmp_path, text=text))
 
 
-def test_the_forecasting_setting_is_refused_after_validation(
+_FORECASTING = """
+[study]
+name = "series"
+settings = ["forecasting"]
+d = [3]
+n = [100]
+reps = 2
+backends = ["ar-forecaster"]
+{extra}
+
+[study.forecasting]
+context_lengths = [32, 64]
+test_steps = 20
+{table}
+
+[[study.dgps]]
+label = "s"
+kind = "seasonal"
+"""
+
+
+def _forecasting(tmp_path: Path, extra: str = "", table: str = "") -> Path:
+  return _write(tmp_path, text=_FORECASTING.format(extra=extra, table=table))
+
+
+def test_a_forecasting_study_crosses_its_own_axes(
+  register_ar_forecaster: None, tmp_path: Path
+) -> None:
+  """Context lengths and read-outs are axes; fold counts are not.
+
+  A forecaster reads every pseudo-observation prequentially, so a fold
+  axis would only run each cell twice under two names.
+  """
+  config = load_study(_forecasting(tmp_path))
+  cells = config.cells()
+  assert len(cells) == 2 * 2
+  assert {c.context_length for c in cells} == {32, 64}
+  assert {c.pit_folds for c in cells} == {5}
+  assert len({c.key for c in cells}) == len(cells)
+  assert all("__L" in c.key and "__native__" in c.key for c in cells)
+
+
+@pytest.mark.parametrize(
+  ("extra", "table", "match"),
+  [
+    ("pit_folds = [1]", "", "pit_folds"),
+    (
+      'backend_kwargs = { "ar-forecaster" = { context_length = 8 } }',
+      "",
+      "context_length",
+    ),
+    ("", 'history = "y"', "history"),
+    ("", "native_levels = [[0.5]]", "native_levels"),
+    ("", 'native_levels = ["native", "native"]', "native_levels"),
+    ("", 'native_levels = ["timesfm"]', "presets"),
+    ("", "quantile_levels = 21", "unknown"),
+    ("noise_feature_seed = 0", "", "noise_feature_seed"),
+  ],
+  ids=[
+    "folds",
+    "window",
+    "history",
+    "one-level",
+    "repeated",
+    "no-preset",
+    "unknown",
+    "feature-seed",
+  ],
+)
+def test_a_forecasting_key_the_runner_cannot_honor_is_refused(
+  register_ar_forecaster: None,
+  tmp_path: Path,
+  extra: str,
+  table: str,
+  match: str,
+) -> None:
+  """A forecasting key the runner would ignore or override must fail at load.
+
+  A context length in the backend settings would be overwritten by the
+  axis, a fold count would not be honored by a forecaster, and a feature
+  seed would be refused by every forecaster at its first fit.
+  """
+  with pytest.raises(ValueError, match=match):
+    load_study(_forecasting(tmp_path, extra, table))
+
+
+def test_forecasting_runs_in_a_study_of_its_own(
   register_hermetic_backends: None,
   register_ar_forecaster: None,
   tmp_path: Path,
 ) -> None:
-  """Forecasting is validated, then refused with what it waits on.
+  """Forecasting must be a study's only setting, and its table needs it.
 
-  A config that names it must not run part of a study silently, and a typo
-  in its table must still be reported first.
+  Mixed with another setting, a study's DGPs would be drawn as series and
+  as i.i.d. truths at once; a forecasting table in a study without the
+  setting would be dropped silently.
   """
-  extra = """
-[study.forecasting]
-context_lengths = [365, 730]
-test_steps = 365
-"""
-  text = (
-    _BASE.format(extra="")
-    .replace('["unconditional", "iid"]', '["iid", "forecasting"]')
-    .replace('"normal-quantile"', '"normal-quantile", "ar-forecaster"')
-    + extra
+  mixed = _FORECASTING.format(extra="", table="").replace(
+    '"ar-forecaster"', '"ar-forecaster", "normal-quantile"'
   )
-  with pytest.raises(NotImplementedError, match="ts-decompositions"):
-    load_study(_write(tmp_path, text=text))
-  with pytest.raises(ValueError, match="history"):
-    load_study(
-      _write(
-        tmp_path, text=text.replace("test_steps", 'history = "y"\ntest_steps')
-      )
-    )
-  with pytest.raises(NotImplementedError, match="quantile_levels"):
-    ForecastingSpec(context_lengths=(365,), test_steps=10, quantile_levels=21)
+  mixed = mixed.replace('["forecasting"]', '["iid", "forecasting"]')
+  with pytest.raises(ValueError, match="alone"):
+    load_study(_write(tmp_path, text=mixed))
+  stray = _BASE.format(
+    extra="[study.forecasting]\ncontext_lengths = [32]\ntest_steps = 20"
+  )
+  with pytest.raises(ValueError, match="left out"):
+    load_study(_write(tmp_path, text=stray))
+
+
+def test_native_level_read_outs_are_named_axes(
+  register_ar_forecaster: None, tmp_path: Path
+) -> None:
+  """Each read-out must be its own cell, named by its preset or its size.
+
+  Two read-outs under one name would share a cell directory, and the second
+  would resume on the first's results.
+  """
+  table = "native_levels = ['native', 'timesfm9', [0.1, 0.5, 0.9]]"
+  config = load_study(_forecasting(tmp_path, table=table))
+  labels = {c.key.split("__")[-2] for c in config.cells()}
+  assert labels == {"native", "timesfm9", "q3"}
+  subset = next(
+    c.native_levels for c in config.cells() if c.key.endswith("q3__r0")
+  )
+  assert native_table_config(subset).native_levels == (0.1, 0.5, 0.9)
 
 
 def test_a_reference_arm_the_study_does_not_run_is_refused(
@@ -213,6 +309,7 @@ def test_the_tll_reference_runs_in_unconditional_cells_of_its_own(
     dgps=(DgpSpec("a", "A"),),
     pit_folds=(1, 5),
     references=("tll",),
+    noise_feature_seed=0,
   )
   tll: list[Cell] = [c for c in config.cells() if c.backend == "tll"]
   assert len(tll) == 3
@@ -225,7 +322,18 @@ def test_the_tll_reference_runs_in_unconditional_cells_of_its_own(
   # The new runner's configs; the older study_*.toml belong to other runners.
   [
     _ROOT / "configs" / f"study_{name}.toml"
-    for name in ("example", "p0", "s1", "s2", "s4_k", "s4_pit", "s5")
+    for name in (
+      "example",
+      "p0",
+      "s1",
+      "s2",
+      "s3",
+      "s3_d3",
+      "s3_smoke",
+      "s4_k",
+      "s4_pit",
+      "s5",
+    )
   ],
   ids=lambda p: p.stem,
 )
@@ -233,3 +341,21 @@ def test_every_shipped_study_config_loads(path: Path) -> None:
   """A shipped config that fails to load would fail its run at once."""
   config = load_study(path)
   assert config.cells()
+
+
+def test_the_s3_configs_pair_their_cells() -> None:
+  """S3's d = 3 config and S3b must reuse S3's seeds and cells.
+
+  The d = 3 run is resumed by the full one only if its cells and signature
+  are S3's; S3b pairs with S3's 99-level arm only if it draws S3's series.
+  """
+  root = _ROOT / "configs"
+  s3 = load_study(root / "study_s3.toml")
+  d3 = load_study(root / "study_s3_d3.toml")
+  assert d3.signature(0) == s3.signature(0)
+  assert {c.key for c in d3.cells()} <= {c.key for c in s3.cells()}
+  s3b = load_study(root / "study_s3b.toml")
+  assert s3b.seed_root == s3.seed_root == "s3"
+  assert {c.dgp.key for c in s3b.cells()} == {c.dgp.key for c in s3.cells()}
+  labels = {c.key.split("__")[-2] for c in s3b.cells()}
+  assert labels == {"timestral21", "timesfm9"}

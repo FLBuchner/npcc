@@ -27,7 +27,7 @@ from npcc.core import (
   registry,
 )
 from npcc.core.margin import MarginOptions
-from npcc.experiments.config import RunConfig
+from npcc.experiments._study import RunConfig
 from npcc.experiments.dgps import sobol_test_points
 from npcc.experiments.study import cli, runner
 from npcc.experiments.study.config import Cell, DgpSpec, StudyConfig
@@ -84,6 +84,7 @@ def _config(**changes: Any) -> StudyConfig:
     test_prefixes=(8, 16),
     sample_draws=12,
     references=("tll",),
+    noise_feature_seed=0,
     device="cpu",
   )
   return replace(base, **changes)
@@ -341,12 +342,50 @@ def test_an_unconditional_truth_with_covariates_is_refused(
     runner.check_dgps(config, TRUTHS)
 
 
-def test_a_forecasting_cell_is_refused(backends: list[int]) -> None:
-  """Forecasting waits on the core forecasting path, and must say so."""
-  config = _config()
-  cell = replace(_cell(config), setting="forecasting")
-  with pytest.raises(NotImplementedError, match="forecasting setting"):
-    _fit(config, cell)
+def _tabpfn_config(**changes: Any) -> StudyConfig:
+  """An S2-shaped study on the TabPFN fake: unconditional and i.i.d. cells."""
+  return _config(
+    backends=("tabpfn-quantiles",),
+    copula_backends=(),
+    references=(),
+    sample_draws=0,
+    **changes,
+  )
+
+
+def test_an_unconditional_cell_runs_on_a_tabular_learner(
+  backends: list[int], patch_tabpfn: None
+) -> None:
+  """An unconditional ICL margin must be fitted on the auxiliary feature.
+
+  TabPFN drops a constant feature and fails when none is left, as the fake
+  does, so a runner that fitted an unconditional margin without
+  ``noise_feature_seed`` -- on no feature, or a constant one -- could run
+  no S2 cell on a real tabular backend. A conditional cell has covariates
+  and must not be handed the seed.
+  """
+  config = _tabpfn_config(noise_feature_seed=3)
+  fitted = _fit(config, _cell(config, "unconditional"))
+  assert [m.noise_feature_seed for m in fitted.margins] == [3, 3, 3]
+  rows, _ = runner.score_cell(fitted, config, base_seed=1)
+  scores = pd.DataFrame(rows[runner.TABLES.index("scores")])
+  kl = scores.loc[scores["metric"] == "kl", "value"]
+  assert len(kl) > 0
+  assert np.isfinite(kl).all()
+  conditional = _fit(config, _cell(config, "iid"))
+  assert [m.noise_feature_seed for m in conditional.margins] == [None] * 3
+
+
+def test_an_unconditional_study_without_the_feature_seed_is_refused(
+  backends: list[int],
+) -> None:
+  """A study whose unconditional margins cannot be fitted must not load.
+
+  Left unset, every unconditional cell on a tabular learner would fail at
+  its first margin fit, hours into a run rather than at the config check.
+  """
+  with pytest.raises(ValueError, match="noise_feature_seed must be set"):
+    _tabpfn_config(noise_feature_seed=None)
 
 
 def _run(
@@ -365,7 +404,7 @@ def test_a_resumed_run_skips_the_finished_cells(
   Recomputing would spend the run's whole cost again after an interruption,
   and a cell computed twice could disagree with its first rows.
   """
-  config = _config(settings=("iid",), references=())
+  config = _config(settings=("iid",), noise_feature_seed=None, references=())
   first = _run(config, tmp_path)
   fits = len(backends)
   second = _run(config, tmp_path)
@@ -386,7 +425,9 @@ def test_shards_compute_the_study_between_them(
   A shard that skipped a cell, or computed one under other seeds, would
   leave a hole or a different number in the collected study.
   """
-  config = _config(settings=("iid",), references=(), reps=2)
+  config = _config(
+    settings=("iid",), noise_feature_seed=None, references=(), reps=2
+  )
   whole = _run(config, tmp_path / "whole")
   _run(config, tmp_path / "sharded", shard=(0, 2))
   _run(config, tmp_path / "sharded", shard=(1, 2))
@@ -408,6 +449,7 @@ def test_the_paired_summary_differences_against_the_reference(
 
   config = _config(
     settings=("iid",),
+    noise_feature_seed=None,
     references=(),
     reps=2,
     copula_backends=(),
@@ -435,7 +477,7 @@ def test_the_prefix_summary_pairs_arms_point_by_point(
   ratios; pairing other points, or other members, would report a stability
   the scores do not have.
   """
-  config = _config(settings=("iid",), references=())
+  config = _config(settings=("iid",), noise_feature_seed=None, references=())
   tables = _run(config, tmp_path)
   summary = runner.prefix_summary(tables["cells"], config, tmp_path, "csv")
   scores = tables["scores"]
@@ -466,6 +508,7 @@ k_max = 2
 test_points = 16
 test_prefixes = [8]
 references = ["tll"]
+noise_feature_seed = 0
 
 [[study.dgps]]
 label = "gauss"

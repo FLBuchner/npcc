@@ -5,7 +5,8 @@ conditional-density model from.
 
 A *factory* is any callable that accepts the common construction kwargs
 (``transform``, ``quantile_table_config``, ``eps``, ``device``,
-``batch_size``, ``pit_folds``) plus arbitrary backend-specific keyword
+``batch_size``, ``pit_folds``, ``noise_feature_seed``) plus arbitrary
+backend-specific keyword
 arguments, and returns a
 :class:`~npcc.core.margin.ConditionalMargin`.
 
@@ -201,6 +202,7 @@ def create_backend(
   batch_size: int | None,
   backend_kwargs: Mapping[str, Any] | None = None,
   pit_folds: int = PIT_FOLDS,
+  noise_feature_seed: int | None = None,
 ) -> ConditionalMargin:
   """Instantiate the backend registered under ``name``.
 
@@ -208,7 +210,9 @@ def create_backend(
   (unknown or mis-typed keys raise :class:`InvalidBackendKwargsError`) and then
   forwarded to the factory alongside the common construction kwargs, which
   include ``pit_folds``, the fold count of
-  :meth:`~npcc.core.margin.ConditionalMargin.fitted_cdf`.
+  :meth:`~npcc.core.margin.ConditionalMargin.fitted_cdf`, and
+  ``noise_feature_seed``, the seed of the auxiliary feature an unconditional
+  margin is fitted on; see :class:`~npcc.core.margin.ConditionalMargin`.
   """
   spec = backend_spec(name)
   kwargs = dict(backend_kwargs or {})
@@ -220,6 +224,7 @@ def create_backend(
     device=device,
     batch_size=spec.default_batch_size if batch_size is None else batch_size,
     pit_folds=pit_folds,
+    noise_feature_seed=noise_feature_seed,
     **kwargs,
   )
 
