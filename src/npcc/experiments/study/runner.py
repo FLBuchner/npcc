@@ -6,10 +6,12 @@ points, fits the margins once, computes their out-of-fold probability
 integral transforms once
 (:meth:`~npcc.core.RosenblattDist.fitted_copula_data`), and fits every
 copula estimator -- an *arm* -- on that one tensor: the members of each
-decomposition's mixture on each copula backend, and the independence copula.
-:func:`score_cell` scores the arms on the test points, through the margins
-already fitted, and turns the cell into rows. A TLL reference cell does the
-same with kernel-density margins and a TLL vine from pyvinecopulib.
+decomposition's mixture on each copula backend, the independence copula and,
+in an unconditional cell of a study with the TLL reference, a vine of
+pyvinecopulib's TLL pair copulas. :func:`score_cell` scores the arms on the
+test points, through the margins already fitted, and turns the cell into
+rows. Every arm shares the margins, so two arms' joint scores differ in
+their copulas alone.
 
 **Truths.** A cell's truth is drawn by ``draw_dgp`` of
 :mod:`npcc.experiments.dgps`, a ``ConditionalDGP`` with an exact joint
@@ -53,6 +55,7 @@ one row per test point, stay in each cell's directory and are read back by
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -66,7 +69,6 @@ import pandas as pd
 import pyvinecopulib as pv
 import torch
 from pyvinecopulib import RVineStructure
-from pyvinecopulib.core import Kde1d
 
 from npcc.core import (
   FitControlsRosenblattVinecop,
@@ -130,15 +132,18 @@ __all__ = [
   "compute_cell",
   "copula_controls",
   "draw_series",
+  "draw_truth",
   "fit_cell",
   "member_seed",
   "paired_summary",
   "prefix_summary",
   "read_cell_tables",
   "regression_kwargs",
+  "resolve_cells",
   "run_study",
   "score_cell",
   "summarize_study",
+  "truth_digest",
 ]
 
 logger = logging.getLogger(__name__)
@@ -224,6 +229,10 @@ class SeriesTruth(Protocol):
 
   def one_step_law(self, y: torch.Tensor, x: torch.Tensor) -> SeriesLaw:
     """The law of every step of ``y`` given the steps before it."""
+    ...
+
+  def to_dict(self) -> dict[str, object]:
+    """A JSON-serializable record of every parameter of the truth."""
     ...
 
 
@@ -322,6 +331,87 @@ def _check_series(series: SeriesTruth, label: str, d: int) -> None:
     raise ValueError(f"dgp {label!r} must have d={d}; it drew d={series.d}")
 
 
+def draw_truth(
+  cell: Cell, seed: int, truths: Truths = DGPS
+) -> ConditionalDGP | SeriesTruth:
+  """Draw a cell's truth: a series in a forecasting cell, else a DGP.
+
+  Parameters
+  ----------
+  cell : Cell
+      The cell.
+  seed : int
+      Its truth seed, from :func:`cell_seeds`.
+  truths : Truths, optional
+      The DGP factory and test design.
+
+  Returns
+  -------
+  ConditionalDGP or SeriesTruth
+      The truth.
+  """
+  params = cell.dgp.params_for(cell.setting)
+  if cell.setting == "forecasting":
+    return truths.draw_series(cell.dgp.kind, cell.d, seed=seed, **params)
+  return truths.draw_dgp(cell.dgp.kind, cell.d, seed=seed, **params)
+
+
+def truth_digest(truth: ConditionalDGP | SeriesTruth) -> str:
+  """A short hash of a drawn truth's record, its ``to_dict()``.
+
+  Parameters
+  ----------
+  truth : ConditionalDGP or SeriesTruth
+      The truth.
+
+  Returns
+  -------
+  str
+      Eight hex digits.
+  """
+  record = json.dumps(
+    truth.to_dict(), sort_keys=True, separators=(",", ":"), default=str
+  )
+  return hashlib.sha256(record.encode()).hexdigest()[:8]
+
+
+def resolve_cells(
+  config: StudyConfig, base_seed: int, truths: Truths = DGPS
+) -> list[Cell]:
+  """Every cell of a study, each named by the truth it draws.
+
+  The configured parameters of a DGP say nothing of the defaults they
+  leave out, so a cell keyed by them alone would be read back on a resume
+  after a default changed, with results of the old truth. Each cell's truth
+  is drawn here, once per DGP, ``d``, replicate and setting, and its
+  :func:`truth_digest` enters :attr:`~npcc.experiments.study.config.Cell.key`.
+
+  Parameters
+  ----------
+  config : StudyConfig
+      The study.
+  base_seed : int
+      The run's base seed.
+  truths : Truths, optional
+      The DGP factory and test design.
+
+  Returns
+  -------
+  list of Cell
+      :meth:`~npcc.experiments.study.config.StudyConfig.cells`, in order,
+      each with its ``truth`` set.
+  """
+  digests: dict[tuple[str, str, int, int], str] = {}
+  cells: list[Cell] = []
+  for cell in config.cells():
+    seed = cell_seeds(cell, config, base_seed)["truth"]
+    which = (cell.setting, cell.dgp.key, cell.d, seed)
+    if which not in digests:
+      digests[which] = truth_digest(draw_truth(cell, seed, truths))
+    cells.append(replace(cell, truth=digests[which]))
+  return cells
+
+
 def check_dgps(config: StudyConfig, truths: Truths = DGPS) -> None:
   """Draw every DGP and a few test points once, before any cell runs.
 
@@ -390,7 +480,8 @@ class Arm:
   decomposition : str
       ``"chain"``, ``"vine"`` or ``"independence"``.
   copula_backend : str
-      The registered backend of its regressions, ``"tll"``, or ``"none"``.
+      The registered backend of its regressions, ``"tll"`` for the TLL
+      vine, or ``"none"`` for the independence copula.
   member_logs : torch.Tensor, shape (k, n_test)
       Each member's copula log-density at the margins' transforms of the
       test points, on the CPU.
@@ -433,8 +524,7 @@ class FittedCell:
   test : TestDesign
       The test points; in a forecasting cell, the test steps.
   margins : list
-      The margins, fitted once: ``ConditionalMargin`` objects, or
-      ``pyvinecopulib.Kde1d`` ones in a TLL cell.
+      The margins, fitted once: ``ConditionalMargin`` objects.
   u : torch.Tensor, shape (n, d)
       Their out-of-fold transforms of the training rows, the data every
       copula is fitted on.
@@ -527,17 +617,20 @@ def cell_seeds(
       are one simulated path, drawn from one seed.
   """
   axes = (cell.dgp.key, cell.d, cell.rep)
+  # The truth's digest names the cell, not its randomness: seeds come from
+  # the axes alone.
+  key = replace(cell, truth=None).key
   if cell.setting == "forecasting":
     return {
       "truth": _seed(base_seed, config, "truth", *axes),
       "series": _seed(base_seed, config, "series", *axes),
-      "torch": _seed(base_seed, config, "torch", cell.key),
+      "torch": _seed(base_seed, config, "torch", key),
     }
   return {
     "truth": _seed(base_seed, config, "truth", *axes),
     "train": _seed(base_seed, config, "train", *axes),
     "test": _seed(base_seed, config, "test", *axes),
-    "torch": _seed(base_seed, config, "torch", cell.key),
+    "torch": _seed(base_seed, config, "torch", key),
   }
 
 
@@ -713,37 +806,6 @@ def _icl_margins(
   return _Margins(margins, u, u_test, logs.detach().cpu())
 
 
-def _kde_margins(
-  cell: Cell, timer: StepTimer, y_cpu: torch.Tensor, test: TestDesign
-) -> _Margins:
-  """Fit a TLL cell's kernel-density margins, with in-sample transforms."""
-  y = y_cpu.numpy()
-  y_test = test.y.numpy()
-  margins: list[Any] = []
-  for j in range(cell.d):
-    with timer.step("margin_fit", variable=j):
-      kde = Kde1d()
-      kde.fit(y[:, j])
-    margins.append(kde)
-  with timer.step("copula_data"):
-    u = np.column_stack(
-      [np.asarray(m.cdf(y[:, j])) for j, m in enumerate(margins)]
-    )
-  with timer.step("margin_eval"):
-    logs = np.column_stack(
-      [np.log(np.asarray(m.pdf(y_test[:, j]))) for j, m in enumerate(margins)]
-    )
-    u_test = np.column_stack(
-      [np.asarray(m.cdf(y_test[:, j])) for j, m in enumerate(margins)]
-    )
-  return _Margins(
-    margins,
-    torch.from_numpy(np.clip(u, _TRIM, 1.0 - _TRIM)),
-    torch.from_numpy(np.clip(u_test, _TRIM, 1.0 - _TRIM)),
-    torch.from_numpy(logs),
-  )
-
-
 #: Random structures drawn per member wanted, as
 #: :class:`~npcc.core.RosenblattMixture` draws them.
 _DRAWS_PER_MEMBER = 20
@@ -887,18 +949,31 @@ def _fit_members(
   )
 
 
-def _fit_tll(fitted: FittedCell) -> Arm:
-  """Fit the TLL vine on the cell's copula-scale data."""
+def _fit_tll(fitted: FittedCell, eps: float) -> Arm:
+  """Fit the TLL vine on the cell's copula-scale data, on the CPU.
+
+  Its structure is Dissmann's and every pair copula pyvinecopulib's TLL,
+  fitted on the out-of-fold transforms the ICL arms are fitted on, so the
+  arm differs from them in the copula alone. Every argument it is fitted on
+  or evaluated at is clamped into ``[eps, 1 - eps]``, where the ICL arms'
+  pair copulas clamp theirs.
+  """
   timer = fitted.timer
   controls = pv.FitControlsVinecop(
     family_set=[pv.BicopFamily.tll], num_threads=1
   )
+
+  def clamped(u: torch.Tensor) -> np.ndarray:
+    return u.detach().cpu().clamp(eps, 1.0 - eps).numpy()
+
+  u, u_test = clamped(fitted.u_train), clamped(fitted.u_test)
+  u_true = clamped(fitted.test.u_true)
   with timer.step("copula_fit", decomposition="vine", copula_backend=TLL):
-    vine = pv.Vinecop.from_data(fitted.u.numpy(), controls=controls)
+    vine = pv.Vinecop.from_data(u, controls=controls)
   with timer.step("copula_eval", decomposition="vine", copula_backend=TLL):
-    logs = np.log(np.asarray(vine.pdf(fitted.u_test.numpy())))
+    logs = np.log(np.asarray(vine.pdf(u_test)))
   with timer.step("copula_eval_true", decomposition="vine", copula_backend=TLL):
-    at_truth = np.log(np.asarray(vine.pdf(fitted.test.u_true.numpy())))
+    at_truth = np.log(np.asarray(vine.pdf(u_true)))
   return Arm(
     "vine",
     TLL,
@@ -945,22 +1020,14 @@ def fit_cell(
     _fit_arms(fitted, config, base_seed)
     return fitted
   with timer.step("data"):
-    truth = truths.draw_dgp(
-      cell.dgp.kind,
-      cell.d,
-      seed=seeds["truth"],
-      **cell.dgp.params_for(cell.setting),
-    )
+    truth = cast("ConditionalDGP", draw_truth(cell, seeds["truth"], truths))
     _check_truth(truth, cell.setting, cell.dgp.label, cell.d)
     generator = torch.Generator().manual_seed(seeds["train"])
     x = truth.sample_x(cell.n, generator)
     y = truth.sample(x, generator)
   test = _test_design(truth, config, seeds["test"], timer, truths.test_points)
-  if cell.backend == TLL:
-    parts = _kde_margins(cell, timer, y, test)
-  else:
-    covariates = x if truth.p > 0 else None
-    parts = _icl_margins(config, cell, timer, dev, (covariates, y), test)
+  covariates = x if truth.p > 0 else None
+  parts = _icl_margins(config, cell, timer, dev, (covariates, y), test)
   fitted = FittedCell(
     cell=cell,
     seeds=seeds,
@@ -982,16 +1049,15 @@ def fit_cell(
 def _fit_arms(fitted: FittedCell, config: StudyConfig, base_seed: int) -> None:
   """Fit every arm of a cell on its copula-scale data, in place."""
   cell = fitted.cell
-  if cell.backend == TLL:
-    fitted.arms.append(_fit_tll(fitted))
-  else:
-    for decomposition in config.decompositions_at(cell.d):
-      seed = member_seed(cell, config, base_seed, decomposition)
-      for backend in config.copula_backends_for(cell.backend):
-        fitted.arms.append(
-          _fit_members(fitted, config, decomposition, backend, seed)
-        )
-        release_gpu()
+  for decomposition in config.decompositions_at(cell.d):
+    seed = member_seed(cell, config, base_seed, decomposition)
+    for backend in config.copula_backends_for(cell.backend):
+      fitted.arms.append(
+        _fit_members(fitted, config, decomposition, backend, seed)
+      )
+      release_gpu()
+  if cell.setting == "unconditional" and TLL in config.references:
+    fitted.arms.append(_fit_tll(fitted, config.eps))
   if config.independence:
     zeros = torch.zeros(1, fitted.test.y.shape[0], dtype=torch.float64)
     fitted.arms.append(Arm(INDEPENDENCE, NO_BACKEND, zeros, zeros.clone()))
@@ -1015,12 +1081,7 @@ def _fit_series(
   if spec is None:
     raise ValueError("a forecasting cell needs the study's forecasting table")
   with timer.step("data"):
-    truth = truths.draw_series(
-      cell.dgp.kind,
-      cell.d,
-      seed=seeds["truth"],
-      **cell.dgp.params_for(cell.setting),
-    )
+    truth = cast("SeriesTruth", draw_truth(cell, seeds["truth"], truths))
     _check_series(truth, cell.dgp.label, cell.d)
     generator = torch.Generator().manual_seed(seeds["series"])
     y, known = truth.simulate(cell.n + spec.test_steps, generator)
@@ -1088,12 +1149,6 @@ def _margin_icdf(
   fitted: FittedCell, u: torch.Tensor, x: torch.Tensor | None
 ) -> torch.Tensor:
   """Copula-scale draws mapped through the cell's margins, on the CPU."""
-  if fitted.cell.backend == TLL:
-    u_np = u.numpy()
-    cols = [
-      np.asarray(m.icdf(u_np[:, j])) for j, m in enumerate(fitted.margins)
-    ]
-    return torch.from_numpy(np.column_stack(cols))
   u = u.to(fitted.device)
   cols_t = [m.icdf(u[:, j], x=x) for j, m in enumerate(fitted.margins)]
   return torch.stack(cols_t, dim=1).detach().cpu()
@@ -1425,7 +1480,7 @@ def run_study(
     run = replace(run, device=config.device)
   cells_root = run.out / "cells"
   frames, wall = sweep(
-    config.cells(),
+    resolve_cells(config, run.base_seed, truths),
     lambda cell: compute_cell(
       cell,
       config,
@@ -1595,7 +1650,7 @@ def _replicate_ratios(
       k = int(frame["member"].max()) + 1
       ratios = {
         metric: mixture_log_density(
-          torch.from_numpy(frame[column].to_numpy().reshape(k, -1))
+          torch.from_numpy(frame[column].to_numpy(copy=True).reshape(k, -1))
         ).numpy()
         for metric, column in (
           ("kl", "log_ratio"),
