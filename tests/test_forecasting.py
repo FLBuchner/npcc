@@ -360,12 +360,18 @@ def test_gap_and_warm_up_rows_stay_missing(
 
 @pytest.mark.usefixtures("register_hermetic_backends")
 @pytest.mark.parametrize("decomposition", ["chain", "vine"])
+@pytest.mark.parametrize("column", [0, 1, 2])
 def test_tabular_backend_refuses_gap_rows(
-  decomposition: Decomposition,
+  decomposition: Decomposition, column: int
 ) -> None:
-  """A tabular backend must refuse a gap row rather than fit on NaN."""
+  """A tabular backend must refuse a row with a missing value, in any column.
+
+  Column 2 is the chain's first variable, which no factor regresses: it is
+  only ever a feature, so unless the whole row became a gap, a tabular
+  backend would be handed a NaN feature rather than a missing response.
+  """
   u = torch.rand(20, 3, generator=torch.Generator().manual_seed(0)).double()
-  u[4, 1] = math.nan
+  u[4, column] = math.nan
   copula = _copula(decomposition, 3)
   controls = FitControlsRosenblattBicop(backend="normal-quantile", device="cpu")
   with pytest.raises(ValueError, match="observed responses"):
@@ -489,3 +495,69 @@ def test_tabular_fitted_logpdf_is_read_off_the_fitted_cdf_tables() -> None:
   ).fit(y)
   torch.testing.assert_close(margin.fitted_cdf(), margin.cdf(y))
   torch.testing.assert_close(margin.fitted_logpdf(), margin.pdf(y).log())
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+@pytest.mark.parametrize("decomposition", ["chain", "vine"])
+def test_margins_with_different_warm_ups_share_one_series_of_gaps(
+  decomposition: Decomposition,
+) -> None:
+  """Rows where any margin is warming up must be gaps for the whole copula.
+
+  The margins wait for 2, 4 and 6 observed responses. Were a row kept where
+  only some columns had a value, a regression would read a NaN feature at
+  an observed response; instead the copula's first value comes after the
+  latest margin's.
+  """
+  y, x = _series(40, 3)
+  margins = [
+    create_backend(
+      "ar-forecaster",
+      transform="identity",
+      quantile_table_config=QuantileTableConfig(smoothing=0),
+      eps=1e-6,
+      device="cpu",
+      batch_size=7,
+      backend_kwargs={**_kwargs(3), "min_history": m},
+    )
+    for m in (2, 4, 6)
+  ]
+  dist = RosenblattDist(_copula(decomposition, 3), margins).fit(
+    y, _controls(3), x=x
+  )
+  u = RosenblattDist.fitted_copula_data(dist.margins, y, x=x)
+  assert u[:6].isnan().all()
+  assert u[6:].isfinite().all()
+  joint = dist.fitted_logpdf()
+  assert joint[:8].isnan().all()
+  assert joint[-10:].isfinite().all()
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+@pytest.mark.parametrize("pit_folds", [1, 3])
+def test_one_step_margin_refuses_other_fold_counts(pit_folds: int) -> None:
+  """A forecaster must not accept a fold count it would not honor.
+
+  Its fitted rows are always read prequentially; accepting ``pit_folds=1``
+  would promise in-sample transforms and deliver one-step-ahead ones.
+  """
+  with pytest.raises(ValueError, match="pit_folds"):
+    create_backend(
+      "ar-forecaster",
+      transform="identity",
+      quantile_table_config=QuantileTableConfig(),
+      eps=1e-6,
+      device="cpu",
+      batch_size=None,
+      pit_folds=pit_folds,
+      backend_kwargs=_kwargs(0),
+    )
+  controls = FitControlsRosenblattBicop(
+    backend="ar-forecaster",
+    backend_kwargs=_kwargs(0),
+    device="cpu",
+    pit_folds=pit_folds,
+  )
+  u = torch.rand(20, 2, generator=torch.Generator().manual_seed(0)).double()
+  with pytest.raises(ValueError, match="pit_folds"):
+    RosenblattBicop().fit(u, controls)

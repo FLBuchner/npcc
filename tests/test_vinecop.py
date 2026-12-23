@@ -1,9 +1,12 @@
+from collections.abc import Callable
+
 import pytest
 import torch
 from pyvinecopulib import RVineStructure
 from pyvinecopulib.core import (
   BicopLike,
   ConditioningContext,
+  IndependenceBicop,
   NonSimplifiedContext,
   SimplifiedContext,
   VinecopBase,
@@ -444,3 +447,131 @@ def test_reusing_quantile_tables_changes_no_vine_density(
     recomputed = vine.logpdf(test_u, x=test_x)
   torch.testing.assert_close(reused, recomputed, rtol=0.0, atol=0.0)
   assert any(hits)
+
+
+def _plain_fit_edge(
+  controls: FitControlsRosenblattVinecop,
+) -> Callable[..., RosenblattBicop]:
+  """A pair fitter of the caller's own, which the cascade reads in sample."""
+
+  def fit_edge(
+    tree: int, edge: int, u_e: torch.Tensor, x_e: torch.Tensor | None = None
+  ) -> RosenblattBicop:
+    del tree, edge
+    return RosenblattBicop().fit(u_e, controls, x=x_e)
+
+  return fit_edge
+
+
+def _same_pairs(a: RosenblattVinecop, b: RosenblattVinecop) -> None:
+  u = random_tensor((7, a.d), low=0.1, high=0.9, seed=9)
+  torch.testing.assert_close(a.pdf(u), b.pdf(u))
+  for tree, (row_a, row_b) in enumerate(
+    zip(a.pair_copulas, b.pair_copulas, strict=True)
+  ):
+    for edge, (pa, pb) in enumerate(zip(row_a, row_b, strict=True)):
+      for read in (
+        RosenblattBicop.fitted_hfunc1,
+        RosenblattBicop.fitted_hfunc2,
+      ):
+        torch.testing.assert_close(
+          read(pa), read(pb), msg=f"tree {tree}, edge {edge}"
+        )
+
+
+def test_in_sample_default_fit_is_the_plain_cascade(
+  register_linear_gaussian_backend: None,
+) -> None:
+  """With one fold, the out-of-fold cascade must be upstream's, pair for pair.
+
+  ``pit_folds=1`` reads every training row in sample, so the default fitter
+  must hand the next tree what the plain cascade does -- ``hfunc1`` for
+  ``hfunc1`` and ``hfunc2`` for ``hfunc2``. A swapped direction, or a
+  reading at the wrong rows, would fit the second tree on other data.
+  """
+  structure = RVineStructure.from_order([2, 4, 1, 3])
+  u = random_tensor((60, 4), low=0.05, high=0.95, seed=3)
+  x = random_tensor((60, 1), low=-1.0, high=1.0, seed=4)
+  controls = FitControlsRosenblattVinecop(
+    backend="linear-gaussian", transform="probit", device="cpu", pit_folds=1
+  )
+
+  default = RosenblattVinecop(None, structure, device="cpu").fit(
+    u, controls, x=x
+  )
+  plain = RosenblattVinecop(None, structure, device="cpu").fit(
+    u, controls, x=x, fit_edge=_plain_fit_edge(controls)
+  )
+
+  _same_pairs(default, plain)
+
+
+def test_from_data_fits_the_vine_it_evaluates(
+  register_linear_gaussian_backend: None,
+) -> None:
+  """``from_data`` must fit along the non-simplified context, out of fold.
+
+  Upstream's factory fits a simplified vine and wraps its pairs in a
+  non-simplified one, whose pairs then meet a wider conditioning matrix than
+  they were fitted on; and it fits through ``_resolve_fit_edge``, which is
+  where the out-of-fold reading must be installed for it too.
+  """
+  structure = RVineStructure.from_order([2, 4, 1, 3])
+  u = random_tensor((60, 4), low=0.05, high=0.95, seed=3)
+  controls = FitControlsRosenblattVinecop(
+    backend="linear-gaussian", transform="probit", device="cpu"
+  )
+
+  built = RosenblattVinecop.from_data(u, controls, structure=structure)
+  fitted = RosenblattVinecop(None, structure, device="cpu").fit(u, controls)
+
+  assert isinstance(built._context, NonSimplifiedContext)
+  _same_pairs(built, fitted)
+  with pytest.raises(NotImplementedError, match="select_structure"):
+    RosenblattVinecop.from_data(u, controls)
+
+
+def test_fit_level_pairs_are_read_out_of_fold(
+  register_linear_gaussian_backend: None,
+) -> None:
+  """A whole-tree fitter's pairs must reach the next tree out of fold.
+
+  Upstream prefers ``fit_level`` for a tree whose edges condition on
+  nothing, and reads the next tree's inputs off the pairs it returns. Read
+  in sample, they would leak each training row's response into the tree
+  above; read out of fold, the fit must equal the default one.
+  """
+  structure = RVineStructure.from_order([2, 4, 1, 3])
+  u = random_tensor((60, 4), low=0.05, high=0.95, seed=3)
+  controls = FitControlsRosenblattVinecop(
+    backend="linear-gaussian", transform="probit", device="cpu"
+  )
+  levels: list[int] = []
+
+  def fit_level(
+    tree: int, u_level: torch.Tensor, types: list[tuple[str, str]]
+  ) -> list[RosenblattBicop]:
+    levels.append(tree)
+    return [
+      RosenblattBicop().fit(u_e, controls)
+      for u_e, _ in zip(u_level, types, strict=True)
+    ]
+
+  leveled = RosenblattVinecop(None, structure, device="cpu").fit(
+    u, controls, fit_level=fit_level
+  )
+  default = RosenblattVinecop(None, structure, device="cpu").fit(u, controls)
+
+  assert levels == [0]
+  _same_pairs(leveled, default)
+
+  def foreign(
+    tree: int, u_level: torch.Tensor, types: list[tuple[str, str]]
+  ) -> list[BicopLike[torch.Tensor]]:
+    del tree, u_level
+    return [IndependenceBicop() for _ in types]
+
+  with pytest.raises(TypeError, match="fit_edge of your own"):
+    RosenblattVinecop(None, structure, device="cpu").fit(
+      u, controls, fit_level=foreign
+    )

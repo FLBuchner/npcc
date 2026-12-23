@@ -137,7 +137,7 @@ def test_verification_clock(config: Path) -> None:
   assert replace(cfg, reporting_lag_hours=24).pending_rows == 1
   assert replace(cfg, reporting_lag_hours=25).pending_rows == 2
   station = load_station(cfg.data_dir, 0, cfg.selection, sha256=None)
-  series = daily_series(station, cfg, MODELED + DERIVED)
+  series = daily_series(station, cfg, MODELED + DERIVED, modeled=len(MODELED))
   assert len(series.issue) == 20
   assert (np.diff(series.issue) == np.timedelta64(1, "D")).all()
   assert series.test.sum() == 3

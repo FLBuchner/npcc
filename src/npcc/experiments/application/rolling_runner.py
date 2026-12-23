@@ -122,7 +122,9 @@ def run_rolling(
     )
     if stage == "preflight":
       data = load_station(cfg.data_dir, station, cfg.selection, sha256=None)
-      series = daily_series(data, effective, MODELED + DERIVED)
+      series = daily_series(
+        data, effective, MODELED + DERIVED, modeled=len(MODELED)
+      )
       series.check_warmup()
       lines.append(
         f"station {station} days {len(series.issue)} test {int(series.test.sum())} lead {cfg.selection.lead_hours} h"
@@ -146,7 +148,9 @@ def run_rolling(
       lines.append(f"station {station} reused {stage}")
       continue
     data = load_station(cfg.data_dir, station, cfg.selection, sha256=None)
-    series = daily_series(data, effective, MODELED + DERIVED)
+    series = daily_series(
+      data, effective, MODELED + DERIVED, modeled=len(MODELED)
+    )
     series.check_warmup()
     with _unit(path) as tmp:
       if stage == "margins":

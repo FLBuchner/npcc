@@ -66,6 +66,8 @@ _SPECS = (
   ResponseSpec("identity"),
 )
 _EPS = 1e-6
+#: The number of modeled variables, the width of every array below.
+_D = len(MODELED)
 #: The copula arms, the vine mixture first: it is the paired reference.
 ARMS = (
   "vine-mixture",
@@ -104,9 +106,9 @@ def fit_margins(series: DailySeries, out: Path) -> None:
   x = _torch(series.features(), cfg.device)
   tests = np.flatnonzero(series.test)
   n = len(series.issue)
-  pits = np.full((n, 3), np.nan)
+  pits = np.full((n, _D), np.nan)
   logpdf = np.full_like(pits, np.nan)
-  quantiles = np.full((n, len(_LEVELS), 3), np.nan)
+  quantiles = np.full((n, len(_LEVELS), _D), np.nan)
   rows = torch.as_tensor(tests).repeat_interleave(len(_LEVELS))
   grid = _torch(np.tile(_LEVELS, len(tests)), cfg.device)
   for j, (name, spec) in enumerate(zip(MODELED, _SPECS, strict=True)):
@@ -117,7 +119,7 @@ def fit_margins(series: DailySeries, out: Path) -> None:
       eps=_EPS,
       device=cfg.device,
       batch_size=cfg.batch_size,
-      backend_kwargs=cfg.backend_kwargs(cfg.model_path),
+      backend_kwargs=cfg.backend_kwargs(cfg.model_path, _D),
     )
     y = _torch(spec.to_model(series.y[:, j], name), cfg.device)
     with _timed(timing, f"margin_{name}_s"):
@@ -206,7 +208,7 @@ def copula_controls(series: DailySeries) -> FitControlsRosenblattBicop:
   cfg = series.cfg
   return FitControlsRosenblattBicop(
     backend=cfg.dependence,
-    backend_kwargs=cfg.backend_kwargs(cfg.dependence_path),
+    backend_kwargs=cfg.backend_kwargs(cfg.dependence_path, _D),
     device=cfg.device,
     batch_size=cfg.batch_size,
     feature_transform="logit",
@@ -220,12 +222,12 @@ def copula_data(pits: np.ndarray) -> np.ndarray:
 
   Parameters
   ----------
-  pits : numpy.ndarray, shape (T, 3)
+  pits : numpy.ndarray, shape (T, d)
       Prequential marginal PITs, NaN where a margin has none.
 
   Returns
   -------
-  numpy.ndarray, shape (T, 3)
+  numpy.ndarray, shape (T, d)
       The PITs, kept inside the unit interval, with incomplete rows all NaN.
   """
   u = np.clip(pits, 1e-10, 1 - 1e-10)
@@ -242,7 +244,7 @@ def fit_mixtures(
   ----------
   series : DailySeries
       The station.
-  u : numpy.ndarray, shape (T, 3)
+  u : numpy.ndarray, shape (T, d)
       The copula data, from :func:`copula_data`.
   timing : dict
       Seconds per step, updated in place.
@@ -266,7 +268,11 @@ def fit_mixtures(
   vines = [RosenblattVinecop(None, s, device=cfg.device) for s in structures]
   mixtures = {
     "chain-mixture": RosenblattMixture(
-      d=3, decomposition="chain", k=cfg.k, seed=cfg.base_seed, device=cfg.device
+      d=_D,
+      decomposition="chain",
+      k=cfg.k,
+      seed=cfg.base_seed,
+      device=cfg.device,
     ),
     "vine-mixture": RosenblattMixture(vines),
   }
@@ -338,7 +344,7 @@ def simulate(
   ----------
   series : DailySeries
       The station.
-  u : numpy.ndarray, shape (T, 3)
+  u : numpy.ndarray, shape (T, d)
       The copula data.
   mixtures : dict
       The fitted mixtures, from :func:`fit_mixtures`.
@@ -348,7 +354,7 @@ def simulate(
   Returns
   -------
   dict
-      Draws of shape ``(n_test, n_draws, 3)`` per arm.
+      Draws of shape ``(n_test, n_draws, d)`` per arm.
   """
   cfg = series.cfg
   tests = np.flatnonzero(series.test)
@@ -356,7 +362,7 @@ def simulate(
   x = _torch(series.features(), cfg.device)
   seed = [cfg.base_seed, series.station]
   rng = np.random.default_rng(seed)
-  base = rng.uniform(1e-12, 1 - 1e-12, (len(tests), m, 3))
+  base = rng.uniform(1e-12, 1 - 1e-12, (len(tests), m, _D))
   reference = u[series.training_rows() & np.isfinite(u).all(1)]
   if len(reference) < 2:
     raise ValueError("A2 requires verified training PITs for the Gaussian arm")
@@ -374,7 +380,7 @@ def simulate(
   # A block of issues per call keeps the cascade's tables bounded.
   block = max(1, 4096 // m)
   for name, copula in fitted.items():
-    draws = np.empty((len(tests), m, 3))
+    draws = np.empty((len(tests), m, _D))
     with _timed(timing, f"sample_{name}_s"):
       for start in range(0, len(tests), block):
         issues = tests[start : start + block]
@@ -382,7 +388,7 @@ def simulate(
         with forecast_at(rows):
           sample = copula.sample(len(rows), x=x[rows], seeds=[*seed, start])
         draws[start : start + len(issues)] = to_numpy(sample).reshape(
-          len(issues), m, 3
+          len(issues), m, _D
         )
     out[name] = draws
   return out
@@ -405,11 +411,11 @@ def score_forecasts(
       The station.
   out : pathlib.Path
       Copula stage directory.
-  u : numpy.ndarray, shape (T, 3)
+  u : numpy.ndarray, shape (T, d)
       The copula data.
-  logpdf : numpy.ndarray, shape (T, 3)
+  logpdf : numpy.ndarray, shape (T, d)
       The margins' prequential log densities, in the variables' units.
-  q : numpy.ndarray, shape (T, L, 3)
+  q : numpy.ndarray, shape (T, L, d)
       The margins' test quantiles.
   logs : dict
       Each fitted arm's prequential copula log density, by row.
@@ -425,7 +431,7 @@ def score_forecasts(
   corr = _gaussian_correlation("gaussian", reference)
   log_gaussian = -0.5 * (
     np.linalg.slogdet(corr)[1]
-    + np.einsum("ij,jk,ik->i", z, np.linalg.inv(corr) - np.eye(3), z)
+    + np.einsum("ij,jk,ik->i", z, np.linalg.inv(corr) - np.eye(_D), z)
   )
   arm_logs = {
     **logs,

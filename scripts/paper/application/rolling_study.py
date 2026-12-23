@@ -85,7 +85,7 @@ def run(root: Path, margin: str, copula: str | None, counts: list[int]) -> None:
       batch_size=other.batch_size,
       device=other.device,
     )
-  series = daily_series(data, cfg, MODELED + DERIVED)
+  series = daily_series(data, cfg, MODELED + DERIVED, modeled=len(MODELED))
   series.check_warmup()
   if copula is None:
     if folder.exists():

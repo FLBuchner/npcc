@@ -531,7 +531,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     RuntimeError
         If the margin has not been fitted.
     """
-    return self._out_of_fold()[0].clone()
+    return self._out_of_fold()[0]
 
   def fitted_logpdf(self) -> torch.Tensor:
     """The log density of each fitted row at its own response, out of fold.
@@ -552,7 +552,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     RuntimeError
         If the margin has not been fitted.
     """
-    return self._out_of_fold()[1].clone()
+    return self._out_of_fold()[1]
 
   def _out_of_fold(self) -> tuple[torch.Tensor, torch.Tensor]:
     """Both out-of-fold readings of the fitted rows, computed once per fit."""

@@ -10,8 +10,8 @@ the covariates and fit nonparametric (TLL) pair copulas to score edges.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from typing import Any, ClassVar, Self, cast
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, ClassVar, Self, cast
 
 import numpy as np
 import pyvinecopulib as pv
@@ -29,6 +29,10 @@ from pyvinecopulib.core.extend import to_numpy
 from npcc.core._placement import TensorPlacement, resolve_device
 from npcc.core._trim import spread_gaps
 from npcc.core.bicop import RosenblattBicop, _reject_discrete
+
+if TYPE_CHECKING:
+  # Upstream's fitter aliases; its public `core` does not re-export them.
+  from pyvinecopulib.core._vinecop_fit_engines import FitEdge, FitLevel
 
 
 def _complete(u: torch.Tensor) -> torch.Tensor:
@@ -115,6 +119,16 @@ class _TrainingPair:
     self.pair = pair
     self._n = n
 
+  @classmethod
+  def wrap(cls, pair: object, n: int) -> _TrainingPair:
+    """Wrap a just-fitted pair, refusing one without out-of-fold readings."""
+    if not isinstance(pair, RosenblattBicop):
+      raise TypeError(
+        f"RosenblattVinecop fits RosenblattBicop pairs; got "
+        f"{type(pair).__name__}. Pass a fit_edge of your own to fit another."
+      )
+    return cls(pair, n)
+
   def _check_rows(self, u: torch.Tensor) -> None:
     if u.shape[0] != self._n:
       raise RuntimeError(
@@ -135,6 +149,21 @@ class _TrainingPair:
     del x
     self._check_rows(u)
     return self.pair.fitted_hfunc2()
+
+
+def _out_of_fold_level(fit_level: FitLevel) -> FitLevel:
+  """A whole-tree fitter whose pairs the cascade reads out of fold."""
+
+  def level(
+    tree: int, u_level: torch.Tensor, types: list[tuple[str, str]]
+  ) -> Sequence[BicopLike[torch.Tensor]]:
+    n = int(u_level.shape[1])
+    return [
+      cast("BicopLike[torch.Tensor]", _TrainingPair.wrap(pair, n))
+      for pair in fit_level(tree, u_level, types)
+    ]
+
+  return level
 
 
 class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
@@ -282,8 +311,8 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     *,
     var_types: list[str] | None = None,
     x: torch.Tensor | None = None,
-    fit_edge: Callable[..., Any] | None = None,
-    fit_level: Callable[..., Any] | None = None,
+    fit_edge: FitEdge | None = None,
+    fit_level: FitLevel | None = None,
   ) -> Self:
     """Fit every pair along the fixed structure, on this vine's placement.
 
@@ -300,9 +329,9 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     ``fit_edge`` is given, those are read out of fold: each value comes from
     a backend that did not have that row's response in its context (see
     :meth:`~npcc.core.bicop.RosenblattBicop.fitted_hfunc1`), with as many
-    folds as the controls' ``pit_folds``. A ``fit_edge`` of the caller's own
-    has its pairs' ``hfunc1`` and ``hfunc2`` read at the training rows
-    instead.
+    folds as the controls' ``pit_folds``. A ``fit_level``'s pairs are read
+    the same way. A ``fit_edge`` of the caller's own has its pairs'
+    ``hfunc1`` and ``hfunc2`` read at the training rows instead.
 
     For a chronological backend those out-of-fold values are prequential:
     each tree's conditional PIT at row ``s`` is forecast from the rows before
@@ -325,9 +354,12 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
         External covariates, threaded to every pair alongside each edge's
         conditioning values.
     fit_edge : callable, or None, optional
-        Per-edge pair fitter; defaults to fitting ``bicop_class``.
+        Per-edge pair fitter; defaults to fitting ``bicop_class`` and reading
+        it out of fold.
     fit_level : callable, or None, optional
-        Whole-tree fitter.
+        Whole-tree fitter, which upstream prefers for a level whose edges
+        condition on nothing; each pair it returns must be a
+        :class:`~npcc.core.bicop.RosenblattBicop`, read out of fold.
 
     Returns
     -------
@@ -339,33 +371,108 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
       controls,
       var_types=var_types,
       x=None if x is None else self._prep(x),
-      fit_edge=self._out_of_fold_edge(controls)
-      if fit_edge is None
-      else fit_edge,
-      fit_level=fit_level,
+      fit_edge=fit_edge,
+      fit_level=None if fit_level is None else _out_of_fold_level(fit_level),
     )
 
-  def _out_of_fold_edge(
-    self, controls: ControlsLike | None
-  ) -> Callable[..., Any]:
-    """The default pair fitter, handing the cascade out-of-fold h-functions.
+  @classmethod
+  def _resolve_fit_edge(
+    cls, fit_edge: FitEdge | None, controls: ControlsLike | None
+  ) -> FitEdge:
+    """The pair fitter, handing the cascade out-of-fold h-functions.
 
-    The pair itself is fitted as the inherited default fits ``bicop_class``;
-    what changes is only what the cascade reads off it, through
-    :class:`_TrainingPair`.
+    An explicit ``fit_edge`` wins, as upstream's. The default fits
+    ``bicop_class`` as upstream's does; what changes is only what the
+    cascade reads off the pair, through :class:`_TrainingPair`. Every entry
+    point that fits pairs -- :meth:`fit`, :meth:`from_data` -- resolves its
+    fitter here.
     """
-    fit_pair = self._resolve_fit_edge(None, controls)
+    if fit_edge is not None:
+      return fit_edge
+    fit_pair = super()._resolve_fit_edge(None, controls)
 
-    def fit_edge(
+    def out_of_fold(
       tree: int,
       edge: int,
       u_e: torch.Tensor,
       x_e: torch.Tensor | None = None,
-    ) -> _TrainingPair:
+    ) -> BicopLike[torch.Tensor]:
       pair = fit_pair(tree, edge, u_e, x_e)
-      return _TrainingPair(cast("RosenblattBicop", pair), int(u_e.shape[0]))
+      # Not a full pair: the cascade reads only its h-functions, and
+      # `_install_pairs` installs the pair it wraps.
+      return cast(
+        "BicopLike[torch.Tensor]", _TrainingPair.wrap(pair, int(u_e.shape[0]))
+      )
 
-    return fit_edge
+    return out_of_fold
+
+  @classmethod
+  def from_data(
+    cls,
+    u: np.ndarray | torch.Tensor,
+    /,
+    controls: ControlsLike | None = None,
+    *,
+    structure: RVineStructure | None = None,
+    var_types: list[str] | None = None,
+    x: torch.Tensor | None = None,
+    fit_edge: FitEdge | None = None,
+    fit_level: FitLevel | None = None,
+  ) -> Self:
+    """Construct a vine on a given structure and :meth:`fit` it.
+
+    Upstream's factory fits a simplified vine and then constructs a
+    non-simplified one around its pairs; this constructs first, with the
+    default non-simplified context, and fits along it, so the pairs condition
+    on what the vine evaluates them with.
+
+    Parameters
+    ----------
+    u : array, shape (n, d), dtype float
+        Pseudo-observations.
+    controls : ControlsLike, or None, optional
+        Backend and numerical configuration; its ``device``, when it names
+        one, is the vine's.
+    structure : RVineStructure
+        The structure. Required: a Rosenblatt pair has no ``flip``, which
+        selection needs; choose one with :func:`select_structure`.
+    var_types : list of str, or None, optional
+        One ``"c"`` per variable.
+    x : array, shape (n, p), or None, optional
+        External covariates.
+    fit_edge, fit_level : callable, or None, optional
+        As in :meth:`fit`.
+
+    Returns
+    -------
+    RosenblattVinecop
+        The fitted vine.
+
+    Raises
+    ------
+    NotImplementedError
+        If ``structure`` is not given.
+    """
+    if structure is None:
+      raise NotImplementedError(
+        f"{cls.__name__}.from_data must be given a structure: a Rosenblatt "
+        "pair has no flip, which selection needs. Pass "
+        "structure=select_structure(u)."
+      )
+    vine = cls(
+      None,
+      structure,
+      var_types=var_types,
+      device=None if controls is None else controls.to_dict().get("device"),
+    )
+    return vine.fit(
+      u,
+      controls,
+      var_types=var_types,
+      x=x,
+      fit_edge=fit_edge,
+      fit_level=fit_level,
+    )
 
   def fitted_logpdf(self) -> torch.Tensor:
     """The copula log-density at each fitted row, out of fold.

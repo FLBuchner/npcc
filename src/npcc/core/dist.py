@@ -13,8 +13,9 @@ then the copula on the margins' probability integral transforms of the fitted
 rows. Each transform is the margin's
 :meth:`~npcc.core.margin.ConditionalMargin.fitted_cdf`, computed without that
 row's response in the backend's context: a backend that has seen a response
-places it better than a new one, and a copula fitted on such transforms would
-be fitted on data more uniform than any it is evaluated on.
+places it better than a new one, so in-sample transforms are under-dispersed,
+crowded toward ``0.5``, and a copula fitted on them would be fitted on data
+less spread than any it is evaluated on.
 """
 
 from __future__ import annotations
@@ -178,7 +179,10 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
         One fitted margin per variable, in variable order, fitted on ``y``
         and ``x``.
     y : torch.Tensor, shape (n, d)
-        The observations the margins were fitted on.
+        The observations the margins were fitted on. That they are is the
+        caller's promise: a margin's fitted transforms are checked against
+        ``y``'s row count only, and ``y`` itself is read only by a margin
+        without ``fitted_cdf``.
     x : torch.Tensor, shape (n, p), or None, optional
         The covariates they were fitted on, read only by a margin without
         ``fitted_cdf``.
@@ -192,7 +196,7 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
     ------
     ValueError
         If ``y`` does not carry one column per margin, a margin has atoms, or
-        a margin's fitted rows are not ``y``'s.
+        a margin's fitted transforms are not one per row of ``y``.
     """
     resolved = [as_margin(m) for m in margins]
     if y.ndim != 2 or y.shape[1] != len(resolved):
@@ -305,6 +309,50 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
     )
     self._bind_dist(copula, margins)
     return self
+
+  def select(
+    self,
+    y: torch.Tensor,
+    /,
+    controls: ControlsLike | None = None,
+    *,
+    margin_controls: object = None,
+    x: torch.Tensor | None = None,
+  ) -> Self:
+    """Refuse: neither half of this distribution re-selects.
+
+    The inherited method re-estimates the margins in place and only then asks
+    the copula to re-select, which a Rosenblatt copula refuses, so it would
+    fail with the margins already changed. Choose a structure with
+    :func:`~npcc.core.vinecop.select_structure` and :meth:`fit` instead.
+
+    Parameters
+    ----------
+    y : torch.Tensor, shape (n, d)
+        Observations on the original scale; unused.
+    controls : ControlsLike, or None, optional
+        Unused.
+    margin_controls : object, or None, optional
+        Unused.
+    x : torch.Tensor, shape (n, p), or None, optional
+        Unused.
+
+    Returns
+    -------
+    RosenblattDist
+        Never returns.
+
+    Raises
+    ------
+    NotImplementedError
+        Always.
+    """
+    del y, controls, margin_controls, x
+    raise NotImplementedError(
+      f"{type(self).__name__}.select must not be called: a Rosenblatt copula "
+      "does not re-select. Construct the copula on a structure from "
+      "select_structure and call fit instead."
+    )
 
   def fitted_logpdf(self) -> torch.Tensor:
     """The joint log density at each fitted row, out of fold.

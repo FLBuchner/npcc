@@ -53,6 +53,7 @@ and TS-ICL adapters.
 
 from __future__ import annotations
 
+import inspect
 import math
 from abc import abstractmethod
 from pathlib import Path
@@ -68,6 +69,12 @@ from npcc.core.margin import (
   QuantileTableConfig,
 )
 from npcc.core.registry import ONE_STEP_BATCH_SIZE
+
+#: The fold count every configuration path hands a margin unless told
+#: otherwise, read off the base so the two cannot drift apart.
+_DEFAULT_PIT_FOLDS: int = (
+  inspect.signature(ConditionalMargin).parameters["pit_folds"].default
+)
 
 
 class OneStepMargin(ConditionalMargin):
@@ -100,7 +107,9 @@ class OneStepMargin(ConditionalMargin):
       with fewer has no prequential value, so the next level is not fitted on
       forecasts from a near-empty context.
   **margin : MarginOptions
-      Common margin settings. Leave the probability grid at its defaults.
+      Common margin settings. Leave the probability grid at its defaults,
+      and ``pit_folds`` too: the fitted rows' readings are always
+      prequential, never cross-fitted nor in sample.
   """
 
   supports_missing_history = True
@@ -125,6 +134,12 @@ class OneStepMargin(ConditionalMargin):
     if margin.get("batch_size") is None:
       margin["batch_size"] = ONE_STEP_BATCH_SIZE
     super().__init__(**margin)
+    if self.pit_folds != _DEFAULT_PIT_FOLDS:
+      raise ValueError(
+        f"{type(self).__name__} must keep pit_folds at its default "
+        f"{_DEFAULT_PIT_FOLDS}; got {self.pit_folds}. A one-step forecaster "
+        "reads every fitted row prequentially, from the rows before it."
+      )
     if type(context_length) is not int or context_length < 2:
       raise ValueError(
         f"context_length must be at least 2; got {context_length}"

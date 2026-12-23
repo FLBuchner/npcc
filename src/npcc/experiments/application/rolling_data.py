@@ -101,13 +101,16 @@ class RollingConfig:
         "context_length must accommodate min_history and reporting delay"
       )
 
-  def backend_kwargs(self, path: Path) -> dict[str, object]:
+  def backend_kwargs(self, path: Path, modeled: int) -> dict[str, object]:
     """The settings of every forecaster's windows.
 
     Parameters
     ----------
     path : pathlib.Path
         The forecaster's checkpoint.
+    modeled : int
+        The number of modeled variables, whose past values are the past-only
+        columns under ``past_observations``.
 
     Returns
     -------
@@ -117,7 +120,7 @@ class RollingConfig:
     return {
       "model_path": str(path),
       "context_length": self.context_length,
-      "history_columns": 3 if self.past_observations else 0,
+      "history_columns": modeled if self.past_observations else 0,
       "pending_rows": self.pending_rows,
       "min_history": self.min_history,
     }
@@ -185,10 +188,12 @@ class DailySeries:
       The observed rows of the test period, the ones scored.
   x : numpy.ndarray, shape (T, p)
       Known predictors at each issue.
-  y : numpy.ndarray, shape (T, 5)
-      The measured and derived responses, in their own units.
+  y : numpy.ndarray, shape (T, k)
+      The responses in their own units, the ``modeled`` ones first.
   station : int
       The station id.
+  modeled : int
+      How many leading columns of ``y`` are modeled; the rest are derived.
   cfg : RollingConfig
       The clock and window settings.
   feature_names : tuple of str
@@ -201,26 +206,27 @@ class DailySeries:
   x: np.ndarray
   y: np.ndarray
   station: int
+  modeled: int
   cfg: RollingConfig
   feature_names: tuple[str, ...] = ()
 
   @cached_property
   def observed(self) -> np.ndarray:
     """The rows with a complete record."""
-    return np.isfinite(self.y[:, :3]).all(1)
+    return np.asarray(np.isfinite(self.y[:, : self.modeled]).all(1))
 
   def features(self) -> np.ndarray:
     """The covariates every regression reads, ``Z`` beyond the own past.
 
     Returns
     -------
-    numpy.ndarray, shape (T, p) or (T, p + 3)
+    numpy.ndarray, shape (T, p) or (T, p + modeled)
         The known predictors, followed, with ``past_observations``, by the
-        three measured responses as trailing past-only columns.
+        modeled responses as trailing past-only columns.
     """
     if not self.cfg.past_observations:
       return self.x
-    return np.column_stack([self.x, self.y[:, :3]])
+    return np.column_stack([self.x, self.y[:, : self.modeled]])
 
   def training_rows(self) -> np.ndarray:
     """The rows verified before the first test issue.
@@ -280,7 +286,11 @@ class DailySeries:
 
 
 def daily_series(
-  data: StationData, cfg: RollingConfig, variables: tuple[str, ...]
+  data: StationData,
+  cfg: RollingConfig,
+  variables: tuple[str, ...],
+  *,
+  modeled: int,
 ) -> DailySeries:
   """Place a station's issues on a daily clock, with gap rows where absent.
 
@@ -291,7 +301,9 @@ def daily_series(
   cfg : RollingConfig
       Clock and window settings.
   variables : tuple of str
-      Ordered response names.
+      Ordered response names, the modeled ones first.
+  modeled : int
+      How many of them are modeled.
 
   Returns
   -------
@@ -315,7 +327,7 @@ def daily_series(
   x[slot] = np.vstack([data.x_train, data.x_test])
   test = np.zeros(n, dtype=bool)
   test[slot[len(data.time_train) :]] = True
-  complete = np.isfinite(y[:, :3]).all(1) & np.isfinite(x).all(1)
+  complete = np.isfinite(y[:, :modeled]).all(1) & np.isfinite(x).all(1)
   y[~complete] = np.nan
   x[~complete] = np.nan
   offset = issue[0] - first.astype(issue.dtype)
@@ -327,6 +339,7 @@ def daily_series(
     x=x,
     y=y,
     station=data.station,
+    modeled=modeled,
     cfg=cfg,
     feature_names=data.feature_names,
   )
