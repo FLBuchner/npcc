@@ -1,0 +1,3 @@
+HEAD 92e5fa3212188f9f28c3284e9028999d5bb95f10
+branch ft-pilot: icl-framing at 852c1ca (TS-ICL fix #83) plus configs/pilot_ft_{identity,probit}.toml
+source rx push of that commit to Baobab (wt-ft-pilot), dirty=0 untracked=0; all 18 cells ran from it

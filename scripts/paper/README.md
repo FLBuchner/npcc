@@ -161,6 +161,49 @@ npcc-summary s3 --in $R/s3-d3-20261223 [--in <S3 d = 5>] [--in <S3b>] \
   difference from the best with SE, its seconds per row, and the plan's
   rule applied (`chosen`).
 
+## S3's feature transform: the pilot (supplement)
+
+`summaries/ft_pilot_2026-12-23/` (`pilot_table.csv`, `cells.csv`,
+`report.txt`, `COMMIT`) records which transform of the copula-scale features
+S3's forecasters condition on. Logit, which the first S3 configs named, was
+not a candidate: the paper's copula transform is probit, so the choice was
+between probit and identity.
+
+- **Design**: 18 cells, identity and probit x TimesFM, TS-ICL and
+  Timestral-209M x S3's series at reps 0-2 (d = 3, L = 365), the chain arm
+  only (k up to 5). `configs/pilot_ft_identity.toml` and
+  `configs/pilot_ft_probit.toml` are `study_s3_d3.toml` with only the
+  feature transform, the reps, the decompositions, L and the reference
+  changed. Both keep S3's name, so they face S3's truths and test days and
+  pair day by day. The cells ran from 92e5fa3 (`COMMIT`), each on one GPU,
+  mostly an A100 80GB; `cells.csv` gives each cell's runner scores, seconds
+  and device.
+- **Commands**: `bash scripts/paper/ft_pilot/launch.sh prep`, then `gpu`
+  (one Slurm job per cell, positions from `npcc-study --list-cells`), then
+  ```bash
+  python scripts/paper/ft_pilot/table.py --runs $R/ft-pilot-20261223 \
+    --summary summaries/ft_pilot_2026-12-23
+  ```
+  The cell folders, with the per-day `pointwise.csv` the table reads (about
+  3.5 MB per arm), stay on Baobab under `$R/ft-pilot-20261223/{identity,probit}`.
+- **Rule**, fixed before any result: the metric is the chain mixture's joint
+  KL at k = 5, and the difference is probit's less identity's, paired by
+  test day. Forecasting uses probit for every backend if probit beats
+  identity by more than 2 SE for at least one backend, with the same sign in
+  every series run, and is worse by more than 2 SE for none. Otherwise it
+  uses identity. One transform serves all three forecasters.
+- **SE**: Newey-West, lag 7, Bartlett weights, on the daily differences.
+  The autocovariances are taken within each series, so no lag crosses
+  one, and the pooled variance of the mean is sum_s T_s LRV_s / T^2.
+  `report.txt` also gives the i.i.d. SE. Experiments reproduced the table
+  and found the two wins beyond 2.8 SE at lags 14 and 30 as well.
+- **Verdict: probit.** It wins for TimesFM (z = -3.28) and Timestral
+  (z = -3.79), with the same sign in every series, and loses for none
+  (TS-ICL z = -1.81). PR #86 makes a vine's conditioning-set scores follow
+  the feature transform as a chain's do, so both arms see one scale.
+- **S3 reports on reps 3-12**: reps 0-2 chose the feature transform (and
+  TS-ICL's test-time augmentation), so S3's summaries leave them out.
+
 ## S4, ablations (supplement)
 
 S4's three runs rerun S1's cells under S1's keys and seeds (configs
