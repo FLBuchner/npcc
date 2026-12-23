@@ -40,12 +40,11 @@ from npcc import (
   RosenblattVinecop,
   create_backend,
   forecast_at,
-  select_structure,
-  weighted_random_structure,
 )
 from npcc.experiments.application.derived import derive
 from npcc.experiments.application.series import DERIVED, MODELED
 from npcc.experiments.scores import crps_quantiles
+from npcc.experiments.study.runner import _draw_structures
 
 if TYPE_CHECKING:
   from npcc.core.controls import Transform
@@ -274,18 +273,18 @@ def fit_mixtures(
   dict
       The chain-rule mixture under ``"chain-mixture"`` and the vine mixture
       under ``"vine-mixture"``, each with its prequential log densities
-      computed.
+      computed. The vine mixture holds ``k`` distinct structures, Dissmann's
+      first, or every vine when fewer exist; all are drawn from the training
+      rows.
   """
   cfg = series.cfg
   controls = copula_controls(cfg, series.context_length, device)
   data = _torch(u, device)
   x = _torch(series.features(), device)
   train = data[torch.as_tensor(series.training_rows())]
-  with timer.step("structures", decomposition="vine", k=cfg.k):
-    structures = [select_structure(train)] + [
-      weighted_random_structure(train, cfg.base_seed + j)
-      for j in range(1, cfg.k)
-    ]
+  # Drawn as S3 draws them: distinct structures, all of them when fewer
+  # than k exist, as at d = 3.
+  structures = _draw_structures(train, cfg.k, cfg.base_seed, timer, cfg.backend)
   vines = [RosenblattVinecop(None, s, device=device) for s in structures]
   mixtures = {
     "chain-mixture": RosenblattMixture(
