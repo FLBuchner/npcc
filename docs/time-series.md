@@ -85,6 +85,16 @@ with forecast_at(rows):
 Windows of one length and one missing pattern are batched through
 `forecast_windows`, so a forecast does not depend on what shares its batch.
 
+**Read-out.** Each forecaster's table is read on its native levels: TimesFM's
+nine (0.1 to 0.9), Timestral's 21 and TS-ICL's 99 (0.01 to 0.99).
+`QuantileTableConfig(native_levels=...)` keeps a subset of them, so heads can
+be compared on one grid, for instance all three on TimesFM's nine, or TS-ICL
+thinned to Timestral's 21. The model is still called once on its whole grid;
+only the columns read change, at every margin, chain factor and pair
+direction, and in every read-out above. A level must be on the native grid
+(to within $10^{-6}$), and a backend without a native head refuses the
+setting.
+
 ## Choosing Z
 
 Two choices, expressible at every level, since `x` reaches margins, chain
