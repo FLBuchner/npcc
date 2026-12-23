@@ -23,9 +23,12 @@ resolves; the lower bounds are in `pyproject.toml`.
 
 - Nori resolves from the `allow-newer-torch-cuda` branch of a fork,
   `tvatter/synthefy-nori` (`[tool.uv.sources]` in `pyproject.toml`), locked
-  at commit `f992591`. The adapter passes no model argument to
-  `NoriRegressor`, so it loads the package's default checkpoint; **which
-  checkpoint that is, is [unverified]**.
+  at commit `f992591`. The adapter passes neither `model` nor `model_path`
+  to `NoriRegressor`, so it loads the package's default variant `"nori"`,
+  which `synthefy_nori/hf.py` (0.12.0, the locked commit) resolves to the
+  Hugging Face repository `Synthefy/Nori`, commented there as the base
+  model of about 6M parameters. The environment variable
+  `SYNTHEFY_NORI_HF_REPO` overrides that repository; npcc does not set it.
 - TabPFN's version is `ModelVersion.V3` unless `backend_kwargs` names
   another (`DEFAULT_MODEL_VERSION`, `backends/tabpfn_quantile.py`).
 - The registry (`registry.py`, `_register_builtin` calls) is the list above,
