@@ -1,0 +1,39 @@
+# S2's TabICL cells (study_s2.toml): one of the two parts S2 is split into by
+# the GPU its cells need. TabICL at d = 5 peaked at 15 GB in P0 at n = 1000,
+# so at n = 2000 these cells run on an 80 GB A100 (Baobab). The part names no
+# reference arm, as it does not run S2's; the reference enters only the
+# summaries, which S2's own config writes.
+#
+# The parts are study_s2_tabicl.toml and study_s2_tabpfn_nori.toml. Each
+# keeps S2's name and every setting S2's signature hashes, so its cells are
+# S2's own, under the same seeds and keys, and only the backends differ.
+# Between them they hold S2's cells exactly once; npcc-study --reps then
+# splits a part between machines by replicate.
+# tests/experiments/test_study_config.py checks both.
+
+[study]
+name = "s2"
+settings = ["unconditional"]
+d = [5]
+n = [500, 2000]
+reps = 10
+backends = ["tabicl"]
+references = ["tll"]
+# As in study_s2.toml: the seed of the auxiliary N(0, 1) feature each ICL
+# margin is fitted on.
+noise_feature_seed = 0
+
+[[study.dgps]]
+label = "mixture"
+kind = "mixture"
+unconditional_params = { fixed_x = {} }
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+unconditional_params = { fixed_x = {} }
+
+[[study.dgps]]
+label = "nsvine"
+kind = "nsvine"
+unconditional_params = { fixed_x = {} }

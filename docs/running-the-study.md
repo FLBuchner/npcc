@@ -72,6 +72,7 @@ kind = "vine"
 | `study_s1.toml` | The conditional i.i.d. study. |
 | `study_s1_tabicl.toml`, `study_s1_d20.toml`, `study_s1_tabpfn_nori.toml` | S1 split by the GPU its cells need, each part holding S1's own cells: TabICL and `d = 20` on an 80 GB A100, TabPFN and Nori at `d <= 10` in 20 GB. `study_s1_d20_rep0.toml` is the `d = 20` pilot. |
 | `study_s2.toml` | The unconditional check, with the TLL reference. |
+| `study_s2_tabicl.toml`, `study_s2_tabpfn_nori.toml` | S2 split the same way: TabICL on an 80 GB A100, TabPFN and Nori in 24 GB. |
 | `study_s3_smoke.toml`, `study_s3_d3.toml`, `study_s3.toml`, `study_s3b.toml` | Forecasting; see below. |
 | `study_s4_k.toml`, `study_s4_pit.toml` | Slices of S1 under S1's seeds: `K` up to 10, and `pit_folds` 1 against 5. |
 | `study_s5.toml` | Cost, one replicate, up to `d = 50`. |

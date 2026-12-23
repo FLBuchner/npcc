@@ -372,6 +372,8 @@ def test_the_tll_reference_is_an_arm_not_a_cell(
       "s1_tabicl",
       "s1_tabpfn_nori",
       "s2",
+      "s2_tabicl",
+      "s2_tabpfn_nori",
       "s3",
       "s3_d3",
       "s3_smoke",
@@ -453,37 +455,45 @@ def test_s1_runs_its_decided_grid_replicate_major() -> None:
   assert all([replace(c, rep=0) for c in per_rep[r]] == first for r in per_rep)
 
 
-_S1_PARTS = ("s1_tabicl", "s1_d20", "s1_tabpfn_nori")
+#: Each study split into parts by the GPU its cells need.
+_PARTS = {
+  "s1": ("s1_tabicl", "s1_d20", "s1_tabpfn_nori"),
+  "s2": ("s2_tabicl", "s2_tabpfn_nori"),
+}
 
 
-def test_s1s_parts_hold_its_cells_once_under_any_split_by_replicate() -> None:
-  """S1's parts, split between machines by replicate, must hold S1 once.
+@pytest.mark.parametrize("study", sorted(_PARTS))
+def test_a_studys_parts_hold_its_cells_once_under_any_split_by_replicate(
+  study: str,
+) -> None:
+  """A study's parts, split between machines by replicate, must hold it once.
 
   The machines' output directories do not see each other, so a cell two
   parts held would be computed twice, and one no part held would leave a
-  hole. A part whose signature or seeds drifted from S1's would make S1's
-  resume on the merged directory refuse it, or pair a cell with another
+  hole. A part whose signature or seeds drifted from the study's would make
+  its resume on the merged directory refuse it, or pair a cell with another
   truth. Replicates move between machines as their throughput is measured,
-  so this must hold for any assignment, not only the first; and the d = 20
-  pilot, run first, must be a cell of one part, the one that leaves it out.
+  so this must hold for any assignment, not only the first.
   """
   root = _ROOT / "configs"
-  s1 = load_study(root / "study_s1.toml")
-  parts = {name: load_study(root / f"study_{name}.toml") for name in _S1_PARTS}
-  by_key = {c.key: c for c in s1.cells()}
+  whole = load_study(root / f"study_{study}.toml")
+  parts = {
+    name: load_study(root / f"study_{name}.toml") for name in _PARTS[study]
+  }
+  by_key = {c.key: c for c in whole.cells()}
   for part in parts.values():
-    assert part.signature(317) == s1.signature(317)
+    assert part.signature(317) == whole.signature(317)
     for cell in part.cells():
       assert cell_seeds(cell, part, 317) == cell_seeds(
-        by_key[cell.key], s1, 317
+        by_key[cell.key], whole, 317
       )
 
   rng = random.Random(0)
-  reps = range(s1.reps)
+  reps = range(whole.reps)
   assignments = [
     {(name, r): 0 for name in parts for r in reps},
     {
-      (name, r): int(name == "s1_tabpfn_nori" and r >= 5)
+      (name, r): int(name.endswith("_tabpfn_nori") and r >= 5)
       for name in parts
       for r in reps
     },
@@ -504,11 +514,19 @@ def test_s1s_parts_hold_its_cells_once_under_any_split_by_replicate() -> None:
     assert len(held) == len(set(held))
     assert set(held) == set(by_key)
 
-  pilot = load_study(root / "study_s1_d20_rep0.toml")
+
+def test_the_s1_pilot_is_a_cell_of_one_part() -> None:
+  """S1's d = 20 pilot must be a cell of exactly one part, the d = 20 one.
+
+  The pilot runs first and that part's launch leaves its cell out; a pilot
+  cell in no part, or in another, would be computed twice or not be S1's.
+  """
+  root = _ROOT / "configs"
+  pilot = {c.key for c in load_study(root / "study_s1_d20_rep0.toml").cells()}
   holders = [
     name
-    for name, part in parts.items()
-    if {c.key for c in pilot.cells()} <= {c.key for c in part.cells()}
+    for name in _PARTS["s1"]
+    if pilot <= {c.key for c in load_study(root / f"study_{name}.toml").cells()}
   ]
   assert holders == ["s1_d20"]
 
