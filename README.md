@@ -24,7 +24,7 @@ The package builds on [pyvinecopulib](https://github.com/vinecopulib/pyvinecopul
 
 | Setting | $\mathbf Z$ | `x=` | Backends |
 | --- | --- | --- | --- |
-| Unconditional | constant | `None` | i.i.d. learners |
+| Unconditional | constant | `None` | i.i.d. learners (margins: see the known gap below) |
 | i.i.d. regression | the covariates $\mathbf X$ | `X`, shape `(n, p)` | i.i.d. learners |
 | One-step forecasting | the past window, with $\mathbf X_{t+1}$ when known | see [Time series](#time-series) | forecasters |
 
@@ -140,15 +140,18 @@ draws = dist.sample(100, x=x[400:], seeds=[1])  # one draw per covariate row
 ```
 
 The covariates reach every margin, chain factor and pair copula. Drop `x=`
-everywhere for the unconditional setting. `RosenblattDist` also has `pdf`,
+everywhere for the unconditional setting, with the margins below. `RosenblattDist` also has `pdf`,
 `loglik` and the marginal transforms, and `rosenblatt` and
 `inverse_rosenblatt` when the copula is not a mixture. A copula can be fitted
 on its own, on copula-scale data, with the same `fit(u, controls, x=x)`.
 
-**Known gap.** With no covariates, a margin's only feature is constant, and
-TabPFN 9.2 refuses such a fit, so the unconditional setting needs margins
-that accept it. The [unconditional notebook](notebooks/unconditional.ipynb)
-shows the current workaround.
+**Known gap.** With no covariates, a `ConditionalMargin`'s only feature is
+constant, and TabPFN, TabICL and Nori all refuse such a fit. Until that is
+fixed, the unconditional setting takes margins from another method: any
+pyvinecopulib margin, such as `Kde1d()` from `pyvinecopulib.core`, passed as
+`RosenblattDist(copula, Kde1d())`. The copula is still the in-context
+learners'. The [unconditional notebook](notebooks/unconditional.ipynb) does
+this.
 
 ## Time series
 

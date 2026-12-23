@@ -38,8 +38,10 @@ the training cases. `fit` hands the backend the fitted rows' features and
 transformed responses (`ConditionalMargin.fit` → `_fit_model`); a prediction
 asks for quantiles at new feature rows (`_predict_quantiles`): TabPFN's and
 TabICL's `predict(..., output_type="quantiles")`, Nori's the same. The
-features are the covariates `x` for a margin, `[u, x]` for a pair-copula
-direction, and `[u_pi(1), ..., u_pi(k-1), x]` for a chain factor. With no
+features are the covariates `x` for a margin; `[u, x]` for a pair-copula
+direction, with the conditioning-set scores before `x` in a non-simplified
+vine's later trees; and `[u_pi(1), ..., u_pi(k-1), x]` for a chain factor,
+the copula scores after the controls' `feature_transform`. With no
 covariates, a margin's feature is one constant column
 (`ConditionalMargin._conditioning`).
 
@@ -160,7 +162,10 @@ its own row's response.
 
 ## Known gap
 
-With no covariates, a margin's only feature is constant, and TabPFN 9.2
-refuses such a fit ("All features are constant"), so an unconditional
-`tabpfn-quantiles` margin does not fit. Whether TabICL and Nori accept it is
-**[unverified]**.
+With no covariates, a margin's only feature is one constant column
+(`ConditionalMargin._conditioning`), and all three i.i.d. learners refuse
+such a fit: TabPFN 9.2 and Nori 0.12.0 with "All features are constant",
+TabICL 2.1.1 with an `IndexError` (checked 2026-12-23, CPU). So no
+unconditional margin comes from an in-context learner yet; the chain
+factors and pair-copula directions are unaffected, since their features
+include copula scores.
