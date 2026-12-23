@@ -1,0 +1,17 @@
+# S5, cost: one repetition on an idle A100, the chain up to d = 50 and the
+# vine up to d = 20. The timing table has the seconds and the regressions of
+# every fit and evaluation.
+
+[study]
+name = "s5"
+settings = ["iid"]
+d = [5, 10, 20, 50]
+n = [500, 1000, 2000]
+reps = 1
+backends = ["tabpfn-quantiles", "tabicl", "nori"]
+decomposition_max_d = { vine = 20 }
+metrics = ["log"]
+
+[[study.dgps]]
+label = "A"
+kind = "A"

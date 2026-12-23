@@ -1,0 +1,22 @@
+# S4, out-of-sample against in-sample pseudo-observations: pit_folds 1 and 5
+# on DGP A. Named "s1" so that its truths and test points are S1's; the
+# spread of the training transforms is in the pits table.
+
+[study]
+name = "s1"
+settings = ["iid"]
+d = [5, 10]
+n = [500, 2000]
+reps = 10
+backends = ["tabpfn-quantiles", "tabicl", "nori"]
+pit_folds = [1, 5]
+metrics = ["log", "kl", "copula_kl"]
+
+[[study.dgps]]
+label = "A"
+kind = "A"
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "vine"
+pit_folds = 5

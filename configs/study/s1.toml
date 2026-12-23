@@ -1,0 +1,30 @@
+# S1, the conditional i.i.d. study: DGPs A to C, chain and vine (K = 5) on
+# each tabular backend, against the independence copula on the same margins.
+# The repetitions are settled by the timing pilot P0. Should the vine at
+# d = 20 get fewer, set decomposition_max_d = { vine = 10 } here and run it
+# from a copy with d = [20], decompositions = ["vine"] and fewer reps.
+
+[study]
+name = "s1"
+settings = ["iid"]
+d = [5, 10, 20]
+n = [500, 1000, 2000]
+reps = 10
+backends = ["tabpfn-quantiles", "tabicl", "nori"]
+metrics = ["log", "kl", "copula_kl", "energy", "variogram"]
+
+[[study.dgps]]
+label = "A"
+kind = "A"
+
+[[study.dgps]]
+label = "B"
+kind = "B"
+
+[[study.dgps]]
+label = "C"
+kind = "C"
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "vine"

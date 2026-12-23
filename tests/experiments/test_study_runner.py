@@ -1,0 +1,421 @@
+"""The study runner: one fit of the margins per cell, every arm on it.
+
+Hermetic: the truth is :mod:`tests.experiments._study_dgp`'s Gaussian law,
+the margins are fitted by a counting linear-Gaussian backend and the copulas
+by the plain one.
+"""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
+from types import ModuleType
+from typing import Any, ClassVar, cast
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+
+from npcc.core import (
+  RosenblattChaincop,
+  RosenblattDist,
+  RosenblattMixture,
+  RosenblattVinecop,
+  mixture_log_density,
+  registry,
+)
+from npcc.core.margin import MarginOptions
+from npcc.experiments.config import RunConfig
+from npcc.experiments.study import cli, runner
+from npcc.experiments.study.config import Cell, DgpSpec, StudyConfig
+from tests.conftest import LinearGaussianBackend
+from tests.experiments import _study_dgp
+
+
+class CountingMargin(LinearGaussianBackend):
+  """A linear-Gaussian margin that records every fit of a margin."""
+
+  fits: ClassVar[list[int]] = []
+
+  def fit(self, *args: Any, **kwargs: Any) -> CountingMargin:
+    CountingMargin.fits.append(id(self))
+    return cast("CountingMargin", super().fit(*args, **kwargs))
+
+
+@pytest.fixture
+def backends(register_linear_gaussian_backend: None) -> Iterator[list[int]]:
+  """Register ``"margin-gaussian"``, whose fits are counted, for a test."""
+
+  def factory(**kwargs: object) -> CountingMargin:
+    margin = {
+      k: v for k, v in kwargs.items() if k in MarginOptions.__annotations__
+    }
+    return CountingMargin(**cast("MarginOptions", margin))
+
+  registry.register_backend("margin-gaussian", factory)
+  CountingMargin.fits = []
+  try:
+    yield CountingMargin.fits
+  finally:
+    registry._REGISTRY.pop("margin-gaussian", None)
+
+
+def _config(**changes: Any) -> StudyConfig:
+  base = StudyConfig(
+    name="unit",
+    settings=("unconditional", "iid"),
+    dims=(3,),
+    ns=(60,),
+    reps=1,
+    backends=("margin-gaussian",),
+    copula_backends=("linear-gaussian",),
+    dgps=(DgpSpec("gauss", "gauss", unconditional_params={"fixed_x1": 0.5}),),
+    k_max=3,
+    test_x=3,
+    test_per_x=8,
+    metrics=("log", "kl", "copula_kl", "energy", "variogram"),
+    draws=12,
+    sample_ks=(1, 3),
+    references=("tll",),
+    device="cpu",
+  )
+  return replace(base, **changes)
+
+
+def _cell(config: StudyConfig, setting: str = "iid", **changes: Any) -> Cell:
+  return next(
+    replace(c, **changes)
+    for c in config.cells()
+    if c.setting == setting and c.backend != "tll"
+  )
+
+
+def _fit(config: StudyConfig, cell: Cell) -> runner.FittedCell:
+  return runner.fit_cell(
+    cell, config, base_seed=1, device="cpu", draw_dgp=_study_dgp.draw_dgp
+  )
+
+
+def test_the_margins_are_fitted_once_per_cell(backends: list[int]) -> None:
+  """Every copula arm must reuse the cell's margins, never refit them.
+
+  A margin refitted per copula estimator multiplies the cost by the number
+  of arms and lets two arms' joint scores differ by their margins as well
+  as their copulas, which the comparison rests on not happening.
+  """
+  config = _config()
+  fitted = _fit(config, _cell(config))
+  runner.score_cell(fitted, config, base_seed=1)
+  assert len(backends) == 3
+  assert sorted(backends) == sorted(id(m) for m in fitted.margins)
+  arms = {(a.decomposition, a.copula_backend) for a in fitted.arms}
+  assert arms == {
+    ("chain", "linear-gaussian"),
+    ("vine", "linear-gaussian"),
+    ("independence", "none"),
+  }
+
+
+def test_every_copula_is_fitted_on_the_same_transforms(
+  backends: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """Each member must be fitted on the cell's one out-of-fold tensor.
+
+  A member fitted on transforms recomputed -- in sample, or from margins
+  fitted again -- would make the chain and the vine estimate different
+  copulas of different data.
+  """
+  seen: list[torch.Tensor] = []
+  for cls in (RosenblattChaincop, RosenblattVinecop):
+    original = cls.fit
+
+    def record(
+      self: Any, u: torch.Tensor, *args: Any, _fit: Any = original, **kw: Any
+    ) -> Any:
+      seen.append(u)
+      return _fit(self, u, *args, **kw)
+
+    monkeypatch.setattr(cls, "fit", record)
+  config = _config()
+  cell = _cell(config)
+  fitted = _fit(config, cell)
+  assert len(seen) == 3 + 3
+  for u in seen:
+    assert u is fitted.u
+  x = fitted.x
+  again = RosenblattDist.fitted_copula_data(fitted.margins, fitted.y, x=x)
+  torch.testing.assert_close(fitted.u, again, rtol=0, atol=0)
+
+
+def test_member_logs_reproduce_every_smaller_mixture(
+  backends: list[int],
+) -> None:
+  """The stored members must give each mixture of their first ``k``.
+
+  The curve over ``k`` is recomputed from the stored members; members
+  stored in another order, or the margins left out, would give a curve no
+  fitted mixture has.
+  """
+  config = _config()
+  fitted = _fit(config, _cell(config))
+  rows, _ = runner.score_cell(fitted, config, base_seed=1)
+  scores = pd.DataFrame(rows[runner.TABLES.index("scores")])
+  y_test = fitted.test.y
+  x_test = fitted.test.x_rows
+  for arm in fitted.arms:
+    if not arm.members:
+      continue
+    for k in range(1, len(arm.members) + 1):
+      dist = RosenblattDist(RosenblattMixture(arm.members[:k]), fitted.margins)
+      want = dist.logpdf(y_test, x=x_test)
+      got = mixture_log_density(arm.member_logs[:k]) + fitted.margin_logs.sum(1)
+      torch.testing.assert_close(got, want, rtol=1e-10, atol=1e-10)
+      row = scores[
+        (scores["decomposition"] == arm.decomposition)
+        & (scores["k"] == k)
+        & (scores["metric"] == "log")
+      ]
+      assert float(row["value"].iloc[0]) == pytest.approx(-float(want.mean()))
+
+
+def test_the_kl_is_the_log_score_less_the_entropy(backends: list[int]) -> None:
+  """``kl`` must be the log score plus the true log-density's mean.
+
+  A sign error in either divergence still gives a plausible number; the
+  identity, and the independence copula's copula KL being the true copula's
+  mean log-density, tell them apart.
+  """
+  config = _config()
+  fitted = _fit(config, _cell(config))
+  rows, _ = runner.score_cell(fitted, config, base_seed=1)
+  scores = pd.DataFrame(rows[runner.TABLES.index("scores")])
+  wide = scores.pivot_table(
+    index=["decomposition", "k"], columns="metric", values="value"
+  )
+  entropy = float(fitted.test.true_logpdf.mean())
+  np.testing.assert_allclose(wide["kl"], wide["log"] + entropy, rtol=1e-12)
+  independent = wide.loc[("independence", 1), "copula_kl"]
+  assert independent == pytest.approx(
+    float(fitted.test.true_copula_logpdf.mean())
+  )
+  assert independent > 0.0
+
+
+def test_every_step_has_a_timing_row(backends: list[int]) -> None:
+  """Each step of a cell must leave one timed row, labeled to its arm.
+
+  A missing row, or one without its member or variable, makes the cost
+  table silently undercount the step.
+  """
+  config = _config()
+  fitted = _fit(config, _cell(config))
+  rows, _ = runner.score_cell(fitted, config, base_seed=1)
+  timing = pd.DataFrame(rows[runner.TABLES.index("timing")])
+  assert np.isfinite(timing["seconds"]).all() and (timing["seconds"] >= 0).all()
+  labeled = timing.fillna({"decomposition": "-"})
+  count = labeled.groupby(["step", "decomposition"]).size()
+  assert count[("data", "-")] == 1
+  assert count[("margin_fit", "-")] == 3
+  assert count[("copula_data", "-")] == 1
+  assert count[("margin_eval", "-")] == 1
+  assert count[("structure", "chain")] == 1
+  assert count[("structure", "vine")] == 3
+  for decomposition in ("chain", "vine"):
+    assert count[("copula_fit", decomposition)] == 3
+    assert count[("copula_eval", decomposition)] == 3
+    assert count[("sample", decomposition)] == 2
+  assert count[("sample", "independence")] == 1
+  fits = timing[timing["step"] == "copula_fit"].set_index("decomposition")
+  assert set(fits.loc["chain", "regressions"]) == {2}
+  assert set(fits.loc["vine", "regressions"]) == {6}
+  margins = timing[timing["step"] == "margin_fit"]
+  assert sorted(margins["variable"]) == [0, 1, 2]
+
+
+def test_the_tll_cell_fits_kernel_margins_only(backends: list[int]) -> None:
+  """The TLL reference must run on its own margins, not the ICL ones.
+
+  The plan's unconditional check compares the ICL estimator with a fully
+  nonparametric competitor, margins included.
+  """
+  config = _config()
+  cell = next(c for c in config.cells() if c.backend == "tll")
+  fitted = _fit(config, cell)
+  rows, _ = runner.score_cell(fitted, config, base_seed=1)
+  assert backends == []
+  assert cell.pit_folds == 1
+  scores = pd.DataFrame(rows[runner.TABLES.index("scores")])
+  assert set(scores["copula_backend"]) == {"tll", "none"}
+  assert np.isfinite(scores["value"]).all()
+
+
+def test_every_n_and_backend_faces_the_same_test_points(
+  backends: list[int],
+) -> None:
+  """Cells of one replicate must share their truth and test points.
+
+  Their differences are paired within a replicate; another test sample per
+  ``n`` would add its own noise to every difference.
+  """
+  config = _config(ns=(40, 60))
+  small = _fit(config, _cell(config, n=40))
+  large = _fit(config, _cell(config, n=60))
+  torch.testing.assert_close(small.test.y, large.test.y, rtol=0, atol=0)
+  other = _fit(config, _cell(config, rep=1))
+  assert not torch.equal(small.test.y, other.test.y)
+
+
+def test_an_unconditional_truth_with_covariates_is_refused(
+  backends: list[int],
+) -> None:
+  """A truth that still has covariates is not the unconditional setting.
+
+  Its estimators would be fitted without the covariates the truth moves
+  with, and scored against a law they were never meant to estimate.
+  """
+  config = _config(dgps=(DgpSpec("gauss", "gauss"),))
+  with pytest.raises(ValueError, match="no covariates in the unconditional"):
+    runner.check_dgps(config, _study_dgp.draw_dgp)
+
+
+def test_a_forecasting_cell_is_refused(backends: list[int]) -> None:
+  """Forecasting waits on the core forecasting path, and must say so."""
+  config = _config()
+  cell = replace(_cell(config), setting="forecasting")
+  with pytest.raises(NotImplementedError, match="forecasting setting"):
+    _fit(config, cell)
+
+
+def _run(
+  config: StudyConfig, out: Path, **changes: Any
+) -> dict[str, pd.DataFrame]:
+  run = RunConfig(out=out, device="cpu", fmt="csv", **changes)
+  tables, _ = runner.run_study(
+    config,
+    run,
+    resume=True,
+    draw_dgp=_study_dgp.draw_dgp,
+  )
+  return tables
+
+
+def test_a_resumed_run_skips_the_finished_cells(
+  backends: list[int], tmp_path: Path
+) -> None:
+  """A resume must read finished cells back rather than recompute them.
+
+  Recomputing would spend the run's whole cost again after an interruption,
+  and a cell computed twice could disagree with its first rows.
+  """
+  config = _config(settings=("iid",), references=())
+  first = _run(config, tmp_path)
+  fits = len(backends)
+  second = _run(config, tmp_path)
+  assert len(backends) == fits
+  pd.testing.assert_frame_equal(first["scores"], second["scores"])
+  key = first["cells"]["cell"].iloc[0]
+  stored = runner.read_cell_tables(tmp_path, key, "csv")
+  assert len(stored["points"]) == 3 * 8
+  assert set(stored["logpdf"]["decomposition"]) == {"chain", "vine"}
+
+
+def test_shards_compute_the_study_between_them(
+  backends: list[int], tmp_path: Path
+) -> None:
+  """Two shards and a collecting pass must give the unsharded tables.
+
+  A shard that skipped a cell, or computed one under other seeds, would
+  leave a hole or a different number in the collected study.
+  """
+  config = _config(settings=("iid",), references=(), reps=2, metrics=("log",))
+  whole = _run(config, tmp_path / "whole")
+  _run(config, tmp_path / "sharded", shard=(0, 2))
+  _run(config, tmp_path / "sharded", shard=(1, 2))
+  fits = len(backends)
+  collected = _run(config, tmp_path / "sharded")
+  assert len(backends) == fits
+  pd.testing.assert_frame_equal(whole["scores"], collected["scores"])
+
+
+def test_the_paired_summary_differences_against_the_reference(
+  backends: list[int], tmp_path: Path
+) -> None:
+  """Each arm's difference must be its score less the reference's, paired.
+
+  An unpaired difference, or one against another arm, would report the
+  wrong comparison with a plausible standard error.
+  """
+  from npcc.experiments.study.config import ReferenceArm
+
+  config = _config(
+    settings=("iid",),
+    references=(),
+    reps=2,
+    metrics=("log",),
+    copula_backends=(),
+    reference=ReferenceArm("margin-gaussian", "vine"),
+  )
+  tables = _run(config, tmp_path)
+  summary = runner.paired_summary(tables["scores"], config)
+  ref = summary[(summary["decomposition"] == "vine") & (summary["k"] == 3)]
+  assert float(ref["diff_mean"].iloc[0]) == pytest.approx(0.0, abs=1e-12)
+  scores = tables["scores"]
+  chain = scores[(scores["decomposition"] == "chain") & (scores["k"] == 3)]
+  vine = scores[(scores["decomposition"] == "vine") & (scores["k"] == 3)]
+  want = (chain["value"].to_numpy() - vine["value"].to_numpy()).mean()
+  row = summary[(summary["decomposition"] == "chain") & (summary["k"] == 3)]
+  assert float(row["diff_mean"].iloc[0]) == pytest.approx(want, rel=1e-12)
+
+
+_TOML = """
+[study]
+name = "cli"
+settings = ["unconditional"]
+d = [3]
+n = [50]
+reps = 1
+backends = ["margin-gaussian"]
+copula_backends = ["linear-gaussian"]
+k_max = 2
+test_per_x = 6
+references = ["tll"]
+
+[[study.dgps]]
+label = "gauss"
+kind = "gauss"
+unconditional_params = { fixed_x1 = 0.5 }
+
+[study.reference]
+backend = "margin-gaussian"
+decomposition = "vine"
+
+[run]
+device = "cpu"
+"""
+
+
+def test_the_cli_writes_every_table(
+  backends: list[int], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """A run from the command line must leave every table it documents.
+
+  A missing table, summary or echo would leave a run unanalyzable.
+  """
+  fake = ModuleType("npcc.experiments.dgps")
+  # A module object takes any attribute; this one stands in for the DGPs.
+  fake.draw_dgp = _study_dgp.draw_dgp
+  monkeypatch.setitem(sys.modules, "npcc.experiments.dgps", fake)
+  path = tmp_path / "study.toml"
+  path.write_text(_TOML)
+  out = tmp_path / "out"
+  assert (
+    cli.main(["--config", str(path), "--out", str(out), "--format", "csv"]) == 0
+  )
+  for name in (*runner.TABLES, "scores_summary", "timing_summary"):
+    assert (out / f"{name}.csv").exists(), name
+  assert (out / "config.json").exists()
+  summary = pd.read_csv(out / "scores_summary.csv")
+  assert {"tll", "none", "linear-gaussian"} <= set(summary["copula_backend"])

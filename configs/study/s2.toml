@@ -1,0 +1,31 @@
+# S2, the unconditional check: DGPs A to C at x1 = 0.5, the ICL estimators on
+# unconditional margins, and the TLL vine on kernel-density margins.
+
+[study]
+name = "s2"
+settings = ["unconditional"]
+d = [5]
+n = [500, 2000]
+reps = 10
+backends = ["tabpfn-quantiles", "tabicl", "nori"]
+references = ["tll"]
+metrics = ["log", "kl", "copula_kl"]
+
+[[study.dgps]]
+label = "A"
+kind = "A"
+unconditional_params = { fixed_x = { x1 = 0.5 } }
+
+[[study.dgps]]
+label = "B"
+kind = "B"
+unconditional_params = { fixed_x = { x1 = 0.5 } }
+
+[[study.dgps]]
+label = "C"
+kind = "C"
+unconditional_params = { fixed_x = { x1 = 0.5 } }
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "vine"

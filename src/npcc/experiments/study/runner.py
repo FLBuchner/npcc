@@ -1,0 +1,1211 @@
+"""The study runner: one fit of the margins per cell, every copula on it.
+
+A cell (:class:`~npcc.experiments.study.config.Cell`) is computed in two
+passes. :func:`fit_cell` draws the truth, the training sample and the test
+design, fits the margins once, computes their out-of-fold probability
+integral transforms once
+(:meth:`~npcc.core.RosenblattDist.fitted_copula_data`), and fits every
+copula estimator -- an *arm* -- on that one tensor: the members of each
+decomposition's mixture on each copula backend, and the independence copula.
+:func:`score_cell` scores the arms on the test design, through
+:class:`~npcc.core.RosenblattDist` objects that hold the margins already
+fitted, and turns the cell into rows. A TLL reference cell does the same
+with kernel-density margins and a TLL vine from pyvinecopulib.
+
+**Truths.** A cell's truth is drawn by ``draw_dgp`` of
+:mod:`npcc.experiments.dgps`, a :class:`ConditionalDGP` with an exact joint
+density, exact marginal distributions and an exact copula density.
+
+**Test design.** ``test_x`` covariate values are drawn once per truth, and
+``test_per_x`` points from the truth at each; unconditionally there is one
+value. The joint Kullback--Leibler divergence is the mean over the points of
+the true log-density less the estimate's, and the copula's alone is the
+same difference of copula log-densities at the true transforms. Draws for
+the energy and variogram scores are made at each covariate value and serve
+every test point there.
+
+**Mixtures over K.** The members of a mixture are drawn as
+:class:`~npcc.core.RosenblattMixture` draws them -- for a chain, ``min(K,
+d!)`` distinct orders (:func:`~npcc.core.draw_orders`); for a vine, the
+structure Dissmann's algorithm selects followed by weighted random spanning
+trees -- and fitted one by one, so each is timed. Every member's copula
+log-density at every test point is kept, and the mixture of the first ``k``
+members is scored for every ``k`` up to the number drawn: its log-density
+is the log-mean-exp of theirs, so the whole curve over ``k`` comes from one
+fit.
+
+**Tables.** :data:`TABLES` are collected over cells; :data:`CELL_TABLES`,
+one row per test point, stay in each cell's directory and are read back by
+:func:`read_cell_tables`.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from importlib import import_module
+from pathlib import Path
+from typing import Any, Protocol, cast
+
+import numpy as np
+import pandas as pd
+import pyvinecopulib as pv
+import torch
+
+from npcc.core import (
+  FitControlsRosenblattVinecop,
+  QuantileTableConfig,
+  RosenblattChaincop,
+  RosenblattDist,
+  RosenblattMixture,
+  RosenblattVinecop,
+  create_backend,
+  draw_orders,
+  mixture_log_density,
+  select_structure,
+  weighted_random_structure,
+)
+from npcc.core._placement import resolve_device
+from npcc.experiments._study import (
+  Rows,
+  derive_seed,
+  read_table,
+  release_gpu,
+  sorted_frame,
+  summary_stats,
+  sweep,
+  write_table,
+)
+from npcc.experiments.config import RunConfig
+from npcc.experiments.scores import energy_score, joint_nll, variogram_score
+from npcc.experiments.study._timing import StepTimer
+from npcc.experiments.study.config import (
+  TLL,
+  Cell,
+  StudyConfig,
+  refuse_forecasting,
+)
+
+__all__ = [
+  "CELL_TABLES",
+  "INDEPENDENCE",
+  "NO_BACKEND",
+  "TABLES",
+  "Arm",
+  "ConditionalDGP",
+  "DrawDgp",
+  "FittedCell",
+  "TestDesign",
+  "cell_seeds",
+  "check_dgps",
+  "compute_cell",
+  "copula_controls",
+  "default_draw_dgp",
+  "fit_cell",
+  "paired_summary",
+  "read_cell_tables",
+  "run_study",
+  "score_cell",
+  "summarize_study",
+]
+
+logger = logging.getLogger(__name__)
+
+#: The tables collected over cells, in order:
+#:
+#: - ``cells``: one row per cell, its axes, seeds and DGP;
+#: - ``pits``: one row per cell and variable, the spread of the training
+#:   transforms every copula is fitted on;
+#: - ``members``: one row per mixture member, its order or structure;
+#: - ``scores``: one row per arm, mixture size and metric, the mean over the
+#:   test points;
+#: - ``timing``: one row per timed step.
+TABLES: tuple[str, ...] = ("cells", "pits", "members", "scores", "timing")
+
+#: The tables kept in each cell's directory, one row per test point:
+#:
+#: - ``points``: its covariate value's index, the margins' joint
+#:   log-density, and the truth's joint and copula log-densities;
+#: - ``logpdf``: each member's copula log-density at the margins' transforms
+#:   of the point and at its true transforms.
+CELL_TABLES: tuple[str, ...] = ("points", "logpdf")
+
+#: The decomposition and copula backend of the independence copula's arm.
+INDEPENDENCE = "independence"
+NO_BACKEND = "none"
+
+#: Clamp of the true transforms the copulas are evaluated at, as
+#: :meth:`~npcc.core.RosenblattDist.fitted_copula_data` clamps its own.
+_TRIM: float = 1e-10
+
+Member = RosenblattChaincop | RosenblattVinecop
+
+
+class ConditionalDGP(Protocol):
+  """A drawn truth, as :mod:`npcc.experiments.dgps` provides it.
+
+  Every tensor is ``float64`` on the CPU; ``x`` has ``p`` columns, none in
+  the unconditional setting.
+  """
+
+  name: str
+  d: int
+  p: int
+
+  def sample_x(self, n: int, generator: torch.Generator) -> torch.Tensor:
+    """Draw ``n`` covariate rows, ``(n, p)``."""
+    ...
+
+  def sample(self, x: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
+    """Draw one response row per covariate row, ``(n, d)``."""
+    ...
+
+  def logpdf(self, y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """The exact joint log-density ``log f(y | x)``, ``(n,)``."""
+    ...
+
+  def margin_cdf(self, y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """The true probability integral transforms, ``(n, d)``."""
+    ...
+
+  def copula_logpdf(self, u: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """The exact copula log-density ``log c(u | x)``, ``(n,)``."""
+    ...
+
+
+#: ``draw_dgp(kind, d, *, seed, **params)``.
+DrawDgp = Callable[..., ConditionalDGP]
+
+
+def default_draw_dgp(
+  kind: str,
+  d: int,
+  *,
+  seed: int,
+  **params: object,
+) -> ConditionalDGP:
+  """``npcc.experiments.dgps.draw_dgp``, imported when first called.
+
+  Parameters
+  ----------
+  kind : str
+      The DGP's kind.
+  d : int
+      The number of variables.
+  seed : int
+      The truth's seed.
+  **params : object
+      The DGP's parameters.
+
+  Returns
+  -------
+  ConditionalDGP
+      The drawn truth.
+  """
+  module = import_module("npcc.experiments.dgps")
+  draw = cast("DrawDgp", module.draw_dgp)
+  return draw(kind, d, seed=seed, **params)
+
+
+def _seed(base_seed: int, config: StudyConfig, *parts: object) -> int:
+  return derive_seed(base_seed, config.name, *parts)
+
+
+def _check_truth(dgp: ConditionalDGP, setting: str, label: str, d: int) -> None:
+  """Refuse a truth whose dimension or covariates the setting cannot use."""
+  if dgp.d != d:
+    raise ValueError(f"dgp {label!r} must have d={d}; it drew d={dgp.d}")
+  if setting == "unconditional" and dgp.p != 0:
+    raise ValueError(
+      f"dgp {label!r} must draw no covariates in the unconditional setting; "
+      f"it draws p={dgp.p}. Fix them through its unconditional_params."
+    )
+  if setting == "iid" and dgp.p == 0:
+    raise ValueError(
+      f"dgp {label!r} must draw covariates in the i.i.d. setting; it draws none"
+    )
+
+
+def check_dgps(config: StudyConfig, draw_dgp: DrawDgp) -> None:
+  """Draw every DGP once per setting and ``d``, before any cell runs.
+
+  A parameter ``draw_dgp`` refuses, or a truth with covariates in the
+  unconditional setting, then fails the run at its start rather than in its
+  first cell of that DGP.
+
+  Parameters
+  ----------
+  config : StudyConfig
+      The study.
+  draw_dgp : callable
+      The DGP factory.
+
+  Raises
+  ------
+  ValueError
+      If an unconditional truth has covariates, or an i.i.d. one has none.
+  """
+  for setting in config.settings:
+    for spec in config.dgps:
+      for d in config.dims:
+        dgp = draw_dgp(spec.kind, d, seed=0, **spec.params_for(setting))
+        _check_truth(dgp, setting, spec.label, d)
+
+
+@dataclass(frozen=True)
+class TestDesign:
+  """The test points of a cell, with the truth at each.
+
+  Attributes
+  ----------
+  x : torch.Tensor, shape (n_x, p)
+      The covariate values.
+  x_index : torch.Tensor, shape (n_test,)
+      Each point's covariate value, as an index into ``x``.
+  y : torch.Tensor, shape (n_test, d)
+      The points.
+  true_logpdf : torch.Tensor, shape (n_test,)
+      The truth's joint log-density at each.
+  u_true : torch.Tensor, shape (n_test, d)
+      Their true transforms, clamped inside ``(0, 1)``.
+  true_copula_logpdf : torch.Tensor, shape (n_test,)
+      The truth's copula log-density at the true transforms.
+  """
+
+  x: torch.Tensor
+  x_index: torch.Tensor
+  y: torch.Tensor
+  true_logpdf: torch.Tensor
+  u_true: torch.Tensor
+  true_copula_logpdf: torch.Tensor
+
+  @property
+  def x_rows(self) -> torch.Tensor:
+    """Each point's covariates, ``(n_test, p)``."""
+    return self.x[self.x_index]
+
+
+@dataclass
+class Arm:
+  """One copula estimator of a cell, fitted, with its test log-densities.
+
+  Attributes
+  ----------
+  decomposition : str
+      ``"chain"``, ``"vine"`` or ``"independence"``.
+  copula_backend : str
+      The registered backend of its regressions, ``"tll"``, or ``"none"``.
+  member_logs : torch.Tensor, shape (k, n_test)
+      Each member's copula log-density at the margins' transforms of the
+      test points, on the CPU.
+  true_pit_logs : torch.Tensor, shape (k, n_test)
+      The same at the true transforms.
+  members : list of RosenblattChaincop or RosenblattVinecop
+      The mixture's members, in draw order; empty for the other arms.
+  vine : pyvinecopulib.Vinecop, or None
+      The fitted TLL vine, for that arm alone.
+  """
+
+  decomposition: str
+  copula_backend: str
+  member_logs: torch.Tensor
+  true_pit_logs: torch.Tensor
+  members: list[Member] = field(default_factory=list)
+  vine: pv.Vinecop | None = None
+
+
+@dataclass
+class FittedCell:
+  """A cell after :func:`fit_cell`: its data, margins and arms.
+
+  Attributes
+  ----------
+  cell : Cell
+      The cell.
+  seeds : dict of str to int
+      Every seed the cell derived, by role.
+  timer : StepTimer
+      The timed steps so far.
+  device : torch.device
+      Where it was computed.
+  truth : ConditionalDGP
+      The drawn truth.
+  x, y : torch.Tensor
+      The training sample, on the CPU; ``x`` has no column unconditionally.
+  test : TestDesign
+      The test points.
+  margins : list
+      The margins, fitted once: ``ConditionalMargin`` objects, or
+      ``pyvinecopulib.Kde1d`` ones in a TLL cell.
+  u : torch.Tensor, shape (n, d)
+      Their out-of-fold transforms of the training rows, the data every
+      copula is fitted on.
+  u_test : torch.Tensor, shape (n_test, d)
+      Their transforms of the test points.
+  margin_logs : torch.Tensor, shape (n_test, d)
+      Each margin's log-density at the test points, on the CPU.
+  arms : list of Arm
+      The copula estimators, in fit order.
+  """
+
+  cell: Cell
+  seeds: dict[str, int]
+  timer: StepTimer
+  device: torch.device
+  truth: ConditionalDGP
+  x: torch.Tensor
+  y: torch.Tensor
+  test: TestDesign
+  margins: list[Any]
+  u: torch.Tensor
+  u_test: torch.Tensor
+  margin_logs: torch.Tensor
+  arms: list[Arm] = field(default_factory=list)
+
+  @property
+  def conditional(self) -> bool:
+    """Whether the estimators condition on covariates."""
+    return self.truth.p > 0
+
+  def on_device(self, x: torch.Tensor) -> torch.Tensor | None:
+    """Covariates as the estimators take them: ``None`` unconditionally.
+
+    Parameters
+    ----------
+    x : torch.Tensor, shape (m, p)
+        Covariate rows.
+
+    Returns
+    -------
+    torch.Tensor, or None
+        ``x`` on the cell's device.
+    """
+    return x.to(self.device) if self.conditional else None
+
+
+def cell_seeds(
+  cell: Cell, config: StudyConfig, base_seed: int
+) -> dict[str, int]:
+  """Every seed of a cell, each hashed from the axes it depends on.
+
+  The truth and both samples depend on the study, the DGP, ``d`` and the
+  replicate alone, so every ``n``, backend and arm of a replicate faces the
+  same truth and test points. Whether two training samples of different
+  ``n`` share their first rows is the DGP's samplers' to say.
+
+  Parameters
+  ----------
+  cell : Cell
+      The cell.
+  config : StudyConfig
+      The study.
+  base_seed : int
+      The run's base seed.
+
+  Returns
+  -------
+  dict of str to int
+      ``truth``, ``train``, ``test`` and ``torch``.
+  """
+  axes = (cell.dgp.key, cell.d, cell.rep)
+  return {
+    "truth": _seed(base_seed, config, "truth", *axes),
+    "train": _seed(base_seed, config, "train", *axes),
+    "test": _seed(base_seed, config, "test", *axes),
+    "torch": _seed(base_seed, config, "torch", cell.key),
+  }
+
+
+def copula_controls(
+  config: StudyConfig, cell: Cell, backend: str, device: torch.device
+) -> FitControlsRosenblattVinecop:
+  """The controls every member of an arm is fitted with.
+
+  Parameters
+  ----------
+  config : StudyConfig
+      The study.
+  cell : Cell
+      The cell, whose ``pit_folds`` they carry.
+  backend : str
+      The copula backend.
+  device : torch.device
+      The cell's device.
+
+  Returns
+  -------
+  FitControlsRosenblattVinecop
+      Valid for a chain's factors and a vine's pairs alike.
+  """
+  return FitControlsRosenblattVinecop(
+    backend=backend,
+    transform=config.copula_transform,
+    feature_transform=config.feature_transform,
+    eps=config.eps,
+    device=device,
+    batch_size=config.batch_size,
+    backend_kwargs=dict(config.backend_kwargs.get(backend, {})),
+    pit_folds=cell.pit_folds,
+  )
+
+
+def _test_design(
+  truth: ConditionalDGP, config: StudyConfig, seed: int
+) -> TestDesign:
+  """Draw the covariate values and the test points at each."""
+  generator = torch.Generator().manual_seed(seed)
+  n_x = config.test_x if truth.p > 0 else 1
+  x = truth.sample_x(n_x, generator)
+  index = torch.arange(n_x).repeat_interleave(config.test_per_x)
+  rows = x[index]
+  y = truth.sample(rows, generator)
+  u_true = truth.margin_cdf(y, rows).clamp(_TRIM, 1.0 - _TRIM)
+  return TestDesign(
+    x=x,
+    x_index=index,
+    y=y,
+    true_logpdf=truth.logpdf(y, rows),
+    u_true=u_true,
+    true_copula_logpdf=truth.copula_logpdf(u_true, rows),
+  )
+
+
+@dataclass
+class _Margins:
+  """A cell's fitted margins and what the arms read off them."""
+
+  margins: list[Any]
+  u: torch.Tensor
+  u_test: torch.Tensor
+  margin_logs: torch.Tensor
+
+
+def _icl_margins(
+  config: StudyConfig,
+  cell: Cell,
+  timer: StepTimer,
+  device: torch.device,
+  sample: tuple[torch.Tensor | None, torch.Tensor],
+  test: TestDesign,
+) -> _Margins:
+  """Fit a cell's ICL margins once and transform both samples through them."""
+  x_cpu, y_cpu = sample
+  y = y_cpu.to(device)
+  x = None if x_cpu is None else x_cpu.to(device)
+  margins = [
+    create_backend(
+      cell.backend,
+      transform=config.margin_transform,
+      quantile_table_config=QuantileTableConfig(),
+      eps=config.eps,
+      device=device,
+      batch_size=config.batch_size,
+      backend_kwargs=dict(config.backend_kwargs.get(cell.backend, {})),
+      pit_folds=cell.pit_folds,
+    )
+    for _ in range(cell.d)
+  ]
+  for j, margin in enumerate(margins):
+    with timer.step("margin_fit", variable=j, regressions=1):
+      margin.fit(y[:, j], x=x)
+  with timer.step("copula_data"):
+    u = RosenblattDist.fitted_copula_data(margins, y, x=x)
+  y_test = test.y.to(device)
+  x_test = None if x is None else test.x_rows.to(device)
+  with timer.step("margin_eval"):
+    logs = torch.stack(
+      [m.logpdf(y_test[:, j], x=x_test) for j, m in enumerate(margins)],
+      dim=1,
+    )
+    u_test = RosenblattDist.copula_data(margins, y_test, x=x_test)
+  return _Margins(margins, u, u_test, logs.detach().cpu())
+
+
+def _kde_margins(
+  cell: Cell, timer: StepTimer, y_cpu: torch.Tensor, test: TestDesign
+) -> _Margins:
+  """Fit a TLL cell's kernel-density margins, with in-sample transforms."""
+  y = y_cpu.numpy()
+  y_test = test.y.numpy()
+  margins: list[Any] = []
+  for j in range(cell.d):
+    with timer.step("margin_fit", variable=j):
+      kde = pv.Kde1d()
+      kde.fit(y[:, j])
+    margins.append(kde)
+  with timer.step("copula_data"):
+    u = np.column_stack(
+      [np.asarray(m.cdf(y[:, j])) for j, m in enumerate(margins)]
+    )
+  with timer.step("margin_eval"):
+    logs = np.column_stack(
+      [np.log(np.asarray(m.pdf(y_test[:, j]))) for j, m in enumerate(margins)]
+    )
+    u_test = np.column_stack(
+      [np.asarray(m.cdf(y_test[:, j])) for j, m in enumerate(margins)]
+    )
+  return _Margins(
+    margins,
+    torch.from_numpy(np.clip(u, _TRIM, 1.0 - _TRIM)),
+    torch.from_numpy(np.clip(u_test, _TRIM, 1.0 - _TRIM)),
+    torch.from_numpy(logs),
+  )
+
+
+def _fit_members(
+  fitted: FittedCell,
+  config: StudyConfig,
+  decomposition: str,
+  backend: str,
+  seed: int,
+) -> Arm:
+  """Draw, fit and evaluate one decomposition's members on one backend."""
+  cell, timer, device = fitted.cell, fitted.timer, fitted.device
+  d = cell.d
+  labels = {"decomposition": decomposition, "copula_backend": backend}
+  members: list[Member] = []
+  if decomposition == "chain":
+    with timer.step("structure", **labels):
+      orders = draw_orders(d, [seed + j for j in range(config.k_max)])
+    members.extend(RosenblattChaincop(o, device=device) for o in orders)
+    regressions = d - 1
+  else:
+    for j in range(config.k_max):
+      with timer.step("structure", member=j, **labels):
+        structure = (
+          select_structure(fitted.u)
+          if j == 0
+          else weighted_random_structure(fitted.u, seed + j)
+        )
+      members.append(RosenblattVinecop(None, structure, device=device))
+    # Two directions for each of the d (d - 1) / 2 pairs.
+    regressions = d * (d - 1)
+  controls = copula_controls(config, cell, backend, device)
+  x = fitted.on_device(fitted.x)
+  for j, member in enumerate(members):
+    with timer.step("copula_fit", member=j, regressions=regressions, **labels):
+      member.fit(fitted.u, controls, x=x)
+  x_test = fitted.on_device(fitted.test.x_rows)
+  u_true = fitted.test.u_true.to(device)
+  logs: list[torch.Tensor] = []
+  at_truth: list[torch.Tensor] = []
+  for j, member in enumerate(members):
+    with timer.step("copula_eval", member=j, **labels):
+      logs.append(member.logpdf(fitted.u_test, x=x_test).detach().cpu())
+      at_truth.append(member.logpdf(u_true, x=x_test).detach().cpu())
+  return Arm(
+    decomposition,
+    backend,
+    torch.stack(logs),
+    torch.stack(at_truth),
+    members=members,
+  )
+
+
+def _fit_tll(fitted: FittedCell) -> Arm:
+  """Fit the TLL vine on the cell's copula-scale data."""
+  timer = fitted.timer
+  labels = {"decomposition": "vine", "copula_backend": TLL, "member": 0}
+  controls = pv.FitControlsVinecop(
+    family_set=[pv.BicopFamily.tll], num_threads=1
+  )
+  with timer.step("copula_fit", **labels):
+    vine = pv.Vinecop.from_data(fitted.u.numpy(), controls=controls)
+  with timer.step("copula_eval", **labels):
+    logs = np.log(np.asarray(vine.pdf(fitted.u_test.numpy())))
+    at_truth = np.log(np.asarray(vine.pdf(fitted.test.u_true.numpy())))
+  return Arm(
+    "vine",
+    TLL,
+    torch.from_numpy(logs).reshape(1, -1),
+    torch.from_numpy(at_truth).reshape(1, -1),
+    vine=vine,
+  )
+
+
+def fit_cell(
+  cell: Cell,
+  config: StudyConfig,
+  *,
+  base_seed: int,
+  device: str | torch.device | None,
+  draw_dgp: DrawDgp = default_draw_dgp,
+) -> FittedCell:
+  """Draw a cell's data, fit its margins once and every arm on them.
+
+  Parameters
+  ----------
+  cell : Cell
+      An unconditional or i.i.d. cell.
+  config : StudyConfig
+      The study.
+  base_seed : int
+      The run's base seed.
+  device : str, torch.device, or None
+      The device; ``None`` picks CUDA where there is one.
+  draw_dgp : callable, optional
+      The DGP factory, ``npcc.experiments.dgps.draw_dgp`` by default.
+
+  Returns
+  -------
+  FittedCell
+      The fitted cell; its timer holds every step so far.
+
+  Raises
+  ------
+  NotImplementedError
+      For a forecasting cell.
+  """
+  if cell.setting == "forecasting":
+    refuse_forecasting()
+  dev = resolve_device(device)
+  seeds = cell_seeds(cell, config, base_seed)
+  timer = StepTimer(dev, cell.axes())
+  torch.manual_seed(seeds["torch"])
+  with timer.step("data"):
+    truth = draw_dgp(
+      cell.dgp.kind,
+      cell.d,
+      seed=seeds["truth"],
+      **cell.dgp.params_for(cell.setting),
+    )
+    _check_truth(truth, cell.setting, cell.dgp.label, cell.d)
+    generator = torch.Generator().manual_seed(seeds["train"])
+    x = truth.sample_x(cell.n, generator)
+    y = truth.sample(x, generator)
+    test = _test_design(truth, config, seeds["test"])
+  if cell.backend == TLL:
+    parts = _kde_margins(cell, timer, y, test)
+  else:
+    covariates = x if truth.p > 0 else None
+    parts = _icl_margins(config, cell, timer, dev, (covariates, y), test)
+  fitted = FittedCell(
+    cell=cell,
+    seeds=seeds,
+    timer=timer,
+    device=dev,
+    truth=truth,
+    x=x,
+    y=y,
+    test=test,
+    margins=parts.margins,
+    u=parts.u,
+    u_test=parts.u_test,
+    margin_logs=parts.margin_logs,
+  )
+  if cell.backend == TLL:
+    fitted.arms.append(_fit_tll(fitted))
+  else:
+    for decomposition in config.decompositions_at(cell.d):
+      seed = _seed(
+        base_seed,
+        config,
+        "members",
+        cell.dgp.key,
+        cell.d,
+        cell.rep,
+        decomposition,
+      )
+      for backend in config.copula_backends_for(cell.backend):
+        fitted.arms.append(
+          _fit_members(fitted, config, decomposition, backend, seed)
+        )
+        release_gpu()
+  if config.independence:
+    zeros = torch.zeros(1, test.y.shape[0], dtype=torch.float64)
+    fitted.arms.append(Arm(INDEPENDENCE, NO_BACKEND, zeros, zeros.clone()))
+  return fitted
+
+
+def _margin_icdf(
+  fitted: FittedCell, u: torch.Tensor, x: torch.Tensor | None
+) -> torch.Tensor:
+  """Copula-scale draws mapped through the cell's margins, on the CPU."""
+  if fitted.cell.backend == TLL:
+    u_np = u.numpy()
+    cols = [
+      np.asarray(m.icdf(u_np[:, j])) for j, m in enumerate(fitted.margins)
+    ]
+    return torch.from_numpy(np.column_stack(cols))
+  u = u.to(fitted.device)
+  cols_t = [m.icdf(u[:, j], x=x) for j, m in enumerate(fitted.margins)]
+  return torch.stack(cols_t, dim=1).detach().cpu()
+
+
+def _draws(
+  fitted: FittedCell, arm: Arm, k: int, m: int, seed: int
+) -> torch.Tensor:
+  """``m`` draws at each test covariate value, ``(n_x, m, d)``, on the CPU."""
+  n_x = int(fitted.test.x.shape[0])
+  d = fitted.cell.d
+  rows = fitted.on_device(fitted.test.x.repeat_interleave(m, dim=0))
+  if arm.members:
+    dist = RosenblattDist(RosenblattMixture(arm.members[:k]), fitted.margins)
+    y = dist.sample(n_x * m, x=rows, seeds=[seed])
+    return y.detach().cpu().reshape(n_x, m, d)
+  if arm.vine is not None:
+    u = torch.from_numpy(np.asarray(arm.vine.sample(n_x * m, seeds=[seed])))
+  else:
+    generator = torch.Generator().manual_seed(seed)
+    u = torch.rand(n_x * m, d, generator=generator, dtype=torch.float64)
+  u = u.clamp(_TRIM, 1.0 - _TRIM)
+  return _margin_icdf(fitted, u, rows).reshape(n_x, m, d)
+
+
+def _sample_scores(
+  test: TestDesign, draws: np.ndarray, metrics: list[str]
+) -> dict[str, float]:
+  """The mean energy and variogram scores over the test points."""
+  index = test.x_index.numpy()
+  observed = test.y.numpy()
+  totals = dict.fromkeys(metrics, 0.0)
+  for i in range(draws.shape[0]):
+    seen = observed[index == i]
+    shared = np.broadcast_to(draws[i], (seen.shape[0], *draws.shape[1:]))
+    if "energy" in totals:
+      totals["energy"] += float(energy_score(shared, seen).sum())
+    if "variogram" in totals:
+      totals["variogram"] += float(variogram_score(shared, seen).sum())
+  return {name: total / observed.shape[0] for name, total in totals.items()}
+
+
+def _score_rows(
+  fitted: FittedCell, config: StudyConfig, base_seed: int
+) -> Rows:
+  """The scores of every arm of a fitted cell."""
+  cell, timer = fitted.cell, fitted.timer
+  margin_logs = fitted.margin_logs.numpy()
+  true_logs = fitted.test.true_logpdf.numpy()
+  true_cop = fitted.test.true_copula_logpdf.numpy()
+  sampled = [m for m in config.metrics if m in ("energy", "variogram")]
+  rows: Rows = []
+  for arm in fitted.arms:
+    labels = {
+      **cell.axes(),
+      "decomposition": arm.decomposition,
+      "copula_backend": arm.copula_backend,
+    }
+    n_members = int(arm.member_logs.shape[0])
+    for k in range(1, n_members + 1):
+      logcop = mixture_log_density(arm.member_logs[:k]).numpy()
+      at_truth = mixture_log_density(arm.true_pit_logs[:k]).numpy()
+      nll = joint_nll(logcop, margin_logs)
+      values = {
+        "log": nll.mean(),
+        "kl": (true_logs + nll).mean(),
+        "copula_kl": (true_cop - at_truth).mean(),
+      }
+      rows.extend(
+        {**labels, "k": k, "metric": name, "value": float(values[name])}
+        for name in config.metrics
+        if name in values
+      )
+    if not sampled:
+      continue
+    for k in config.scored_ks(n_members):
+      seed = _seed(
+        base_seed,
+        config,
+        "draws",
+        cell.dgp.key,
+        cell.d,
+        cell.rep,
+        arm.decomposition,
+        k,
+      )
+      with timer.step(
+        "sample",
+        decomposition=arm.decomposition,
+        copula_backend=arm.copula_backend,
+        k=k,
+      ):
+        draws = _draws(fitted, arm, k, config.draws, seed).numpy()
+      scores = _sample_scores(fitted.test, draws, sampled)
+      rows.extend(
+        {**labels, "k": k, "metric": name, "value": value}
+        for name, value in scores.items()
+      )
+  return rows
+
+
+def _ks_uniform(u: np.ndarray) -> float:
+  """The Kolmogorov--Smirnov distance of a sample from the uniform law."""
+  s = np.sort(u)
+  n = s.shape[0]
+  i = np.arange(1, n + 1)
+  return float(np.max(np.maximum(i / n - s, s - (i - 1) / n)))
+
+
+def _member_rows(fitted: FittedCell) -> tuple[Rows, Rows]:
+  """The ``members`` rows and the ``logpdf`` rows of every mixture arm."""
+  members: Rows = []
+  logpdf: Rows = []
+  for arm in fitted.arms:
+    if arm.decomposition == INDEPENDENCE:
+      continue
+    labels = {
+      "cell": fitted.cell.key,
+      "decomposition": arm.decomposition,
+      "copula_backend": arm.copula_backend,
+    }
+    described: list[tuple[str | None, str | None]]
+    if arm.vine is not None:
+      matrix = np.asarray(arm.vine.matrix).tolist()
+      described = [(None, json.dumps(matrix))]
+    else:
+      described = [
+        (json.dumps(m.order), None)
+        if isinstance(m, RosenblattChaincop)
+        else (None, json.dumps(np.asarray(m.matrix).tolist()))
+        for m in arm.members
+      ]
+    members.extend(
+      {**labels, "member": j, "order": order, "structure": structure}
+      for j, (order, structure) in enumerate(described)
+    )
+    at_pits = arm.member_logs.tolist()
+    at_truth = arm.true_pit_logs.tolist()
+    for j, (here, there) in enumerate(zip(at_pits, at_truth, strict=True)):
+      logpdf.extend(
+        {
+          **labels,
+          "member": j,
+          "test_index": i,
+          "copula_logpdf": a,
+          "copula_logpdf_true_pits": b,
+        }
+        for i, (a, b) in enumerate(zip(here, there, strict=True))
+      )
+  return members, logpdf
+
+
+def score_cell(
+  fitted: FittedCell, config: StudyConfig, *, base_seed: int
+) -> tuple[list[Rows], list[Rows]]:
+  """Score a fitted cell and turn it into rows.
+
+  Parameters
+  ----------
+  fitted : FittedCell
+      From :func:`fit_cell`.
+  config : StudyConfig
+      The study.
+  base_seed : int
+      The run's base seed.
+
+  Returns
+  -------
+  tables : list of Rows
+      One list of rows per entry of :data:`TABLES`, in order.
+  cell_tables : list of Rows
+      One list of rows per entry of :data:`CELL_TABLES`, in order.
+  """
+  cell, test = fitted.cell, fitted.test
+  scores = _score_rows(fitted, config, base_seed)
+  cells = [
+    {
+      **cell.axes(),
+      "kind": cell.dgp.kind,
+      "dgp_params": json.dumps(
+        cell.dgp.params_for(cell.setting), sort_keys=True, default=str
+      ),
+      "p": fitted.truth.p,
+      "test_x": int(test.x.shape[0]),
+      "n_test": int(test.y.shape[0]),
+      **{f"{role}_seed": seed for role, seed in fitted.seeds.items()},
+    }
+  ]
+  u = fitted.u.detach().cpu().numpy()
+  pits = [
+    {
+      **cell.axes(),
+      "variable": j,
+      "mean": float(u[:, j].mean()),
+      "sd": float(u[:, j].std(ddof=1)),
+      "ks": _ks_uniform(u[:, j]),
+    }
+    for j in range(cell.d)
+  ]
+  members, logpdf = _member_rows(fitted)
+  margin_sum = fitted.margin_logs.sum(dim=1).tolist()
+  points = [
+    {
+      "cell": cell.key,
+      "test_index": i,
+      "x_index": xi,
+      "margin_logpdf": margin_sum[i],
+      "true_logpdf": joint,
+      "true_copula_logpdf": copula,
+    }
+    for i, (xi, joint, copula) in enumerate(
+      zip(
+        test.x_index.tolist(),
+        test.true_logpdf.tolist(),
+        test.true_copula_logpdf.tolist(),
+        strict=True,
+      )
+    )
+  ]
+  tables = [cells, pits, members, scores, fitted.timer.rows]
+  return tables, [points, logpdf]
+
+
+def compute_cell(
+  cell: Cell,
+  config: StudyConfig,
+  *,
+  base_seed: int,
+  device: str | torch.device | None,
+  cell_dir: Path | None = None,
+  fmt: str = "parquet",
+  draw_dgp: DrawDgp = default_draw_dgp,
+) -> list[Rows]:
+  """Fit and score one cell: what the sweep runs for each.
+
+  Parameters
+  ----------
+  cell : Cell
+      The cell.
+  config : StudyConfig
+      The study.
+  base_seed : int
+      The run's base seed.
+  device : str, torch.device, or None
+      The device; ``None`` picks CUDA where there is one.
+  cell_dir : pathlib.Path, or None, optional
+      Where to write the :data:`CELL_TABLES`; ``None`` drops them. The sweep
+      marks the cell done only after this returns, so a cell interrupted
+      after writing them is recomputed.
+  fmt : str, default="parquet"
+      ``"parquet"`` or ``"csv"``.
+  draw_dgp : callable, optional
+      The DGP factory.
+
+  Returns
+  -------
+  list of Rows
+      One list of rows per entry of :data:`TABLES`, in order.
+
+  Raises
+  ------
+  NotImplementedError
+      For a forecasting cell.
+  """
+  fitted = fit_cell(
+    cell, config, base_seed=base_seed, device=device, draw_dgp=draw_dgp
+  )
+  tables, cell_tables = score_cell(fitted, config, base_seed=base_seed)
+  if cell_dir is not None:
+    cell_dir.mkdir(parents=True, exist_ok=True)
+    for name, rows in zip(CELL_TABLES, cell_tables, strict=True):
+      write_table(pd.DataFrame(rows), cell_dir / name, fmt)
+  del fitted
+  release_gpu()
+  return tables
+
+
+def read_cell_tables(
+  out: Path, key: str, fmt: str = "parquet"
+) -> dict[str, pd.DataFrame]:
+  """Read back one cell's :data:`CELL_TABLES`.
+
+  Parameters
+  ----------
+  out : pathlib.Path
+      The run's output directory.
+  key : str
+      The cell's key, its ``cell`` column.
+  fmt : str, default="parquet"
+      The run's table format.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``points`` and ``logpdf``.
+  """
+  root = out / "cells" / key
+  return {name: read_table(root / name, fmt) for name in CELL_TABLES}
+
+
+def run_study(
+  config: StudyConfig,
+  run: RunConfig,
+  *,
+  resume: bool = False,
+  draw_dgp: DrawDgp = default_draw_dgp,
+) -> tuple[dict[str, pd.DataFrame], float]:
+  """Sweep every cell of a study, checkpointing each as it finishes.
+
+  Parameters
+  ----------
+  config : StudyConfig
+      The study.
+  run : RunConfig
+      Output directory, format, workers, shard and base seed. Its device,
+      when set, overrides the study's.
+  resume : bool, default=False
+      Reuse the cells already finished in ``run.out``.
+  draw_dgp : callable, optional
+      The DGP factory.
+
+  Returns
+  -------
+  tables : dict of str to pandas.DataFrame
+      Every cell's rows, one table per entry of :data:`TABLES`.
+  wall : float
+      Seconds spent computing the pending cells.
+
+  Raises
+  ------
+  NotImplementedError
+      If the study runs the forecasting setting.
+  """
+  if "forecasting" in config.settings:
+    refuse_forecasting()
+  check_dgps(config, draw_dgp)
+  if run.device is None and config.device is not None:
+    run = replace(run, device=config.device)
+  cells_root = run.out / "cells"
+  frames, wall = sweep(
+    config.cells(),
+    lambda cell: compute_cell(
+      cell,
+      config,
+      base_seed=run.base_seed,
+      device=run.device,
+      cell_dir=cells_root / cell.key,
+      fmt=run.fmt,
+      draw_dgp=draw_dgp,
+    ),
+    tables=TABLES,
+    run=run,
+    signature=config.signature(run.base_seed),
+    study=config.name,
+    resume=resume,
+  )
+  order = {
+    "cells": ["cell"],
+    "pits": ["cell", "variable"],
+    "members": ["cell", "decomposition", "copula_backend", "member"],
+    "scores": ["cell", "decomposition", "copula_backend", "metric", "k"],
+  }
+  tables = {
+    name: sorted_frame(frame, order[name]) if name in order else frame
+    for name, frame in zip(TABLES, frames, strict=True)
+  }
+  return tables, wall
+
+
+#: The columns that pair two arms: one replicate of one comparison.
+_PAIR: tuple[str, ...] = ("setting", "dgp", "d", "n", "rep", "metric")
+#: The columns that name an arm.
+_ARM: tuple[str, ...] = (
+  "backend",
+  "pit_folds",
+  "decomposition",
+  "copula_backend",
+  "k",
+)
+_TIMING_GROUP: tuple[str, ...] = (
+  "setting",
+  "dgp",
+  "d",
+  "n",
+  "backend",
+  "pit_folds",
+  "decomposition",
+  "copula_backend",
+  "step",
+)
+
+
+def paired_summary(scores: pd.DataFrame, config: StudyConfig) -> pd.DataFrame:
+  """Each arm's mean score and its paired difference from the reference.
+
+  Parameters
+  ----------
+  scores : pandas.DataFrame
+      The ``scores`` table.
+  config : StudyConfig
+      The study, whose reference arm is compared with.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per comparison (setting, DGP, ``d``, ``n``, metric) and arm:
+      ``reps``, ``mean`` and ``se`` over replicates, and ``diff_mean`` and
+      ``diff_se``, the mean and standard error of the arm's score less the
+      reference's in the same replicate; ``nan`` without a reference.
+  """
+  if scores.empty:
+    return pd.DataFrame()
+  group = [c for c in _PAIR if c != "rep"]
+  keys = [*group, *_ARM]
+  arms = scores.groupby(keys, as_index=False, dropna=False).agg(
+    reps=("value", "size"),
+    mean=("value", "mean"),
+    sd=("value", "std"),
+  )
+  arms["se"] = arms["sd"] / np.sqrt(arms["reps"])
+  arms = arms.drop(columns="sd")
+  reference = config.resolved_reference()
+  if reference is None:
+    arms["diff_mean"] = math.nan
+    arms["diff_se"] = math.nan
+    return arms
+  is_ref = (
+    (scores["backend"] == reference.backend)
+    & (scores["pit_folds"] == reference.pit_folds)
+    & (scores["decomposition"] == reference.decomposition)
+    & (scores["copula_backend"] == reference.copula_backend)
+    & (scores["k"] == reference.k)
+  )
+  ref = scores.loc[is_ref, [*_PAIR, "value"]].rename(
+    columns={"value": "reference"}
+  )
+  paired = scores.merge(ref, on=list(_PAIR), how="inner")
+  paired["diff"] = paired["value"] - paired["reference"]
+  diffs = paired.groupby(keys, as_index=False, dropna=False).agg(
+    diff_mean=("diff", "mean"),
+    diff_sd=("diff", "std"),
+    pairs=("diff", "size"),
+  )
+  diffs["diff_se"] = diffs["diff_sd"] / np.sqrt(diffs["pairs"])
+  diffs = diffs.drop(columns=["diff_sd", "pairs"])
+  return arms.merge(diffs, on=keys, how="left")
+
+
+def summarize_study(
+  tables: dict[str, pd.DataFrame], config: StudyConfig
+) -> dict[str, pd.DataFrame]:
+  """Summaries over replicates of the scores and the step times.
+
+  Parameters
+  ----------
+  tables : dict of str to pandas.DataFrame
+      From :func:`run_study`.
+  config : StudyConfig
+      The study.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``scores_summary``, from :func:`paired_summary`; and
+      ``timing_summary``, each step's seconds per cell -- summed over its
+      members and variables -- summarized over replicates per arm.
+  """
+  out = {"scores_summary": paired_summary(tables["scores"], config)}
+  timing = tables["timing"]
+  if timing.empty:
+    out["timing_summary"] = pd.DataFrame()
+    return out
+  per_cell = timing.groupby(
+    ["cell", "rep", *_TIMING_GROUP], as_index=False, dropna=False
+  ).agg(seconds=("seconds", "sum"))
+  out["timing_summary"] = summary_stats(
+    per_cell, list(_TIMING_GROUP), "seconds"
+  )
+  return out

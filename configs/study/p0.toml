@@ -1,0 +1,19 @@
+# P0, the timing pilot: one cell per backend and d, chain and vine, n = 1000.
+# Its timing rows size S1's repetitions and S5's grid.
+
+[study]
+name = "p0"
+settings = ["iid"]
+d = [5, 10, 20]
+n = [1000]
+reps = 1
+backends = ["tabpfn-quantiles", "tabicl", "nori"]
+metrics = ["log", "kl", "copula_kl", "energy", "variogram"]
+
+[[study.dgps]]
+label = "A"
+kind = "A"
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "vine"
