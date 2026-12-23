@@ -727,10 +727,11 @@ def test_recal_is_added_to_cells_computed_with_no_mixture_arm(
   assert set(scores["decomposition"]) == {"independence", "recal"}
   assert np.isfinite(scores["value"]).all()
   full_scores = joint["scores"]
-  mine = scores[scores["decomposition"] == "independence"]
+  by = ["k", "metric", "n_test"]
+  mine = scores[scores["decomposition"] == "independence"].sort_values(by)
   theirs = full_scores[full_scores["decomposition"] == "independence"]
   np.testing.assert_array_equal(
-    mine["value"].to_numpy(), theirs["value"].to_numpy()
+    mine["value"].to_numpy(), theirs.sort_values(by)["value"].to_numpy()
   )
   arms = pd.read_csv(cell / "arms.csv")
   pending = arms[arms["status"] == "pending"]
