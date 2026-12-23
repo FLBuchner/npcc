@@ -59,7 +59,8 @@ class TimestralBackend(OneStepMargin):
   context_length : int
       Maximum number of past rows in one forecast's context, required. A
       checkpoint accepts up to the ``context_length`` its config.json names,
-      and a longer window is refused rather than truncated.
+      32768 rows for the published ones, and a longer window is refused
+      rather than truncated.
   history_columns : int, default=0
       Trailing past-only features. Use zero placeholders for them in queries.
   **margin : MarginOptions
