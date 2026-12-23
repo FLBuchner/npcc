@@ -34,6 +34,11 @@ Decomposition = Literal["chain", "vine"]
 
 CONTEXT = 8
 
+#: A one-step forecaster's registry name and its extra ``backend_kwargs``.
+Backend = tuple[str, dict[str, object]]
+
+AR: Backend = ("ar-forecaster", {})
+
 
 def _series(
   n: int, d: int, *, seed: int = 0, gaps: tuple[int, ...] = ()
@@ -62,32 +67,37 @@ def _series(
   return y, x
 
 
-def _kwargs(history_columns: int, pending_rows: int = 0) -> dict[str, object]:
+def _kwargs(
+  history_columns: int, pending_rows: int = 0, backend: Backend = AR
+) -> dict[str, object]:
   return {
+    **backend[1],
     "context_length": CONTEXT,
     "history_columns": history_columns,
     "pending_rows": pending_rows,
   }
 
 
-def _margin(history_columns: int, pending_rows: int = 0) -> ConditionalMargin:
+def _margin(
+  history_columns: int, pending_rows: int = 0, backend: Backend = AR
+) -> ConditionalMargin:
   return create_backend(
-    "ar-forecaster",
+    backend[0],
     transform="identity",
     quantile_table_config=QuantileTableConfig(smoothing=0),
     eps=1e-6,
     device="cpu",
     batch_size=7,
-    backend_kwargs=_kwargs(history_columns, pending_rows),
+    backend_kwargs=_kwargs(history_columns, pending_rows, backend),
   )
 
 
 def _controls(
-  history_columns: int, pending_rows: int = 0
+  history_columns: int, pending_rows: int = 0, backend: Backend = AR
 ) -> FitControlsRosenblattBicop:
   return FitControlsRosenblattBicop(
-    backend="ar-forecaster",
-    backend_kwargs=_kwargs(history_columns, pending_rows),
+    backend=backend[0],
+    backend_kwargs=_kwargs(history_columns, pending_rows, backend),
     feature_transform="logit",
     quantile_table_config=QuantileTableConfig(smoothing=0),
     device="cpu",
@@ -132,14 +142,15 @@ def _fit(
   x: torch.Tensor,
   *,
   pending_rows: int = 0,
+  backend: Backend = AR,
 ) -> RosenblattDist:
   d = y.shape[1]
   history = x.shape[1] - 1
   dist = RosenblattDist(
     _copula(decomposition, d),
-    [_margin(history, pending_rows) for _ in range(d)],
+    [_margin(history, pending_rows, backend) for _ in range(d)],
   )
-  return dist.fit(y, _controls(history, pending_rows), x=x)
+  return dist.fit(y, _controls(history, pending_rows, backend), x=x)
 
 
 def _margins(dist: RosenblattDist) -> list[ConditionalMargin]:
@@ -167,7 +178,6 @@ def _zero_history(x: torch.Tensor) -> torch.Tensor:
   return query
 
 
-@pytest.mark.usefixtures("register_ar_forecaster")
 @pytest.mark.parametrize(
   ("decomposition", "name"),
   [
@@ -176,7 +186,7 @@ def _zero_history(x: torch.Tensor) -> torch.Tensor:
   ],
 )
 def test_no_look_ahead_at_every_level(
-  decomposition: Decomposition, name: str
+  decomposition: Decomposition, name: str, one_step_backend: Backend
 ) -> None:
   """No regression may read row ``s``'s responses, or later ones, at ``s``.
 
@@ -188,17 +198,23 @@ def test_no_look_ahead_at_every_level(
   evaluated at the perturbed row's own response and features. A forecaster
   that had row ``s``'s response in its context, or any later row, would
   fail one or the other, at that level or at any level above it.
+
+  The known covariate is perturbed from row ``s`` on as well. Through the
+  TS-ICL adapter, whose horizon runs past the forecast step, a horizon that
+  carried a later row's known covariate rather than the query's own would
+  move an earlier row, or row ``s`` itself.
   """
   del name
   d = 3
   y, x = _series(50, d, gaps=(14,))
   s = 31
-  before = _forecasters(_fit(decomposition, y, x))
+  before = _forecasters(_fit(decomposition, y, x, backend=one_step_backend))
   noise = torch.randn(len(y) - s, d, generator=torch.Generator().manual_seed(5))
   y2, x2 = y.clone(), x.clone()
   y2[s:] += noise.to(y)
   x2[s:, 1:] = y2[s:]
-  after = _forecasters(_fit(decomposition, y2, x2))
+  x2[s:, 0] -= 2.0
+  after = _forecasters(_fit(decomposition, y2, x2, backend=one_step_backend))
   assert len(before) == len(after)
   for old, new in zip(before, after, strict=True):
     for read in (OneStepMargin.fitted_cdf, OneStepMargin.fitted_logpdf):
@@ -240,10 +256,9 @@ def _edge_inputs(
   return seen
 
 
-@pytest.mark.usefixtures("register_ar_forecaster")
 @pytest.mark.parametrize("decomposition", ["chain", "vine"])
 def test_prequential_series_match_refit_at_each_origin(
-  decomposition: Decomposition,
+  decomposition: Decomposition, one_step_backend: Backend
 ) -> None:
   """One fit must give what a refit at every origin gives, row by row.
 
@@ -253,13 +268,17 @@ def test_prequential_series_match_refit_at_each_origin(
   log density at row ``s`` must equal the one fit's prequential values,
   pending rows included. A prequential pass that let a later row, or a
   pseudo-observation computed in sample, into any level would differ.
+  The prefix has no row after ``s - 1``, so through the TS-ICL adapter a
+  horizon read from the rows after ``s`` would differ too.
   """
   d = 3
   y, x = _series(45, d, gaps=(12, 13))
-  full = _fit(decomposition, y, x, pending_rows=1)
+  full = _fit(decomposition, y, x, pending_rows=1, backend=one_step_backend)
   joint = full.fitted_logpdf()
   for s in (26, 33, 44):
-    prefix = _fit(decomposition, y[:s], x[:s], pending_rows=1)
+    prefix = _fit(
+      decomposition, y[:s], x[:s], pending_rows=1, backend=one_step_backend
+    )
     query = _zero_history(x[s : s + 1])
     torch.testing.assert_close(
       prefix.logpdf(y[s : s + 1], x=query), joint[s : s + 1]

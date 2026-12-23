@@ -106,6 +106,25 @@ read over the window alone, and a query carries zero placeholders for them.
   `forecaster.py`, `forecast`).
 - TS-ICL is called with `tta="none"`, `allow_covar_forecast=False` and
   `allow_auto_complete=False`, at `fp32`.
+- TS-ICL is called with a horizon of 8 steps, and only its first step is
+  read (`_HORIZON`, `backends/tsicl.py`). On every step of that horizon the
+  known covariates are the query's own, the value known at issue time, and
+  the past-only ones are `NaN`. This works around the package: with tsicl
+  0.3.1 and `tsicl-v2.ckpt`, a known covariate observed at a single horizon
+  step is not used. The evidence is a toy series `y = 2x + 0.2e` with `x`
+  known, 365 past steps and 48 windows. At a one-step horizon, moving `x`
+  from -3 to +3 moved the median by about ±0.1, where the truth moved by ±6.
+  The step-1 median's RMSE stayed at the no-covariate level: 9.7 noise
+  standard deviations for an i.i.d. `x` and 3.1 for a smooth one. The
+  package's reference attention head (`TSICL_FAST_HEAD=0`) gives the same
+  numbers, and so does a longer horizon whose later covariates are `NaN`.
+  With the later covariates set to the query's value, the RMSE is 3.1 and
+  1.4 at H = 2, and 0.22–0.24 and 0.18–0.20 for every H from 3 to 32. The
+  horizon is a constant, kept above the smallest one that works, and not a
+  setting. No later row's covariate enters a forecast:
+  `tests/test_tsicl.py::test_horizon_repeats_the_query` pins the call, and
+  the no-look-ahead tests in `test_forecasting.py` and `test_prequential.py`
+  run on this call path through a fake model.
 
 ## One read-out for every backend
 

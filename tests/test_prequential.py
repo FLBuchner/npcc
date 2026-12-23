@@ -14,20 +14,43 @@ from tests.conftest import ARForecaster, NormalQuantileBackend
 PHI, BETA = ARForecaster.phi, ARForecaster.beta
 
 
-def _forecaster(
-  *, context_length: int = 8, batch_size: int = 16, history_columns: int = 1
-) -> ARForecaster:
+#: A one-step forecaster's registry name and its extra ``backend_kwargs``.
+Backend = tuple[str, dict[str, object]]
+
+AR: Backend = ("ar-forecaster", {})
+
+
+def _one_step(
+  backend: Backend = AR,
+  *,
+  context_length: int = 8,
+  batch_size: int = 16,
+  history_columns: int = 1,
+) -> OneStepMargin:
   margin = create_backend(
-    "ar-forecaster",
+    backend[0],
     transform="identity",
     quantile_table_config=QuantileTableConfig(smoothing=0),
     eps=1e-6,
     device="cpu",
     batch_size=batch_size,
     backend_kwargs={
+      **backend[1],
       "context_length": context_length,
       "history_columns": history_columns,
     },
+  )
+  assert isinstance(margin, OneStepMargin)
+  return margin
+
+
+def _forecaster(
+  *, context_length: int = 8, batch_size: int = 16, history_columns: int = 1
+) -> ARForecaster:
+  margin = _one_step(
+    context_length=context_length,
+    batch_size=batch_size,
+    history_columns=history_columns,
   )
   assert isinstance(margin, ARForecaster)
   return margin
@@ -57,10 +80,11 @@ def _refit(
   s: int,
   history_columns: int = 1,
   context_length: int = 8,
+  backend: Backend = AR,
 ) -> float:
   """Row ``s``'s PIT from a forecaster fitted on the rows before it alone."""
-  margin = _forecaster(
-    history_columns=history_columns, context_length=context_length
+  margin = _one_step(
+    backend, history_columns=history_columns, context_length=context_length
   ).fit(y[:s], x=x[:s])
   query = x[s : s + 1].clone()
   if history_columns:
@@ -68,21 +92,25 @@ def _refit(
   return float(margin.cdf(y[s : s + 1], x=query))
 
 
-@pytest.mark.usefixtures("register_ar_forecaster")
-def test_no_look_ahead_matches_refit_on_each_prefix() -> None:
+def test_no_look_ahead_matches_refit_on_each_prefix(
+  one_step_backend: Backend,
+) -> None:
   """A row's PIT must not read its own response or any later row.
 
   The reference refits on the rows before ``s`` and evaluates ``y_s`` at
   ``s``'s known covariate, which is the definition; a context that included
-  row ``s`` or one after it would forecast a different distribution.
+  row ``s`` or one after it would forecast a different distribution. Through
+  the TS-ICL adapter, a horizon past the forecast step that read a later
+  row's covariate would differ from the refit too, which has none.
   """
   y, x = _series(40)
   _with_gaps(y, x, [12, 25, 26])
-  pits = _forecaster().fit(y, x=x).fitted_cdf()
+  pits = _one_step(one_step_backend).fit(y, x=x).fitted_cdf()
   for s in range(40):
     if pits[s].isnan():
       continue
-    assert float(pits[s]) == pytest.approx(_refit(y, x, s), abs=1e-12)
+    reference = _refit(y, x, s, backend=one_step_backend)
+    assert float(pits[s]) == pytest.approx(reference, abs=1e-12)
   assert pits.isfinite().sum() == 40 - 2 - 3
 
 

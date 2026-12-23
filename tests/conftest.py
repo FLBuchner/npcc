@@ -33,8 +33,10 @@ from __future__ import annotations
 import contextlib
 import math
 import os
+import sys
 from collections.abc import Iterator
-from typing import Unpack, cast
+from types import ModuleType
+from typing import TYPE_CHECKING, ClassVar, Unpack, cast
 
 import numpy as np
 import pytest
@@ -48,6 +50,9 @@ pytest.importorskip("tabpfn")
 from npcc.core import ConditionalMargin, QuantileTableConfig, registry
 from npcc.core.backends._history import OneStepMargin
 from npcc.core.margin import MarginOptions
+
+if TYPE_CHECKING:
+  from pathlib import Path
 
 #: The single symbol the TabPFN backends build their regressor through.
 TABPFN_TARGET = "npcc.core.backends.tabpfn_quantile.TabPFNRegressor"
@@ -318,6 +323,105 @@ def register_ar_forecaster() -> Iterator[None]:
     yield
   finally:
     registry._REGISTRY.pop("ar-forecaster", None)
+
+
+#: The horizon :class:`FakeTSICL` expects, ``_HORIZON`` in the TS-ICL adapter.
+TSICL_HORIZON = 8
+
+
+class FakeTSICL:
+  """``tsicl.TSICL`` as :class:`ARForecaster`, read through TS-ICL's call.
+
+  ``forecast`` takes the context targets ``(b, l)`` and the covariates over
+  the window and the horizon ``(b, l + H, p)``, and returns the quantiles of
+  ``Normal(phi^k z + beta q, ...)`` at step 1, as :class:`ARForecaster`
+  does, with ``q`` the first covariate averaged over the whole horizon: a
+  later step that carried anything but the query's own value would move the
+  forecast. The later steps' quantiles are ``NaN``, so an adapter that read
+  them would fail. Every call's ``(inputs, covars)`` is kept in
+  :attr:`calls`, and each one is refused unless every horizon column is
+  constant or entirely missing.
+  """
+
+  calls: ClassVar[list[tuple[torch.Tensor, torch.Tensor]]] = []
+  max_context_length = 8192
+
+  def __init__(self, **kwargs: object) -> None:
+    del kwargs
+
+  def forecast(
+    self,
+    *,
+    inputs: torch.Tensor,
+    covars: torch.Tensor,
+    prediction_length: int,
+    quantile_levels: list[float],
+    **kwargs: object,
+  ) -> tuple[None, torch.Tensor]:
+    del kwargs
+    width = inputs.shape[1]
+    assert prediction_length == TSICL_HORIZON
+    assert covars.shape[:2] == (len(inputs), width + TSICL_HORIZON)
+    horizon = covars[:, width:]
+    first = horizon[:, :1].expand_as(horizon)
+    assert ((horizon == first) | (horizon.isnan() & first.isnan())).all()
+    type(self).calls.append((inputs.clone(), covars.clone()))
+    last = int(inputs.isfinite().any(0).nonzero().max())
+    lag = width - last
+    phi, beta, sigma = ARForecaster.phi, ARForecaster.beta, ARForecaster.sigma
+    mean = phi**lag * inputs[:, last].double()
+    if covars.shape[2]:
+      mean = mean + beta * horizon[:, :, 0].double().mean(1)
+    sd = sigma * math.sqrt((1 - phi ** (2 * lag)) / (1 - phi**2))
+    levels = torch.tensor(quantile_levels, dtype=torch.float64)
+    q = torch.full(
+      (len(inputs), 1, TSICL_HORIZON, len(levels)),
+      math.nan,
+      dtype=torch.float64,
+    )
+    q[:, 0, 0] = mean[:, None] + sd * normal_quantiles(levels)
+    return None, q
+
+
+@pytest.fixture
+def fake_tsicl(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[dict[str, object]]:
+  """Load the TS-ICL adapter against :class:`FakeTSICL`.
+
+  Yields the ``backend_kwargs`` entry naming a checkpoint file that exists.
+  The adapter module is imported afresh on the fake and dropped afterwards,
+  so neither the fake nor its cached model outlives the test.
+  """
+  fake = ModuleType("tsicl")
+  monkeypatch.setattr(fake, "TSICL", FakeTSICL, raising=False)
+  monkeypatch.setitem(sys.modules, "tsicl", fake)
+  monkeypatch.delitem(sys.modules, "npcc.core.backends.tsicl", raising=False)
+  FakeTSICL.calls = []
+  path = tmp_path / "tsicl-v2.ckpt"
+  path.touch()
+  try:
+    yield {"model_path": str(path)}
+  finally:
+    sys.modules.pop("npcc.core.backends.tsicl", None)
+
+
+@pytest.fixture(params=["ar-forecaster", "tsicl"])
+def one_step_backend(
+  request: pytest.FixtureRequest,
+) -> Iterator[tuple[str, dict[str, object]]]:
+  """A one-step forecaster's registry name and its extra ``backend_kwargs``.
+
+  ``"ar-forecaster"`` is :class:`ARForecaster` itself; ``"tsicl"`` is the
+  real TS-ICL adapter on :class:`FakeTSICL`, the same law read through the
+  package's call, so a test run on both checks the adapter's call path too.
+  """
+  if request.param == "tsicl":
+    kwargs: dict[str, object] = request.getfixturevalue("fake_tsicl")
+    yield "tsicl", kwargs
+    return
+  request.getfixturevalue("register_ar_forecaster")
+  yield "ar-forecaster", {}
 
 
 @contextlib.contextmanager
