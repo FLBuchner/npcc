@@ -416,6 +416,39 @@ def test_the_s3_configs_pair_their_cells() -> None:
   assert labels == {"timestral21", "timesfm9"}
 
 
+def test_s3_starts_after_the_replicates_that_chose_its_settings() -> None:
+  """S3's reps 0-2 chose its feature transform and TS-ICL's augmentation.
+
+  No run, resume or summary of S3 may compute them, while reps 3-12 keep the
+  seeds and keys they have in a 13-replicate study, so a cell is the same
+  whichever part computes it. The setting the pilot chose must be the one
+  every S3 config runs.
+  """
+  root = _ROOT / "configs"
+  for name in ("s3", "s3_d3", "s3b"):
+    config = load_study(root / f"study_{name}.toml")
+    assert config.feature_transform == "probit"
+    assert {c.rep for c in config.cells()} == set(range(3, 13))
+    whole = replace(config, first_rep=0)
+    assert config.signature(317) == whole.signature(317)
+    assert [c.key for c in config.cells()] == [
+      c.key for c in whole.cells() if c.rep >= 3
+    ]
+    with pytest.raises(ValueError, match=r"reps must be in range\(3, 13\)"):
+      config.cells([2, 3])
+
+
+def test_a_first_rep_that_leaves_no_replicate_is_refused(
+  register_hermetic_backends: None, tmp_path: Path
+) -> None:
+  """A study starting at or after its last replicate would run nothing."""
+  del register_hermetic_backends
+  config = load_study(_write(tmp_path, "first_rep = 1"))
+  assert {c.rep for c in config.cells()} == {1}
+  with pytest.raises(ValueError, match="first_rep must be below reps=2"):
+    load_study(_write(tmp_path, "first_rep = 2"))
+
+
 def test_s1_d20_rep0_runs_s1s_own_cells() -> None:
   """The d = 20 pilot must compute a cell S1 itself would, and resume into S1.
 

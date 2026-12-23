@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
@@ -104,6 +104,40 @@ class Collected:
     }
     sources = self.sources[self.sources["part"] == label]
     return Collected(tables, sources.reset_index(drop=True), [], self.fmt)
+
+  def restrict(self, reps: Collection[int]) -> Collected:
+    """The cells of some replicates alone.
+
+    Parameters
+    ----------
+    reps : collection of int
+        The replicates to keep, read off each cell's ``cells`` row.
+
+    Returns
+    -------
+    Collected
+        Their tables and sources; every other cell is dropped from both, so
+        nothing read later through :meth:`cell_dir` reaches it either.
+    """
+    cells = self.tables.get("cells", pd.DataFrame())
+    keep = (
+      set(cells.loc[cells["rep"].isin(list(reps)), "cell"])
+      if not cells.empty
+      else set()
+    )
+    tables = {
+      name: frame[frame["cell"].isin(keep)].reset_index(drop=True)
+      if "cell" in frame.columns
+      else frame
+      for name, frame in self.tables.items()
+    }
+    sources = self.sources[self.sources["cell"].isin(keep)]
+    return Collected(
+      tables,
+      sources.reset_index(drop=True),
+      [key for key in self.duplicates if key in keep],
+      self.fmt,
+    )
 
   def labels(self) -> list[str]:
     """The parts' labels, in input order.

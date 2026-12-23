@@ -132,13 +132,17 @@ npcc-summary s2 --in $R/s2 --out summaries/s2 \
 
 ## S3, forecasting (main text, Section 3)
 
-Cells: `$R/s3-d3-20261223` (d = 3) and the d = 5 part when it runs; the
-quantile-grid study S3b (`configs/study_s3b.toml`, seeded as S3) as another
-`--in`.
+Cells: `$R/s3-d3-20261223-probit` (d = 3) and the d = 5 part when it runs;
+the quantile-grid study S3b (`configs/study_s3b.toml`, seeded as S3) as
+another `--in`. The configs run probit features, TS-ICL without test-time
+augmentation and `min_history = 64`, on reps 3-12 (`first_rep = 3` of 13):
+reps 0-2 chose the feature transform and the augmentation (see "S3's feature
+transform" below), so no run, resume or summary reads them. The logit run
+in `$R/s3-d3-20261223` (8 TimesFM cells) is superseded and cited nowhere.
 
 ```bash
-npcc-summary s3 --in $R/s3-d3-20261223 [--in <S3 d = 5>] [--in <S3b>] \
-  --out summaries/s3 --config configs/study_s3.toml
+npcc-summary s3 --in $R/s3-d3-20261223-probit [--in <S3 d = 5>] \
+  [--in <S3b>] --out summaries/s3 --config configs/study_s3.toml --reps 3-12
 ```
 
 - **Table S3-a**: `table_s3a.csv` (KL by backend x arm and d x L, with the

@@ -10,7 +10,7 @@ n = [96]
 reps = 1
 backends = ["timestral"]
 k_max = 2
-feature_transform = "logit"
+feature_transform = "probit"
 
 [study.forecasting]
 context_lengths = [32]

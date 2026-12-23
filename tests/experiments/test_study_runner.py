@@ -680,14 +680,14 @@ def test_reps_reads_replicates_and_ranges(
   machine on other replicates than the split assigned it, and two machines
   could then compute one replicate.
   """
-  assert cli._reps(text) == reps
+  assert cli.parse_reps(text) == reps
 
 
 @pytest.mark.parametrize("text", ["", "a", "4-2", "1-", "-1", "1,,2"])
 def test_reps_refuses_what_it_cannot_read(text: str) -> None:
   """A malformed ``--reps`` must be refused, not read as some replicates."""
   with pytest.raises(argparse.ArgumentTypeError, match="reps"):
-    cli._reps(text)
+    cli.parse_reps(text)
 
 
 def test_the_simplified_vine_draws_the_vines_structures(

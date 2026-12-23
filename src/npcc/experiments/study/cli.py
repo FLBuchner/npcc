@@ -35,8 +35,24 @@ if TYPE_CHECKING:
 logger = logging.getLogger("npcc.experiments")
 
 
-def _reps(text: str) -> tuple[int, ...]:
-  """Parse ``--reps``: replicates and inclusive ranges, comma-separated."""
+def parse_reps(text: str) -> tuple[int, ...]:
+  """Parse ``--reps``: replicates and inclusive ranges, comma-separated.
+
+  Parameters
+  ----------
+  text : str
+      Such as ``3-12`` or ``0-4,7``.
+
+  Returns
+  -------
+  tuple of int
+      The replicates, ascending, each once.
+
+  Raises
+  ------
+  argparse.ArgumentTypeError
+      If a part is not a whole number or an upward range.
+  """
   reps: set[int] = set()
   for part in text.split(","):
     first, sep, last = part.strip().partition("-")
@@ -104,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
   )
   parser.add_argument(
     "--reps",
-    type=_reps,
+    type=parse_reps,
     default=None,
     metavar="R",
     help=(
