@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 import sys
 from types import ModuleType, SimpleNamespace
@@ -24,15 +26,34 @@ if TYPE_CHECKING:
   from pathlib import Path
 
 
+def _checkpoint(path: Path, levels: np.ndarray) -> None:
+  (path / "config.json").write_text(json.dumps({"quantiles": levels.tolist()}))
+  (path / "model.safetensors").touch()
+
+
+@contextlib.contextmanager
+def _fake_module(
+  monkeypatch: pytest.MonkeyPatch, forecaster: type
+) -> Iterator[None]:
+  fake = ModuleType("timesfm3")
+  monkeypatch.setattr(fake, "TimesFM3Forecaster", forecaster, raising=False)
+  monkeypatch.setitem(sys.modules, "timesfm3", fake)
+  name = "npcc.core.backends.timesfm"
+  monkeypatch.delitem(sys.modules, name, raising=False)
+  try:
+    yield
+  finally:
+    sys.modules.pop(name, None)
+
+
 def test_known_and_historical(
   tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
   """A trailing missing PIT must not be interpolated from the query itself."""
-  for filename in ("config.json", "model.safetensors"):
-    (tmp_path / filename).touch()
+  levels = np.arange(1, 10) / 10
+  _checkpoint(tmp_path, levels)
   loads = []
   scenarios = []
-  levels = np.arange(1, 10) / 10
 
   class Fake:
     global_context = 4
@@ -103,6 +124,71 @@ def test_known_and_historical(
       margin.icdf(probabilities, x=query + 1)
   finally:
     sys.modules.pop(name, None)
+
+
+def test_weights_load_once(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """Margins with different batch sizes must share one load of the weights.
+
+  The batch size once keyed a one-entry cache, so a vine alternating between
+  its margins and its pairs reloaded the checkpoint at every switch. Reading
+  the native levels must not load the model at all.
+  """
+  levels = np.arange(1, 10) / 10
+  _checkpoint(tmp_path, levels)
+  loads = []
+  batches = []
+
+  class Fake:
+    global_context = 64
+
+    def __init__(self) -> None:
+      self.config = SimpleNamespace(
+        quantiles=levels.tolist(), per_core_batch_size=4
+      )
+
+    @classmethod
+    def from_pretrained(cls, path: str, **kwargs: object) -> Fake:
+      assert "per_core_batch_size" not in kwargs
+      loads.append(path)
+      return cls()
+
+    def predict_batch(
+      self, *, contexts: list[np.ndarray], **kwargs: object
+    ) -> Iterator[SimpleNamespace]:
+      batches.append((len(contexts), self.config.per_core_batch_size))
+      for _ in contexts:
+        yield SimpleNamespace(quantiles=levels[None])
+
+  def margin(batch_size: int) -> OneStepMargin:
+    out = create_backend(
+      "timesfm",
+      transform="identity",
+      quantile_table_config=QuantileTableConfig(),
+      eps=1e-6,
+      device="cpu",
+      batch_size=batch_size,
+      backend_kwargs={"model_path": str(tmp_path), "context_length": 4},
+    )
+    assert isinstance(out, OneStepMargin)
+    return out
+
+  with _fake_module(monkeypatch, Fake):
+    y = torch.arange(6, dtype=torch.float64)
+    x = torch.zeros(6, 1)
+    first, second = margin(2).fit(y, x=x), margin(3).fit(y, x=x)
+    torch.testing.assert_close(
+      first._native_levels(y), torch.tensor(levels, dtype=torch.float64)
+    )
+    assert loads == []
+    query = torch.zeros(5, 1)
+    query[:, 0] = torch.arange(5)
+    # A fresh query each time, so no call is answered by a margin's last table.
+    for i, model in enumerate((first, second, first, second)):
+      model.cdf(torch.zeros(5), x=query + 10 * i)
+    assert loads == [str(tmp_path)]
+    assert batches == [(2, 2), (2, 2), (1, 1), (3, 3), (2, 2)] * 2
 
 
 def test_checkpoint_pair() -> None:

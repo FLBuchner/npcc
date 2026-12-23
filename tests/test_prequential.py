@@ -1,0 +1,181 @@
+"""Prequential PITs of a one-step forecaster's fitted rows."""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+import torch
+
+from npcc import QuantileTableConfig, create_backend
+from npcc.core.backends._history import OneStepMargin
+from tests.conftest import ARForecaster, NormalQuantileBackend
+
+PHI, BETA = ARForecaster.phi, ARForecaster.beta
+
+
+def _forecaster(
+  *, context_length: int = 8, batch_size: int = 16
+) -> ARForecaster:
+  margin = create_backend(
+    "ar-forecaster",
+    transform="identity",
+    quantile_table_config=QuantileTableConfig(smoothing=0),
+    eps=1e-6,
+    device="cpu",
+    batch_size=batch_size,
+    backend_kwargs={"context_length": context_length, "history_columns": 1},
+  )
+  assert isinstance(margin, ARForecaster)
+  return margin
+
+
+def _series(n: int, seed: int = 3) -> tuple[torch.Tensor, torch.Tensor]:
+  """An AR(1) response with a known covariate, and a past-only feature."""
+  gen = torch.Generator().manual_seed(seed)
+  known = torch.randn(n, generator=gen, dtype=torch.float64)
+  noise = torch.randn(n, generator=gen, dtype=torch.float64)
+  y = torch.empty(n, dtype=torch.float64)
+  y[0] = noise[0] / math.sqrt(1 - PHI**2)
+  for t in range(1, n):
+    y[t] = PHI * y[t - 1] + BETA * known[t] + noise[t]
+  past = torch.randn(n, generator=gen, dtype=torch.float64)
+  return y, torch.stack((known, past), dim=1)
+
+
+def _with_gaps(y: torch.Tensor, x: torch.Tensor, rows: list[int]) -> None:
+  y[rows] = math.nan
+  x[rows] = math.nan
+
+
+def _refit(y: torch.Tensor, x: torch.Tensor, s: int) -> float:
+  """Row ``s``'s PIT from a forecaster fitted on the rows before it alone."""
+  margin = _forecaster().fit(y[:s], x=x[:s])
+  query = x[s : s + 1].clone()
+  query[:, -1] = 0
+  return float(margin.cdf(y[s : s + 1], x=query))
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+def test_matches_refit_on_each_prefix() -> None:
+  """A row's PIT must not read its own response or any later row.
+
+  The reference refits on the rows before ``s`` and evaluates ``y_s`` at
+  ``s``'s known covariate, which is the definition; a context that included
+  row ``s`` or one after it would forecast a different distribution.
+  """
+  y, x = _series(40)
+  _with_gaps(y, x, [12, 25, 26])
+  pits = _forecaster().fit(y, x=x).fitted_cdf()
+  for s in range(40):
+    if pits[s].isnan():
+      continue
+    assert float(pits[s]) == pytest.approx(_refit(y, x, s), abs=1e-12)
+  assert pits.isfinite().sum() == 40 - 2 - 3
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+def test_later_rows_do_not_move_earlier_pits() -> None:
+  """Editing row ``s`` and after must leave every earlier PIT unchanged."""
+  y, x = _series(30)
+  before = _forecaster().fit(y, x=x).fitted_cdf()
+  s = 17
+  y[s:] += 5.0
+  x[s + 1 :] -= 3.0
+  after = _forecaster().fit(y, x=x).fitted_cdf()
+  torch.testing.assert_close(after[:s], before[:s], equal_nan=True)
+  assert not torch.isclose(after[s], before[s])
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+@pytest.mark.parametrize("batch_size", [1, 3, 64])
+def test_batch_size_is_invisible(batch_size: int) -> None:
+  """Batching must group windows so no PIT depends on its batch neighbors.
+
+  The fake reads the last observed slot across its whole batch, as TS-ICL's
+  ``nan_fill="batch"`` does, so a batch that mixed missing patterns would
+  move the PITs of the windows beside a gap.
+  """
+  y, x = _series(60)
+  _with_gaps(y, x, [20, 31, 33])
+  reference = _forecaster(batch_size=1).fit(y, x=x).fitted_cdf()
+  pits = _forecaster(batch_size=batch_size).fit(y, x=x).fitted_cdf()
+  torch.testing.assert_close(pits, reference, equal_nan=True, rtol=0, atol=0)
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+def test_one_pass_per_group() -> None:
+  """A gap-free series must cost one pass per chunk, not one per row.
+
+  The warm-up rows 2..7 each have a window of their own length; the 92 rows
+  after share one missing pattern and fill two chunks of 64.
+  """
+  y, x = _series(100)
+  margin = _forecaster(batch_size=64).fit(y, x=x)
+  margin.fitted_cdf()
+  assert margin.calls == [(1, s) for s in range(2, 8)] + [(64, 8), (28, 8)]
+  margin.fitted_cdf()
+  assert len(margin.calls) == 8
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+def test_warm_up_and_gaps_are_missing() -> None:
+  """Rows with no forecast must read NaN rather than a made-up probability.
+
+  Those are rows whose own response is missing and rows whose window holds
+  fewer than two observed responses: the first two, and the two after a gap
+  as long as the window.
+  """
+  y, x = _series(50)
+  _with_gaps(y, x, [10, 30, 31, 32, 33, 34, 35, 36, 37])
+  pits = _forecaster(context_length=8).fit(y, x=x).fitted_cdf()
+  missing = sorted(pits.isnan().nonzero().flatten().tolist())
+  assert missing == [0, 1, 10, *range(30, 38), 38, 39]
+  assert pits.dtype == torch.float64
+  finite = pits[pits.isfinite()]
+  assert ((finite > 0) & (finite < 1)).all()
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+def test_long_series_pits_are_uniform() -> None:
+  """A forecaster of the true process must give the closed-form PITs.
+
+  Where the closed form lies inside the native levels, the table reads the
+  Gaussian exactly; across the whole series the PITs must look uniform.
+  """
+  y, x = _series(2000, seed=11)
+  pits = _forecaster().fit(y, x=x).fitted_cdf()[2:]
+  mean = PHI * y[1:-1] + BETA * x[2:, 0]
+  exact = torch.special.ndtr(y[2:] - mean)
+  inside = (exact > 0.01) & (exact < 0.99)
+  torch.testing.assert_close(pits[inside], exact[inside])
+  grid = torch.linspace(0, 1, 101, dtype=torch.float64)
+  ecdf = (pits[:, None] <= grid).double().mean(0)
+  assert float((ecdf - grid).abs().max()) < 0.04
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+def test_cached_pits_follow_the_fit() -> None:
+  """A refit, or an edit to a returned tensor, must not change cached PITs."""
+  y, x = _series(30)
+  margin = _forecaster().fit(y, x=x)
+  first = margin.fitted_cdf()
+  first[5] = -1.0
+  assert float(margin.fitted_cdf()[5]) != -1.0
+  shifted = margin.fit(y + 1.0, x=x).fitted_cdf()
+  assert not torch.isclose(
+    shifted[2:], margin.fit(y, x=x).fitted_cdf()[2:]
+  ).any()
+
+
+def test_tabular_backend_refuses_gaps() -> None:
+  """A tabular backend must refuse a missing response, not fit through it.
+
+  A gap row is how a chronological history keeps its spacing; a backend whose
+  context is a set of cases would otherwise train on NaN.
+  """
+  y = torch.tensor([0.2, math.nan, 0.6], dtype=torch.float64)
+  with pytest.raises(ValueError, match="observed responses"):
+    NormalQuantileBackend(device="cpu").fit(y)
+  assert not NormalQuantileBackend.supports_missing_history
+  assert OneStepMargin.supports_missing_history

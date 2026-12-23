@@ -15,11 +15,12 @@ from npcc.core.margin import MarginOptions
 
 _LEVELS = [i / 100 for i in range(1, 100)]
 # The pipeline updates its inference settings on each call. Share its weights
-# across edges and origins, while keeping each margin's history private.
+# across edges and margins, while keeping each margin's history private.
 _LOCK = Lock()
 
 
-@lru_cache(maxsize=1)
+# One entry per device a process alternates between.
+@lru_cache(maxsize=2)
 def _load(path: Path, modified_ns: int, device: torch.device) -> TSICL:
   with torch.random.fork_rng(devices=[]):
     return TSICL(
@@ -35,18 +36,20 @@ def _load(path: Path, modified_ns: int, device: torch.device) -> TSICL:
 
 
 class TSICLBackend(OneStepMargin):
-  """Interpret fitted rows as history and query rows as one-step scenarios.
+  """Forecast one step ahead with a frozen TS-ICL v2 checkpoint.
 
-  Fit in chronological order with observations verified before issuance.
-  Each evaluation row shares the same history. Refit to advance the clock.
-  The v2 checkpoint supplies 99 fixed quantiles, replacing the default grid.
+  Fit rows are time steps from oldest to newest, as :class:`OneStepMargin`
+  describes: query rows are scenarios at the step after the last one, and
+  :meth:`fitted_cdf` gives the prequential PITs of the fitted rows. Only
+  observations verified before issuance belong to the history. The v2
+  checkpoint supplies 99 fixed quantiles, replacing the default grid.
 
   Parameters
   ----------
   model_path : str or pathlib.Path, optional
       Trusted local v2 checkpoint. Defaults to ~/.cache/npcc/tsicl-v2.ckpt.
   context_length : int, default=256
-      Maximum number of recent observations to retain.
+      Maximum number of past rows in one forecast's context.
   history_columns : int, default=0
       Trailing features observed only in the past. Supply zero placeholders
       for them at prediction. The forecaster sees missing values there.

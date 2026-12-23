@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock
@@ -18,29 +19,39 @@ from npcc.core.margin import MarginOptions
 _LOCK = Lock()
 
 
-@lru_cache(maxsize=1)
+# TimesFM3Torch's default levels, which apply when config.json names none.
+_DEFAULT_LEVELS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
+
+
+# One entry per device a process alternates between. The inference batch size
+# is set at each call, so margins and pairs with different settings share the
+# loaded weights.
+@lru_cache(maxsize=2)
 def _load(
-  path: Path,
-  modified_ns: tuple[int, int],
-  device: torch.device,
-  batch_size: int,
+  path: Path, modified_ns: tuple[int, int], device: torch.device
 ) -> TimesFM3Forecaster:
   with torch.random.fork_rng(devices=[]):
     return TimesFM3Forecaster.from_pretrained(
-      str(path),
-      device=str(device),
-      local_files_only=True,
-      per_core_batch_size=batch_size,
+      str(path), device=str(device), local_files_only=True
     )
 
 
-class TimesFMBackend(OneStepMargin):
-  """Forecast independent scenarios at the next time step with TimesFM 3.
+@lru_cache(maxsize=2)
+def _read_levels(path: Path, modified_ns: int) -> tuple[float, ...]:
+  config = json.loads((path / "config.json").read_text())
+  levels = config.get("quantiles") if isinstance(config, dict) else None
+  return _DEFAULT_LEVELS if levels is None else tuple(map(float, levels))
 
-  Fit rows are ordered from oldest to newest. Only verified observations
-  belong to the history. Leave missing slots as NaN. TimesFM interpolates
-  gaps in the target history and NPCC interpolates historical covariates
-  separately before attaching the new scenario.
+
+class TimesFMBackend(OneStepMargin):
+  """Forecast one step ahead with TimesFM 3.
+
+  Fit rows are time steps from oldest to newest, as :class:`OneStepMargin`
+  describes: query rows are scenarios at the step after the last one, and
+  :meth:`fitted_cdf` gives the prequential PITs of the fitted rows. Only
+  verified observations belong to the history; leave missing slots as NaN.
+  TimesFM interpolates gaps in the target history and NPCC interpolates
+  historical covariates separately before attaching the query.
 
   Parameters
   ----------
@@ -48,7 +59,7 @@ class TimesFMBackend(OneStepMargin):
       Local checkpoint directory with config.json and model.safetensors.
       Defaults to ~/.cache/npcc/timesfm-3.0-pytorch.
   context_length : int, default=256
-      Maximum number of recent history slots to retain.
+      Maximum number of past rows in one forecast's context.
   history_columns : int, default=0
       Trailing past-only features. Use zero placeholders for them in queries.
   **margin : MarginOptions
@@ -76,12 +87,15 @@ class TimesFMBackend(OneStepMargin):
       (path / "config.json").stat().st_mtime_ns,
       (path / "model.safetensors").stat().st_mtime_ns,
     )
-    return _load(path, modified, self._device, self.batch_size)
+    return _load(path, modified, self._device)
+
+  def _levels(self) -> tuple[float, ...]:
+    path = self.model_path
+    return _read_levels(path, (path / "config.json").stat().st_mtime_ns)
 
   def _native_levels(self, x: torch.Tensor) -> torch.Tensor:
     self._check_grid()
-    with _LOCK:
-      return x.new_tensor(self._model().config.quantiles)
+    return x.new_tensor(self._levels())
 
   def _forecast_windows(
     self, targets: torch.Tensor, features: torch.Tensor, queries: torch.Tensor
@@ -109,8 +123,15 @@ class TimesFMBackend(OneStepMargin):
       np.column_stack((past[:k], row[:k])) if k else None
       for past, row in zip(history, future, strict=True)
     ]
+    levels = self._levels()
     with _LOCK:
       model = self._model()
+      if tuple(model.config.quantiles) != levels:
+        raise RuntimeError(
+          f"TimesFM must predict the levels its config.json names; got {model.config.quantiles}, expected {list(levels)}"
+        )
+      # predict_batch splits its input by this setting; one call is one chunk.
+      model.config.per_core_batch_size = len(queries)
       if targets.shape[1] > model.global_context:
         raise ValueError(
           f"TimesFMBackend must use at most {model.global_context} history rows; got {targets.shape[1]}"
@@ -125,8 +146,7 @@ class TimesFMBackend(OneStepMargin):
         )
       )
     if len(results) != len(queries) or any(
-      output.quantiles is None
-      or output.quantiles.shape != (1, len(model.config.quantiles))
+      output.quantiles is None or output.quantiles.shape != (1, len(levels))
       for output in results
     ):
       raise RuntimeError("TimesFM must return one quantile row per scenario")

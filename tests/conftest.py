@@ -16,6 +16,9 @@ that distribution exactly, whatever its smoothing:
   ``"normal-quantile"``, which proves the registry and the vine cascade
   without any third-party model.
 
+:class:`ARForecaster` is the chronological counterpart, a closed-form
+Gaussian AR(1) one-step forecaster registered as ``"ar-forecaster"``.
+
 A run that does not select the ``cuda`` tests sees no CUDA device
 (:func:`pytest_configure`), so every other test runs on the CPU wherever it
 runs.
@@ -27,7 +30,7 @@ import contextlib
 import math
 import os
 from collections.abc import Iterator
-from typing import cast
+from typing import Unpack, cast
 
 import numpy as np
 import pytest
@@ -39,6 +42,7 @@ from _pytest.mark.expression import Expression
 pytest.importorskip("tabpfn")
 
 from npcc.core import ConditionalMargin, QuantileTableConfig, registry
+from npcc.core.backends._history import OneStepMargin
 from npcc.core.margin import MarginOptions
 
 #: The single symbol the TabPFN backends build their regressor through.
@@ -194,6 +198,68 @@ def normal_quantile_factory(**kwargs: object) -> NormalQuantileBackend:
     k: v for k, v in kwargs.items() if k in MarginOptions.__annotations__
   }
   return NormalQuantileBackend(**cast("MarginOptions", margin))
+
+
+class ARForecaster(OneStepMargin):
+  """A one-step forecaster for ``z_t = phi z_{t-1} + beta x_t + sigma e_t``.
+
+  It forecasts from the last observed response in the window, ``k`` steps
+  back, as ``Normal(phi^k z + beta q, sigma^2 (1 - phi^(2k)) / (1 - phi^2))``
+  with ``q`` the query's first feature, on TS-ICL's 99 native levels. The
+  last observed slot is read across the whole batch, the way TS-ICL's
+  ``nan_fill="batch"`` drops slots, so a batch mixing missing patterns would
+  change its answers. Every call's window shape is kept in :attr:`calls`.
+  """
+
+  phi = 0.6
+  beta = 0.5
+  sigma = 1.0
+
+  def __init__(
+    self,
+    *,
+    context_length: int = 8,
+    history_columns: int = 0,
+    **margin: Unpack[MarginOptions],
+  ) -> None:
+    super().__init__(
+      model_path=".",
+      context_length=context_length,
+      history_columns=history_columns,
+      **margin,
+    )
+    self.calls: list[tuple[int, int]] = []
+
+  def _native_levels(self, x: torch.Tensor) -> torch.Tensor:
+    self._check_grid()
+    return torch.arange(1, 100, dtype=x.dtype, device=x.device) / 100
+
+  def _forecast_windows(
+    self, targets: torch.Tensor, features: torch.Tensor, queries: torch.Tensor
+  ) -> torch.Tensor:
+    self.calls.append((targets.shape[0], targets.shape[1]))
+    last = int(targets.isfinite().any(0).nonzero().max())
+    lag = targets.shape[1] - last
+    mean = self.phi**lag * targets[:, last].double() + self.beta * queries[:, 0]
+    sd = self.sigma * math.sqrt((1 - self.phi ** (2 * lag)) / (1 - self.phi**2))
+    q = mean[:, None] + sd * normal_quantiles(self._native_levels(queries))
+    return self._quantile_rows(q, queries, levels_first=False)
+
+
+@pytest.fixture
+def register_ar_forecaster() -> Iterator[None]:
+  """Register :class:`ARForecaster` as ``"ar-forecaster"``."""
+  registry.register_backend(
+    "ar-forecaster",
+    ARForecaster,
+    supports_missing_history=True,
+    requires_chronological_history=True,
+    default_batch_size=registry.ONE_STEP_BATCH_SIZE,
+  )
+  try:
+    yield
+  finally:
+    registry._REGISTRY.pop("ar-forecaster", None)
 
 
 @contextlib.contextmanager

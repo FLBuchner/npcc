@@ -198,6 +198,10 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
   supports_covariates: bool = True
   supports_weights: bool = False
   supports_controls: bool = False
+  #: Whether a fit row may have a missing response: a gap that a chronological
+  #: backend keeps in its series to preserve the spacing of its windows. It
+  #: mirrors the registry's ``supports_missing_history``.
+  supports_missing_history: bool = False
 
   transform: Transform
   quantile_table_config: QuantileTableConfig
@@ -444,6 +448,13 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
 
     y_t = self._prep(y).reshape(-1)
     self._response_transform.check_fit(y_t, type(self).__name__)
+    n_missing = int(y_t.isnan().sum())
+    if n_missing and not self.supports_missing_history:
+      raise ValueError(
+        f"{type(self).__name__} must be fitted on observed responses; got "
+        f"{n_missing} of {y_t.numel()} missing. Only a chronological backend "
+        "keeps a gap row in its history; drop the row for this one."
+      )
 
     x_t = self._conditioning(y_t, x=x)
     z_t = self._transform_y(y_t)

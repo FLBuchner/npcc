@@ -50,10 +50,17 @@ class BackendSpec:
   config-load time instead of hours into a run. ``n_range`` is the backend's
   documented sample-size range.
 
-  A backend requiring chronological history cannot fit shuffled rows.
-  Support for missing slots is separate, as some sequence models require
-  complete histories. A declared batch size overrides the device default
-  when the caller leaves batch size unset.
+  A backend requiring chronological history reads its fit rows as a time
+  series, oldest first: a row's context is the rows before it, never a set of
+  exchangeable cases, so it cannot fit shuffled rows. Its pseudo-observations
+  at the fitted rows are prequential -- each row's PIT is forecast from the
+  rows before it alone, through ``fitted_cdf`` -- so no response is ever in
+  its own context, and that is what makes such a backend usable at every
+  level of any decomposition. Support for missing slots is separate, as some
+  sequence models require complete histories; a backend without it refuses a
+  fit row whose response is missing, and its margin class declares the same
+  ``supports_missing_history``. A declared batch size overrides the device
+  default when the caller leaves batch size unset.
   """
 
   factory: BackendFactory
@@ -228,9 +235,10 @@ def _register_builtin(
   kwarg_types : mapping of str to type, optional
       Forwarded to :func:`register_backend`.
   supports_missing_history : bool
-      Allow all-missing rows in historical windows.
+      Allow fit rows with a missing response, gaps in a chronological
+      history. Mirrors the adapter class's ``supports_missing_history``.
   requires_chronological_history : bool
-      Require rows in temporal order.
+      Read fit rows as a time series, oldest first; see :class:`BackendSpec`.
   default_batch_size : int, optional
       Inference batch size when the caller does not specify one.
   n_range : tuple, optional
