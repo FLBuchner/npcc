@@ -28,9 +28,12 @@ BASE_SEED = 317
 
 
 def _cell(name: str, kind: str) -> tuple[Cell, int]:
-  """Replicate 0's cell of ``kind`` at d = 5 and its truth seed."""
+  """The first replicate's cell of ``kind`` at d = 5 and its truth seed."""
   config = load_study(CONFIGS / name)
-  cell = next(c for c in config.cells([0]) if c.dgp.kind == kind and c.d == D)
+  first = config.cells()[0].rep
+  cell = next(
+    c for c in config.cells([first]) if c.dgp.kind == kind and c.d == D
+  )
   return cell, cell_seeds(cell, config, BASE_SEED)["truth"]
 
 

@@ -527,7 +527,7 @@ def test_reps_keeps_the_choosing_replicates_out_of_every_table(
   assert list(restricted.sources["cell"]) == [kept]
   assert set(restricted.tables["scores"]["cell"]) == {kept}
   assert set(pd.read_csv(out / "cells.csv")["cell"]) == {kept}
-  assert pd.read_csv(out / "table_s1b.csv")["value"].max() < 1.0
+  assert restricted.tables["scores"]["value"].max() < 1.0
   progress = pd.read_csv(out / "progress.csv")
   assert progress[["expected", "done"]].to_numpy().tolist() == [[1, 1]]
   with pytest.raises(SystemExit):
