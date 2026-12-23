@@ -136,11 +136,16 @@ response better than a new one. So every such transform is computed without
 its own row's response.
 
 - **i.i.d. learners: cross-fitting.** `ConditionalMargin.fitted_cdf`
-  (`margin.py`) splits the fitted rows into `pit_folds` folds, reads each
-  fold off the backend refitted on the others, then refits on every row.
-  The partition is a uniform random one with near-equal folds, from a
-  generator seeded with 0 (`_crossfit.py`). `pit_folds` defaults to 5; 1
-  reads every row in sample. It is set on a margin (`create_backend(...,
+  (`margin.py`) splits the fitted rows into `pit_folds` folds and reads each
+  fold off a copy of the margin fitted on the others; the margin's own
+  model, fitted on every row, is the one evaluated afterwards. The partition
+  is a uniform random one with near-equal folds, from a generator seeded
+  with 0, and rows equal in features and response share a fold
+  (`fold_assignment`, `_crossfit.py`). `pit_folds` defaults to 5
+  (`PIT_FOLDS`); 1 reads every row in sample. Each fold's fit sees about
+  `(pit_folds - 1) / pit_folds` of the rows, which must lie in the backend's
+  documented sample-size range: TabICL's `n_range` starts at 300
+  (`registry.py`), so 375 rows at five folds. It is set on a margin (`create_backend(...,
   pit_folds=...)`) and on the copula's controls
   (`FitControlsRosenblattBicop.pit_folds`).
 - **Forecasters: prequential.** `OneStepMargin.fitted_cdf`

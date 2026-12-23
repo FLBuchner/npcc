@@ -41,8 +41,9 @@ that is one of
 
 A mixture is the equal-weight average of `k` members it draws at its first
 fit: `min(k, d!)` distinct orders (`draw_orders`), or the structure
-Dissmann's algorithm selects (`select_structure`) and `k - 1` weighted
-random spanning-tree structures (`weighted_random_structure`). A vine's pair
+Dissmann's algorithm selects (`select_structure`) and up to `k - 1` distinct
+weighted random spanning-tree structures (`weighted_random_structure`), so
+fewer than `k` where `d` admits fewer vines (three at `d = 3`). A vine's pair
 copulas are `RosenblattBicop`s, each estimated from its two Rosenblatt
 directions $V \mid U, \mathbf Z$ and $U \mid V, \mathbf Z$, and
 non-simplified by default: an edge's pair conditions on its conditioning set
@@ -70,14 +71,16 @@ registered names and `register_backend(name, factory)` adds one.
 ## Out-of-sample pseudo-observations
 
 An in-context learner that holds a training row in its context places that
-row's response better than a new one, so a copula fitted on in-sample
-transforms would be fitted on data more uniform than any it is evaluated on.
+row's response better than a new one: in-sample transforms crowd toward
+0.5, and a copula fitted on them would be fitted on data less dispersed than
+any it is evaluated on.
 Every pseudo-observation is therefore computed without its own row's
 response: the margins' transforms the copula is fitted on, and the
 h-functions a vine's second and later trees are fitted on.
 
 - **i.i.d. learners** cross-fit them over `pit_folds` folds, 5 by default:
-  each fold is read off the backend fitted on the others. `pit_folds=1`
+  each fold is read off the backend fitted on the others, so each of those
+  fits sees about `(pit_folds - 1) / pit_folds` of the rows. `pit_folds=1`
   reads them in sample. It is set on each margin,
   `create_backend(..., pit_folds=k)`, and on the copula's controls,
   `FitControlsRosenblattVinecop(pit_folds=k)`.
