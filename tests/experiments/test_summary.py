@@ -228,10 +228,12 @@ def test_a_backend_that_gains_nothing_beside_one_that_does_is_flagged(
   """A backend whose copulas gain nothing over independence where another's
   gain clearly points to its margins or its adapter (rule 4)."""
   rng = np.random.default_rng(5)
+  # Nori's copulas score exactly as independence does.
+  indep = (_noisy(rng, 0.6), _noisy(rng, 0.4))
   flat = {
-    ("chain", "nori"): (_noisy(rng, 0.6), _noisy(rng, 0.4)),
-    ("vine", "nori"): (_noisy(rng, 0.6), _noisy(rng, 0.4)),
-    ("independence", "none"): (_noisy(rng, 0.6), _noisy(rng, 0.4)),
+    ("chain", "nori"): indep,
+    ("vine", "nori"): indep,
+    ("independence", "none"): indep,
   }
   write_cell(tmp_path, flat, backend="nori")
   clear = {

@@ -81,6 +81,21 @@ def _over_units(
   return out.drop(columns=["sd", "unit_se"])
 
 
+def _matches(wanted: object, value: object) -> bool:
+  """Whether a projection's key matches a cell's: empty matches any value.
+
+  A column with an empty entry reads as floats, so ``5.0`` matches ``5``.
+  """
+  if wanted is None or (isinstance(wanted, float) and math.isnan(wanted)):
+    return True
+  if str(wanted) == "" or str(wanted) == str(value):
+    return True
+  try:
+    return float(str(wanted)) == float(str(value))
+  except ValueError:
+    return False
+
+
 def projected_seconds(
   costs: pd.DataFrame, projections: pd.DataFrame | None
 ) -> pd.Series:
@@ -106,10 +121,7 @@ def projected_seconds(
   keys = _present(projections, ("dgp", "d", "n", "backend"))
   for i, cell in costs.iterrows():
     for _, row in projections.iterrows():
-      if all(
-        pd.isna(row[k]) or str(row[k]) == "" or str(row[k]) == str(cell[k])
-        for k in keys
-      ):
+      if all(_matches(row[k], cell[k]) for k in keys):
         out[i] = float(row["seconds"])
         break
   return out

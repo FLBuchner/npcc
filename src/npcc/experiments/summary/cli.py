@@ -21,6 +21,7 @@ from pathlib import Path
 import pandas as pd
 
 from npcc.experiments._study import code_provenance
+from npcc.experiments.study.config import load_study
 from npcc.experiments.summary.application import A1_TABLES, a1_tables
 from npcc.experiments.summary.collect import STUDY_TABLES, Collected, collect
 from npcc.experiments.summary.sanity import CHECK_AXES, check_cells
@@ -32,7 +33,6 @@ from npcc.experiments.summary.simulation import (
   s4_tables,
   s5_tables,
 )
-from npcc.experiments.study.config import load_study
 
 __all__ = ["BUILDERS", "main", "progress"]
 
