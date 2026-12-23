@@ -509,7 +509,7 @@ def study_parser(prog: str, description: str) -> argparse.ArgumentParser:
     "--config",
     required=True,
     type=Path,
-    help="TOML file with a [grid] table defining the sweep.",
+    help="TOML file with the [study] table defining the sweep.",
   )
   p.add_argument(
     "--out",
