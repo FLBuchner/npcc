@@ -1,27 +1,25 @@
 # A tiny study that runs every step of the runner once per decomposition:
 #   npcc-study --config configs/study/example.toml --out results/example
-# The truths come from npcc.experiments.dgps (draw_dgp); every key not set
-# here takes the default documented on npcc.experiments.study.StudyConfig.
+# The truths and the test design come from npcc.experiments.dgps; every key
+# not set here takes the default documented on
+# npcc.experiments.study.StudyConfig.
 
 [study]
 name = "example"
-settings = ["unconditional", "iid"]
+settings = ["iid"]
 d = [3]
 n = [200]
 reps = 1
 backends = ["tabpfn-quantiles"]
 decompositions = ["chain", "vine"]
 k_max = 2
-test_x = 4
-test_per_x = 50
-metrics = ["log", "kl", "copula_kl", "energy", "variogram"]
-draws = 100
-references = ["tll"]
+test_points = 1024
+test_prefixes = [256, 512]
+sample_draws = 100
 
 [[study.dgps]]
-label = "A"
+label = "simplified"
 kind = "A"
-unconditional_params = { fixed_x = { x1 = 0.5 } }
 
 [study.reference]
 backend = "tabpfn-quantiles"

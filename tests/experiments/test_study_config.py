@@ -53,7 +53,8 @@ def test_a_minimal_study_takes_the_documented_defaults(
   config = load_study(_write(tmp_path))
   assert config.k_max == 5
   assert config.pit_folds == (5,)
-  assert (config.test_x, config.test_per_x) == (20, 500)
+  assert (config.test_points, config.test_prefixes) == (2**14, ())
+  assert config.sample_draws == 0
   assert config.decompositions == ("chain", "vine")
   assert config.copula_transform == "probit"
   assert config.independence is True
@@ -66,11 +67,13 @@ def test_a_minimal_study_takes_the_documented_defaults(
   ("extra", "match"),
   [
     ('colour = "red"', "unknown"),
-    ('metrics = ["log", "crps"]', "unknown"),
+    ('metrics = ["kl"]', "unknown"),
     ('decompositions = ["tree"]', "unknown"),
     ("pit_folds = [0]", "pit_folds"),
     ("k_max = 0", "k_max"),
-    ("sample_ks = [6]", "sample_ks"),
+    ("test_prefixes = [16384]", "test_prefixes"),
+    ("test_prefixes = [8, 8]", "test_prefixes"),
+    ("sample_draws = -1", "sample_draws"),
     ('margin_transform = "tanh"', "margin_transform"),
     ("backend_kwargs = { tabicl = {} }", "backends the study uses"),
     ("decomposition_max_d = { tree = 3 }", "decomposition_max_d"),

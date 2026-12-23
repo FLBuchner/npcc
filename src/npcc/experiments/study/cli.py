@@ -50,7 +50,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     return 0
   write_tables(tables, run.out, run.fmt)
-  write_tables(summarize_study(tables, config), run.out, run.fmt)
+  write_tables(
+    summarize_study(tables, config, out=run.out, fmt=run.fmt), run.out, run.fmt
+  )
   echo = {
     "study": config.echo(),
     "run": {

@@ -77,10 +77,11 @@ logger = logging.getLogger(__name__)
 Setting = Literal["unconditional", "iid", "forecasting"]
 #: The two decompositions of the conditional copula.
 Decomposition = Literal["chain", "vine"]
-#: The scores a cell reports. ``kl`` is the joint Kullback--Leibler
+#: The scores a cell reports, both means of pointwise log ratios over test
+#: points drawn from the truth: ``kl`` is the joint Kullback--Leibler
 #: divergence from the truth, ``copula_kl`` the copula's alone at the true
-#: probability integral transforms; ``energy`` and ``variogram`` need draws.
-Metric = Literal["log", "kl", "copula_kl", "energy", "variogram"]
+#: probability integral transforms.
+Metric = Literal["kl", "copula_kl"]
 #: Non-ICL estimators fitted beside the ICL ones; unconditional only.
 Reference = Literal["tll"]
 
@@ -139,7 +140,7 @@ class DgpSpec:
   label : str
       The name it is reported under; unique within a study.
   kind : str
-      The kind ``draw_dgp`` draws, such as ``"A"``.
+      The kind ``draw_dgp`` draws, passed through as written.
   params : mapping of str to object, default={}
       Its parameters; any left out take its defaults.
   unconditional_params : mapping of str to object, default={}
@@ -380,11 +381,13 @@ class StudyConfig:
   pit_folds : tuple of int, default=(5,)
       Cross-fitting folds of every pseudo-observation -- the margins', the
       vine's h-functions' -- an axis; 1 reads them in sample.
-  test_x : int, default=20
-      Covariate values of the test design, drawn once per truth; one in the
-      unconditional setting.
-  test_per_x : int, default=500
-      Test points drawn from the truth at each covariate value.
+  test_points : int, default=16384
+      Test points per truth, drawn jointly with their covariates from the
+      truth by a scrambled Sobol sequence, one response per covariate row.
+  test_prefixes : tuple of int, default=()
+      Smaller test sizes also scored, on the first points of the same
+      sequence, each below ``test_points``; P0's stability check of the
+      test design.
   copula_backends : tuple of str, default=()
       The copula estimators' backends; empty to use each cell's margin
       backend.
@@ -398,15 +401,12 @@ class StudyConfig:
       first ``k`` members is scored for every ``k <= k_max`` from one fit.
   independence : bool, default=True
       Score the independence copula on each cell's margins.
-  metrics : tuple of str, default=("log", "kl", "copula_kl")
-      The scores, a subset of :data:`METRICS`.
   references : tuple of str, default=()
       Non-ICL estimators, a subset of :data:`REFERENCES`, run in
       unconditional cells of their own.
-  draws : int, default=1000
-      Draws per test covariate value, for the energy and variogram scores.
-  sample_ks : tuple of int, default=()
-      Mixture sizes scored from draws; empty for ``k_max`` alone.
+  sample_draws : int, default=0
+      Draws timed from each arm's full mixture, at the first test
+      covariate rows; 0 skips sampling. Nothing is scored from them.
   reference : ReferenceArm, or None, default=None
       The arm the summaries compare every other with.
   margin_transform : str, default="identity"
@@ -438,17 +438,15 @@ class StudyConfig:
   backends: tuple[str, ...]
   dgps: tuple[DgpSpec, ...]
   pit_folds: tuple[int, ...] = (5,)
-  test_x: int = 20
-  test_per_x: int = 500
+  test_points: int = 16384
+  test_prefixes: tuple[int, ...] = ()
   copula_backends: tuple[str, ...] = ()
   decompositions: tuple[Decomposition, ...] = DECOMPOSITIONS
   decomposition_max_d: Mapping[str, int] = field(default_factory=dict)
   k_max: int = 5
   independence: bool = True
-  metrics: tuple[Metric, ...] = ("log", "kl", "copula_kl")
   references: tuple[Reference, ...] = ()
-  draws: int = 1000
-  sample_ks: tuple[int, ...] = ()
+  sample_draws: int = 0
   reference: ReferenceArm | None = None
   margin_transform: Transform = "identity"
   copula_transform: Transform = "probit"
@@ -477,8 +475,14 @@ class StudyConfig:
     _distinct("pit_folds", self.pit_folds)
     for folds in self.pit_folds:
       _positive("pit_folds", folds)
-    _positive("test_x", self.test_x)
-    _positive("test_per_x", self.test_per_x)
+    _positive("test_points", self.test_points, 2)
+    _distinct("test_prefixes", self.test_prefixes)
+    for size in self.test_prefixes:
+      if type(size) is not int or not 2 <= size < self.test_points:
+        raise ValueError(
+          f"study.test_prefixes must hold integers in [2, test_points="
+          f"{self.test_points}); got {list(self.test_prefixes)}"
+        )
     _positive("k_max", self.k_max)
     _subset("decompositions", self.decompositions, DECOMPOSITIONS)
     unknown = sorted(set(self.decomposition_max_d) - set(DECOMPOSITIONS))
@@ -489,7 +493,6 @@ class StudyConfig:
       )
     for value in self.decomposition_max_d.values():
       _positive("decomposition_max_d", value, 2)
-    _subset("metrics", self.metrics, METRICS)
     if self.references:
       _subset("references", self.references, REFERENCES)
       if "unconditional" not in self.settings:
@@ -497,16 +500,7 @@ class StudyConfig:
           f"study.references must be empty without the unconditional "
           f"setting, the only one they run in; got {self.references}"
         )
-    if {"energy", "variogram"} & set(self.metrics):
-      _positive("draws", self.draws, 2)
-    for k in self.sample_ks:
-      if type(k) is not int or not 1 <= k <= self.k_max:
-        raise ValueError(
-          f"study.sample_ks must hold integers in [1, k_max={self.k_max}]; "
-          f"got {list(self.sample_ks)}"
-        )
-    if self.sample_ks:
-      _distinct("sample_ks", self.sample_ks)
+    _positive("sample_draws", self.sample_draws, 0)
     for name in ("margin_transform", "copula_transform", "feature_transform"):
       if getattr(self, name) not in get_args(Transform):
         raise ValueError(
@@ -631,22 +625,15 @@ class StudyConfig:
     served = set(_serves(backend))
     return tuple(b for b in self.copula_backends if set(_serves(b)) & served)
 
-  def scored_ks(self, members: int) -> tuple[int, ...]:
-    """The mixture sizes scored from draws, for a mixture of ``members``.
-
-    Parameters
-    ----------
-    members : int
-        The mixture's number of members, ``k_max`` or fewer for a chain.
+  def test_sizes(self) -> tuple[int, ...]:
+    """Every test size a cell is scored at, ascending.
 
     Returns
     -------
     tuple of int
-        :attr:`sample_ks`, or ``(k_max,)``, each capped at ``members``,
-        without repeats.
+        :attr:`test_prefixes` and :attr:`test_points`.
     """
-    ks = self.sample_ks or (self.k_max,)
-    return tuple(sorted({min(k, members) for k in ks}))
+    return tuple(sorted({*self.test_prefixes, self.test_points}))
 
   def cells(self) -> list[Cell]:
     """Every cell of the study, in a fixed order.
@@ -736,16 +723,14 @@ class StudyConfig:
       "study": "npcc-study/1",
       "name": self.name,
       "base_seed": base_seed,
-      "test_x": self.test_x,
-      "test_per_x": self.test_per_x,
+      "test_points": self.test_points,
+      "test_prefixes": sorted(self.test_prefixes),
       "copula_backends": list(self.copula_backends),
       "decompositions": list(self.decompositions),
       "decomposition_max_d": dict(self.decomposition_max_d),
       "k_max": self.k_max,
       "independence": self.independence,
-      "metrics": list(self.metrics),
-      "draws": self.draws,
-      "sample_ks": list(self.sample_ks),
+      "sample_draws": self.sample_draws,
       "margin_transform": self.margin_transform,
       "copula_transform": self.copula_transform,
       "feature_transform": self.feature_transform,
@@ -781,17 +766,15 @@ class StudyConfig:
       "reps": self.reps,
       "backends": list(self.backends),
       "pit_folds": list(self.pit_folds),
-      "test_x": self.test_x,
-      "test_per_x": self.test_per_x,
+      "test_points": self.test_points,
+      "test_prefixes": sorted(self.test_prefixes),
       "copula_backends": list(self.copula_backends),
       "decompositions": list(self.decompositions),
       "decomposition_max_d": dict(self.decomposition_max_d),
       "k_max": self.k_max,
       "independence": self.independence,
-      "metrics": list(self.metrics),
       "references": list(self.references),
-      "draws": self.draws,
-      "sample_ks": list(self.sample_ks),
+      "sample_draws": self.sample_draws,
       "reference": None if reference is None else vars(reference),
       "margin_transform": self.margin_transform,
       "copula_transform": self.copula_transform,
@@ -829,18 +812,16 @@ _LIST_KEYS: dict[str, str] = {
   "pit_folds": "pit_folds",
   "copula_backends": "copula_backends",
   "decompositions": "decompositions",
-  "metrics": "metrics",
   "references": "references",
-  "sample_ks": "sample_ks",
+  "test_prefixes": "test_prefixes",
 }
 _SCALAR_KEYS: tuple[str, ...] = (
   "name",
   "reps",
-  "test_x",
-  "test_per_x",
+  "test_points",
   "k_max",
   "independence",
-  "draws",
+  "sample_draws",
   "margin_transform",
   "copula_transform",
   "feature_transform",

@@ -2,13 +2,16 @@
 
 It satisfies the runner's ``ConditionalDGP`` protocol: ``Y | x`` is normal
 with every pair at correlation ``rho(x1) = rho + 0.3 (x1 - 1/2)`` and every
-mean at ``x2 - 1/2``. With ``fixed_x1`` it draws no covariates and is the
-law at ``x1 = fixed_x1``, ``x2 = 1/2``.
+mean at ``x2 - 1/2``. With ``fixed_x`` it draws no covariates and is the
+law at that covariate value, a covariate left out sitting at ``1/2``. Its
+test design, :func:`sobol_test_points`, stands in for the DGP module's.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
+from typing import cast
 
 import torch
 
@@ -36,16 +39,18 @@ class GaussianTruth:
 
   name = "gauss"
 
-  def __init__(self, d: int, rho: float, fixed_x1: float | None) -> None:
+  def __init__(
+    self, d: int, rho: float, fixed_x: tuple[float, float] | None
+  ) -> None:
     self.d = d
     self.rho = rho
-    self.fixed_x1 = fixed_x1
-    self.p = 0 if fixed_x1 is not None else 2
+    self.fixed_x = fixed_x
+    self.p = 0 if fixed_x is not None else 2
 
   def _full(self, x: torch.Tensor) -> torch.Tensor:
-    if self.p:
+    if self.fixed_x is None:
       return x
-    row = torch.tensor([self.fixed_x1, 0.5], dtype=torch.float64)
+    row = torch.tensor(self.fixed_x, dtype=torch.float64)
     return row.expand(x.shape[0], 2)
 
   def _law(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -61,9 +66,15 @@ class GaussianTruth:
     return torch.rand(n, self.p, generator=generator, dtype=torch.float64)
 
   def sample(self, x: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
+    z = torch.randn(x.shape[0], self.d, generator=generator, dtype=x.dtype)
+    return self.from_normal_scores(z, x)
+
+  def from_normal_scores(
+    self, z: torch.Tensor, x: torch.Tensor
+  ) -> torch.Tensor:
+    """The inverse Rosenblatt map from independent normal scores."""
     mean, chol = self._law(x)
-    z = torch.randn(x.shape[0], self.d, 1, generator=generator, dtype=x.dtype)
-    return mean + (chol @ z).squeeze(-1)
+    return mean + (chol @ z.unsqueeze(-1)).squeeze(-1)
 
   def logpdf(self, y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
     mean, chol = self._law(x)
@@ -86,7 +97,7 @@ def draw_dgp(
   *,
   seed: int,
   rho: float = 0.5,
-  fixed_x1: float | None = None,
+  fixed_x: Mapping[str, float] | None = None,
 ) -> GaussianTruth:
   """Draw the Gaussian truth; ``seed`` only perturbs ``rho`` slightly.
 
@@ -96,4 +107,25 @@ def draw_dgp(
   if kind != "gauss":
     raise ValueError(f"kind must be 'gauss'; got {kind!r}")
   shift = 0.05 * math.sin(seed)
-  return GaussianTruth(d, rho + shift, fixed_x1)
+  fixed = None
+  if fixed_x is not None:
+    fixed = (fixed_x.get("x1", 0.5), fixed_x.get("x2", 0.5))
+  return GaussianTruth(d, rho + shift, fixed)
+
+
+def sobol_test_points(
+  dgp: GaussianTruth, *, m: int, seed: int
+) -> tuple[torch.Tensor, torch.Tensor]:
+  """Joint test points from a scrambled Sobol sequence, nested in ``m``.
+
+  The first ``p`` coordinates are the covariates, the next ``d`` the
+  response's normal scores, mapped through the inverse Rosenblatt map.
+  """
+  engine = torch.quasirandom.SobolEngine(
+    dgp.p + dgp.d, scramble=True, seed=seed
+  )
+  q = cast("torch.Tensor", engine.draw(m, dtype=torch.float64))
+  q = q.clamp(1e-12, 1.0 - 1e-12)
+  x = q[:, : dgp.p]
+  z = math.sqrt(2.0) * torch.erfinv(2.0 * q[:, dgp.p :] - 1.0)
+  return x, dgp.from_normal_scores(z, x)

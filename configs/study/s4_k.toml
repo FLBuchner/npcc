@@ -11,19 +11,18 @@ n = [1000]
 reps = 10
 backends = ["tabpfn-quantiles", "tabicl", "nori"]
 k_max = 10
-metrics = ["log", "kl", "copula_kl"]
 
 [[study.dgps]]
-label = "A"
+label = "mixture"
+kind = "C"
+
+[[study.dgps]]
+label = "simplified"
 kind = "A"
 
 [[study.dgps]]
-label = "B"
+label = "nonsimplified"
 kind = "B"
-
-[[study.dgps]]
-label = "C"
-kind = "C"
 
 [study.reference]
 backend = "tabpfn-quantiles"

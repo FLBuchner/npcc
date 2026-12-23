@@ -7,11 +7,10 @@ by the plain one.
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Iterator
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
-from types import ModuleType
 from typing import Any, ClassVar, cast
 
 import numpy as np
@@ -33,6 +32,10 @@ from npcc.experiments.study import cli, runner
 from npcc.experiments.study.config import Cell, DgpSpec, StudyConfig
 from tests.conftest import LinearGaussianBackend
 from tests.experiments import _study_dgp
+
+TRUTHS = runner.Truths(
+  draw_dgp=_study_dgp.draw_dgp, test_points=_study_dgp.sobol_test_points
+)
 
 
 class CountingMargin(LinearGaussianBackend):
@@ -72,13 +75,13 @@ def _config(**changes: Any) -> StudyConfig:
     reps=1,
     backends=("margin-gaussian",),
     copula_backends=("linear-gaussian",),
-    dgps=(DgpSpec("gauss", "gauss", unconditional_params={"fixed_x1": 0.5}),),
+    dgps=(
+      DgpSpec("gauss", "gauss", unconditional_params={"fixed_x": {"x1": 0.5}}),
+    ),
     k_max=3,
-    test_x=3,
-    test_per_x=8,
-    metrics=("log", "kl", "copula_kl", "energy", "variogram"),
-    draws=12,
-    sample_ks=(1, 3),
+    test_points=32,
+    test_prefixes=(8, 16),
+    sample_draws=12,
     references=("tll",),
     device="cpu",
   )
@@ -94,9 +97,7 @@ def _cell(config: StudyConfig, setting: str = "iid", **changes: Any) -> Cell:
 
 
 def _fit(config: StudyConfig, cell: Cell) -> runner.FittedCell:
-  return runner.fit_cell(
-    cell, config, base_seed=1, device="cpu", draw_dgp=_study_dgp.draw_dgp
-  )
+  return runner.fit_cell(cell, config, base_seed=1, device="cpu", truths=TRUTHS)
 
 
 def test_the_margins_are_fitted_once_per_cell(backends: list[int]) -> None:
@@ -164,7 +165,7 @@ def test_member_logs_reproduce_every_smaller_mixture(
   rows, _ = runner.score_cell(fitted, config, base_seed=1)
   scores = pd.DataFrame(rows[runner.TABLES.index("scores")])
   y_test = fitted.test.y
-  x_test = fitted.test.x_rows
+  x_test = fitted.test.x
   for arm in fitted.arms:
     if not arm.members:
       continue
@@ -176,9 +177,11 @@ def test_member_logs_reproduce_every_smaller_mixture(
       row = scores[
         (scores["decomposition"] == arm.decomposition)
         & (scores["k"] == k)
-        & (scores["metric"] == "log")
+        & (scores["metric"] == "kl")
+        & (scores["n_test"] == config.test_points)
       ]
-      assert float(row["value"].iloc[0]) == pytest.approx(-float(want.mean()))
+      kl = float((fitted.test.true_logpdf - want).mean())
+      assert float(row["value"].iloc[0]) == pytest.approx(kl, rel=1e-10)
 
 
 @pytest.mark.parametrize("decomposition", ["chain", "vine"])
@@ -217,27 +220,48 @@ def test_the_members_are_those_the_mixture_draws(
   ]
 
 
-def test_the_kl_is_the_log_score_less_the_entropy(backends: list[int]) -> None:
-  """``kl`` must be the log score plus the true log-density's mean.
+def test_the_scores_are_means_of_the_stored_log_ratios(
+  backends: list[int],
+) -> None:
+  """Each score must be the mean of the pointwise log ratios it stores.
 
-  A sign error in either divergence still gives a plausible number; the
-  identity, and the independence copula's copula KL being the true copula's
-  mean log-density, tell them apart.
+  The test design's size is picked from the scores on the nested first
+  points; a score computed on other points than the stored prefix, or with
+  the sign flipped, would pick it from numbers no analysis can reproduce.
+  The independence copula's copula KL is the true copula's mean
+  log-density, which pins the sign.
   """
   config = _config()
   fitted = _fit(config, _cell(config))
-  rows, _ = runner.score_cell(fitted, config, base_seed=1)
+  rows, (points, pointwise) = runner.score_cell(fitted, config, base_seed=1)
   scores = pd.DataFrame(rows[runner.TABLES.index("scores")])
-  wide = scores.pivot_table(
-    index=["decomposition", "k"], columns="metric", values="value"
-  )
-  entropy = float(fitted.test.true_logpdf.mean())
-  np.testing.assert_allclose(wide["kl"], wide["log"] + entropy, rtol=1e-12)
-  independent = wide.loc[("independence", 1), "copula_kl"]
-  assert independent == pytest.approx(
+  assert sorted(set(scores["n_test"])) == [8, 16, 32]
+  assert len(points) == 32
+  for (decomposition, member), frame in pointwise.groupby(
+    ["decomposition", "member"]
+  ):
+    if member != 0:
+      continue
+    ratios = frame.sort_values("test_index")
+    for size in (8, 16, 32):
+      row = scores[
+        (scores["decomposition"] == decomposition)
+        & (scores["k"] == 1)
+        & (scores["n_test"] == size)
+      ].set_index("metric")
+      head = ratios.iloc[:size]
+      assert row.loc["kl", "value"] == pytest.approx(-head["log_ratio"].mean())
+      assert row.loc["copula_kl", "value"] == pytest.approx(
+        -head["copula_log_ratio"].mean()
+      )
+  independent = scores[
+    (scores["decomposition"] == "independence")
+    & (scores["metric"] == "copula_kl")
+    & (scores["n_test"] == 32)
+  ]
+  assert float(independent["value"].iloc[0]) == pytest.approx(
     float(fitted.test.true_copula_logpdf.mean())
   )
-  assert independent > 0.0
 
 
 def test_every_step_has_a_timing_row(backends: list[int]) -> None:
@@ -253,9 +277,9 @@ def test_every_step_has_a_timing_row(backends: list[int]) -> None:
   assert np.isfinite(timing["seconds"]).all() and (timing["seconds"] >= 0).all()
   labeled = timing.fillna({"decomposition": "-"})
   count = labeled.groupby(["step", "decomposition"]).size()
-  assert count[("data", "-")] == 1
+  for step in ("data", "test_points", "truth_eval", "copula_data", "score"):
+    assert count[(step, "-")] == 1
   assert count[("margin_fit", "-")] == 3
-  assert count[("copula_data", "-")] == 1
   assert count[("margin_eval", "-")] == 1
   assert count[("structure", "chain")] == 1
   held = {a.decomposition: len(a.members) for a in fitted.arms}
@@ -263,10 +287,9 @@ def test_every_step_has_a_timing_row(backends: list[int]) -> None:
   for decomposition in ("chain", "vine"):
     assert count[("copula_fit", decomposition)] == held[decomposition]
     assert count[("copula_eval", decomposition)] == held[decomposition]
-    assert count[("sample", decomposition)] == len(
-      config.scored_ks(held[decomposition])
-    )
-  assert count[("sample", "independence")] == 1
+    assert count[("copula_eval_true", decomposition)] == held[decomposition]
+    assert count[("sample", decomposition)] == 1
+  assert ("sample", "independence") not in count
   fits = timing[timing["step"] == "copula_fit"].set_index("decomposition")
   assert set(fits.loc["chain", "regressions"]) == {2}
   assert set(fits.loc["vine", "regressions"]) == {6}
@@ -317,7 +340,7 @@ def test_an_unconditional_truth_with_covariates_is_refused(
   """
   config = _config(dgps=(DgpSpec("gauss", "gauss"),))
   with pytest.raises(ValueError, match="no covariates in the unconditional"):
-    runner.check_dgps(config, _study_dgp.draw_dgp)
+    runner.check_dgps(config, TRUTHS)
 
 
 def test_a_forecasting_cell_is_refused(backends: list[int]) -> None:
@@ -332,12 +355,7 @@ def _run(
   config: StudyConfig, out: Path, **changes: Any
 ) -> dict[str, pd.DataFrame]:
   run = RunConfig(out=out, device="cpu", fmt="csv", **changes)
-  tables, _ = runner.run_study(
-    config,
-    run,
-    resume=True,
-    draw_dgp=_study_dgp.draw_dgp,
-  )
+  tables, _ = runner.run_study(config, run, resume=True, truths=TRUTHS)
   return tables
 
 
@@ -357,8 +375,9 @@ def test_a_resumed_run_skips_the_finished_cells(
   pd.testing.assert_frame_equal(first["scores"], second["scores"])
   key = first["cells"]["cell"].iloc[0]
   stored = runner.read_cell_tables(tmp_path, key, "csv")
-  assert len(stored["points"]) == 3 * 8
-  assert set(stored["logpdf"]["decomposition"]) == {"chain", "vine"}
+  assert len(stored["points"]) == config.test_points
+  decompositions = set(stored["pointwise"]["decomposition"])
+  assert decompositions == {"chain", "vine", "independence"}
 
 
 def test_shards_compute_the_study_between_them(
@@ -369,7 +388,7 @@ def test_shards_compute_the_study_between_them(
   A shard that skipped a cell, or computed one under other seeds, would
   leave a hole or a different number in the collected study.
   """
-  config = _config(settings=("iid",), references=(), reps=2, metrics=("log",))
+  config = _config(settings=("iid",), references=(), reps=2)
   whole = _run(config, tmp_path / "whole")
   _run(config, tmp_path / "sharded", shard=(0, 2))
   _run(config, tmp_path / "sharded", shard=(1, 2))
@@ -393,20 +412,50 @@ def test_the_paired_summary_differences_against_the_reference(
     settings=("iid",),
     references=(),
     reps=2,
-    metrics=("log",),
     copula_backends=(),
     reference=ReferenceArm("margin-gaussian", "vine"),
   )
   tables = _run(config, tmp_path)
-  summary = runner.paired_summary(tables["scores"], config)
-  ref = summary[(summary["decomposition"] == "vine") & (summary["k"] == 3)]
+  full = (tables["scores"]["n_test"] == 32) & (tables["scores"]["k"] == 3)
+  scores = tables["scores"][full & (tables["scores"]["metric"] == "kl")]
+  summary = runner.paired_summary(scores, config)
+  ref = summary[summary["decomposition"] == "vine"]
   assert float(ref["diff_mean"].iloc[0]) == pytest.approx(0.0, abs=1e-12)
-  scores = tables["scores"]
-  chain = scores[(scores["decomposition"] == "chain") & (scores["k"] == 3)]
-  vine = scores[(scores["decomposition"] == "vine") & (scores["k"] == 3)]
+  chain = scores[scores["decomposition"] == "chain"]
+  vine = scores[scores["decomposition"] == "vine"]
   want = (chain["value"].to_numpy() - vine["value"].to_numpy()).mean()
-  row = summary[(summary["decomposition"] == "chain") & (summary["k"] == 3)]
+  row = summary[summary["decomposition"] == "chain"]
   assert float(row["diff_mean"].iloc[0]) == pytest.approx(want, rel=1e-12)
+
+
+def test_the_prefix_summary_pairs_arms_point_by_point(
+  backends: list[int], tmp_path: Path
+) -> None:
+  """Each prefix difference must be the two arms' scores at that size.
+
+  The stability check reads these differences off the stored pointwise
+  ratios; pairing other points, or other members, would report a stability
+  the scores do not have.
+  """
+  config = _config(settings=("iid",), references=())
+  tables = _run(config, tmp_path)
+  summary = runner.prefix_summary(tables["cells"], config, tmp_path, "csv")
+  scores = tables["scores"]
+  assert sorted(set(summary["n_test"])) == [8, 16, 32]
+  for row in summary.itertuples():
+    picked = []
+    for side in ("a", "b"):
+      decomposition = getattr(row, f"decomposition_{side}")
+      k = getattr(row, f"k_{side}")
+      picked.append(
+        scores[
+          (scores["decomposition"] == decomposition)
+          & (scores["k"] == k)
+          & (scores["metric"] == row.metric)
+          & (scores["n_test"] == row.n_test)
+        ]["value"].iloc[0]
+      )
+    assert row.diff_mean == pytest.approx(picked[0] - picked[1], abs=1e-10)
 
 
 _TOML = """
@@ -419,13 +468,14 @@ reps = 1
 backends = ["margin-gaussian"]
 copula_backends = ["linear-gaussian"]
 k_max = 2
-test_per_x = 6
+test_points = 16
+test_prefixes = [8]
 references = ["tll"]
 
 [[study.dgps]]
 label = "gauss"
 kind = "gauss"
-unconditional_params = { fixed_x1 = 0.5 }
+unconditional_params = { fixed_x = { x1 = 0.5 } }
 
 [study.reference]
 backend = "margin-gaussian"
@@ -443,17 +493,17 @@ def test_the_cli_writes_every_table(
 
   A missing table, summary or echo would leave a run unanalyzable.
   """
-  fake = ModuleType("npcc.experiments.dgps")
-  # The stand-in module starts empty, hence raising=False.
-  monkeypatch.setattr(fake, "draw_dgp", _study_dgp.draw_dgp, raising=False)
-  monkeypatch.setitem(sys.modules, "npcc.experiments.dgps", fake)
+  monkeypatch.setattr(
+    cli, "run_study", partial(runner.run_study, truths=TRUTHS)
+  )
   path = tmp_path / "study.toml"
   path.write_text(_TOML)
   out = tmp_path / "out"
   assert (
     cli.main(["--config", str(path), "--out", str(out), "--format", "csv"]) == 0
   )
-  for name in (*runner.TABLES, "scores_summary", "timing_summary"):
+  summaries = ("scores_summary", "timing_summary", "prefix_summary")
+  for name in (*runner.TABLES, *summaries):
     assert (out / f"{name}.csv").exists(), name
   assert (out / "config.json").exists()
   summary = pd.read_csv(out / "scores_summary.csv")
