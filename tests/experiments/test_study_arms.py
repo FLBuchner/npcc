@@ -408,7 +408,9 @@ def test_a_variant_with_its_own_h_folds_leaves_u_and_the_chain_alone(
     for name in (runner.COPULA_DATA, "points.csv", "cells.csv", "pits.csv")
   }
   monkeypatch.setattr(RosenblattVinecop, "fit", spy)
-  _add(config, tmp_path / "skip", runner.ArmSpec("vine", training))
+  run = RunConfig(out=tmp_path / "skip", device="cpu", fmt="csv")
+  variant = runner.ArmSpec("vine", training)
+  runner.add_arms(config, run, [variant], skip=("vine",), truths=TRUTHS)
   assert set(folds) == {2}
   for name, content in before.items():
     assert (cell / name).read_bytes() == content, name
