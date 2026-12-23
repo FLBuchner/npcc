@@ -145,7 +145,7 @@ logger = logging.getLogger(__name__)
 PIT_CLIP: float = 1e-6
 
 #: The npcc arms' backends, as the arms name them.
-BACKENDS: tuple[str, ...] = ("lightgbm", "tabpfn-quantiles", "tabicl")
+BACKENDS: tuple[str, ...] = ("tabpfn-quantiles", "tabicl", "nori")
 
 #: The covariate scopes of a conditional arm.
 SCOPES: tuple[str, ...] = ("all", "time")

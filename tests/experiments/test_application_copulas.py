@@ -272,7 +272,7 @@ def test_invalid_draws_fail_the_arm_with_their_cases(
   monkeypatch.setattr(RosenblattVinecop, "sample", corrupt)
   with pytest.raises(CopulaFailure, match="draws") as info:
     run(
-      "npcc-mixture-lightgbm-time",
+      "npcc-mixture-nori-time",
       gaussian_set(),
       sample_batch_size=1000,
       mixture_k=1,
@@ -288,7 +288,7 @@ def test_an_unknown_arm_or_backend_is_refused(run: Run) -> None:
   """
   ms = gaussian_set()
   with pytest.raises(ValueError, match="arm must be one of"):
-    run("npcc-mixture-catboost-all", ms)
+    run("npcc-mixture-no-such-backend-all", ms)
   with pytest.raises(ValueError, match="estimators must map"):
     run("npcc-mixture-tabicl-all", ms, estimators={})
 
@@ -297,7 +297,7 @@ def test_the_arm_list_holds_every_scope_and_backend() -> None:
   """The runner selects arms from this list; a missing one never runs."""
   assert len(COPULA_ARMS) == len(set(COPULA_ARMS)) == 16
   for kind in ("mixture", "chain"):
-    for backend in ("lightgbm", "tabpfn-quantiles", "tabicl"):
+    for backend in ("tabpfn-quantiles", "tabicl", "nori"):
       for scope in ("all", "time"):
         assert f"npcc-{kind}-{backend}-{scope}" in COPULA_ARMS
 
@@ -319,7 +319,7 @@ def test_a_vine_conditions_on_its_scope_in_every_tree(
   would fit another arm under its name. The context is non-simplified, so a
   pair in tree 2 also sees its one conditioning variable.
   """
-  run(f"npcc-mixture-lightgbm-{scope}", gaussian_set(), mixture_k=1)
+  run(f"npcc-mixture-nori-{scope}", gaussian_set(), mixture_k=1)
   assert sorted(w or 0 for w in pair_fit_widths) == [width, width, width + 1]
 
 
@@ -366,7 +366,7 @@ def test_the_mixture_density_is_at_least_its_members_mean_log(run: Run) -> None:
   so a mixture log-density below that anywhere is combined wrongly, such as
   without the ``- log k``.
   """
-  results = run("npcc-mixture-lightgbm-all", gaussian_set(d=5, n_train=150))
+  results = run("npcc-mixture-nori-all", gaussian_set(d=5, n_train=150))
   member_logs = np.stack([r.logcop_test for r in results[1:]])
   assert (results[0].logcop_test >= member_logs.mean(axis=0) - 1e-12).all()
 
@@ -378,7 +378,7 @@ def test_a_mixture_of_one_is_its_member(run: Run) -> None:
   choice from the member's generator, or combined one log-density with any
   rounding, would differ.
   """
-  results = run("npcc-mixture-lightgbm-time", gaussian_set(d=4), mixture_k=1)
+  results = run("npcc-mixture-nori-time", gaussian_set(d=4), mixture_k=1)
   assert len(results) == 2
   assert_same(results[0], results[1])
 
@@ -435,7 +435,7 @@ def test_the_chain_orders_are_the_stations_own(run: Run) -> None:
   """
   ms = gaussian_set(d=3, station=9)
   other = gaussian_set(d=3, station=9, model="tabpfn-quantiles-all", seed=4)
-  first = run("npcc-chain-lightgbm-all", ms, mixture_k=4)[0]
+  first = run("npcc-chain-nori-all", ms, mixture_k=4)[0]
   second = run("npcc-chain-tabicl-time", other, mixture_k=4)[0]
   assert (
     first.info["orders"] == second.info["orders"] == chain_orders(1, 3, 9, 4)
@@ -457,7 +457,7 @@ def test_a_chain_splits_the_draws_and_refuses_more_orders_than_draws(
   with pytest.raises(ValueError, match="every order"):
     copulas.split_draws(8, 9)
   with pytest.raises(ValueError, match="every order"):
-    run("npcc-chain-lightgbm-all", gaussian_set(d=4), mixture_k=9)
+    run("npcc-chain-nori-all", gaussian_set(d=4), mixture_k=9)
 
 
 def test_member_draws_are_reproducible_from_the_seed(
@@ -473,11 +473,11 @@ def test_member_draws_are_reproducible_from_the_seed(
   """
   spec = EstimatorSpec(label="z", backend="normal-quantile", transform="probit")
   ms = gaussian_set(d=4)
-  arm = "npcc-mixture-lightgbm-all"
-  first, again = (run(arm, ms, estimators={"lightgbm": spec}) for _ in "ab")
+  arm = "npcc-mixture-nori-all"
+  first, again = (run(arm, ms, estimators={"nori": spec}) for _ in "ab")
   for a, b in zip(first, again, strict=True):
     assert_same(a, b)
-  other = run(arm, ms, estimators={"lightgbm": spec}, seed=2)
+  other = run(arm, ms, estimators={"nori": spec}, seed=2)
   for a, b in zip(first, other, strict=True):
     assert not np.array_equal(a.energy, b.energy)
 

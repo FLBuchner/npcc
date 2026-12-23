@@ -23,7 +23,7 @@ from npcc.experiments.config import EstimatorSpec, load_grid
 from tests.experiments._application import config_text
 
 _ROOT = Path(__file__).resolve().parents[2]
-_E1_LABELS = ("lightgbm-probit", "tabpfn-quantiles-v3-probit", "tabicl-probit")
+_E1_LABELS = ("tabpfn-quantiles-v3-probit", "tabicl-probit")
 
 
 def test_the_shipped_config_uses_e1s_estimators() -> None:
@@ -50,9 +50,9 @@ def test_the_shipped_config_holds_the_decided_grid() -> None:
   """A model, arm or setting dropped from the run would go unreported.
 
   As decided on 2026-11-18: the triple (T, RH, p) as the main design and
-  the five responses as the 5d design, on the same seven margins; every
-  margin, EMOS's included, runs the three classical arms and the chain with
-  each npcc backend in both designs, and the main table adds its own arms;
+  the five responses as the 5d design, on the same margins; every margin,
+  EMOS's included, runs the three classical arms and the chain with each
+  npcc backend in both designs, and the main table adds its own arms;
   500 draws per case, all stored; both designs scored on (T, RH, p), with
   the exact projected log score of the 5d independence and Gaussian arms.
   """
@@ -65,8 +65,6 @@ def test_the_shipped_config_holds_the_decided_grid() -> None:
   )
   assert config.models == (
     "emos-seasonal",
-    "lightgbm-all",
-    "lightgbm-emos",
     "tabpfn-quantiles-all",
     "tabpfn-quantiles-emos",
     "tabicl-all",
@@ -85,7 +83,6 @@ def test_the_shipped_config_holds_the_decided_grid() -> None:
     "boostcopula-all",
     "npcc-chain-tabpfn-quantiles-all",
     "npcc-chain-tabicl-all",
-    "npcc-chain-lightgbm-all",
   )
   both = (*common, *(f"{a}@5d" for a in common))
   anchor = (
@@ -96,13 +93,12 @@ def test_the_shipped_config_holds_the_decided_grid() -> None:
     "npcc-chain-tabpfn-quantiles-all",
     "npcc-chain-tabpfn-quantiles-time",
     "npcc-chain-tabicl-all",
-    "npcc-chain-lightgbm-all",
     *(f"{a}@5d" for a in common),
   )
   for model in config.models:
     expected = anchor if model == "tabpfn-quantiles-all" else both
     assert config.copula_arms_for(model) == expected
-  assert sum(len(config.copula_arms_for(m)) for m in config.models) == 88
+  assert sum(len(config.copula_arms_for(m)) for m in config.models) == 54
   assert dict(config.score_subsets) == {"trhp": triple}
   assert config.projected_log_score
   assert config.save_draws
@@ -117,7 +113,7 @@ def test_the_shipped_config_holds_the_decided_grid() -> None:
     20000,
     5,
   )
-  assert config.device_for("lightgbm") == "cpu"
+  assert config.device_for("tabicl") == "cuda"
   assert config.device_for("npcc-tabpfn-quantiles-all") == "cuda"
 
 
@@ -150,7 +146,7 @@ def _write(tmp_path: Path, text: str) -> Path:
     ),
     (
       '"emos-seasonal", ',
-      '"emos-seasonal", "lightgbm-all", ',
+      '"emos-seasonal", "nori-all", ',
       ValueError,
       "backend",
     ),
@@ -204,7 +200,7 @@ def _write(tmp_path: Path, text: str) -> Path:
     ),
     (
       "[[estimators]]",
-      '[devices]\nlightgbm = "cpu"\n\n[[estimators]]',
+      '[devices]\nnori = "cpu"\n\n[[estimators]]',
       ValueError,
       "estimator backends",
     ),

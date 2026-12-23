@@ -32,10 +32,7 @@ active_covariates = ["tabpfn-quantiles-v3-probit-active"]
 without_covariates = ["tabpfn-quantiles-v3-probit-none"]
 
 # E1's estimators, under E1's labels and backend_kwargs, so each estimator_id
-# is E1's: TabPFN v3 at softmax temperature 1.0, TabICLv2, and LightGBM, the
-# gradient booster with the smallest mean KL_mc at n = 2000 on E1's probit
-# rerun (results/study_2026-11-10, b7702e1: LightGBM 0.0300, CatBoost 0.0373,
-# XGBoost 0.0458).
+# is E1's: TabPFN v3 at softmax temperature 1.0 and TabICLv2.
 
 [[grid.estimators]]
 label = "tabpfn-quantiles-v3-probit"
@@ -46,11 +43,6 @@ backend_kwargs = { model_version = "v3", model_kwargs = { softmax_temperature = 
 [[grid.estimators]]
 label = "tabicl-probit"
 backend = "tabicl"
-transform = "probit"
-
-[[grid.estimators]]
-label = "lightgbm-probit"
-backend = "lightgbm"
 transform = "probit"
 
 [[grid.estimators]]

@@ -64,18 +64,3 @@ transform = "probit"
 label = "nori-probit"
 backend = "nori"
 transform = "probit"
-
-[[grid.estimators]]
-label = "lightgbm-probit"
-backend = "lightgbm"
-transform = "probit"
-
-[[grid.estimators]]
-label = "xgboost-probit"
-backend = "xgboost"
-transform = "probit"
-
-[[grid.estimators]]
-label = "catboost-probit"
-backend = "catboost"
-transform = "probit"
