@@ -241,7 +241,7 @@ def test_u_is_stored_as_the_chain_received_it(
     return fit(self, data, *args, **kw)
 
   monkeypatch.setattr(RosenblattChaincop, "fit", spy)
-  config = _config(settings=("iid",), references=())
+  config = _config(settings=("iid",), references=(), noise_feature_seed=None)
   _run(config, tmp_path, skip=("vine",))
   (cell,) = _cells(tmp_path)
   stored = runner.read_copula_data(cell)
@@ -265,7 +265,7 @@ def test_a_resume_adds_the_pending_arm_and_recomputes_no_cell(
   silently; recomputing it would refit the margins, which on a GPU gives
   other numbers than the chain's, and spend the cell's cost again.
   """
-  config = _config(settings=("iid",), references=())
+  config = _config(settings=("iid",), references=(), noise_feature_seed=None)
   joint = _run(config, tmp_path / "joint")
   _run(config, tmp_path / "skip", skip=("vine",))
   again = _run(config, tmp_path / "skip", skip=("vine",))
@@ -292,7 +292,9 @@ def test_an_interrupted_skip_run_and_add_resume_to_the_full_run(
   pending, so the next attempt replaces its rows rather than appending a
   second copy beside them.
   """
-  config = _config(settings=("iid",), references=(), reps=2)
+  config = _config(
+    settings=("iid",), references=(), noise_feature_seed=None, reps=2
+  )
   _run(config, tmp_path / "joint")
   calls = {"n": 0}
   fit_cell = runner.fit_cell
@@ -345,7 +347,7 @@ def test_two_trainings_of_a_vine_start_from_one_random_state(
     starts.append(torch.get_rng_state())
     return fit(self, *args, **kw)
 
-  config = _config(settings=("iid",), references=())
+  config = _config(settings=("iid",), references=(), noise_feature_seed=None)
   _run(config, tmp_path / "joint")
   joint_start = len(starts)
   monkeypatch.setattr(RosenblattVinecop, "fit", spy)
@@ -386,7 +388,7 @@ def test_an_arm_retrained_under_its_old_name_is_refused(
   Its rows would carry the same label as the old arm's, and a table would
   mix two trainings under one name.
   """
-  config = _config(settings=("iid",), references=())
+  config = _config(settings=("iid",), references=(), noise_feature_seed=None)
   _run(config, tmp_path, skip=("vine",))
   _add(config, tmp_path, runner.ArmSpec("vine", training))
   monkeypatch.setitem(runner.TRAININGS, training, {"pit_folds": 3})
@@ -418,7 +420,7 @@ def test_the_signature_holds_with_or_without_a_skip(tmp_path: Path) -> None:
   Were it part of the signature, a resume without the skip -- the run that
   adds the pending arms -- would refuse the checkpoint the skip run wrote.
   """
-  config = _config(settings=("iid",), references=())
+  config = _config(settings=("iid",), references=(), noise_feature_seed=None)
   _run(config, tmp_path, skip=("vine",))
   manifest = (tmp_path / "manifest.json").read_text()
   assert config.signature(317) in manifest
@@ -439,6 +441,7 @@ def test_the_summaries_report_a_pending_vine_and_no_difference_with_it(
   config = _config(
     settings=("iid",),
     references=(),
+    noise_feature_seed=None,
     reps=2,
     reference=ReferenceArm("noisy-gaussian", "vine"),
   )
@@ -527,7 +530,7 @@ backends = ["noisy-gaussian"]
 k_max = 2
 test_points = 32
 
-[[study.dgp]]
+[[study.dgps]]
 kind = "gauss"
 label = "gauss"
 
