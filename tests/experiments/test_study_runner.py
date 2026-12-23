@@ -368,8 +368,9 @@ def test_an_unconditional_cell_runs_on_a_tabular_learner(
   fitted = _fit(config, _cell(config, "unconditional"))
   assert [m.noise_feature_seed for m in fitted.margins] == [3, 3, 3]
   rows, _ = runner.score_cell(fitted, config, base_seed=1)
-  kl = [r["value"] for r in rows if r["metric"] == "kl"]
-  assert kl
+  scores = pd.DataFrame(rows[runner.TABLES.index("scores")])
+  kl = scores.loc[scores["metric"] == "kl", "value"]
+  assert len(kl) > 0
   assert np.isfinite(kl).all()
   conditional = _fit(config, _cell(config, "iid"))
   assert [m.noise_feature_seed for m in conditional.margins] == [None] * 3
