@@ -15,15 +15,12 @@ from npcc.experiments.application.derived import (
   TEMPERATURE,
   physical_violations,
 )
-from npcc.experiments.application.joint_scores import (
-  energy_score,
-  variogram_score,
-)
 from npcc.experiments.application.scores import (
   _uniformity,
   date_block_interval,
   sample_crps_column,
 )
+from npcc.experiments.scores import energy_score, variogram_score
 
 MODELED = (TEMPERATURE, RELATIVE_HUMIDITY, PRESSURE)
 DERIVED = (DEW_POINT, MIXING_RATIO)

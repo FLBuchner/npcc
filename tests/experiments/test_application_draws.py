@@ -21,12 +21,12 @@ from npcc.experiments.application.derived import (
   TEMPERATURE,
   derive,
 )
-from npcc.experiments.application.joint_scores import energy_score
 from npcc.experiments.application.store import (
   copula_dir,
   draws_frame,
   read_marginal_set,
 )
+from npcc.experiments.scores import energy_score
 from tests.experiments._application import FakeCopulaResult, config_text
 
 _MODELED = (TEMPERATURE, RELATIVE_HUMIDITY, PRESSURE)

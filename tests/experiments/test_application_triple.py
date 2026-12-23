@@ -35,14 +35,11 @@ from npcc.experiments.application.derived import (
   vapor_pressure,
 )
 from npcc.experiments.application.emos import gaussian_crps
-from npcc.experiments.application.joint_scores import (
-  energy_score,
-  inverse_margins,
-  variogram_score,
-)
+from npcc.experiments.application.joint_scores import inverse_margins
 from npcc.experiments.application.marginal_set import MarginalSet
 from npcc.experiments.application.store import read_marginal_set
 from npcc.experiments.config import EstimatorSpec
+from npcc.experiments.scores import energy_score, variogram_score
 from tests.experiments._application import config_text
 
 _ROOT = Path(__file__).resolve().parents[2]

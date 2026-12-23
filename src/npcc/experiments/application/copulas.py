@@ -41,10 +41,9 @@ mapping by the backend's name in the arm.
 **Scopes.** ``all`` conditions on every covariate of the marginal set,
 ``time`` on :data:`TIME_FEATURES` alone.
 
-**Scores.** Per test case (:mod:`~npcc.experiments.application.
-joint_scores`): the joint negative log-likelihood, the copula's
-log-density plus the margins'; and the energy score and the variogram score
-of order 1/2 of ``n_draws`` draws from the joint forecast, each variable
+**Scores.** Per test case (:mod:`~npcc.experiments.scores`): the joint
+negative log-likelihood, the copula's log-density plus the margins'; and the
+energy score and the variogram score of order 1/2 of ``n_draws`` draws from the joint forecast, each variable
 divided by its training standard deviation. A draw is the copula's,
 mapped to the response scale through the case's quantile table.
 
@@ -127,14 +126,10 @@ from npcc.core.vinecop import (
 from npcc.experiments import _external, _external_vine
 from npcc.experiments._study import derive_seed, release_gpu
 from npcc.experiments.application.derived import derive, physical_violations
-from npcc.experiments.application.joint_scores import (
-  energy_score,
-  inverse_margins,
-  joint_nll,
-  variogram_score,
-)
+from npcc.experiments.application.joint_scores import inverse_margins
 from npcc.experiments.application.marginal_set import MarginalSet
 from npcc.experiments.config import EstimatorSpec
+from npcc.experiments.scores import energy_score, joint_nll, variogram_score
 from npcc.experiments.vine_runner import chain_factor_seeds, chain_orders
 
 logger = logging.getLogger(__name__)
