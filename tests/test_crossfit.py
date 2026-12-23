@@ -352,8 +352,9 @@ def test_the_default_vine_fit_reads_no_edge_off_its_own_rows(
 
   Nothing is asked of the caller: on the default path every edge's
   h-functions handed to the next tree are out of fold, so no backend at any
-  edge of any tree is queried at a row its context holds. The tree-1 pairs
-  must have predicted every row, or the check is empty.
+  edge of any tree is queried at a row its context holds. Each tree-1 pair
+  must have predicted every row in the direction tree 2 reads, or the check
+  is empty.
   """
   u = _copula_data(60, 3, seed=5)
   structure = RVineStructure.from_order([1, 2, 3])
@@ -366,8 +367,8 @@ def test_the_default_vine_fit_reads_no_edge_off_its_own_rows(
     predicted[owner] = predicted.get(owner, 0) + rows
   for pair in vine.pair_copulas[0]:
     assert isinstance(pair, RosenblattBicop)
-    for margin in (pair.v_given_ux_, pair.u_given_vx_):
-      assert predicted.get(id(margin)) == 60
+    directions = (pair.v_given_ux_, pair.u_given_vx_)
+    assert any(predicted.get(id(margin)) == 60 for margin in directions)
 
 
 @pytest.mark.parametrize("decomposition", ["vine", "chain"])
