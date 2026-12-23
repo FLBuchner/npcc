@@ -1,6 +1,8 @@
 # S2, the unconditional check: S1's DGPs at x = (1/2, ..., 1/2) -- a
 # covariate fixed_x leaves out sits at 1/2 -- the ICL estimators on
-# unconditional margins, and the TLL vine on kernel-density margins.
+# unconditional margins and, in each backend's cell, a TLL vine on the same
+# margins' out-of-fold transforms, so it differs from the ICL arms in the
+# copula alone.
 
 [study]
 name = "s2"

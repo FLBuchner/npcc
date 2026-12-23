@@ -70,6 +70,9 @@ class GaussianTruth:
     mean = (full[:, 1:2] - 0.5).expand(-1, self.d)
     return mean, cast("torch.Tensor", torch.linalg.cholesky(corr))
 
+  def to_dict(self) -> dict[str, object]:
+    return {"d": self.d, "rho": self.rho, "fixed_x": self.fixed_x}
+
   def sample_x(self, n: int, generator: torch.Generator) -> torch.Tensor:
     return torch.rand(n, self.p, generator=generator, dtype=torch.float64)
 
@@ -156,6 +159,14 @@ class ARSeriesTruth:
     self.d = d
     self.p = 1
     self.phi, self.beta, self.sigma = phi, beta, sigma
+
+  def to_dict(self) -> dict[str, object]:
+    return {
+      "d": self.d,
+      "phi": self.phi,
+      "beta": self.beta,
+      "sigma": self.sigma,
+    }
 
   def simulate(
     self, n_days: int, generator: torch.Generator

@@ -378,8 +378,8 @@ def sweep(
   frames : list of pandas.DataFrame
       Every cell's rows, one table per entry of ``tables``. Each cell's rows
       become a frame as soon as they are computed or read back, rather than a
-      dict per row: on a quarter of E1's cells, frames read back in a fifth
-      of the time and with two thirds of the memory.
+      dict per row, which keeps reading a large study back fast and its
+      memory bounded.
   wall : float
       Seconds spent computing the pending cells.
   """
@@ -509,7 +509,7 @@ def study_parser(prog: str, description: str) -> argparse.ArgumentParser:
     "--config",
     required=True,
     type=Path,
-    help="TOML file with a [grid] table defining the sweep.",
+    help="TOML file with the [study] table defining the sweep.",
   )
   p.add_argument(
     "--out",

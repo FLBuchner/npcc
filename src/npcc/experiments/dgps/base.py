@@ -73,6 +73,10 @@ class ConditionalDGP(Protocol):
     """Exact copula log density ``log c(u | x)``, ``(n,)``."""
     ...
 
+  def to_dict(self) -> dict[str, object]:
+    """A JSON-serializable record of every parameter of the truth."""
+    ...
+
 
 def _check(name: str, t: torch.Tensor, cols: int, owner: str) -> np.ndarray:
   if t.ndim != 2 or t.shape[1] != cols:
@@ -123,6 +127,10 @@ class CopulaDGP(abc.ABC):
   @abc.abstractmethod
   def _copula_from_uniforms(self, w: np.ndarray, x: np.ndarray) -> np.ndarray:
     """Copula-scale draws from uniforms ``w``, ``(n, n_uniforms)``."""
+
+  @abc.abstractmethod
+  def to_dict(self) -> dict[str, object]:
+    """A JSON-serializable record of every parameter of the truth."""
 
   def _uniforms(self, n: int, generator: torch.Generator) -> np.ndarray:
     w = torch.rand(
@@ -315,6 +323,16 @@ class FixedCovariateDGP:
       )
     row = torch.tensor(self.x0, dtype=torch.float64)
     return row.expand(x.shape[0], -1).contiguous()
+
+  def to_dict(self) -> dict[str, object]:
+    """A JSON-serializable record of the truth.
+
+    Returns
+    -------
+    dict
+        The conditional truth's record and the fixed covariate value.
+    """
+    return {"base": self.base.to_dict(), "x0": list(self.x0)}
 
   def sample_x(self, n: int, generator: torch.Generator) -> torch.Tensor:
     """An empty ``(n, 0)`` covariate matrix.

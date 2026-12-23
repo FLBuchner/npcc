@@ -16,6 +16,7 @@ from typing import Any, ClassVar, cast
 import numpy as np
 import pandas as pd
 import pytest
+import pyvinecopulib as pv
 import torch
 
 from npcc.core import (
@@ -92,9 +93,7 @@ def _config(**changes: Any) -> StudyConfig:
 
 def _cell(config: StudyConfig, setting: str = "iid", **changes: Any) -> Cell:
   return next(
-    replace(c, **changes)
-    for c in config.cells()
-    if c.setting == setting and c.backend != "tll"
+    replace(c, **changes) for c in config.cells() if c.setting == setting
   )
 
 
@@ -296,21 +295,42 @@ def test_every_step_has_a_timing_row(backends: list[int]) -> None:
   assert sorted(margins["variable"]) == [0, 1, 2]
 
 
-def test_the_tll_cell_fits_kernel_margins_only(backends: list[int]) -> None:
-  """The TLL reference must run on its own margins, not the ICL ones.
+def test_the_tll_vine_is_fitted_on_the_cells_own_transforms(
+  backends: list[int],
+) -> None:
+  """The TLL reference must share the ICL arms' margins and transforms.
 
-  The plan's unconditional check compares the ICL estimator with a fully
-  nonparametric competitor, margins included.
+  A TLL vine on margins of its own would make its joint score differ from
+  the ICL arms' in the margins as well as the copula, and kernel-density
+  margins of density 0 at a test point make that score infinite. A TLL arm
+  in an i.i.d. cell would ignore the covariates the truth moves with.
   """
   config = _config()
-  cell = next(c for c in config.cells() if c.backend == "tll")
-  fitted = _fit(config, cell)
+  assert "tll" not in {
+    a.copula_backend for a in _fit(config, _cell(config)).arms
+  }
+  fitted = _fit(config, _cell(config, "unconditional"))
+  assert len(backends) == 2 * 3
+  tll = next(a for a in fitted.arms if a.copula_backend == "tll")
+  assert tll.decomposition == "vine"
+  assert tll.member_logs.shape == (1, config.test_points)
+  controls = pv.FitControlsVinecop(
+    family_set=[pv.BicopFamily.tll], num_threads=1
+  )
+  eps = config.eps
+  again = pv.Vinecop.from_data(
+    fitted.u.clamp(eps, 1 - eps).numpy(), controls=controls
+  )
+  want = np.log(
+    np.asarray(again.pdf(fitted.u_test.clamp(eps, 1 - eps).numpy()))
+  )
+  np.testing.assert_allclose(tll.member_logs[0].numpy(), want, rtol=1e-12)
   rows, _ = runner.score_cell(fitted, config, base_seed=1)
-  assert backends == []
-  assert cell.pit_folds == 1
   scores = pd.DataFrame(rows[runner.TABLES.index("scores")])
-  assert set(scores["copula_backend"]) == {"tll", "none"}
-  assert np.isfinite(scores["value"]).all()
+  assert set(scores["backend"]) == {"margin-gaussian"}
+  assert np.isfinite(
+    scores.loc[scores["copula_backend"] == "tll", "value"]
+  ).all()
 
 
 def test_every_n_and_backend_faces_the_same_test_points(
@@ -415,6 +435,33 @@ def test_a_resumed_run_skips_the_finished_cells(
   assert len(stored["points"]) == config.test_points
   decompositions = set(stored["pointwise"]["decomposition"])
   assert decompositions == {"chain", "vine", "independence"}
+
+
+def test_a_changed_dgp_default_is_not_resumed(
+  backends: list[int], tmp_path: Path
+) -> None:
+  """A resume must not read back a cell drawn from another truth.
+
+  A config that leaves a DGP parameter at its default keeps the same
+  configured parameters when that default changes, as S3's dependence
+  did. Keyed by those alone, the resumed run would report the old truth's
+  scores under the new one; keyed by the truth drawn, it computes afresh.
+  """
+  config = _config(settings=("iid",), noise_feature_seed=None, references=())
+  first = _run(config, tmp_path)
+  fits = len(backends)
+  changed = runner.Truths(
+    draw_dgp=partial(_study_dgp.draw_dgp, rho=0.7),
+    test_points=sobol_test_points,
+  )
+  run = RunConfig(out=tmp_path, device="cpu", fmt="csv")
+  second, _ = runner.run_study(config, run, resume=True, truths=changed)
+  assert len(backends) == 2 * fits
+  assert set(first["cells"]["cell"]).isdisjoint(second["cells"]["cell"])
+  assert not np.allclose(first["scores"]["value"], second["scores"]["value"])
+  assert set(second["cells"]["cell"]) == {
+    c.key for c in runner.resolve_cells(config, 317, changed)
+  }
 
 
 def test_shards_compute_the_study_between_them(
