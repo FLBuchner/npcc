@@ -1,0 +1,32 @@
+# S4, the simplified against the non-simplified vine: the vine whose pairs
+# beyond the first tree condition on the covariates alone ("svine"), on
+# S1's simplified and non-simplified vine DGPs at d = 10, n = 1000, TabPFN,
+# K = 5. Named "s1", with S1's test design, so its truths, test points and
+# structures are S1's (svine draws with the vine's member seed), and it
+# pairs with S1's vine arm by replicate. Its decompositions enter the
+# signature, so this runs into an output directory of its own; S1's cells
+# hold the chain, the vine and the independence copula already.
+
+[study]
+name = "s1"
+settings = ["iid"]
+d = [10]
+n = [1000]
+reps = 10
+backends = ["tabpfn-quantiles"]
+decompositions = ["svine"]
+independence = false
+test_points = 8192
+test_prefixes = [2048, 4096]
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+
+[[study.dgps]]
+label = "nsvine"
+kind = "nsvine"
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "svine"

@@ -92,8 +92,11 @@ logger = logging.getLogger(__name__)
 #: Which conditional distribution a cell estimates: ``Z`` constant, ``Z``
 #: the regressors, or ``Z`` the series' past.
 Setting = Literal["unconditional", "iid", "forecasting"]
-#: The two decompositions of the conditional copula.
-Decomposition = Literal["chain", "vine"]
+#: The decompositions of the conditional copula: the chain rule; the vine,
+#: whose pairs beyond the first tree condition on their conditioning values
+#: and the covariates; and ``"svine"``, the vine under the simplifying
+#: assumption, whose pairs condition on the covariates alone.
+Decomposition = Literal["chain", "vine", "svine"]
 #: The scores a cell reports, both means of pointwise log ratios over test
 #: points drawn from the truth: ``kl`` is the joint Kullback--Leibler
 #: divergence from the truth, ``copula_kl`` the copula's alone at the true
@@ -488,7 +491,8 @@ class StudyConfig:
       The copula estimators' backends; empty to use each cell's margin
       backend.
   decompositions : tuple of str, default=("chain", "vine")
-      The decompositions fitted in every cell.
+      The decompositions fitted in every cell, among :data:`DECOMPOSITIONS`;
+      the simplified vine, ``"svine"``, only where a study names it.
   decomposition_max_d : mapping of str to int, default={}
       The largest ``d`` a decomposition is fitted at, by decomposition.
   backend_max_d : mapping of str to int, default={}
@@ -553,7 +557,10 @@ class StudyConfig:
   test_points: int = 16384
   test_prefixes: tuple[int, ...] = ()
   copula_backends: tuple[str, ...] = ()
-  decompositions: tuple[Decomposition, ...] = DECOMPOSITIONS
+  # The simplified vine is an ablation a study opts into, and the signature
+  # hashes this list: a default naming it would add an arm to every study
+  # and refuse every resume of one already running.
+  decompositions: tuple[Decomposition, ...] = ("chain", "vine")
   decomposition_max_d: Mapping[str, int] = field(default_factory=dict)
   backend_max_d: Mapping[str, int] = field(default_factory=dict)
   k_max: int = 5

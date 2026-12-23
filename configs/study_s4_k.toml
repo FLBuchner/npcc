@@ -1,7 +1,12 @@
 # S4, averaging over K: one slice of S1 with K = 10 members, the mixture of
 # the first k recomputed for k = 1, ..., 10 from the stored members (for the
-# vine, k = 1 is Dissmann's structure). Named "s1" so that its truths and
-# test points are S1's.
+# vine, k = 1 is Dissmann's structure). TabPFN only: the curve's shape does
+# not depend on the backend, and the three would cost about four times as
+# much. Named "s1", with S1's test design, so its truths, test points and
+# member seeds are S1's: members 1 to 5 are S1's own members fitted again,
+# which python -m npcc.experiments.study.compare checks against S1's
+# stored log ratios. k_max enters the signature, so this runs into an
+# output directory of its own.
 
 [study]
 name = "s1"
@@ -9,8 +14,10 @@ settings = ["iid"]
 d = [10]
 n = [1000]
 reps = 10
-backends = ["tabpfn-quantiles", "tabicl", "nori"]
+backends = ["tabpfn-quantiles"]
 k_max = 10
+test_points = 8192
+test_prefixes = [2048, 4096]
 
 [[study.dgps]]
 label = "mixture"

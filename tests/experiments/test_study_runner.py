@@ -663,3 +663,99 @@ def test_reps_refuses_what_it_cannot_read(text: str) -> None:
   """A malformed ``--reps`` must be refused, not read as some replicates."""
   with pytest.raises(argparse.ArgumentTypeError, match="reps"):
     cli._reps(text)
+
+
+def test_the_simplified_vine_draws_the_vines_structures(
+  backends: list[int],
+) -> None:
+  """The simplified vine must fit the vine's structures, from the vine's seed.
+
+  S4 compares the two vines in pairs on S1's structures; a simplified vine
+  drawn from a seed of its own would fit other random spanning trees, and
+  the comparison would mix the structures' effect with the conditioning's.
+  """
+  config = _config(dims=(4,), k_max=4, decompositions=("vine", "svine"))
+  cell = _cell(config)
+  assert runner.member_seed(cell, config, 1, "svine") == runner.member_seed(
+    cell, config, 1, "vine"
+  )
+  fitted = _fit(config, cell)
+  arms = {a.decomposition: a for a in fitted.arms if a.members}
+
+  def structures(decomposition: str) -> list[object]:
+    return [
+      np.asarray(cast("RosenblattVinecop", m).matrix).tolist()
+      for m in arms[decomposition].members
+    ]
+
+  assert len(arms["vine"].members) == 4
+  assert structures("svine") == structures("vine")
+
+
+@pytest.mark.parametrize(
+  ("decomposition", "widths"),
+  [("vine", {2, 3}), ("svine", {2})],
+)
+def test_a_simplified_vines_higher_pairs_see_the_covariates_only(
+  backends: list[int],
+  pair_fit_widths: list[int | None],
+  decomposition: str,
+  widths: set[int],
+) -> None:
+  """A tree-2 pair of the simplified vine must condition on Z alone.
+
+  At d = 3 with two covariates, the vine's tree-2 pair sees its conditioning
+  value and both covariates, three columns; the simplified vine's sees the
+  two covariates only. A context dropped on the way to the members would
+  make "svine" the vine again, and the S4 comparison a vine against itself.
+  """
+  config = _config(
+    settings=("iid",),
+    noise_feature_seed=None,
+    references=(),
+    k_max=1,
+    decompositions=(decomposition,),
+  )
+  _fit(config, _cell(config))
+  assert set(pair_fit_widths) == widths
+
+
+def test_member_agreement_reports_the_gap_of_the_shared_members(
+  backends: list[int], tmp_path: Path
+) -> None:
+  """The rerun check must compare the members both runs hold, and see a gap.
+
+  S4's K = 10 cells refit S1's five members; a check that compared other
+  members, or reported agreement whatever the stored values, would let a
+  K curve be built from members the two runs do not share.
+  """
+  from npcc.experiments.study.compare import member_agreement
+
+  config = _config(settings=("iid",), noise_feature_seed=None, references=())
+  _run(config, tmp_path / "base")
+  _run(replace(config, k_max=4), tmp_path / "rerun")
+  same = member_agreement(
+    tmp_path / "base", tmp_path / "rerun", base_fmt="csv", other_fmt="csv"
+  )
+  by_arm = same.set_index("decomposition")
+  assert by_arm.loc["vine", "members"] == 3
+  assert by_arm.loc["chain", "members"] == 3
+  assert by_arm.loc["independence", "members"] == 1
+  assert (same["points"] == config.test_points).all()
+  for column in ("max_abs_log_ratio", "max_abs_copula_log_ratio"):
+    assert same[column].max() == pytest.approx(0.0, abs=1e-12)
+
+  key = str(same["cell"].iloc[0])
+  path = tmp_path / "rerun" / "cells" / key / "pointwise.csv"
+  pointwise = pd.read_csv(path)
+  shifted = (pointwise["decomposition"] == "vine") & (pointwise["member"] == 2)
+  pointwise.loc[shifted, "copula_log_ratio"] += 0.5
+  pointwise.to_csv(path, index=False)
+  moved = member_agreement(
+    tmp_path / "base", tmp_path / "rerun", base_fmt="csv", other_fmt="csv"
+  ).set_index("decomposition")
+  assert moved.loc["vine", "max_abs_copula_log_ratio"] == pytest.approx(0.5)
+  assert moved.loc["vine", "max_abs_log_ratio"] == pytest.approx(0.0, abs=1e-12)
+  assert moved.loc["chain", "max_abs_copula_log_ratio"] == pytest.approx(
+    0.0, abs=1e-12
+  )

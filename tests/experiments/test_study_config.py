@@ -16,7 +16,7 @@ from npcc.experiments.study.config import (
   load_study,
   native_table_config,
 )
-from npcc.experiments.study.runner import cell_seeds
+from npcc.experiments.study.runner import cell_seeds, member_seed
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -379,6 +379,7 @@ def test_the_tll_reference_is_an_arm_not_a_cell(
       "s3_smoke",
       "s4_k",
       "s4_pit",
+      "s4_svine",
       "s5",
     )
   ],
@@ -435,6 +436,54 @@ def test_s1_d20_rep0_runs_s1s_own_cells() -> None:
   for cell in pilot.cells():
     ours = cell_seeds(cell, pilot, 317)
     assert ours == cell_seeds(by_key[cell.key], s1, 317)
+
+
+#: S1's signature at base seed 317, as its running jobs wrote it into
+#: their output directories' manifests.
+_S1_SIGNATURE = (
+  "6b130971bc80d91057f25b11ec49deb6e68d5af8e66aad5afc25c52385a8085a"
+)
+
+
+@pytest.mark.parametrize(
+  "name", ["s1", "s1_tabicl", "s1_d20", "s1_tabpfn_nori", "s1_d20_rep0"]
+)
+def test_s1s_signature_is_unchanged_by_new_code(name: str) -> None:
+  """S1's configs must keep the signature its running jobs were started under.
+
+  S1 runs for days from a frozen source and is collected with a newer one;
+  a code change that moved the signature -- a new default, a new key hashed
+  -- would make that collecting resume refuse S1's whole output directory.
+  """
+  config = load_study(_ROOT / "configs" / f"study_{name}.toml")
+  assert config.signature(317) == _S1_SIGNATURE
+
+
+@pytest.mark.parametrize("name", ["s4_k", "s4_pit", "s4_svine"])
+def test_the_s4_configs_pair_with_s1s_cells(name: str) -> None:
+  """Each S4 cell must face S1's truth, sample, test points and structures.
+
+  S4's differences are paired with S1's stored arms by replicate; a seed,
+  key or test design that drifted from S1's would pair each S4 arm with
+  another truth or other points, and the paired standard errors would be
+  those of unpaired arms.
+  """
+  root = _ROOT / "configs"
+  s1 = load_study(root / "study_s1.toml")
+  s4 = load_study(root / f"study_{name}.toml")
+  assert s4.seed_root == s1.seed_root
+  assert s4.test_sizes() == s1.test_sizes()
+  by_key = {c.key: c for c in s1.cells()}
+  for cell in s4.cells():
+    twin = by_key[replace(cell, pit_folds=5).key]
+    assert cell_seeds(cell, s4, 317) | {"torch": 0} == cell_seeds(
+      twin, s1, 317
+    ) | {"torch": 0}
+    for decomposition in s4.decompositions:
+      drawn = "vine" if decomposition == "svine" else decomposition
+      assert member_seed(cell, s4, 317, decomposition) == member_seed(
+        twin, s1, 317, drawn
+      )
 
 
 def test_s1_runs_its_decided_grid_replicate_major() -> None:
