@@ -18,6 +18,7 @@ from npcc.core import (
   FitControlsRosenblattBicop,
   FitControlsRosenblattVinecop,
   RosenblattChaincop,
+  RosenblattDist,
   draw_orders,
 )
 from npcc.core.vinecop import RosenblattVinecop
@@ -165,7 +166,9 @@ def test_the_selection_sees_the_margins_transforms(
 
   Ranks of ``y`` carry the dependence that the margins' shift in ``x``
   induces, which is not the copula's, so a selection on them would choose
-  partly on the margins.
+  partly on the margins. The scale is the margins' out-of-fold transforms,
+  the data the vine is fitted on; the in-sample transforms agree with them
+  only up to rounding here, because the hermetic backend ignores its context.
   """
   seen: list[torch.Tensor] = []
   original = vine_runner.select_structure
@@ -179,7 +182,8 @@ def test_the_selection_sees_the_margins_transforms(
   y, _, x = vine_scenarios.sample(truth, 60, 11)
   dist, vine, _ = _fit("selected", None, y, x)
   [u] = seen
-  torch.testing.assert_close(u, dist.marginal_cdf(y, x=x), rtol=0, atol=0)
+  oof = RosenblattDist.fitted_copula_data(dist.margins, y, x=x)
+  torch.testing.assert_close(u, oof, rtol=0, atol=0)
   np.testing.assert_array_equal(
     np.asarray(vine.structure.matrix), np.asarray(original(u).matrix)
   )
