@@ -191,8 +191,10 @@ the example.
 [`notebooks/iid_regression.ipynb`](notebooks/iid_regression.ipynb) fit the
 chain, the vine and both mixtures with TabPFN at $d = 3$, score them on
 held-out rows against the true density, sample from them, and compare
-`pit_folds`. They run on a CPU in minutes; `make test-notebooks` executes
-them and needs a TabPFN token.
+`pit_folds`. `make test-notebooks` executes them and needs a TabPFN token.
+On eight idle CPU cores, each takes one to one and a half minutes.
+On cores shared with other heavy jobs, the same run can take many times
+longer.
 
 ## Experiments
 
