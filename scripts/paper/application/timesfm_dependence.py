@@ -17,6 +17,7 @@ from pyvinecopulib.core.extend import to_numpy
 from scipy.stats import kendalltau, kstest
 
 from npcc import FitControlsRosenblattBicop, RosenblattBicop
+from npcc.core.mixture import mixture_log_density
 from npcc.experiments.application._rolling_batches import Tree, chunks
 from npcc.experiments.application.data import (
   file_sha256,
@@ -31,7 +32,6 @@ from npcc.experiments.application.rolling_data import (
 from npcc.experiments.application.rolling_runner import checkpoint_digest
 from npcc.experiments.application.rolling_scores import DERIVED, MODELED
 from npcc.experiments.application.scores import date_block_interval
-from npcc.experiments.vine_runner import mixture_log_density
 
 if TYPE_CHECKING:
   from npcc.core._transform import Transform

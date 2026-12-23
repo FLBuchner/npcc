@@ -32,7 +32,7 @@ every later edge built on it, so deep trees recover little by construction.
 **Sources** (the ``source`` column of ``cells.csv``):
 
 - ``stored``: the structures the runs recorded. ``mixture-member-1`` is the
-  mixture's selected structure, ``vine_runner.select_structure`` on the
+  mixture's selected structure, ``npcc.core.select_structure`` on the
   probability integral transforms of its own fitted margins (the
   conditional study) or on the copula-scale training sample (E3d), so this
   is exactly its code path's output. ``mixture-member-<j>`` for ``j >= 2``
@@ -106,6 +106,7 @@ import pyvinecopulib as pv
 import torch
 from scipy import stats
 
+import npcc.core
 from npcc.experiments import vine_runner
 from npcc.experiments.vine_config import VineCell
 
@@ -172,12 +173,12 @@ def recovery_row(
 def select(u: np.ndarray, criterion: str) -> np.ndarray:
   """Dissmann's selection with TLL pairs and ``tree_criterion=criterion``.
 
-  ``tau`` is :func:`vine_runner.select_structure` itself; every other
+  ``tau`` is :func:`npcc.core.select_structure` itself; every other
   criterion is the same call with only the criterion changed.
   """
   if criterion == "tau":
     return np.asarray(
-      vine_runner.select_structure(torch.from_numpy(u)).matrix, dtype=int
+      npcc.core.select_structure(torch.from_numpy(u)).matrix, dtype=int
     )
   controls = pv.FitControlsVinecop(
     family_set=[pv.BicopFamily.tll], num_threads=1, tree_criterion=criterion

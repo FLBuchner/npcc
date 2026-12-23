@@ -102,7 +102,7 @@ triple also has boostCopula and the TabPFN chain on the day of year, and
 the npcc mixtures on all covariates and on the day of year: 88 arms per
 station.
 
-- *The chain mixture* is E11's (`npcc.experiments.chain.ChainCopula`):
+- *The chain mixture* is E11's (`npcc.core.RosenblattChaincop`):
   `min(mixture_k, d!)` copula densities, each written along a variable
   order drawn per station, five of the six at d = 3. Its density is the
   orders' mean; its draws are split equally across the orders, each drawn

@@ -448,10 +448,10 @@ E2's `mixture` arm (`configs/vine_study_mixture*.toml`) asks the question in
 the conditional vine study; `e3d_mixture.py` asks it on E3d's unconditional
 truths, where the competitors can answer too. Per cell, K = 5 structures are
 picked on the training data:
-- member 1 is TLL's Dissmann selection (`vine_runner.select_structure`),
+- member 1 is TLL's Dissmann selection (`npcc.core.select_structure`),
   E3d's `tll` and `tll-ns` structure;
 - members 2 to 5 are pyvinecopulib's weighted random spanning trees, with
-  weights |tau| (`vine_runner.weighted_random_structure`), seeded
+  weights |tau| (`npcc.core.weighted_random_structure`), seeded
   `derive_seed("E3d", "mixture", d, seed, j)`.
 
 Every arm fits one vine per structure and scores the members' equal-weight
@@ -608,12 +608,12 @@ E11 asks why a vine is needed at all (`scripts/paper/README.md`, E11).
 `e3d_chain.py` writes the copula density down by the chain rule along a
 variable order, `c(u) = prod_{k=2..d} f(u_pi(k) | u_pi(<k))`. Each factor
 is one Rosenblatt direction of the estimator
-(`npcc.experiments.chain.ChainCopula`), here conditioning on the earlier
+(`npcc.core.RosenblattChaincop`), here conditioning on the earlier
 scores alone, since E3d has no `x`. An order costs `d - 1` regressions:
 - per cell, K = min(5, d!) distinct orders drawn uniformly at random,
   order k from a generator seeded by
   `derive_seed("E3d", "chain", design, d, seed, k)`, which draws again where
-  its order repeats an earlier one (`chain.draw_orders`). The d = 5 run from
+  its order repeats an earlier one (`npcc.core.draw_orders`). The d = 5 run from
   fa7aee3 kept a repeat in one cell (`decay`, seed 202), and is superseded
   by a rerun under this rule; at d = 10 every cell's orders were already
   distinct, so that run's are this rule's;

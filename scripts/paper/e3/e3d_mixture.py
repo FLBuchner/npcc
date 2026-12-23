@@ -22,10 +22,10 @@ mixture's gain can be read against theirs.
 **Structures.** Per cell, ``--k`` (5) structures picked on the training data,
 which is already on the copula scale, and shared by every arm:
 
-- member 1: TLL's Dissmann selection (``vine_runner.select_structure``),
+- member 1: TLL's Dissmann selection (``npcc.core.select_structure``),
   which is the structure of E3d's ``tll`` arm and of its NPCC ``tll-ns``;
 - members 2 to K: pyvinecopulib's weighted random spanning trees, weights
-  ``|tau|`` (``vine_runner.weighted_random_structure``), each seeded with
+  ``|tau|`` (``npcc.core.weighted_random_structure``), each seeded with
   ``derive_seed("E3d", "mixture", d, seed, j)``.
 
 Every process recomputes them, and a cell refuses to run when another arm's
@@ -33,7 +33,7 @@ row for it under ``--out`` records other structures.
 
 **Arms.** Each fits one vine per structure and scores their equal-weight
 mixture, ``log c_mix = logsumexp_j log c_j - log K``
-(``vine_runner.mixture_log_density``):
+(``npcc.core.mixture_log_density``):
 
 - ``tll`` and ``parametric``: pyvinecopulib's compiled
   ``Vinecop.from_data(train, structure=..., controls=...)`` with E3d's
@@ -110,7 +110,7 @@ from e3d_npcc_fit import RESULTS as E3D_RESULTS  # noqa: E402
 from e3d_npcc_fit import compiled_controls  # noqa: E402
 from npcc import FitControlsRosenblattVinecop, RosenblattVinecop  # noqa: E402
 from npcc.experiments._study import derive_seed, memory_usage, release_gpu, reset_gpu_peaks  # noqa: E402
-from npcc.experiments.vine_runner import (  # noqa: E402
+from npcc.core import (  # noqa: E402
   mixture_log_density,
   select_structure,
   weighted_random_structure,

@@ -181,7 +181,7 @@ leaves this class writes, so every knob is a setting.
 
 `npcc.__all__` carries 21 names, and `npcc.core` re-exports all but the
 concrete TabPFN backend leaf — either import path works.  Briefly: the four
-estimators (`RosenblattBicop`, `RosenblattVinecop`, `RosenblattVinedist`,
+estimators (`RosenblattBicop`, `RosenblattVinecop`, `RosenblattDist`,
 `ConditionalMargin`), the fit controls (`FitControlsRosenblattBicop`,
 `FitControlsRosenblattVinecop`, `Transform`), the quantile-table
 configuration (`QuantileTableConfig`), the registry (`BackendSpec`,
@@ -360,7 +360,7 @@ tail of the structure order.
 ## Original-scale vine distribution
 
 `ConditionalMargin` adapts registered distributional-regression backends to
-pyvinecopulib's `MarginBase` interface. `RosenblattVinedist` combines fitted
+pyvinecopulib's `MarginBase` interface. `RosenblattDist` combines fitted
 conditional margins with a `RosenblattVinecop` on the resulting pseudo
 observations.
 
@@ -391,7 +391,7 @@ from npcc import (
    FitControlsRosenblattVinecop,
    QuantileTableConfig,
    RosenblattVinecop,
-   RosenblattVinedist,
+   RosenblattDist,
    create_backend,
 )
 
@@ -419,7 +419,7 @@ margins = [
    for _ in range(structure.dim)
 ]
 vinecop = RosenblattVinecop(None, structure, device=controls.device)
-dist = RosenblattVinedist(vinecop, margins).fit(y_train, controls, x=x_train)
+dist = RosenblattDist(vinecop, margins).fit(y_train, controls, x=x_train)
 
 y_query = torch.randn((5, 3), generator=generator, dtype=torch.float64)
 x_query = torch.randn((5, 2), generator=generator, dtype=torch.float64)

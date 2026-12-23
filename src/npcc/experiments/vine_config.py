@@ -40,7 +40,7 @@ from npcc.experiments.config import (
 #   selecting one; by Jensen's inequality the mixture's KL is at most its
 #   members' mean.
 # `chain`: E11's baseline without a vine, the equal-weight mixture of
-#   `chain_k` chain-rule copula densities (`npcc.experiments.chain`), each
+#   `chain_k` chain-rule copula densities (`npcc.core.chaincop`), each
 #   along a uniformly random variable order and sharing the margins as the
 #   mixture's members do. Factor k of an order is one Rosenblatt direction
 #   conditioning on the earlier scores and `x` together.

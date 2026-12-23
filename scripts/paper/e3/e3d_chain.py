@@ -12,12 +12,12 @@ Run in the NPCC environment, from the repository root, after ``e3d_truth.py``:
 fits one Rosenblatt direction can condition on every earlier score, so the
 copula density can be written down by the chain rule along a variable order
 ``pi``, ``c(u) = prod_{k=2..d} f(u_pi(k) | u_pi(<k))``: ``d - 1`` regressions
-and no structure (``npcc.experiments.chain.ChainCopula``). There is no ``x``
+and no structure (``npcc.core.RosenblattChaincop``). There is no ``x``
 here, so the features are the earlier scores alone.
 
 **Orders.** Per cell, ``min(--k, d!)`` distinct orders (``--k`` is 5) drawn
 uniformly from the ``d!`` permutations
-(``npcc.experiments.chain.draw_orders``), order ``j`` from the seed
+(``npcc.core.draw_orders``), order ``j`` from the seed
 ``derive_seed("E3d", "chain", design, d, seed, j)``, drawn again from the
 same generator where it repeats an earlier order. They are a function of the
 cell alone, so every estimator and process mixes the same ones.
@@ -31,7 +31,7 @@ of order ``j`` is one Rosenblatt direction of it, with the torch seed
 orders taking the place of its members: excess NLL = mean of
 ``log c_true - log max(c_hat, 1e-300)`` at the 20,000 test points. The
 mixture's log-density is ``logsumexp_j log c_j - log K``
-(``vine_runner.mixture_log_density``), NaN kept, and a NaN in any order makes
+(``npcc.core.mixture_log_density``), NaN kept, and a NaN in any order makes
 the mixture NaN at that point. Per cell: the mixture's excess NLL on its own
 finite points, and on the mixture's finite points each order's, their mean
 and the best order's. The log of a mean is at least the mean of the logs, so
@@ -78,13 +78,13 @@ from e3d_npcc_fit import RESULTS as E3D_RESULTS
 
 import npcc
 from npcc import FitControlsRosenblattBicop
+from npcc.core import RosenblattChaincop, draw_orders
 from npcc.experiments._study import (
   derive_seed,
   memory_usage,
   release_gpu,
   reset_gpu_peaks,
 )
-from npcc.experiments.chain import ChainCopula, draw_orders
 from npcc.experiments.config import EstimatorSpec
 
 #: Orders per mixture, as in the vine study's ``chain`` arm.
@@ -140,8 +140,10 @@ def fit_order(
   """
   reset_gpu_peaks()
   t0 = time.perf_counter()
-  chain = ChainCopula(order, controls(est, device))
-  chain.fit(torch.as_tensor(tr, dtype=torch.float64), seeds=seeds)
+  torch.manual_seed(seeds[0])
+  chain = RosenblattChaincop(order).fit(
+    torch.as_tensor(tr, dtype=torch.float64), controls(est, device)
+  )
   if device == "cuda":
     torch.cuda.synchronize()
   fit_s = time.perf_counter() - t0
@@ -158,8 +160,8 @@ def fit_order(
 
 def warm_up(est: EstimatorSpec, tr: np.ndarray, device: str) -> None:
   """One untimed fit on three columns, as ``e3d_npcc_fit.py`` warms up."""
-  ChainCopula([1, 2, 3], controls(est, device)).fit(
-    torch.as_tensor(tr[:, :3], dtype=torch.float64)
+  RosenblattChaincop([1, 2, 3]).fit(
+    torch.as_tensor(tr[:, :3], dtype=torch.float64), controls(est, device)
   )
   release_gpu()
 
@@ -252,7 +254,7 @@ def run_cell(
     "orders": json.dumps(orders),
     "order_seeds": json.dumps(order_seeds),
     "n_distinct_orders": len({tuple(o) for o in orders}),
-    "pair_copula": f"npcc.experiments.chain.ChainCopula ({est.label})",
+    "pair_copula": f"npcc.core.RosenblattChaincop ({est.label})",
     "estimator": est.label,
     "estimator_id": est.estimator_id,
     "backend": est.backend,

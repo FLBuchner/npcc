@@ -16,6 +16,7 @@ from npcc import (
   RosenblattBicop,
   create_backend,
 )
+from npcc.core.mixture import mixture_log_density
 from npcc.experiments.application._rolling_batches import (
   Histories,
   Tree,
@@ -35,7 +36,6 @@ from npcc.experiments.application.rolling_scores import (
   score_case,
 )
 from npcc.experiments.application.scores import crps_from_quantiles
-from npcc.experiments.vine_runner import mixture_log_density
 
 if TYPE_CHECKING:
   from collections.abc import Callable

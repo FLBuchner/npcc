@@ -1084,7 +1084,7 @@ directly by the chain rule along a variable order `pi`:
 that already exist, so it pairs with E2 and E10 (conditional) and with E3d
 and E10 on E3d (unconditional).
 
-- **The estimator.** `npcc.experiments.chain.ChainCopula`. Factor `k` is
+- **The estimator.** `npcc.core.RosenblattChaincop`. Factor `k` is
   the `ConditionalMargin` a `RosenblattBicop` builds for one direction:
   `create_backend` on the controls' backend, transform, read-out, `eps`,
   batch size and backend settings, with E1's
@@ -1100,7 +1100,7 @@ and E10 on E3d (unconditional).
   - Order k is drawn from a NumPy generator seeded
     `derive_seed(base_seed, "chain", d, rep, k)`, so the orders depend on
     (d, rep) alone. Where order k's draw repeats an earlier order, the same
-    generator draws again until it is new (`chain.draw_orders`), as the
+    generator draws again until it is new (`npcc.core.draw_orders`), as the
     mixture's structures are distinct. Five draws from the six orders at
     d = 3 repeat one with probability 0.91, which would weigh it twice.
   - The orders were not always distinct: the runs from fa7aee3 drew each

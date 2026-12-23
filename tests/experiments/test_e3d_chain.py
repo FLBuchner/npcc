@@ -13,8 +13,8 @@ import numpy as np
 import pytest
 import torch
 
+from npcc.core import RosenblattChaincop, draw_orders
 from npcc.experiments._study import derive_seed
-from npcc.experiments.chain import ChainCopula, draw_order, draw_orders
 from npcc.experiments.config import EstimatorSpec
 
 _PAPER = Path(__file__).resolve().parents[2] / "scripts" / "paper"
@@ -87,7 +87,7 @@ def test_a_cell_mixes_its_seeded_orders(
     3, [derive_seed("E3d", "chain", "decay", 3, 101, j) for j in (1, 2)]
   )
   # This cell's two seeds draw the same order first; the second is redrawn.
-  first = draw_order(3, derive_seed("E3d", "chain", "decay", 3, 101, 2))
+  first = draw_orders(3, [derive_seed("E3d", "chain", "decay", 3, 101, 2)])[0]
   assert first == orders[0] != orders[1]
   assert json.loads(row["orders"]) == orders
   assert row["n_distinct_orders"] == 2
@@ -105,7 +105,8 @@ def test_a_cell_mixes_its_seeded_orders(
   assert members.shape == (2, te.shape[0])
   for j, (order, these) in enumerate(zip(orders, seeds, strict=True)):
     controls = chain_script.controls(est, "cpu")
-    direct = ChainCopula(order, controls).fit(torch.as_tensor(tr), seeds=these)
+    torch.manual_seed(these[0])
+    direct = RosenblattChaincop(order).fit(torch.as_tensor(tr), controls)
     expected = direct.logpdf(torch.as_tensor(te)).numpy()
     np.testing.assert_allclose(members[j], expected, rtol=1e-5)
   assert row["excess_nll"] <= row["members_mean_excess_nll_common"] + 1e-12
