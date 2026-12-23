@@ -37,14 +37,17 @@ def fitted_backend(
   batch_size: int | None = None,
   model_kwargs: dict[str, object] | None = None,
 ) -> TabPFNQuantileBackend:
-  """A TabPFN margin fitted on ten responses, through whichever fake is set."""
+  """A TabPFN margin fitted on ten responses, through whichever fake is set.
+
+  Without ``x`` it is unconditional, fitted on the auxiliary feature.
+  """
   backend = TabPFNQuantileBackend(
-    device="cpu", batch_size=batch_size, model_kwargs=model_kwargs
+    device="cpu",
+    batch_size=batch_size,
+    model_kwargs=model_kwargs,
+    noise_feature_seed=0,
   )
-  backend.fit(
-    torch.full((10,), 0.5, dtype=torch.float64),
-    x=torch.zeros((10, 1), dtype=torch.float64) if x is None else x,
-  )
+  backend.fit(torch.full((10,), 0.5, dtype=torch.float64), x=x)
   return backend
 
 

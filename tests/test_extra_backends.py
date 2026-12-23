@@ -17,6 +17,7 @@ from npcc.core import (
   FitControlsRosenblattBicop,
   QuantileTableConfig,
   RosenblattBicop,
+  create_backend,
 )
 
 
@@ -92,3 +93,44 @@ def test_tabicl_backend_smoke() -> None:
   except Exception as exc:  # noqa: BLE001 - weight download / runtime issues
     pytest.skip(f"TabICL unavailable at runtime: {exc}")
   assert torch.all(torch.isfinite(pdf)) and torch.all(pdf >= 0.0)
+
+
+@pytest.mark.parametrize(
+  ("backend", "module", "backend_kwargs"),
+  [
+    ("tabicl", "tabicl", {"model_kwargs": {"n_estimators": 1}}),
+    ("nori", "synthefy_nori", {}),
+  ],
+)
+def test_an_unconditional_margin_fits_on_the_auxiliary_feature(
+  backend: str, module: str, backend_kwargs: dict[str, object]
+) -> None:
+  """A real tabular learner fits a margin without covariates.
+
+  Each refuses a constant feature matrix, which is what an unconditional fit
+  handed it before the auxiliary feature; the hermetic fakes only mimic that
+  check, so this is where a library that changed it would show.
+  """
+  pytest.importorskip(module)
+  y = torch.randn(320, generator=torch.Generator().manual_seed(0))
+  margin = create_backend(
+    backend,
+    transform="identity",
+    quantile_table_config=QuantileTableConfig(n_quantiles=41),
+    eps=1e-6,
+    device="cpu",
+    batch_size=None,
+    backend_kwargs=backend_kwargs,
+    pit_folds=1,
+    noise_feature_seed=0,
+  )
+  try:
+    margin.fit(y)
+    pdf = margin.pdf(torch.tensor([-1.0, 0.0, 1.0]))
+  except Exception as exc:
+    # A weight download or runtime failure skips; the refusal under test
+    # does not.
+    if "constant" in str(exc):
+      raise
+    pytest.skip(f"{backend} unavailable at runtime: {exc}")
+  assert torch.all(torch.isfinite(pdf)) and torch.all(pdf > 0.0)

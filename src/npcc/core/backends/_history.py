@@ -103,7 +103,9 @@ class OneStepMargin(ConditionalMargin):
   **margin : MarginOptions
       Common margin settings. Leave the probability grid at its defaults,
       and ``pit_folds`` too: the fitted rows' readings are always
-      prequential, never cross-fitted nor in sample.
+      prequential, never cross-fitted nor in sample. ``noise_feature_seed``
+      stays ``None``: a forecast's context is the series' own past, which an
+      unconditional fit needs no auxiliary feature to read.
   """
 
   supports_missing_history = True
@@ -133,6 +135,13 @@ class OneStepMargin(ConditionalMargin):
         f"{type(self).__name__} must keep pit_folds at its default "
         f"{PIT_FOLDS}; got {self.pit_folds}. A one-step forecaster "
         "reads every fitted row prequentially, from the rows before it."
+      )
+    if self.noise_feature_seed is not None:
+      raise ValueError(
+        f"{type(self).__name__} must keep noise_feature_seed at None; got "
+        f"{self.noise_feature_seed}. A one-step forecaster's context is the "
+        "series' own past, so an unconditional fit needs no auxiliary "
+        "feature; fit it without x instead."
       )
     if type(context_length) is not int or context_length < 2:
       raise ValueError(

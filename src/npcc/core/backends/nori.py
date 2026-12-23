@@ -47,9 +47,15 @@ class NoriBackend(ConditionalMargin):
   pit_folds
     Number of folds the fitted rows' probability integral transforms are
     cross-fitted over.
+  noise_feature_seed
+    Seed of the auxiliary feature an unconditional fit conditions on; see
+    :class:`~npcc.core.margin.ConditionalMargin`.
   **nori_kwargs
     Additional arguments passed to ``NoriRegressor``.
   """
+
+  #: Nori drops a constant feature and cannot be fitted on none.
+  requires_features = True
 
   model_: NoriRegressor | None
 
@@ -62,6 +68,7 @@ class NoriBackend(ConditionalMargin):
     device: str | torch.device | None = None,
     batch_size: int | None = None,
     pit_folds: int = PIT_FOLDS,
+    noise_feature_seed: int | None = None,
     **nori_kwargs: Any,  # noqa: ANN401 - forwarded to NoriRegressor
   ) -> None:
     super().__init__(
@@ -71,6 +78,7 @@ class NoriBackend(ConditionalMargin):
       device=device,
       batch_size=batch_size,
       pit_folds=pit_folds,
+      noise_feature_seed=noise_feature_seed,
     )
     self.nori_kwargs = dict(nori_kwargs)
     self.nori_kwargs.setdefault("device", str(self._device))
