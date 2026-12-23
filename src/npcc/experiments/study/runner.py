@@ -31,7 +31,11 @@ reported on the nested first ``test_prefixes`` points of the same sequence.
 d!)`` distinct orders (:func:`~npcc.core.draw_orders`); for a vine, the
 structure Dissmann's algorithm selects followed by distinct weighted random
 spanning trees, fewer than ``K`` when ``d`` has fewer vines -- and fitted one
-by one, so each is timed. Every member's log ratio to the truth at every test
+by one, so each is timed. The simplified vine, ``"svine"``, draws the vine's
+structures from the vine's seed and differs from it only in what its pairs
+beyond the first tree condition on: the covariates alone
+(:class:`~pyvinecopulib.core.SimplifiedContext`), not the conditioning
+values as well. Every member's log ratio to the truth at every test
 point is kept, and the mixture of the first ``k`` members is scored for
 every ``k`` up to the number drawn: its log ratio is the log-mean-exp of
 theirs, so the whole curve over ``k`` comes from one fit.
@@ -69,6 +73,7 @@ import pandas as pd
 import pyvinecopulib as pv
 import torch
 from pyvinecopulib import RVineStructure
+from pyvinecopulib.core import SimplifiedContext
 
 from npcc.core import (
   FitControlsRosenblattVinecop,
@@ -647,7 +652,9 @@ def member_seed(
 
   It depends on the study, the DGP, ``d``, the replicate and the
   decomposition alone, so every ``n`` and backend of a replicate draws its
-  chain's orders alike.
+  chain's orders alike. The simplified vine takes the vine's seed, so the
+  two draw the same structures and differ in their pairs' conditioning
+  alone.
 
   Parameters
   ----------
@@ -658,7 +665,7 @@ def member_seed(
   base_seed : int
       The run's base seed.
   decomposition : str
-      ``"chain"`` or ``"vine"``.
+      ``"chain"``, ``"vine"`` or ``"svine"``.
 
   Returns
   -------
@@ -666,7 +673,8 @@ def member_seed(
       The ``seed`` a :class:`~npcc.core.RosenblattMixture` drawing the same
       members would be given.
   """
-  axes = (cell.dgp.key, cell.d, cell.rep, decomposition)
+  drawn = "vine" if decomposition == "svine" else decomposition
+  axes = (cell.dgp.key, cell.d, cell.rep, drawn)
   return _seed(base_seed, config, "members", *axes)
 
 
@@ -839,6 +847,7 @@ def _draw_structures(
   seed: int,
   timer: StepTimer,
   copula_backend: str,
+  decomposition: str,
 ) -> list[RVineStructure]:
   """Up to ``k`` distinct structures, drawn as the mixture draws them.
 
@@ -853,7 +862,10 @@ def _draw_structures(
   """
   d = int(u.shape[1])
   with timer.step(
-    "structure", decomposition="vine", copula_backend=copula_backend, member=0
+    "structure",
+    decomposition=decomposition,
+    copula_backend=copula_backend,
+    member=0,
   ):
     structures = [select_structure(u)]
   held = {_structure_key(structures[0])}
@@ -864,7 +876,7 @@ def _draw_structures(
       break
     with timer.step(
       "structure",
-      decomposition="vine",
+      decomposition=decomposition,
       copula_backend=copula_backend,
       member=len(structures),
     ):
@@ -896,10 +908,11 @@ def _fit_members(
     regressions = d - 1
   else:
     structures = _draw_structures(
-      fitted.u_train, config.k_max, seed, timer, backend
+      fitted.u_train, config.k_max, seed, timer, backend, decomposition
     )
+    context = SimplifiedContext() if decomposition == "svine" else None
     members.extend(
-      RosenblattVinecop(None, structure, device=device)
+      RosenblattVinecop(None, structure, device=device, context=context)
       for structure in structures
     )
     # Two directions for each of the d (d - 1) / 2 pairs.
