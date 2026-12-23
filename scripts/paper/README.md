@@ -23,8 +23,10 @@ is in git history: `git show bb9b686:scripts/paper/README.md`.
    writes CSV tables. It runs on a CPU, on a partial set of cells as well:
    every entry has `units`, the replicates (S1, S2, S4, S5), series (S3) or
    stations (A1) it holds, and `--config` adds `progress.csv`, finished
-   against configured replicates per cell. A cell found under two `--in`
-   directories is the same cell and is read once.
+   against configured replicates per cell. An input may carry a label,
+   `--in LABEL=DIR`: a cell found under two directories of one label is the
+   same cell and is read once, while runs that reuse another's keys under
+   other settings (S4's reruns of S1's cells) take labels of their own.
 3. **Commit** `summaries/<study>/` from the npcc commit that wrote it. Its
    `manifest.json` names the inputs, the configs, the number of cells and
    that commit (`npcc_commit`, with any uncommitted files); rerunning the
@@ -38,6 +40,17 @@ TabPFN (S1, S2, S4), the vine with TimesFM at L = 730 (S3) and the vine
 mixture (A1). The gain over independence is KL(independence) - KL(arm). Arms
 are named `chain`, `vine`, `independence`, or `vine-tll` for the TLL vine.
 `metric` is `kl` (joint) or `copula_kl` (at the true transforms).
+
+**Mass.** A vine member is not normalized for d >= 3, so its KL is
+understated by the log of its mass. `mass.csv` (per replicate:
+`mass_units.csv`) gives every arm's and member's mass, the mean of c_hat / c
+at the true transforms of the test points, plain (`mean`) and with the
+cell's chain, whose ratio has mean one, as control variate (`mean_cv`). A
+replicate's mass is kept if the ESS of its ratios is at least 10% of the
+test points, and an entry is reported if at least 80% of its replicates are
+kept (E12's rule). Every chain - vine table comes raw and mass-corrected,
+KL + log(mass) within each replicate before averaging, with either estimate
+(`*_mass_corrected.csv`, `*_mass_cv_corrected.csv`).
 
 ## Layout of `summaries/<study>/`
 
@@ -72,9 +85,10 @@ npcc-summary s1 --in $R/s1 --out summaries/s1 \
   2 SE. Its `copula_kl` rows are the supplement's copula version, and the
   whole file is the supplement's full table (every DGP x d x n x backend x
   arm, mean and SE).
-- **Table S1-b** (chain - vine, paired): `table_s1b.csv`; the main text
-  takes `n = 1000`, the supplement the other n; `copula_kl` rows for the
-  supplement.
+- **Table S1-b** (chain - vine, paired): `table_s1b.csv`, and
+  `table_s1b_mass_corrected.csv` and `table_s1b_mass_cv_corrected.csv`;
+  the main text takes `n = 1000`, the supplement the other n; `copula_kl`
+  rows for the supplement.
 - **Table S1-c** (each arm - the reference, by backend x decomposition and
   d): `table_s1c.csv`, pooled over DGPs and n as `dgp = all`, per DGP
   (pooled over n) for the supplement; the gain over independence is
@@ -93,7 +107,7 @@ npcc-summary s2 --in $R/s2 --out summaries/s2 \
 - **Table S2**: `table_s2.csv`, joint and copula KL per arm (chain and vine
   per backend, `vine-tll` on each backend's transforms, independence) by
   DGP x n, with `diff_mean` and `diff_se` against the TLL vine on the same
-  backend's transforms.
+  backend's transforms; `chain_vine*.csv` and `mass.csv` as above.
 
 ## S3, forecasting (main text, Section 3)
 
@@ -108,7 +122,9 @@ npcc-summary s3 --in $R/s3-d3-20261223 [--in <S3 d = 5>] [--in <S3b>] \
 
 - **Table S3-a**: `table_s3a.csv` (KL by backend x arm and d x L, with the
   gain over independence, `gain_*`, and the difference from TimesFM's vine
-  at L = 730, `ref_*`) and `table_s3a_chain_vine.csv`.
+  at L = 730, `ref_*`) and `table_s3a_chain_vine.csv`, with its
+  mass-corrected versions `chain_vine_mass_corrected.csv` and
+  `chain_vine_mass_cv_corrected.csv`.
 - **Table S3-b** (margins by backend): `table_s3b_margins.csv`: the summed
   margin KL for every cell (`variable = sum`), the spread of the training
   transforms per variable (`pit_sd`), and, for cells that store them, the
@@ -117,7 +133,8 @@ npcc-summary s3 --in $R/s3-d3-20261223 [--in <S3 d = 5>] [--in <S3b>] \
   from this commit on; the d = 3 cells launched on 2026-12-23 do not have
   them.
 - **Table S3b** (quantile grid): `table_s3b_grid.csv`, each native-level
-  subset less every native level, paired.
+  subset less TS-ICL's 99 native levels (`native`, from S3's own cells),
+  paired.
 - **A1's backend** (supplement): `a1_backend.csv`, each backend's KL over
   the series (chain and vine mixtures, d and L averaged per series), its
   difference from the best with SE, its seconds per row, and the plan's
@@ -125,21 +142,29 @@ npcc-summary s3 --in $R/s3-d3-20261223 [--in <S3 d = 5>] [--in <S3b>] \
 
 ## S4, ablations (supplement)
 
+S4's three runs rerun S1's cells under S1's keys and seeds (configs
+`study_s4_k.toml`, `study_s4_svine.toml`, `study_s4_pit.toml`), so each is
+given its own label beside S1's:
+
 ```bash
-npcc-summary s4 --in <S4 PIT run> --in $R/s1 --in <S4 K = 10 run> \
-  --out summaries/s4
+npcc-summary s4 --in s1=$R/s1 --in k=$R/s4-k --in svine=$R/s4-svine \
+  --in pit=$R/s4-pit --out summaries/s4
 ```
 
-The PIT ablation is named `s1`, so its `pit_folds = 5` cells are S1's own,
-read from `$R/s1`.
-
-- **Table S4-a**: `table_s4a.csv` (pit_folds 1 - 5, paired) and
-  `table_s4a_pit_sd.csv` (spread of the training transforms; uniform:
-  0.289).
-- **Figure S4-b**: `figure_s4b.csv`, KL against the mixture size `k`, from
-  every cell's stored members; the K = 10 slice adds k = 6 to 10.
-- **Table S4-c** (simplified against non-simplified vine) is not produced:
-  the runner has no simplified-vine arm yet.
+- **Table S4-a**: `table_s4a.csv`, pit_folds 1 - 5 within an arm at k = 1
+  (S1's stored first-member mixture for pit_folds 5), paired, and
+  `table_s4a_pit_sd.csv`, the spread of each margin's training transforms
+  by pit_folds (uniform: 0.289).
+- **Figure S4-b**: `figure_s4b.csv`, KL against the mixture size `k`: k = 1
+  to 5 from S1's stored members, 6 to 10 from the K = 10 slice.
+  `s4b_agreement.csv` is `npcc.experiments.study.compare.member_agreement`
+  of the slice's members 1-5 against S1's, the largest |difference| of the
+  stored log ratios per cell and arm.
+- **Table S4-c** (non-simplified - simplified vine): `table_s4c.csv`, S1's
+  vine less the simplified vine, paired per replicate, and
+  `table_s4c_mass_corrected.csv` and `table_s4c_mass_cv_corrected.csv`
+  (the simplified-vine run has no chain, so its control-variate entries are
+  empty); `mass.csv` gives the simplified vines' masses.
 
 ## S5, cost (main text, Section 3)
 
@@ -162,8 +187,10 @@ npcc-summary a1 --in <A1 run, one per backend> --out summaries/a1
 - **Table A1-a**: `table_a1a.csv`, per L, score and arm (vine and chain
   mixtures, their member 0, independence): the mean over station means
   (`joint_nll` on every test day; `energy`, `variogram` and the derived
-  variables' `crps_*` on the scored days), with `diff_mean` and `diff_se`
-  against the vine mixture, SE over the stations.
+  variables' `crps_*` on the scored days), with `diff_mean` against the
+  vine mixture, paired by station. The uncertainty is A1's own date-block
+  bootstrap, resampled jointly over the stations: `npcc-application` writes
+  it in its `summary_*` tables, which come through as `a1_<name>.csv`.
 - **Figure A1-b**: `figure_a1b.csv`, per station and L, the log-score gain
   of the vine and chain mixtures over independence.
 - **Supplement**: `a1_margins.csv` (per L and variable: CRPS, log score
