@@ -17,7 +17,7 @@ from npcc.experiments.application.data import (
   verify_data,
 )
 from npcc.experiments.application.rolling import fit_copulas, fit_margins
-from npcc.experiments.application.rolling_data import daily_cases
+from npcc.experiments.application.rolling_data import daily_series
 from npcc.experiments.application.rolling_scores import (
   DERIVED,
   MODELED,
@@ -43,21 +43,19 @@ def _check(path: Path, signature: str) -> None:
       raise ValueError(f"Stored file must match its digest at {path / name}")
 
 
-def checkpoint_digest(path: Path | None) -> dict[str, str] | str | None:
+def checkpoint_digest(path: Path) -> dict[str, str] | str:
   """Fingerprint both files in a TimesFM directory or one checkpoint.
 
   Parameters
   ----------
-  path : pathlib.Path or None
-      Local model weights, omitted for EMOS.
+  path : pathlib.Path
+      Local model weights: a checkpoint file, or a directory of them.
 
   Returns
   -------
-  dict, str or None
-      Digests of every model input, or None for a parametric margin.
+  dict or str
+      Digests of every model input.
   """
-  if path is None:
-    return None
   if path.is_dir():
     return {
       name: file_sha256(path / name)
@@ -87,7 +85,7 @@ def run_rolling(
   """
   if options.models not in (None, (cfg.backend,)) or options.arms is not None:
     raise ValueError(
-      f"A2 runs {cfg.backend} margins with {cfg.dependence} pairs, all roots, mixture and references together"
+      f"A2 runs {cfg.backend} margins with {cfg.dependence} copulas, every arm together"
     )
   ids = options.stations or cfg.stations or station_ids(cfg.data_dir)
   if (
@@ -113,7 +111,7 @@ def run_rolling(
   for station in ids:
     signature = json.dumps(
       {
-        "schema": "a2-v1",
+        "schema": "a2-v2",
         "station": station,
         "settings": asdict(cfg),
         "inputs": hashes,
@@ -124,9 +122,10 @@ def run_rolling(
     )
     if stage == "preflight":
       data = load_station(cfg.data_dir, station, cfg.selection, sha256=None)
-      daily_cases(data, effective, MODELED + DERIVED).check_warmup()
+      series = daily_series(data, effective, MODELED + DERIVED)
+      series.check_warmup()
       lines.append(
-        f"station {station} train {len(data.time_train)} test {len(data.time_test)} lead {cfg.selection.lead_hours} h"
+        f"station {station} days {len(series.issue)} test {int(series.test.sum())} lead {cfg.selection.lead_hours} h"
       )
       continue
     if options.out is None:
@@ -147,14 +146,14 @@ def run_rolling(
       lines.append(f"station {station} reused {stage}")
       continue
     data = load_station(cfg.data_dir, station, cfg.selection, sha256=None)
-    cases = daily_cases(data, effective, MODELED + DERIVED)
-    cases.check_warmup()
+    series = daily_series(data, effective, MODELED + DERIVED)
+    series.check_warmup()
     with _unit(path) as tmp:
       if stage == "margins":
-        fit_margins(cases, tmp)
+        fit_margins(series, tmp)
       elif stage == "copulas":
         check_free_space(tmp, options.min_free_gb, str(station))
-        fit_copulas(cases, root / "margins", tmp)
+        fit_copulas(series, root / "margins", tmp)
       else:
         raise ValueError(f"Invalid rolling stage {stage}")
       files = {f.name: file_sha256(f) for f in tmp.iterdir()}

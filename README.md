@@ -9,9 +9,9 @@ construction only needs a regressor that can produce a conditional
 predictive distribution (`pdf`, `cdf`, `icdf`), so classical and
 foundation-model regressors slot in on equal footing.
 
-[Single-horizon weather forecasts](docs/rolling-weather.md) use TS-ICL or
-TimesFM 3 for the margins and pair copulas. The three rooted vines share
-first-tree estimates and produce a five-variable forecast by physical derivation.
+[One-step forecasting](docs/time-series.md) fits a chronological series with
+the same classes, a one-step forecaster (TS-ICL, TimesFM 3 or Timestral)
+behind every margin, chain factor and pair copula.
 
 ---
 

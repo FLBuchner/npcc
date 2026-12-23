@@ -1,8 +1,26 @@
-"""Chronological Model A2 forecasts with separate marginal and dependence models."""
+"""Model A2: one-step weather forecasts through the core decompositions.
+
+Each station is one daily series, fitted once. Every regression is a one-step
+forecaster -- the three margins, every chain factor, every pair direction --
+and every value at a fitted row is prequential: read off the forecast issued
+from the rows before it, on the verification clock. So a single fit of the
+whole series yields the test period's log densities
+(:meth:`~npcc.RosenblattMixture.fitted_logpdf`), and draws at every test
+issue come from the same forecasts under :func:`~npcc.forecast_at`.
+
+The copula arms share the margins. The chain-rule and vine mixtures hold
+``k`` members each; their first members, the chain along the first drawn
+order and the vine on the structure Dissmann's algorithm selects, are arms of
+their own. Structures are selected on the training rows verified before the
+first test issue, as is the Gaussian reference's correlation, so nothing is
+chosen with the test period in view.
+"""
 
 from __future__ import annotations
 
-from pathlib import Path
+import json
+import time
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -13,15 +31,13 @@ from pyvinecopulib.core.extend import to_numpy
 from npcc import (
   FitControlsRosenblattBicop,
   QuantileTableConfig,
-  RosenblattBicop,
+  RosenblattMixture,
+  RosenblattVinecop,
   create_backend,
+  forecast_at,
+  select_structure,
+  weighted_random_structure,
 )
-from npcc.experiments.application._rolling_batches import (
-  Histories,
-  Tree,
-  chunks,
-)
-from npcc.experiments.application._rolling_simulation import simulate
 from npcc.experiments.application.config import ResponseSpec
 from npcc.experiments.application.copulas import (
   _gaussian_correlation,
@@ -35,15 +51,12 @@ from npcc.experiments.application.rolling_scores import (
   score_case,
 )
 from npcc.experiments.application.scores import crps_from_quantiles
-from npcc.experiments.vine_runner import mixture_log_density
 
 if TYPE_CHECKING:
-  from collections.abc import Callable
+  from collections.abc import Iterator
+  from pathlib import Path
 
-  from npcc.experiments.application.rolling_data import (
-    DailyCases,
-    RollingConfig,
-  )
+  from npcc.experiments.application.rolling_data import DailySeries
 
 _GRID = QuantileTableConfig(smoothing=0, min_slope=0.01)
 _LEVELS = np.arange(1, 200) / 200
@@ -52,151 +65,122 @@ _SPECS = (
   ResponseSpec("logit", scale=100, boundary_nudge=0.05),
   ResponseSpec("identity"),
 )
-_ROOTS = ("root_T", "root_RH", "root_P")
 _EPS = 1e-6
+#: The copula arms, the vine mixture first: it is the paired reference.
+ARMS = (
+  "vine-mixture",
+  "vine",
+  "chain-mixture",
+  "chain",
+  "gaussian",
+  "independence",
+)
 
 
-def _kwargs(cfg: RollingConfig, n: int) -> dict[str, object]:
-  return {
-    "model_path": str(cfg.model_path),
-    "context_length": cfg.context_length,
-    "history_columns": n,
-  }
+@contextmanager
+def _timed(timing: dict[str, float], name: str) -> Iterator[None]:
+  start = time.perf_counter()
+  yield
+  timing[name] = timing.get(name, 0.0) + time.perf_counter() - start
 
 
-def _interior(p: torch.Tensor) -> np.ndarray:
-  if not ((p > 0) & (p < 1)).all():
-    raise ValueError("Rolling forecasts must give finite PITs inside (0, 1)")
-  return to_numpy(p.clamp(_EPS, 1 - _EPS))
+def _torch(values: np.ndarray, device: str) -> torch.Tensor:
+  return torch.as_tensor(values, dtype=torch.float64, device=device)
 
 
 @torch.inference_mode()
-def fit_margins(cases: DailyCases, out: Path) -> None:
-  """Forecast each margin using verified history and issue-time predictors.
+def fit_margins(series: DailySeries, out: Path) -> None:
+  """Fit the three margins once and read the test period off them.
 
   Parameters
   ----------
-  cases : DailyCases
+  series : DailySeries
       One station on the verification clock.
   out : pathlib.Path
       Temporary station margin directory.
   """
-  cfg = cases.cfg
-  if cfg.backend in ("emos", "tabpfn"):
-    from npcc.experiments.application import _rolling_tabular
-
-    _rolling_tabular.fit_margins(cases, out)
-    return
-  n = len(cases.issue)
+  cfg = series.cfg
+  timing: dict[str, float] = {}
+  x = _torch(series.features(), cfg.device)
+  tests = np.flatnonzero(series.test)
+  n = len(series.issue)
   pits = np.full((n, 3), np.nan)
   logpdf = np.full_like(pits, np.nan)
   quantiles = np.full((n, len(_LEVELS), 3), np.nan)
-  models = [
-    create_backend(
+  rows = torch.as_tensor(tests).repeat_interleave(len(_LEVELS))
+  grid = _torch(np.tile(_LEVELS, len(tests)), cfg.device)
+  for j, (name, spec) in enumerate(zip(MODELED, _SPECS, strict=True)):
+    margin = create_backend(
       cfg.backend,
       transform=spec.transform,
       quantile_table_config=_GRID,
       eps=_EPS,
       device=cfg.device,
       batch_size=cfg.batch_size,
-      backend_kwargs=_kwargs(cfg, 2),
+      backend_kwargs=cfg.backend_kwargs(cfg.model_path),
     )
-    for spec in _SPECS
-  ]
-  y = torch.stack(
-    [
-      model._prep(spec.to_model(cases.y[:, j], MODELED[j]))
-      for j, (model, spec) in enumerate(zip(models, _SPECS, strict=True))
-    ],
-    dim=1,
-  )
-  z = torch.stack(
-    [model._transform_y(y[:, j]) for j, model in enumerate(models)], dim=1
-  )
-  x = np.stack(
-    [
-      np.column_stack([cases.x, np.delete(cases.y[:, :3], j, axis=1)])
-      for j in range(3)
-    ],
-    axis=1,
-  )
-  histories = Histories(cases, z, models[0]._prep(x))
-  query = models[0]._prep(np.column_stack([cases.x, np.zeros((n, 2))]))
-  levels = models[0]._native_levels(query)
-  grid = query.new_tensor(_LEVELS)
-  eligible = cases.eligible(cases.y[:, :3])
-  if not eligible[cases.test].all():
-    raise ValueError("Insufficient margin history for test issues")
-  for dates, slots in histories.batches(np.flatnonzero(eligible)):
-    offsets, tasks = np.indices((len(dates), 3)).reshape(2, -1)
-    days = dates[offsets]
-    # The checkpoint sees transformed targets. Restore each response's
-    # scale only after the joint prediction call.
-    for rows, predicted in histories.predict(
-      models[0], slots, offsets, tasks, query[days]
-    ):
-      for j, (model, spec) in enumerate(zip(models, _SPECS, strict=True)):
-        which = np.flatnonzero(tasks[rows] == j)
-        if not len(which):
-          continue
-        indices = days[rows[which]]
-        table = model._reconstruct(predicted[which], levels)
-        obs = y[indices, j : j + 1]
-        pits[indices, j] = _interior(table.cdf(obs)).ravel()
-        test = cases.test[indices]
-        if test.any():
-          logpdf[indices[test], j] = (
-            to_numpy(table.pdf(obs).log()).ravel()[test] - spec.log_scale
-          )
-          q = table.icdf(grid.expand(len(indices), -1))
-          quantiles[indices[test], :, j] = to_numpy(q)[test] * spec.scale
-  save_margins(cases, out, pits, logpdf, quantiles)
+    y = _torch(spec.to_model(series.y[:, j], name), cfg.device)
+    with _timed(timing, f"margin_{name}_s"):
+      margin.fit(y, x=x)
+      pits[:, j] = to_numpy(margin.fitted_cdf())
+      logpdf[:, j] = to_numpy(margin.fitted_logpdf()) - spec.log_scale
+      with forecast_at(rows):
+        q = margin.icdf(grid, x=x[rows])
+    quantiles[tests, :, j] = to_numpy(q).reshape(len(tests), -1) * spec.scale
+  save_margins(series, out, pits, logpdf, quantiles)
+  (out / "timing.json").write_text(json.dumps(timing))
 
 
 def save_margins(
-  cases: DailyCases,
+  series: DailySeries,
   out: Path,
   pits: np.ndarray,
   logpdf: np.ndarray,
   quantiles: np.ndarray,
 ) -> None:
-  """Store chronological PITs and score test forecasts in observation units.
+  """Store the prequential PITs and score the test forecasts.
 
   Parameters
   ----------
-  cases : DailyCases
+  series : DailySeries
       Station measurements and verification dates.
   out : pathlib.Path
       Margin stage directory.
   pits, logpdf : numpy.ndarray
-      Marginal ranks and log densities by date and variable.
+      Marginal PITs and log densities by row and variable, in the
+      variables' own units.
   quantiles : numpy.ndarray
-      Test quantiles by date, probability and variable.
+      Test quantiles by row, probability and variable.
   """
+  test = series.test
+  if (
+    not np.isfinite(pits[test]).all()
+    or not np.isfinite(logpdf[test]).all()
+    or not np.isfinite(quantiles[test]).all()
+  ):
+    raise ValueError(
+      "Test PITs, log densities and quantiles must be finite; check the "
+      "warm-up with the preflight stage"
+    )
   rows = []
   for j, name in enumerate(MODELED):
     scores = crps_from_quantiles(
-      cases.y[cases.test, j], quantiles[cases.test, :, j], _LEVELS
+      series.y[test, j], quantiles[test, :, j], _LEVELS
     )
-    for i, score in zip(np.flatnonzero(cases.test), scores, strict=True):
+    for i, score in zip(np.flatnonzero(test), scores, strict=True):
       rows.append(
         {
-          "station": cases.station,
-          "issue": cases.issue[i],
+          "station": series.station,
+          "issue": series.issue[i],
           "variable": name,
           "pit": pits[i, j],
           "logpdf": logpdf[i, j],
           "crps": score,
         }
       )
-  if (
-    not np.isfinite(logpdf[cases.test]).all()
-    or not np.isfinite(quantiles[cases.test]).all()
-  ):
-    raise ValueError("Test log densities and quantiles must be finite")
   np.savez(
     out / "predictions.npz",
-    issue=cases.issue,
+    issue=series.issue,
     pits=pits,
     logpdf=logpdf,
     quantiles=quantiles,
@@ -205,206 +189,278 @@ def save_margins(
   pd.DataFrame(rows).to_parquet(out / "margins.parquet", index=False)
 
 
-def _uniforms(cases: DailyCases, i: int) -> tuple[np.ndarray, list[np.ndarray]]:
-  cfg = cases.cfg
-  day = int(cases.issue[i].astype("datetime64[D]").astype(int))
-  rng = np.random.default_rng([cfg.base_seed, cases.station, day])
-  base = rng.uniform(1e-12, 1 - 1e-12, (cfg.n_draws, 3))
-  return base, np.array_split(rng.permutation(len(base)), 3)
-
-
-def _simulate_dates(
-  first: Tree, second: Tree, dates: np.ndarray, base: np.ndarray
-) -> np.ndarray:
-  def predict(
-    directions: np.ndarray,
-    offsets: np.ndarray,
-    given: np.ndarray,
-    levels: np.ndarray,
-    roots: np.ndarray | None,
-  ) -> np.ndarray:
-    tree = first if roots is None else second
-    return tree.inverse(dates[offsets], directions, given, levels, roots)
-
-  return simulate(base, predict)
-
-
-def _forecasts(
-  base: np.ndarray,
-  groups: list[np.ndarray],
-  sims: np.ndarray,
-  logs: torch.Tensor,
-  u: np.ndarray,
-  corr: np.ndarray,
-) -> dict[str, tuple[float, np.ndarray]]:
-  z = _normal_scores(u)
-  log_gaussian = -0.5 * (
-    np.linalg.slogdet(corr)[1] + z @ (np.linalg.inv(corr) - np.eye(3)) @ z
-  )
-  normal = _normal_scores(base) @ np.linalg.cholesky(corr).T
-  result = {
-    "independence": (0.0, base),
-    "gaussian": (
-      float(log_gaussian),
-      to_numpy(torch.special.ndtr(torch.from_numpy(normal))),
-    ),
-  }
-  mixture = np.empty_like(base)
-  for root, sim, log, group in zip(_ROOTS, sims, logs, groups, strict=True):
-    result[root] = (log.item(), sim)
-    mixture[group] = sim[group]
-  result["mixture"] = (mixture_log_density(logs).item(), mixture)
-  return result
-
-
-def rolling_pair(cfg: RollingConfig) -> RosenblattBicop:
-  """Build the directional predictors for a single dependence model.
+def copula_controls(series: DailySeries) -> FitControlsRosenblattBicop:
+  """The settings every chain factor and pair direction is built from.
 
   Parameters
   ----------
-  cfg : RollingConfig
-      Checkpoint, batch size and device for both trees.
+  series : DailySeries
+      The station, whose configuration names the backend and its windows.
 
   Returns
   -------
-  RosenblattBicop
-      Pair with the same feature transformation across model families.
+  FitControlsRosenblattBicop
+      One-step forecasters on the logit of the conditioning scores, without
+      a Sinkhorn projection, which a prequential density cannot carry.
   """
-  if cfg.dependence == "tabpfn":
-    from npcc.experiments.application._rolling_tabular import tabpfn_kwargs
-
-    backend = "tabpfn-quantiles"
-    kwargs = tabpfn_kwargs(cfg.dependence_path, cfg.base_seed)
-    grid = QuantileTableConfig()
-  else:
-    backend = cfg.dependence
-    kwargs = _kwargs(cfg, 6)
-    kwargs["model_path"] = str(cfg.dependence_path)
-    grid = _GRID
-  return RosenblattBicop(
-    FitControlsRosenblattBicop(
-      backend=backend,
-      backend_kwargs=kwargs,
-      device=cfg.device,
-      batch_size=cfg.batch_size,
-      feature_transform="logit",
-      quantile_table_config=grid,
-      sinkhorn_iters=None,
-    )
+  cfg = series.cfg
+  return FitControlsRosenblattBicop(
+    backend=cfg.dependence,
+    backend_kwargs=cfg.backend_kwargs(cfg.dependence_path),
+    device=cfg.device,
+    batch_size=cfg.batch_size,
+    feature_transform="logit",
+    quantile_table_config=_GRID,
+    sinkhorn_iters=None,
   )
 
 
-def _replay(
-  cases: DailyCases,
-  pits: np.ndarray,
-  after_first: Callable[[], None] | None = None,
-) -> tuple[Tree, Tree, np.ndarray, torch.Tensor]:
-  """Reuse the verified ranks and root densities across draw counts."""
-  pair = rolling_pair(cases.cfg)
-  first = Tree(cases, pair, pits)
-  eligible = np.isfinite(pits).all(1) & cases.eligible(pits)
-  if not eligible[cases.test].all():
-    raise ValueError("Insufficient verified PIT history for test issues")
-  ranks, lower = first.replay(np.flatnonzero(eligible))
-  if after_first is not None:
-    after_first()
-  if not cases.eligible(ranks)[cases.test].all():
-    raise ValueError("Insufficient verified conditional PITs for test issues")
-  second = Tree(cases, pair, pits, ranks)
-  tests = np.flatnonzero(cases.test)
-  _, upper = second.replay(tests)
-  logs = lower.log().sum(dim=2) + upper[:, :, 0].log()
-  return first, second, ranks, logs
-
-
-@torch.inference_mode()
-def fit_copulas(cases: DailyCases, margins: Path, out: Path) -> None:
-  """Replay verified conditional PITs, simulate the mixture and score all arms.
+def copula_data(pits: np.ndarray) -> np.ndarray:
+  """The copula's data: the PITs, a gap in every column where one is missing.
 
   Parameters
   ----------
-  cases : DailyCases
+  pits : numpy.ndarray, shape (T, 3)
+      Prequential marginal PITs, NaN where a margin has none.
+
+  Returns
+  -------
+  numpy.ndarray, shape (T, 3)
+      The PITs, kept inside the unit interval, with incomplete rows all NaN.
+  """
+  u = np.clip(pits, 1e-10, 1 - 1e-10)
+  u[~np.isfinite(pits).all(1)] = np.nan
+  return u
+
+
+def fit_mixtures(
+  series: DailySeries, u: np.ndarray, timing: dict[str, float]
+) -> dict[str, RosenblattMixture]:
+  """Fit both mixtures on the whole series, once.
+
+  Parameters
+  ----------
+  series : DailySeries
+      The station.
+  u : numpy.ndarray, shape (T, 3)
+      The copula data, from :func:`copula_data`.
+  timing : dict
+      Seconds per step, updated in place.
+
+  Returns
+  -------
+  dict
+      The chain-rule mixture under ``"chain-mixture"`` and the vine mixture
+      under ``"vine-mixture"``.
+  """
+  cfg = series.cfg
+  controls = copula_controls(series)
+  data = _torch(u, cfg.device)
+  x = _torch(series.features(), cfg.device)
+  train = data[torch.as_tensor(series.training_rows())]
+  with _timed(timing, "structures_s"):
+    structures = [select_structure(train)] + [
+      weighted_random_structure(train, cfg.base_seed + j)
+      for j in range(1, cfg.k)
+    ]
+  vines = [RosenblattVinecop(None, s, device=cfg.device) for s in structures]
+  mixtures = {
+    "chain-mixture": RosenblattMixture(
+      d=3, decomposition="chain", k=cfg.k, seed=cfg.base_seed, device=cfg.device
+    ),
+    "vine-mixture": RosenblattMixture(vines),
+  }
+  for name, mixture in mixtures.items():
+    with _timed(timing, f"fit_{name}_s"):
+      mixture.fit(data, controls, x=x)
+      mixture.fitted_logpdf()
+  return mixtures
+
+
+@torch.inference_mode()
+def fit_copulas(series: DailySeries, margins: Path, out: Path) -> None:
+  """Fit every copula arm once, then score the test period.
+
+  Parameters
+  ----------
+  series : DailySeries
       One station on the verification clock.
   margins : pathlib.Path
-      Completed marginal forecasts.
+      Completed margin stage.
   out : pathlib.Path
       Temporary station copula directory.
   """
   with np.load(margins / "predictions.npz") as data:
-    if not np.array_equal(data["issue"], cases.issue):
+    if not np.array_equal(data["issue"], series.issue):
       raise ValueError("Margin issues must match the selected station")
     pits, logpdf, q = data["pits"], data["logpdf"], data["quantiles"]
-  first, second, ranks, logs = _replay(cases, pits)
-  np.save(out / "ranks.npy", ranks)
-  _score_forecasts(cases, out, pits, logpdf, q, logs, first, second)
+  timing: dict[str, float] = {}
+  u = copula_data(pits)
+  mixtures = fit_mixtures(series, u, timing)
+  tests = np.flatnonzero(series.test)
+  logs, members = {}, {}
+  for name, mixture in mixtures.items():
+    member = torch.stack([m.fitted_logpdf() for m in mixture.members])
+    members[name] = to_numpy(member)
+    logs[name] = to_numpy(mixture.fitted_logpdf())
+    logs[name.removesuffix("-mixture")] = members[name][0]
+  for name, values in logs.items():
+    if not np.isfinite(values[tests]).all():
+      raise ValueError(
+        f"The {name} copula must have a finite density at every test issue; "
+        "check the warm-up with the preflight stage"
+      )
+  np.savez(
+    out / "logs.npz",
+    issue=series.issue,
+    **logs,
+    **{f"{k}_members": v for k, v in members.items()},
+  )
+  sims = simulate(series, u, mixtures, timing)
+  score_forecasts(series, out, u, logpdf, q, logs, sims)
+  (out / "timing.json").write_text(json.dumps(timing))
 
 
-def _score_forecasts(
-  cases: DailyCases,
+def simulate(
+  series: DailySeries,
+  u: np.ndarray,
+  mixtures: dict[str, RosenblattMixture],
+  timing: dict[str, float],
+) -> dict[str, np.ndarray]:
+  """Draw ``n_draws`` copula scenarios at every test issue, for every arm.
+
+  Each fitted arm draws inside :func:`~npcc.forecast_at`, so a test issue's
+  draws come from its own one-step forecast. The Gaussian reference's
+  correlation is fitted on the training rows verified before the first test
+  issue.
+
+  Parameters
+  ----------
+  series : DailySeries
+      The station.
+  u : numpy.ndarray, shape (T, 3)
+      The copula data.
+  mixtures : dict
+      The fitted mixtures, from :func:`fit_mixtures`.
+  timing : dict
+      Seconds per step, updated in place.
+
+  Returns
+  -------
+  dict
+      Draws of shape ``(n_test, n_draws, 3)`` per arm.
+  """
+  cfg = series.cfg
+  tests = np.flatnonzero(series.test)
+  m = cfg.n_draws
+  x = _torch(series.features(), cfg.device)
+  seed = [cfg.base_seed, series.station]
+  rng = np.random.default_rng(seed)
+  base = rng.uniform(1e-12, 1 - 1e-12, (len(tests), m, 3))
+  reference = u[series.training_rows() & np.isfinite(u).all(1)]
+  if len(reference) < 2:
+    raise ValueError("A2 requires verified training PITs for the Gaussian arm")
+  corr = _gaussian_correlation("gaussian", reference)
+  normal = _normal_scores(base) @ np.linalg.cholesky(corr).T
+  out = {
+    "independence": base,
+    "gaussian": to_numpy(torch.special.ndtr(torch.from_numpy(normal))),
+  }
+  fitted = {
+    **mixtures,
+    "chain": mixtures["chain-mixture"].members[0],
+    "vine": mixtures["vine-mixture"].members[0],
+  }
+  # A block of issues per call keeps the cascade's tables bounded.
+  block = max(1, 4096 // m)
+  for name, copula in fitted.items():
+    draws = np.empty((len(tests), m, 3))
+    with _timed(timing, f"sample_{name}_s"):
+      for start in range(0, len(tests), block):
+        issues = tests[start : start + block]
+        rows = torch.as_tensor(issues).repeat_interleave(m)
+        with forecast_at(rows):
+          sample = copula.sample(len(rows), x=x[rows], seeds=[*seed, start])
+        draws[start : start + len(issues)] = to_numpy(sample).reshape(
+          len(issues), m, 3
+        )
+    out[name] = draws
+  return out
+
+
+def score_forecasts(
+  series: DailySeries,
   out: Path,
-  pits: np.ndarray,
+  u: np.ndarray,
   logpdf: np.ndarray,
   q: np.ndarray,
-  logs: torch.Tensor,
-  first: Tree,
-  second: Tree,
-  *,
-  simulations: np.ndarray | None = None,
+  logs: dict[str, np.ndarray],
+  sims: dict[str, np.ndarray],
 ) -> None:
-  """Score the same simulated uniforms at nested benchmark sample sizes."""
-  cfg = cases.cfg
-  tests = np.flatnonzero(cases.test)
-  cutoff = cases.issue[cases.test][0] - np.timedelta64(
-    cfg.reporting_lag_hours, "h"
-  )
-  train = (~cases.test) & (cases.valid <= cutoff)
-  scale = cases.y[train].std(axis=0)
-  reference = pits[train & np.isfinite(pits).all(1)]
-  if len(reference) < 2:
-    raise ValueError(
-      "A2 requires verified training PITs for the Gaussian reference"
-    )
+  """Score every arm at every test issue, and keep the draws if asked.
+
+  Parameters
+  ----------
+  series : DailySeries
+      The station.
+  out : pathlib.Path
+      Copula stage directory.
+  u : numpy.ndarray, shape (T, 3)
+      The copula data.
+  logpdf : numpy.ndarray, shape (T, 3)
+      The margins' prequential log densities, in the variables' units.
+  q : numpy.ndarray, shape (T, L, 3)
+      The margins' test quantiles.
+  logs : dict
+      Each fitted arm's prequential copula log density, by row.
+  sims : dict
+      Each arm's copula draws, from :func:`simulate`.
+  """
+  cfg = series.cfg
+  tests = np.flatnonzero(series.test)
+  train = series.training_rows()
+  scale = np.nanstd(series.y[train], axis=0)
+  z = _normal_scores(u)
+  reference = u[train & np.isfinite(u).all(1)]
   corr = _gaussian_correlation("gaussian", reference)
+  log_gaussian = -0.5 * (
+    np.linalg.slogdet(corr)[1]
+    + np.einsum("ij,jk,ik->i", z, np.linalg.inv(corr) - np.eye(3), z)
+  )
+  arm_logs = {
+    **logs,
+    "gaussian": log_gaussian,
+    "independence": np.zeros(len(u)),
+  }
   rows = []
   samples: dict[str, list[np.ndarray]] = {}
-  # Limit the draws held between the two inversion passes. One date
-  # alone can already fill a model batch with independent scenarios.
-  block = max(1, cfg.batch_size // cfg.n_draws)
-  for dates in chunks(tests, block):
-    uniforms = [_uniforms(cases, i) for i in dates]
-    base = np.stack([u for u, _ in uniforms])
-
-    if simulations is None:
-      batch = _simulate_dates(first, second, dates, base)
-    else:
-      batch = simulations[tests.searchsorted(dates)]
-    for i, (draw, groups), sims in zip(dates, uniforms, batch, strict=True):
-      issue = cases.issue[i]
-      for arm, (logcop, sim) in _forecasts(
-        draw, groups, sims, logs[i], pits[i], corr
-      ).items():
-        if not ((sim >= 0) & (sim <= 1)).all():
-          raise ValueError(f"Invalid simulated PITs at {issue} for {arm}")
-        measured = inverse_margins(sim[None], _LEVELS, q[i : i + 1])[0]
-        draws = np.column_stack([measured, derive(measured, MODELED, DERIVED)])
-        rows.append(
-          score_case(
-            cases.station,
-            issue,
-            arm,
-            cases.y[i],
-            draws,
-            scale,
-            -logcop - logpdf[i].sum(),
-          )
+  for k, i in enumerate(tests):
+    for arm in ARMS:
+      sim = sims[arm][k]
+      if not ((sim >= 0) & (sim <= 1)).all():
+        raise ValueError(
+          f"Invalid simulated PITs at {series.issue[i]} for {arm}"
         )
-        if cfg.save_draws:
-          samples.setdefault(arm, []).append(draws.astype(np.float32))
+      measured = inverse_margins(sim[None], _LEVELS, q[i : i + 1])[0]
+      draws = np.column_stack([measured, derive(measured, MODELED, DERIVED)])
+      rows.append(
+        score_case(
+          series.station,
+          series.issue[i],
+          arm,
+          series.y[i],
+          draws,
+          scale,
+          -arm_logs[arm][i] - logpdf[i].sum(),
+        )
+      )
+      if cfg.save_draws:
+        samples.setdefault(arm, []).append(draws.astype(np.float32))
   if samples:
     np.savez(
       out / "draws.npz",
       allow_pickle=False,
-      issue=cases.issue[cases.test],
+      issue=series.issue[tests],
       variables=MODELED + DERIVED,
       **{k: np.stack(v) for k, v in samples.items()},
     )

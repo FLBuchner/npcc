@@ -1,0 +1,134 @@
+# One-step forecasting
+
+The forecasting setting uses the same classes as the i.i.d. and
+unconditional ones. The response is $Y = Y_{t+1}$ and the conditioning set is
+$Z = (Y_{t-L+1:t}, X_{t-L+1:t+1})$: the last $L$ steps of the series and the
+covariates, the next step's included where they are known in advance. Only
+the backend changes. Every univariate regression -- each margin, each
+chain-rule factor, each pair-copula direction -- is a one-step forecaster
+(`tsicl`, `timesfm` or `timestral`), whose context is the case's own past.
+
+## The series
+
+Fit a chronological series as rows in time order on a regular clock: `y` of
+shape `(T, d)` and `x` of shape `(T, p)`. A step without a record stays in the
+series as a gap row, NaN in `y` and `x`, so that every window keeps its
+spacing. A row missing any variable is a gap for every variable. Tabular
+backends refuse gap rows.
+
+```python
+from npcc import (
+    FitControlsRosenblattBicop, QuantileTableConfig, RosenblattDist,
+    RosenblattMixture,
+    create_backend, forecast_at,
+)
+
+window = {
+    "model_path": "~/.cache/npcc/tsicl-v2.ckpt",
+    "context_length": 256,   # required: L
+    "history_columns": 0,    # trailing past-only columns of x
+    "pending_rows": 1,       # rows not yet verified at issue
+    "min_history": 64,       # observed rows a forecast needs
+}
+margins = [
+    create_backend("tsicl", transform="identity",
+                   quantile_table_config=QuantileTableConfig(),
+                   eps=1e-6, device="cuda", batch_size=None,
+                   backend_kwargs=window)
+    for _ in range(d)
+]
+copula = RosenblattMixture(d=d, decomposition="vine", k=5)  # or "chain"
+controls = FitControlsRosenblattBicop(
+    backend="tsicl", backend_kwargs=window, feature_transform="logit",
+)
+dist = RosenblattDist(copula, margins).fit(y, controls, x=x)
+```
+
+## The contract
+
+**Window.** Row $s$ is forecast from rows $s-L, \dots, s-1$ (every earlier
+row while $s < L$). The last `pending_rows` of them are gaps, response and
+features alike: with a 24-hour lead and a one-hour reporting delay,
+yesterday's observation is not known when today's forecast is issued. A row
+whose window holds fewer than `min_history` observed responses gets no
+forecast. The query is row $s$'s own features, with its `history_columns`
+replaced by zero placeholders.
+
+**Pseudo-observations.** `fitted_cdf()` of a forecaster is the prequential PIT
+series, $\hat F(y_s \mid \text{window of } s)$, so no response is ever in its own
+context. `RosenblattDist.fit` fits the copula on the margins' PITs. The chain
+rule's factors regress each PIT series on the earlier ones, which are the
+current step's known covariates. Each vine tree is fitted on the conditional
+PIT series of the tree below, read the same way. Every pseudo-observation is
+one-step-ahead, as cross-fitting makes each i.i.d. one out of fold. Gap and
+warm-up rows are NaN, and each level adds its own warm-up.
+
+**Scores without refitting.** `fitted_logpdf()` is the prequential log density
+at every fitted row, read from the same forecasts in the same passes: on a
+margin, on a chain or a vine (the sum over factors or edges), on a mixture
+(the log of the members' mean, each member's still available), and on a
+`RosenblattDist` (margins plus copula). One fit of the whole series scores a
+test period, with no fit per origin.
+
+**Forecasts at any row.** `pdf`, `logpdf`, `cdf`, `icdf` and `sample` read a
+query as the step after the series, $T+1$. Inside `forecast_at(rows)`, query
+$i$ is instead the forecast of fitted row `rows[i]`, issued from its own
+window. A fitted row's covariates can be passed as they are:
+
+```python
+rows = torch.as_tensor(test_rows).repeat_interleave(500)
+with forecast_at(rows):
+    draws = dist.sample(len(rows), x=x[rows])   # 500 scenarios per test row
+```
+
+Windows of one length and one missing pattern are batched through
+`forecast_windows`, so a forecast does not depend on what shares its batch.
+
+## Choosing Z
+
+Two choices, expressible at every level, since `x` reaches margins, chain
+factors and vine edges alike:
+
+- **PIT history only.** `x` holds the known covariates and `history_columns =
+  0`. Each regression still reads its own response's past, and a copula
+  regression the past of the scores it conditions on.
+- **PIT history plus original-scale history.** Append past-only series to
+  `x`, for instance the $d$ responses themselves, and set `history_columns` to
+  their number. A window reads them at past rows, and a query never at its own.
+
+To give the copula a different `x` than the margins, fit the two halves
+separately: the margins, then `copula.fit(RosenblattDist.fitted_copula_data(
+margins, y), controls, x=x_copula)`.
+
+## Warm-up cost
+
+A warm-up row, $s < L$, has a window of its own length, so each warm-up row is
+one short forward pass of its own. Left-padding the short windows with gap rows
+to a common length would batch them, but it changes a forecaster's answer
+unless the model ignores leading gaps exactly, so the windows are not padded.
+Start the series $L$ steps or more before the first row you score, and keep
+in mind that each level of a decomposition adds `min_history` rows of
+warm-up.
+
+## Model A2: daily weather forecasts
+
+[`configs/application_a2.toml`](../configs/application_a2.toml) forecasts
+temperature, relative humidity and pressure at each station, one issue per
+day. It compares the chain rule, the chain-rule mixture and the R-vine
+mixture ($K = 5$) with Gaussian and independence copulas on shared margins.
+Structures and the Gaussian correlation come from training rows verified
+before the first test issue. `past_observations` chooses $Z$.
+
+```bash
+cfg=configs/application_a2.toml
+uv run npcc-application preflight --config "$cfg" --stations 0
+for stage in margins copulas evaluate; do
+  uv run npcc-application "$stage" --config "$cfg" --out results/a2 --stations 0 || break
+done
+```
+
+The `tables/` directory holds `rolling_margins.csv` (marginal calibration),
+`rolling_scores.csv` (log, energy and variogram scores and CRPS per arm) and
+`rolling_paired.csv` (the vine mixture minus each other arm, with date-block
+intervals). `scripts/paper/application/rolling_study.py` profiles one station
+and times each step.
