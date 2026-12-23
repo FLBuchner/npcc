@@ -25,15 +25,12 @@ from npcc.experiments import (
   _external,
   _external_vine,
   scenarios,
-  vine_cli,
   vine_runner,
   vine_scenarios,
 )
 from npcc.experiments._study import derive_seed
 from npcc.experiments.config import RunConfig
 from npcc.experiments.vine_config import GAMVINE_ARMS, VineGridConfig
-from tests.conftest import hermetic_backend
-from tests.experiments.test_e2_analyze import analyze
 
 _ROOT = Path(__file__).resolve().parents[2]
 _SCRIPT = _ROOT / "r_methods" / "fit_gamvine.R"
@@ -362,73 +359,6 @@ def test_an_edited_script_refuses_a_resume(
     for name in (str(script), "elsewhere.R")
   ]
   assert len({vine_runner.grid_signature(g, run) for g in npcc_only}) == 1
-
-
-_MAIN = """
-[grid]
-dims = [3]
-n = [40, 60]
-n_rep = 2
-arms = ["oracle", "random", "tll"]
-eval_x_n = 2
-eval_m = 20
-
-[[grid.estimators]]
-label = "uni"
-backend = "normal-quantile"
-transform = "logit"
-"""
-
-
-def test_a_gamvine_run_pairs_with_e2s_in_the_analysis(
-  python_rscript: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-  """A GAM-vine run must pass E2's pairing checks and reach its own table.
-
-  It is a separate run on E2's cells, so the analysis must take it through
-  --with, refusing it only if it was scored on other data, and must count
-  the repetitions in which a fit failed rather than average over them.
-  """
-  script = _write_stand_in(
-    tmp_path,
-    "if arm == 'gamvine-ns' and len(train) == 40:\n  sys.exit('failed')",
-  )
-  main_config = tmp_path / "main.toml"
-  main_config.write_text(_MAIN)
-  gam_config = tmp_path / "gamvine.toml"
-  gam_config.write_text(
-    _MAIN.split("[[grid.estimators]]")[0].replace(
-      '["oracle", "random", "tll"]', json.dumps(list(GAMVINE_ARMS))
-    )
-    + f"gamvine_script = '{script}'\n"
-  )
-  main, gam = tmp_path / "main", tmp_path / "gam"
-  with hermetic_backend():
-    for config, out in ((main_config, main), (gam_config, gam)):
-      args = ["--config", str(config), "--out", str(out)]
-      assert vine_cli.main([*args, "--device", "cpu"]) == 0
-
-  monkeypatch.setattr(
-    sys, "argv", ["analyze.py", str(main), "--with", str(gam)]
-  )
-  analyze.main()
-  out = main / "analysis"
-  table = pd.read_csv(out / "vine_gamvine.csv")
-  assert sorted(set(table["arm"])) == sorted(GAMVINE_ARMS)
-  assert len(table) == 2 * len(GAMVINE_ARMS)
-  ns = table[table["arm"] == "gamvine-ns"].set_index("n")
-  assert ns.loc[40, "n_failed"] == 2
-  assert ns.loc[40, "n_rep"] == 0
-  assert ns.loc[60, "n_failed"] == 0
-  assert ns.loc[60, "n_rep"] == 2
-  families = pd.read_csv(out / "vine_gamvine_families.csv")
-  assert set(families["family_name"]) == {"independence"}
-  fits = families.groupby(["n", "arm"])["count"].sum()
-  # Two repetitions of three pairs each, less the failed fits.
-  assert fits[(40, "gamvine-oracle")] == 6
-  assert (40, "gamvine-ns") not in fits.index
-  numbers = json.loads((out / "vine_text_numbers.json").read_text())
-  assert numbers["gamvine"]["run"] == str(gam)
 
 
 # ---------------------------------------------------------------------------

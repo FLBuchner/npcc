@@ -83,7 +83,7 @@ def test_estimator_backend_kwargs_flow_through(tmp_path: Path) -> None:
   text = _TOML + (
     '\n[[grid.estimators]]\nlabel = "tabicl-wide"\nbackend = "tabicl"\n'
     'transform = "logit"\n'
-    'backend_kwargs = { model_kwargs = { n_estimators = 8 } }\n'
+    "backend_kwargs = { model_kwargs = { n_estimators = 8 } }\n"
   )
   grid = load_grid(_write(tmp_path, text))
   est = grid.estimators[-1]
@@ -95,10 +95,10 @@ def test_same_backend_different_kwargs_distinct_ids(tmp_path: Path) -> None:
   text = _TOML + (
     '\n[[grid.estimators]]\nlabel = "tabicl-narrow"\nbackend = "tabicl"\n'
     'transform = "logit"\n'
-    'backend_kwargs = { model_kwargs = { n_estimators = 1 } }\n'
+    "backend_kwargs = { model_kwargs = { n_estimators = 1 } }\n"
     '\n[[grid.estimators]]\nlabel = "tabicl-wide"\nbackend = "tabicl"\n'
     'transform = "logit"\n'
-    'backend_kwargs = { model_kwargs = { n_estimators = 8 } }\n'
+    "backend_kwargs = { model_kwargs = { n_estimators = 8 } }\n"
   )
   grid = load_grid(_write(tmp_path, text))
   shallow, deep = grid.estimators[-2], grid.estimators[-1]
