@@ -18,7 +18,7 @@ import pytest
 import torch
 from scipy import stats
 
-from npcc.core import RosenblattVinecop
+from npcc.core import RosenblattVinecop, select_structure
 from npcc.experiments._study import derive_seed
 from npcc.experiments.application import copulas
 from npcc.experiments.application.copulas import (
@@ -29,11 +29,7 @@ from npcc.experiments.application.copulas import (
 )
 from npcc.experiments.application.marginal_set import MarginalSet
 from npcc.experiments.config import EstimatorSpec
-from npcc.experiments.vine_runner import (
-  chain_factor_seeds,
-  chain_orders,
-  select_structure,
-)
+from npcc.experiments.vine_runner import chain_factor_seeds, chain_orders
 
 #: The application's quantile levels, the 199 midpoints.
 LEVELS = (np.arange(199) + 0.5) / 199

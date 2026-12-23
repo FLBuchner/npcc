@@ -85,6 +85,7 @@ from npcc.core import (
 from npcc.core._placement import resolve_device
 from npcc.experiments._study import (
   Rows,
+  RunConfig,
   derive_seed,
   read_table,
   release_gpu,
@@ -93,7 +94,6 @@ from npcc.experiments._study import (
   sweep,
   write_table,
 )
-from npcc.experiments.config import RunConfig
 from npcc.experiments.dgps import (
   ConditionalDGP,
   SeasonalRegimeSeries,

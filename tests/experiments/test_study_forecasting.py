@@ -19,7 +19,7 @@ import pytest
 import torch
 
 from npcc.core import RosenblattDist, RosenblattMixture, registry
-from npcc.experiments.config import RunConfig
+from npcc.experiments._study import RunConfig
 from npcc.experiments.dgps import sobol_test_points
 from npcc.experiments.study import runner
 from npcc.experiments.study.config import (

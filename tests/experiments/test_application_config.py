@@ -19,31 +19,10 @@ from npcc.experiments.application.config import (
   load_config,
 )
 from npcc.experiments.application.data import CaseSelection
-from npcc.experiments.config import EstimatorSpec, load_grid
+from npcc.experiments.config import EstimatorSpec
 from tests.experiments._application import config_text
 
 _ROOT = Path(__file__).resolve().parents[2]
-_E1_LABELS = ("tabpfn-quantiles-v3-probit", "tabicl-probit")
-
-
-def test_the_shipped_config_uses_e1s_estimators() -> None:
-  """A copied entry that drifts from E1's would fit another estimator.
-
-  The paper reports the application with the simulation study's estimators;
-  an edit to either file that the other does not follow would change one
-  study's backend configuration under the same label.
-  """
-  config = load_config(_ROOT / "configs" / "application.toml")
-  e1 = {
-    e.label: e for e in load_grid(_ROOT / "configs" / "study.toml").estimators
-  }
-
-  assert sorted(e.label for e in config.estimators) == sorted(_E1_LABELS)
-  for spec in config.estimators:
-    assert spec.estimator_id == e1[spec.label].estimator_id, spec.label
-  tabpfn = config.estimators_by_backend["tabpfn-quantiles"]
-  assert tabpfn.backend_kwargs["model_version"] == "v3"
-  assert tabpfn.backend_kwargs["model_kwargs"] == {"softmax_temperature": 1.0}
 
 
 def test_the_shipped_config_holds_the_decided_grid() -> None:

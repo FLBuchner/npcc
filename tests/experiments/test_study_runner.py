@@ -27,7 +27,7 @@ from npcc.core import (
   registry,
 )
 from npcc.core.margin import MarginOptions
-from npcc.experiments.config import RunConfig
+from npcc.experiments._study import RunConfig
 from npcc.experiments.dgps import sobol_test_points
 from npcc.experiments.study import cli, runner
 from npcc.experiments.study.config import Cell, DgpSpec, StudyConfig
