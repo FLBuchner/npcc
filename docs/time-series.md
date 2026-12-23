@@ -60,8 +60,9 @@ context. `RosenblattDist.fit` fits the copula on the margins' PITs. The chain
 rule's factors regress each PIT series on the earlier ones, which are the
 current step's known covariates. Each vine tree is fitted on the conditional
 PIT series of the tree below, read the same way. Every pseudo-observation is
-one-step-ahead, as cross-fitting makes each i.i.d. one out of fold. Gap and
-warm-up rows are NaN, and each level adds its own warm-up.
+one-step-ahead, as cross-fitting makes each i.i.d. one out of fold. There is
+no in-sample switch: a forecaster refuses any `pit_folds` but the default.
+Gap and warm-up rows are NaN, and each level adds its own warm-up.
 
 **Scores without refitting.** `fitted_logpdf()` is the prequential log density
 at every fitted row, read from the same forecasts in the same passes: on a
