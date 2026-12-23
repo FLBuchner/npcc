@@ -117,7 +117,11 @@ The other flags:
   and `--shard`, and computes nothing. Each line holds the cell's position,
   its replicate, its key and `done` or `pending` in `--out`. With `K`
   lines, `--reps R --shard I/K` computes the cell at position `I` alone,
-  which is how a Slurm array runs one cell per task.
+  which is how a Slurm array runs one cell per task. A finished cell whose
+  arms are pending reads `partial:<arms>`.
+- `--skip-arms vine` (or `vine,svine`) computes each cell without that
+  decomposition's arm. See [Adding an arm later](#adding-an-arm-later).
+- `--add-arm vine` adds an arm to finished cells, and computes no others.
 - `--device` overrides the config's.
 - `--base-seed` (default 317) is the seed every cell derives its seeds from.
 - `--format csv|parquet` (default parquet) sets the table format.
@@ -139,10 +143,12 @@ Under `--out`:
 | `members.*` | One row per mixture member: its order or vine structure. |
 | `scores.*` | One row per arm, mixture size `k`, metric (`kl`, `copula_kl`) and test size: the mean over the test points and its standard error. |
 | `timing.*` | One row per timed step, with the device and peak memory. |
+| `arms.*` | One row per arm: `done` or `pending`, its training and settings, and the commit, device and time it was fitted with. |
 | `scores_summary.*` | Each arm over replicates, and its paired difference from `[study.reference]`. |
 | `timing_summary.*` | Each step's seconds per cell, over replicates. |
 | `prefix_summary.*` | With `test_prefixes`: every two arms' paired differences on the nested test sizes. |
-| `cells/<key>/` | The cell's own rows, its `points` and `pointwise` tables (one row per test point), and `DONE`. |
+| `cells/<key>/` | The cell's own rows, its `points` and `pointwise` tables (one row per test point), `copula_data.npz` (what an arm added later is fitted on) and `DONE`. |
+| `pending_arms.*` | Written when any cell holds an arm pending: how many replicates wait for each arm. |
 | `config.json` | The resolved configuration and the run's options. |
 | `manifest.json` | The resume signature. |
 | `provenance.jsonl` | Per launch: the options, the commit, and the uncommitted files. |
@@ -156,6 +162,60 @@ The timed steps are:
 
 So P0's timing table sizes a grid before it runs. A concurrent job on the
 same machine distorts those times.
+
+## Adding an arm later
+
+A cell can be finished without one of its arms, and the arm can be added
+later to the same cell, on the same margins.
+
+```bash
+# Margins, chain, independence (and TLL where configured); the vine pending:
+uv run npcc-study --config C --out O --resume --skip-arms vine
+# Later: fit the vine on every finished cell that lacks it.
+uv run npcc-study --config C --out O --add-arm vine
+# Collect the tables.
+uv run npcc-study --config C --out O --resume
+```
+
+- **What a skipped cell holds.** It is finished: its `DONE` marker is
+  written, and its other arms are those a run without the skip fits. Its
+  `arms` table records the skipped arm as `pending`. Its
+  `copula_data.npz` holds everything an added arm needs:
+  - the margins' out-of-fold transforms of the training rows, in float64,
+    exactly as the chain received them;
+  - the covariates;
+  - the test points' transforms and margin log-densities;
+  - each margin's fold assignment;
+  - the global random state the margins left.
+- **How an arm is added.** `--add-arm` fits the arm on that stored data,
+  with the members `member_seed` draws, starting from that random state. It
+  refits no margin; on a GPU, a refit would not reproduce the margins. It
+  draws the truth and the test design again from the cell's seeds, and
+  writes the arm's rows where a full run puts them. Every arm starts from
+  the margins' random state, in a full run too, so an added arm is the one
+  a full run fits.
+- **Resume.** A `--resume` without `--skip-arms` first adds every pending
+  arm this way, then computes the unfinished cells. A `--resume` with it
+  leaves pending arms pending. A finished cell is never computed again.
+  An interrupted `--add-arm` leaves the arm pending, and running the same
+  command again replaces its rows.
+- **Another training.** `--add-arm vine:<training>` adds a variant beside
+  the study's vine, from the same stored data and random state. A training
+  is a named entry of `npcc.experiments.study.runner.TRAININGS`: the copula
+  controls it overrides. The variant is labeled `vine-<training>` in every
+  table. Its settings are hashed into the arm's `arm_key`, not into the
+  study's signature. To add only the variant to a cell whose vine is
+  pending, pass `--skip-arms vine` as well.
+- **Summaries.** A pending arm enters no paired difference:
+  - `scores_summary` counts, in `ref_pending`, the replicates whose
+    reference arm is pending;
+  - `npcc-summary` lists every pending arm in `pending_arms.csv`, and
+    counts partial cells in `progress.csv`.
+
+  An arm of another training is read only when asked for with `--arm
+  vine-<training>`.
+- **Commit.** In a source tree copied out of git, export `NPCC_COMMIT` so
+  that each arm records the commit it was fitted with.
 
 ## Unconditional cells
 
