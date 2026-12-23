@@ -398,6 +398,62 @@ def test_the_forecasting_tables_pair_against_timesfm_at_730(
   assert bool(choice.loc["tsicl", "chosen"])
 
 
+def test_the_s3_split_separates_margins_from_the_copula(tmp_path: Path) -> None:
+  """A copula can repair miscalibrated margins, so its divergence at the
+  fitted transforms is below its divergence at the true ones, even below
+  zero; a table showing only the latter hides that. Independence's joint
+  less copula divergence is the margins' divergence exactly, so the summed
+  per-variable divergences must equal it."""
+  rng = np.random.default_rng(11)
+  m = 64
+  fitted = rng.normal(-0.1, 0.05, (3, m))
+  true = rng.normal(0.0, 0.05, (3, m))
+  margins = (fitted - true).sum(axis=0)
+  log_c = rng.normal(0.4, 0.1, m)
+  repair = 0.5 * -margins
+  arms = {
+    ("chain", "timesfm"): (
+      (margins - 0.1 * log_c)[None, :],
+      (-0.1 * log_c)[None, :],
+    ),
+    ("vine", "timesfm"): (
+      (margins + repair - 0.05 * log_c)[None, :],
+      (-0.05 * log_c)[None, :],
+    ),
+    ("independence", "none"): ((margins - log_c)[None, :], -log_c[None, :]),
+  }
+  points = {
+    **{f"margin_logpdf_{j}": fitted[j] for j in range(3)},
+    **{f"true_margin_logpdf_{j}": true[j] for j in range(3)},
+  }
+  write_cell(
+    tmp_path,
+    arms,
+    points=points,
+    setting="forecasting",
+    dgp="seasonal",
+    n=1460,
+    backend="timesfm",
+    context_length=730,
+    native_levels="native",
+  )
+  split = simulation.s3_tables(collect([tmp_path]))["table_s3_split"]
+  rows = split.set_index("arm")
+  margin_kl = float(-margins.mean())
+  assert rows["margin_kl"].to_numpy() == pytest.approx(np.full(3, margin_kl))
+  assert rows["margin_kl_vars"].to_numpy() == pytest.approx(
+    rows["margin_kl"].to_numpy()
+  )
+  assert sum(rows.loc["vine", f"margin_kl_{j}"] for j in range(3)) == (
+    pytest.approx(margin_kl)
+  )
+  vine = rows.loc["vine"]
+  assert vine["copula_kl_fitted"] == pytest.approx(vine["joint_kl"] - margin_kl)
+  assert vine["copula_kl_fitted"] < 0 < vine["copula_kl_true"]
+  indep = rows.loc["independence"]
+  assert indep["copula_kl_fitted"] == pytest.approx(indep["copula_kl_true"])
+
+
 def test_the_curve_over_k_keeps_every_mixture_size(tmp_path: Path) -> None:
   """Figure S4-b is the divergence against the mixture size; keeping the
   full mixture alone, as the other tables do, would leave one point."""

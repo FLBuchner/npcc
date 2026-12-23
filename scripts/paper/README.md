@@ -157,6 +157,15 @@ npcc-summary s3 --in $R/s3-d3-20261223-probit [--in <S3 d = 5>] \
   `test_pit_sd`). The per-variable columns enter the cells' `points` table
   from this commit on; the d = 3 cells launched on 2026-12-23 do not have
   them.
+- **S3 split** (main text and supplement): `table_s3_split.csv` (per
+  series: `table_s3_split_units.csv`), each arm's joint KL by d x L x
+  native levels x backend split into the margins' KL (`margin_kl`, summed;
+  `margin_kl_<j>` per variable where the cells store it, and their sum
+  `margin_kl_vars`, equal to `margin_kl`) and the copula's KL at the fitted
+  transforms (`copula_kl_fitted`, joint less margins), beside the copula's
+  KL at the true transforms (`copula_kl_true`). A copula can repair
+  miscalibrated margins, so `copula_kl_fitted` can be negative; the KL at
+  the true transforms cannot show that.
 - **Table S3b** (quantile grid): `table_s3b_grid.csv`, each native-level
   subset less TS-ICL's 99 native levels (`native`, from S3's own cells),
   paired.

@@ -718,7 +718,15 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       stored it, and the spread of the training and test transforms.
       ``table_s3b_grid``: each native-level subset's divergence less that
       of every native level, paired, by backend, decomposition, ``d`` and
-      ``L``. ``a1_backend``: see :func:`a1_backend_choice`. ``mass``,
+      ``L``. ``table_s3_split``: each arm's joint divergence split, by
+      ``d``, ``L``, native levels and backend (S3 and S3b alike), into the
+      margins' (``margin_kl``, summed, and ``margin_kl_<j>`` per variable
+      where the cells stored it) and the copula's at the fitted transforms
+      (``copula_kl_fitted``, joint less margins), beside the copula's at the
+      true transforms (``copula_kl_true``); each with its ``_se``.
+      ``margin_kl_vars`` is the per-variable sum, equal to ``margin_kl``.
+      ``table_s3_split_units``: the same per series.
+      ``a1_backend``: see :func:`a1_backend_choice`. ``mass``,
       ``mass_units``, ``chain_vine`` and ``chain_vine_mass_corrected``: as
       in S1.
   """
@@ -749,6 +757,9 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
     )
   )
   out["table_s3b_margins"] = _s3_margins(collected, native)
+  split = _split_units(collected, scores)
+  out["table_s3_split_units"] = split
+  out["table_s3_split"] = _describe_split(split)
   grid = against(
     scores[scores["decomposition"] != INDEPENDENCE],
     {"native_levels": "native"},
@@ -789,6 +800,69 @@ def _s3_margins(collected: Collected, native: pd.DataFrame) -> pd.DataFrame:
     )
   frames[0] = frames[0].assign(quantity="margin_kl")
   return cast("pd.DataFrame", pd.concat(frames, ignore_index=True))
+
+
+#: The quantities of the S3 split of a joint divergence, in table order.
+_SPLIT = ("joint_kl", "margin_kl", "copula_kl_fitted", "copula_kl_true")
+
+
+def _split_units(collected: Collected, scores: pd.DataFrame) -> pd.DataFrame:
+  """Each arm's joint divergence split into margins and copula, per unit.
+
+  Every arm of a cell shares its margins, whose divergence is the
+  independence arm's joint less copula divergence; the rest of an arm's
+  joint divergence is its copula's at the fitted transforms. That can be
+  negative where the copula repairs miscalibrated margins, which the
+  copula's divergence at the true transforms cannot show.
+  """
+  if scores.empty:
+    return pd.DataFrame()
+  keys = _present(scores, ("cell", *_CELL_AXES, "rep"))
+  wide = (
+    scores.groupby([*keys, "arm", "metric"], dropna=False)["value"]
+    .mean()
+    .unstack("metric")
+    .reset_index()
+  )
+  if "kl" not in wide or "copula_kl" not in wide:
+    return pd.DataFrame()
+  margins = _margin_kl(scores).rename(columns={"value": "margin_kl"})
+  wide = wide.merge(margins[[*keys, "margin_kl"]], on=keys, how="left")
+  wide = wide.rename(columns={"kl": "joint_kl", "copula_kl": "copula_kl_true"})
+  wide["copula_kl_fitted"] = wide["joint_kl"] - wide["margin_kl"]
+  per_variable = _points_margins(collected, wide["cell"].drop_duplicates())
+  if not per_variable.empty:
+    by_variable = (
+      per_variable.set_index(["cell", "variable"])["margin_kl"]
+      .unstack("variable")
+      .rename(columns=lambda j: f"margin_kl_{j}")
+    )
+    wide = wide.merge(by_variable, left_on="cell", right_index=True, how="left")
+    columns = list(by_variable.columns)
+    wide["margin_kl_vars"] = wide[columns].sum(axis=1, min_count=1)
+  return cast("pd.DataFrame", wide)
+
+
+def _describe_split(units: pd.DataFrame) -> pd.DataFrame:
+  """Mean and error over series of every quantity of the split."""
+  if units.empty:
+    return pd.DataFrame()
+  by = _present(
+    units, ("d", "context_length", "native_levels", "backend", "arm")
+  )
+  values = [
+    *_SPLIT,
+    *sorted(c for c in units.columns if c.startswith("margin_kl_")),
+  ]
+  out = cast(
+    "pd.DataFrame",
+    units.groupby(by, as_index=False, dropna=False).size(),
+  ).rename(columns={"size": "units"})
+  for value in values:
+    part = describe(units, by, value)[[*by, "mean", "se"]]
+    part = part.rename(columns={"mean": value, "se": f"{value}_se"})
+    out = out.merge(part, on=by, how="left")
+  return out
 
 
 def a1_backend_choice(
