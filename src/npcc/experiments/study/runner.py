@@ -1568,7 +1568,7 @@ def _replicate_ratios(
       k = int(frame["member"].max()) + 1
       ratios = {
         metric: mixture_log_density(
-          torch.from_numpy(frame[column].to_numpy().reshape(k, -1))
+          torch.from_numpy(frame[column].to_numpy(copy=True).reshape(k, -1))
         ).numpy()
         for metric, column in (
           ("kl", "log_ratio"),
