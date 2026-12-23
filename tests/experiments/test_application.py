@@ -451,6 +451,7 @@ def test_the_copula_controls_are_the_studys(feature_transform: str) -> None:
     load_study(root / "study_s3_d3.toml"), feature_transform=feature_transform
   )
   cell = next(c for c in study.cells() if c.setting == "forecasting")
+  assert cell.context_length is not None
   s3 = study_runner.copula_controls(
     study, cell, cell.backend, torch.device("cpu")
   )
@@ -467,6 +468,7 @@ def test_the_copula_controls_are_the_studys(feature_transform: str) -> None:
     "sinkhorn_iters",
   ):
     assert getattr(a1, name) == getattr(s3, name), name
+  assert a1.backend_kwargs is not None and s3.backend_kwargs is not None
   assert (
     a1.backend_kwargs["context_length"] == s3.backend_kwargs["context_length"]
   )
