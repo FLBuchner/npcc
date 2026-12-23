@@ -41,9 +41,11 @@ class FitControlsRosenblattBicop:
     when the backend models ``V | U, X``, ``v`` for ``U | V, X`` -- before it
     is handed to the backend as a feature, after the clamp at ``eps`` every
     copula argument receives. ``"probit"`` hands it ``Phi^{-1}(u)``. The
-    default, ``"identity"``, hands ``u`` itself. Covariates are never
-    transformed, and that includes the conditioning-set values a
-    non-simplified vine passes each edge among them.
+    default, ``"identity"``, hands ``u`` itself. Every copula-scale score a
+    backend conditions on follows it: a chain factor's earlier scores, and
+    the conditioning-set values ``u_D`` a non-simplified vine passes each
+    edge ahead of the covariates. The external covariates are never
+    transformed.
   device
     Device used for fitting and evaluation. If omitted, CUDA is selected when
     available and CPU otherwise; input data is placed onto the resolved device

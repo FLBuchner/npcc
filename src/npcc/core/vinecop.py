@@ -27,8 +27,10 @@ from pyvinecopulib.core import (
 from pyvinecopulib.core.extend import to_numpy
 
 from npcc.core._placement import TensorPlacement, resolve_device
+from npcc.core._transform import TRANSFORMS, Transform
 from npcc.core._trim import spread_gaps
 from npcc.core.bicop import RosenblattBicop, _reject_discrete
+from npcc.core.controls import bicop_controls
 
 if TYPE_CHECKING:
   # Upstream's fitter aliases; its public `core` does not re-export them.
@@ -151,6 +153,53 @@ class _TrainingPair:
     return self.pair.fitted_hfunc2()
 
 
+class _ScoredContext(ConditioningContext[torch.Tensor]):
+  """A conditioning context whose ``u_D`` reaches the pairs as ``g(u_D)``.
+
+  ``u_D`` are copula-scale scores, as is the conditioning score a pair
+  transforms itself, so a vine whose pairs map that score through a feature
+  transform ``g`` maps these too, through the same ``g`` after the same clamp
+  at ``eps``: every copula-scale feature an edge's backend meets is then on
+  one scale, and on the one a chain factor hands its backend. The wrapped
+  context still decides what an edge conditions on; this changes only the
+  scale its ``u_D`` arrives on, and the external covariates never pass
+  through ``g``.
+  """
+
+  def __init__(
+    self,
+    inner: ConditioningContext[torch.Tensor],
+    feature_transform: Transform,
+    eps: float,
+  ) -> None:
+    self.inner = inner
+    self.feature_transform = feature_transform
+    self.eps = eps
+    self.assembles_conditioning = inner.assembles_conditioning
+
+  def edge_context(
+    self, *, u_D: torch.Tensor | None = None, x: torch.Tensor | None = None
+  ) -> torch.Tensor | None:
+    """The wrapped context's ``x_e``, built on ``g(u_D)``.
+
+    Parameters
+    ----------
+    u_D : torch.Tensor, shape (n, len(D)), or None, optional
+        The edge's conditioning-set values.
+    x : torch.Tensor, shape (n, p), or None, optional
+        External covariates, passed on untransformed.
+
+    Returns
+    -------
+    torch.Tensor, or None
+        What the wrapped context assembles from ``g(u_D)`` and ``x``.
+    """
+    if u_D is not None:
+      clamped = torch.clamp(u_D, self.eps, 1.0 - self.eps)
+      u_D = TRANSFORMS[self.feature_transform].forward(clamped)
+    return self.inner.edge_context(u_D=u_D, x=x)
+
+
 def _out_of_fold_level(fit_level: FitLevel) -> FitLevel:
   """A whole-tree fitter whose pairs the cascade reads out of fold."""
 
@@ -172,7 +221,10 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
   Each edge contains a fitted :class:`RosenblattBicop`. Under the default
   non-simplified context, higher-tree edges receive their vine conditioning-set
   values followed by any external covariates; under a simplified one they
-  receive the external covariates only.
+  receive the external covariates only. The conditioning-set values are
+  copula-scale scores, and they reach the pairs through the pairs'
+  ``feature_transform``, as each pair's own conditioning score does; the
+  external covariates never do.
 
   Parameters
   ----------
@@ -300,8 +352,35 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
         )
       requested = pair_device
 
+    scales = {
+      (pair.feature_transform, pair.eps) for row in checked for pair in row
+    }
+    if len(scales) > 1:
+      raise ValueError(
+        f"All pair copulas must share one feature_transform and eps; found "
+        f"{sorted(scales)}. Fit every pair under the same controls."
+      )
+
     self.pair_copulas = checked
     self._set_placement(requested)
+    if scales:
+      self._score_context(*scales.pop())
+
+  def _score_context(self, feature_transform: Transform, eps: float) -> None:
+    """Hand every edge its ``u_D`` on its pairs' feature scale.
+
+    Wraps the context in a :class:`_ScoredContext` under a feature transform
+    other than the identity, and leaves it as it was under the identity, so
+    an identity vine assembles exactly what its context does. Idempotent: a
+    context wrapped before is unwrapped first, as a refit or a reinstall
+    reaches here again.
+    """
+    context = self._context
+    if isinstance(context, _ScoredContext):
+      context = context.inner
+    if feature_transform != "identity":
+      context = _ScoredContext(context, feature_transform, eps)
+    self._context = context
 
   def fit(
     self,
@@ -337,6 +416,14 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     each tree's conditional PIT at row ``s`` is forecast from the rows before
     ``s`` alone, so every tree's inputs are one-step-ahead.
 
+    **Feature scale.** Every copula-scale score an edge conditions on -- its
+    own conditioning score and its conditioning-set values ``u_D`` -- reaches
+    its backend through the controls' ``feature_transform``, after the clamp
+    at their ``eps``, so the backends of a vine and of a
+    :class:`~npcc.core.chaincop.RosenblattChaincop` fitted under the same
+    controls see their scores on one scale. The vine keeps that transform
+    for its evaluations, which read it off the pairs it holds.
+
     **Gap rows.** A row of ``u`` with a missing value is a gap in every edge,
     and so is a row whose conditional PIT a lower tree could not forecast:
     its warm-up rows. A time-series backend keeps them in its history; a
@@ -366,6 +453,8 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     RosenblattVinecop
         ``self``, so the call chains.
     """
+    narrowed = bicop_controls(controls)
+    self._score_context(narrowed.feature_transform, narrowed.eps)
     return super().fit(
       spread_gaps(self._prep(u)),
       controls,

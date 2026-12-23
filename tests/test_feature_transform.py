@@ -1,4 +1,4 @@
-"""The conditioning score a pair copula hands its backend, and its transform."""
+"""The copula-scale scores a backend conditions on, and their transform."""
 
 from __future__ import annotations
 
@@ -9,10 +9,19 @@ from typing import Unpack, cast
 
 import pytest
 import torch
+from pyvinecopulib import RVineStructure
+from pyvinecopulib.core import NonSimplifiedContext
 
-from npcc import FitControlsRosenblattBicop, RosenblattBicop
+from npcc import (
+  FitControlsRosenblattBicop,
+  FitControlsRosenblattVinecop,
+  RosenblattBicop,
+  RosenblattChaincop,
+  RosenblattVinecop,
+)
 from npcc.core import registry
 from npcc.core.margin import MarginOptions
+from npcc.core.vinecop import _ScoredContext
 from tests.conftest import NormalQuantileBackend
 
 SPY = "feature-spy"
@@ -248,3 +257,134 @@ def test_foreign_controls_carrying_the_setting_are_honored(
     v_given_u.fitted_x[:, 0],
     torch.special.ndtri(uv[:, 0].clamp(EPS, 1.0 - EPS)),
   )
+
+
+def _vine_controls(
+  feature_transform: str = "identity", backend: str = SPY
+) -> FitControlsRosenblattVinecop:
+  return FitControlsRosenblattVinecop(
+    backend=backend,
+    transform="probit",
+    feature_transform=feature_transform,  # ty: ignore[invalid-argument-type] - a str from the parametrization
+    eps=EPS,
+    device="cpu",
+    pit_folds=1,
+  )
+
+
+def _u3(n: int = 40) -> torch.Tensor:
+  generator = torch.Generator().manual_seed(5)
+  u = torch.rand((n, 3), generator=generator, dtype=torch.float64)
+  # Variable 2, the one the tree-2 edge conditions on, inside the eps band.
+  u[0, 1], u[1, 1] = 1e-9, 1.0 - 1e-9
+  return u
+
+
+# A D-vine on 1 - 2 - 3: its one tree-2 edge is (1, 3 | 2), so u_D = u_2.
+_STRUCTURE = RVineStructure.from_order([1, 2, 3])
+
+
+def _tree2_spy(vine: RosenblattVinecop) -> FeatureSpy:
+  spy = vine.get_pair_copula(1, 0).v_given_ux_
+  assert isinstance(spy, FeatureSpy)
+  return spy
+
+
+def test_chain_and_vine_hand_the_backend_one_feature_scale(
+  spy_backend: None,
+) -> None:
+  """A vine's ``u_D`` must reach its backend as a chain's scores do.
+
+  A chain factor maps every earlier score through the feature transform; a
+  vine that passed ``u_D`` on untransformed would put one copula score on
+  the unit interval beside another on the real line, and the two
+  decompositions would compare different feature scales. Holds at the fit
+  and at an evaluation; ``x`` stays untouched in both.
+  """
+  del spy_backend
+  u, x = _u3(), _x()
+  qnorm2 = torch.special.ndtri(u[:, 1].clamp(EPS, 1.0 - EPS))
+
+  controls = _vine_controls("probit")
+  chain = RosenblattChaincop([2, 1, 3]).fit(u, controls, x=x)
+  factor = chain.factors_[0]
+  assert isinstance(factor, FeatureSpy) and factor.fitted_x is not None
+  torch.testing.assert_close(factor.fitted_x, torch.column_stack([qnorm2, x]))
+
+  vine = RosenblattVinecop(None, _STRUCTURE, device="cpu").fit(u, controls, x=x)
+  spy = _tree2_spy(vine)
+  assert spy.fitted_x is not None
+  torch.testing.assert_close(spy.fitted_x[:, 1], factor.fitted_x[:, 0])
+  assert torch.equal(spy.fitted_x[:, 2:], x)
+
+  spy.predicted_x.clear()
+  vine.pdf(u, x=x)
+  seen = torch.cat(spy.predicted_x)
+  torch.testing.assert_close(
+    torch.unique(seen[:, 1:], dim=0),
+    torch.unique(torch.column_stack([qnorm2, x]), dim=0),
+  )
+
+
+def test_identity_vine_hands_the_backend_u_D_itself(spy_backend: None) -> None:
+  """Off, a vine's context is its own and ``u_D`` arrives bit for bit.
+
+  Every vine fitted before ``u_D`` followed the feature transform conditioned
+  on the raw scores; the identity must leave the context it was given in
+  place and assemble exactly ``[u_D, x]``.
+  """
+  del spy_backend
+  u, x = _u3(), _x()
+  context = NonSimplifiedContext()
+  vine = RosenblattVinecop(None, _STRUCTURE, device="cpu", context=context)
+  vine.fit(u, _vine_controls(), x=x)
+
+  assert vine._context is context
+  spy = _tree2_spy(vine)
+  assert spy.fitted_x is not None
+  assert torch.equal(spy.fitted_x[:, 1:], torch.column_stack([u[:, 1], x]))
+
+
+def test_vine_keeps_its_pairs_feature_scale(
+  register_hermetic_backends: None,
+) -> None:
+  """A vine rebuilt from its pairs, or refitted, must query on their scale.
+
+  The scale is read off the pairs a vine installs, so one constructed around
+  fitted probit pairs conditions them on ``g(u_D)`` as the fit did; a refit
+  must not map ``u_D`` twice; and a probit vine must give the identity's
+  density where the backend ignores its features, as the map changes what
+  the backend sees and nothing else.
+  """
+  del register_hermetic_backends
+  u, x = _u3(), _x()
+  on = RosenblattVinecop(None, _STRUCTURE, device="cpu")
+  on.fit(u, _vine_controls("probit", "normal-quantile"), x=x)
+  off = RosenblattVinecop(None, _STRUCTURE, device="cpu")
+  off.fit(u, _vine_controls(backend="normal-quantile"), x=x)
+  rebuilt = RosenblattVinecop(on.pair_copulas, _STRUCTURE)
+
+  torch.testing.assert_close(rebuilt.pdf(u, x=x), on.pdf(u, x=x))
+  torch.testing.assert_close(on.pdf(u, x=x), off.pdf(u, x=x))
+  on.fit(u, _vine_controls("probit", "normal-quantile"), x=x)
+  for vine in (on, rebuilt):
+    context = vine._context
+    assert isinstance(context, _ScoredContext)
+    assert isinstance(context.inner, NonSimplifiedContext)
+
+
+def test_pairs_on_two_feature_scales_are_refused(
+  register_hermetic_backends: None,
+) -> None:
+  """One vine cannot hand its edges ``u_D`` on two scales at once."""
+  del register_hermetic_backends
+  u = _u3()
+  on = RosenblattVinecop.from_data(
+    u, _vine_controls("probit", "normal-quantile"), structure=_STRUCTURE
+  )
+  off = RosenblattVinecop.from_data(
+    u, _vine_controls(backend="normal-quantile"), structure=_STRUCTURE
+  )
+  pairs = [list(on.pair_copulas[0]), list(off.pair_copulas[1])]
+  with pytest.raises(ValueError, match="share one feature_transform"):
+    RosenblattVinecop(pairs, _STRUCTURE)

@@ -43,8 +43,9 @@ asks for quantiles at new feature rows (`_predict_quantiles`): TabPFN's and
 TabICL's `predict(..., output_type="quantiles")`, Nori's the same. The
 features are the covariates `x` for a margin; `[u, x]` for a pair-copula
 direction, with the conditioning-set scores before `x` in a non-simplified
-vine's later trees; and `[u_pi(1), ..., u_pi(k-1), x]` for a chain factor,
-the copula scores after the controls' `feature_transform`. With no
+vine's later trees; and `[u_pi(1), ..., u_pi(k-1), x]` for a chain factor.
+Every copula score among them, the conditioning-set ones included, passes
+through the controls' `feature_transform` first; `x` never does. With no
 covariates, a margin's feature is one constant column
 (`ConditionalMargin._conditioning`).
 
