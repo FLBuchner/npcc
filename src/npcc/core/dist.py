@@ -29,6 +29,7 @@ from pyvinecopulib.core.extend import prepare_covariates
 from pyvinecopulib.margins import as_margin, resolve_margin_controls
 
 from npcc.core._placement import TensorPlacement, resolve_device
+from npcc.core._trim import spread_gaps
 
 #: Clamp of the fitted transforms, the bounds pyvinecopulib's ``trim`` keeps
 #: every copula argument inside in ``float64``.
@@ -153,7 +154,7 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
   @classmethod
   def fitted_copula_data(
     cls,
-    margins: Sequence[Any],
+    margins: Sequence[MarginLike[torch.Tensor]],
     y: torch.Tensor,
     *,
     x: torch.Tensor | None = None,
@@ -166,6 +167,10 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
     backend's context. A margin with no such method -- one from another
     library -- contributes its in-sample ``cdf`` at ``y`` instead. The
     values are clamped inside ``(0, 1)`` as :meth:`copula_data` clamps them.
+
+    A row where any margin has no value -- a gap or warm-up row of a
+    chronological series -- is missing in every column, so that the copula's
+    regressions all see one series of gap rows.
 
     Parameters
     ----------
@@ -217,7 +222,8 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
           f"its fitted transforms have shape {tuple(column.shape)}"
         )
       columns.append(column.to(device=y.device, dtype=y.dtype))
-    return torch.clamp(torch.stack(columns, dim=1), _TRIM, 1.0 - _TRIM)
+    u = torch.clamp(torch.stack(columns, dim=1), _TRIM, 1.0 - _TRIM)
+    return spread_gaps(u)
 
   def fit(
     self,
@@ -299,3 +305,41 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
     )
     self._bind_dist(copula, margins)
     return self
+
+  def fitted_logpdf(self) -> torch.Tensor:
+    """The joint log density at each fitted row, out of fold.
+
+    The margins' :meth:`~npcc.core.margin.ConditionalMargin.fitted_logpdf`
+    plus the copula's ``fitted_logpdf`` at the same rows: every piece is read
+    off a backend that did not have the row's own responses in its context.
+    With chronological backends it is the prequential log score of the
+    series, each factor or edge read from its forecast issued at the row
+    before, so one fit scores every row of a test period; with tabular ones,
+    the cross-fitted log score of the fitted rows.
+
+    Returns
+    -------
+    torch.Tensor, shape (n,)
+        One log density per fitted row, on the original scale; ``nan`` at a
+        gap or warm-up row.
+
+    Raises
+    ------
+    TypeError
+        If a margin or the copula has no ``fitted_logpdf``.
+    """
+    parts = [*self._margins, self._vinecop]
+    readers = [getattr(part, "fitted_logpdf", None) for part in parts]
+    missing = [
+      type(part).__name__
+      for part, reader in zip(parts, readers, strict=True)
+      if reader is None
+    ]
+    if missing:
+      raise TypeError(
+        f"{type(self).__name__}.fitted_logpdf needs a fitted_logpdf on every "
+        f"margin and on the copula; {', '.join(missing)} has none. Fit "
+        "ConditionalMargin margins and a Rosenblatt copula."
+      )
+    logs = [torch.as_tensor(reader()) for reader in readers if reader]
+    return torch.stack([v.to(logs[0]) for v in logs]).sum(dim=0)

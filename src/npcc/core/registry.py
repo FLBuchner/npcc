@@ -37,6 +37,17 @@ BackendFactory = Callable[..., ConditionalMargin]
 
 ONE_STEP_BATCH_SIZE = 16
 
+#: The ``backend_kwargs`` every one-step forecaster accepts: its checkpoint
+#: and the settings of
+#: :class:`~npcc.core.backends._history.OneStepMargin`'s windows.
+ONE_STEP_KWARGS: Mapping[str, type] = {
+  "model_path": str,
+  "context_length": int,
+  "history_columns": int,
+  "pending_rows": int,
+  "min_history": int,
+}
+
 _JSON_SCALARS = (bool, int, float, str)
 
 
@@ -296,11 +307,7 @@ _register_builtin(
   supports_missing_history=True,
   requires_chronological_history=True,
   default_batch_size=ONE_STEP_BATCH_SIZE,
-  kwarg_types={
-    "model_path": str,
-    "context_length": int,
-    "history_columns": int,
-  },
+  kwarg_types=ONE_STEP_KWARGS,
 )
 _register_builtin(
   "tsicl",
@@ -309,11 +316,7 @@ _register_builtin(
   supports_missing_history=True,
   requires_chronological_history=True,
   default_batch_size=ONE_STEP_BATCH_SIZE,
-  kwarg_types={
-    "model_path": str,
-    "context_length": int,
-    "history_columns": int,
-  },
+  kwarg_types=ONE_STEP_KWARGS,
 )
 _register_builtin(
   "timestral",
@@ -322,11 +325,7 @@ _register_builtin(
   supports_missing_history=True,
   requires_chronological_history=True,
   default_batch_size=ONE_STEP_BATCH_SIZE,
-  kwarg_types={
-    "model_path": str,
-    "context_length": int,
-    "history_columns": int,
-  },
+  kwarg_types=ONE_STEP_KWARGS,
 )
 # Nori's NoriRegressor kwargs are model-release-specific; left unrestricted.
 _register_builtin(

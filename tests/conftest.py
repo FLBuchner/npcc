@@ -221,12 +221,16 @@ class ARForecaster(OneStepMargin):
     *,
     context_length: int,
     history_columns: int = 0,
+    pending_rows: int = 0,
+    min_history: int = 2,
     **margin: Unpack[MarginOptions],
   ) -> None:
     super().__init__(
       model_path=".",
       context_length=context_length,
       history_columns=history_columns,
+      pending_rows=pending_rows,
+      min_history=min_history,
       **margin,
     )
     self.calls: list[tuple[int, int]] = []

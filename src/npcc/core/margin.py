@@ -168,6 +168,14 @@ class MarginOptions(TypedDict, total=False):
   pit_folds: int
 
 
+def _read(
+  table: QuantileTable, y: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+  """The CDF and log density of one table row per response."""
+  values = y.unsqueeze(1)
+  return table.cdf(values).squeeze(1), table.pdf(values).squeeze(1).log()
+
+
 class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
   """Abstract backend-powered conditional continuous margin.
 
@@ -219,8 +227,9 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
   #: What the last fit saw: the conditioning rows, the responses and their
   #: transforms, which :meth:`fitted_cdf` cross-fits over.
   _fit_rows: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None
-  #: :meth:`fitted_cdf`'s answer, computed once per fit.
-  _fitted_pits: torch.Tensor | None = None
+  #: :meth:`fitted_cdf`'s and :meth:`fitted_logpdf`'s answers, computed
+  #: together once per fit.
+  _fitted_values: tuple[torch.Tensor, torch.Tensor] | None = None
   #: The last table predicted, with what it was predicted from: the rows, the
   #: chunk size, the configuration and ``eps`` it was built with, and whether
   #: inference mode was on.
@@ -478,7 +487,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     self._fitted = False
     self._last_table = None
     self._fit_rows = None
-    self._fitted_pits = None
+    self._fitted_values = None
     self._fit_model(x_t, z_t)
     self._nobs = y_t.shape[0]
     # Copies, so a caller who edits its tensors in place after the fit cannot
@@ -522,12 +531,37 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     RuntimeError
         If the margin has not been fitted.
     """
-    self._check_fitted()
-    if self._fitted_pits is None:
-      self._fitted_pits = self._cross_fitted_cdf()
-    return self._fitted_pits
+    return self._out_of_fold()[0].clone()
 
-  def _cross_fitted_cdf(self) -> torch.Tensor:
+  def fitted_logpdf(self) -> torch.Tensor:
+    """The log density of each fitted row at its own response, out of fold.
+
+    Read off the same tables as :meth:`fitted_cdf`, so each value comes from
+    a model whose context did not contain that row's response: the held-out
+    log score of the fitted rows, which needs no second fit. It is on the
+    response scale, as :meth:`pdf` is.
+
+    Returns
+    -------
+    torch.Tensor, shape (n,)
+        One log density per fitted row, in fit order; ``nan`` where
+        :meth:`fitted_cdf` is.
+
+    Raises
+    ------
+    RuntimeError
+        If the margin has not been fitted.
+    """
+    return self._out_of_fold()[1].clone()
+
+  def _out_of_fold(self) -> tuple[torch.Tensor, torch.Tensor]:
+    """Both out-of-fold readings of the fitted rows, computed once per fit."""
+    self._check_fitted()
+    if self._fitted_values is None:
+      self._fitted_values = self._cross_fitted()
+    return self._fitted_values
+
+  def _cross_fitted(self) -> tuple[torch.Tensor, torch.Tensor]:
     """Read each fold off the backend fitted without it, then refit on all."""
     if self._fit_rows is None:
       raise RuntimeError("The model is not fitted.")
@@ -535,12 +569,12 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     n = y.shape[0]
 
     if self.pit_folds == 1:
-      table = self._predict_quantile_table(x)
-      return table.cdf(y.unsqueeze(1)).squeeze(1)
+      return _read(self._predict_quantile_table(x), y)
 
-    out = torch.full_like(y, math.nan)
+    cdf = torch.full_like(y, math.nan)
+    logpdf = torch.full_like(y, math.nan)
     if n < 2:
-      return out
+      return cdf, logpdf
 
     folds = fold_assignment(n, min(self.pit_folds, n)).to(y.device)
     try:
@@ -551,11 +585,11 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
         self._last_table = None
         self._fit_model(x[~held], z[~held])
         table = self._predict_quantile_table(x[held])
-        out[held] = table.cdf(y[held].unsqueeze(1)).squeeze(1)
+        cdf[held], logpdf[held] = _read(table, y[held])
     finally:
       self._last_table = None
       self._fit_model(x, z)
-    return out
+    return cdf, logpdf
 
   def _honors(self, support: tuple[float | None, float | None]) -> bool:
     """Whether a declared support is the one this margin's transform fixes."""

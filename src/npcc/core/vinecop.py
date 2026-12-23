@@ -27,7 +27,13 @@ from pyvinecopulib.core import (
 from pyvinecopulib.core.extend import to_numpy
 
 from npcc.core._placement import TensorPlacement, resolve_device
+from npcc.core._trim import spread_gaps
 from npcc.core.bicop import RosenblattBicop, _reject_discrete
+
+
+def _complete(u: torch.Tensor) -> torch.Tensor:
+  """The rows of ``u`` without a missing value."""
+  return u[~u.isnan().any(dim=1)]
 
 
 def select_structure(u: torch.Tensor) -> RVineStructure:
@@ -35,12 +41,13 @@ def select_structure(u: torch.Tensor) -> RVineStructure:
 
   pyvinecopulib's compiled selection, with the transformation local-likelihood
   family as the only one and otherwise default controls, on one thread. It
-  sees the copula-scale data only, pooled over any covariates.
+  sees the copula-scale data only, pooled over any covariates, and only its
+  complete rows: a row with a missing value is a gap of a chronological series.
 
   Parameters
   ----------
   u : torch.Tensor, shape (n, d)
-      Copula-scale observations.
+      Copula-scale observations, NaN where missing.
 
   Returns
   -------
@@ -50,7 +57,7 @@ def select_structure(u: torch.Tensor) -> RVineStructure:
   controls = pv.FitControlsVinecop(
     family_set=[pv.BicopFamily.tll], num_threads=1
   )
-  data = to_numpy(u, dtype=np.float64)
+  data = to_numpy(_complete(u), dtype=np.float64)
   # pyvinecopulib's compiled `Vinecop` is untyped here.
   selected = pv.Vinecop.from_data(data, controls=controls).structure
   return cast("RVineStructure", selected)
@@ -63,12 +70,12 @@ def weighted_random_structure(u: torch.Tensor, seed: int) -> RVineStructure:
   tree algorithm: each tree is a random spanning tree drawn with probability
   proportional to the product of its edges' absolute Kendall's taus, rather
   than the maximum one. TLL pairs and one thread, as there, and the data are
-  pooled over any covariates.
+  pooled over any covariates and read at their complete rows.
 
   Parameters
   ----------
   u : torch.Tensor, shape (n, d)
-      Copula-scale observations.
+      Copula-scale observations, NaN where missing.
   seed : int
       The draw's seed; the same ``u`` and seed give the same structure.
 
@@ -83,7 +90,7 @@ def weighted_random_structure(u: torch.Tensor, seed: int) -> RVineStructure:
     seeds=[seed],
     num_threads=1,
   )
-  data = to_numpy(u, dtype=np.float64)
+  data = to_numpy(_complete(u), dtype=np.float64)
   # pyvinecopulib's compiled `Vinecop` is untyped here.
   drawn = pv.Vinecop.from_data(data, controls=controls).structure
   return cast("RVineStructure", drawn)
@@ -297,6 +304,15 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     has its pairs' ``hfunc1`` and ``hfunc2`` read at the training rows
     instead.
 
+    For a chronological backend those out-of-fold values are prequential:
+    each tree's conditional PIT at row ``s`` is forecast from the rows before
+    ``s`` alone, so every tree's inputs are one-step-ahead.
+
+    **Gap rows.** A row of ``u`` with a missing value is a gap in every edge,
+    and so is a row whose conditional PIT a lower tree could not forecast:
+    its warm-up rows. A time-series backend keeps them in its history; a
+    tabular one refuses them.
+
     Parameters
     ----------
     u : array, shape (n, d), dtype float
@@ -319,7 +335,7 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
         ``self``, so the call chains.
     """
     return super().fit(
-      self._prep(u),
+      spread_gaps(self._prep(u)),
       controls,
       var_types=var_types,
       x=None if x is None else self._prep(x),
@@ -350,6 +366,34 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
       return _TrainingPair(cast("RosenblattBicop", pair), int(u_e.shape[0]))
 
     return fit_edge
+
+  def fitted_logpdf(self) -> torch.Tensor:
+    """The copula log-density at each fitted row, out of fold.
+
+    The sum over the edges of each pair's
+    :meth:`~npcc.core.bicop.RosenblattBicop.fitted_logpdf`, at the rows the
+    vine was fitted on: every edge's density at that row's own
+    pseudo-observations, read off backends that did not have them in their
+    context. For a chronological backend this is the one-step-ahead log
+    density of the copula, each edge's forecast issued from the rows before.
+
+    Returns
+    -------
+    torch.Tensor, shape (n,)
+        One log density per fitted row; ``nan`` at a gap or warm-up row of any
+        edge.
+
+    Raises
+    ------
+    RuntimeError
+        If the vine has not been fitted.
+    """
+    pairs = [pair for row in self.pair_copulas for pair in row]
+    if not pairs:
+      raise RuntimeError(
+        "RosenblattVinecop must be fitted before it is evaluated; call fit."
+      )
+    return torch.stack([pair.fitted_logpdf() for pair in pairs]).sum(dim=0)
 
   def get_pair_copula(
     self,

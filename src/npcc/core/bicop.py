@@ -52,6 +52,7 @@ device before the Cartesian-grid fast path evaluates it.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from copy import copy
 from dataclasses import fields
@@ -69,7 +70,7 @@ from pyvinecopulib.utils import ghalton, wdm
 from npcc.core._interp import interp
 from npcc.core._placement import TensorPlacement
 from npcc.core._transform import TRANSFORMS
-from npcc.core._trim import check_open_unit
+from npcc.core._trim import check_open_unit, spread_gaps
 from npcc.core.controls import FitControlsRosenblattBicop
 from npcc.core.margin import ConditionalMargin, QuantileTableConfig
 from npcc.core.registry import create_backend
@@ -498,6 +499,10 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
   ) -> Self:
     """Fit both Rosenblatt directions.
 
+    A row of ``u`` with a missing value is a gap row: a step of a
+    chronological series, which a time-series backend keeps in its history
+    and a tabular one refuses. A row missing one score is missing both.
+
     Parameters
     ----------
     u
@@ -520,7 +525,8 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
       self._apply_controls(_bicop_controls(controls))
 
     # `_apply_controls` may just have changed `eps`, which `_prep_args` reads.
-    uv_t = self._prep_args(u)
+    # A row missing either score is a gap for both directions.
+    uv_t = spread_gaps(self._prep_args(u))
     u_t, v_t = uv_t[:, 0], uv_t[:, 1]
     x_t = self._covariates(x, uv_t.shape[0])
 
@@ -893,6 +899,36 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
         where the backend has none.
     """
     return self._kept_inside(self.u_given_vx_.fitted_cdf())
+
+  def fitted_logpdf(self) -> torch.Tensor:
+    """The log density at each fitted row, out of fold.
+
+    The two directions' :meth:`~npcc.core.margin.ConditionalMargin.fitted_logpdf`
+    averaged as :meth:`pdf` averages their densities: each value read off
+    backends that did not have that row's responses in their context, and
+    for a chronological backend the one-step-ahead log density of the pair.
+
+    Returns
+    -------
+    torch.Tensor, shape (n,)
+        One log density per fitted row; ``nan`` where either direction has
+        none.
+
+    Raises
+    ------
+    ValueError
+        If the pair projects its density with a Sinkhorn iteration, which
+        needs the density on a grid rather than at the fitted rows.
+    """
+    if self.sinkhorn_iters is not None:
+      raise ValueError(
+        "RosenblattBicop.fitted_logpdf must be read with sinkhorn_iters=None; "
+        f"got {self.sinkhorn_iters}. The projection rescales the density on "
+        "a grid, which the fitted rows do not provide."
+      )
+    forward = self.v_given_ux_.fitted_logpdf()
+    reverse = self.u_given_vx_.fitted_logpdf()
+    return torch.logaddexp(forward, reverse) - math.log(2.0)
 
   def _kept_inside(self, values: torch.Tensor) -> torch.Tensor:
     """Clamp ``eps`` inside ``(0, 1)``, as every h-function value is."""

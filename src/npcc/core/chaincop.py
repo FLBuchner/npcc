@@ -51,7 +51,7 @@ from pyvinecopulib.core.extend import prepare_covariates
 
 from npcc.core._placement import TensorPlacement
 from npcc.core._transform import TRANSFORMS
-from npcc.core._trim import check_open_unit
+from npcc.core._trim import check_open_unit, spread_gaps
 from npcc.core.bicop import _bicop_controls
 from npcc.core.controls import FitControlsRosenblattBicop
 from npcc.core.margin import ConditionalMargin, QuantileTableConfig
@@ -301,6 +301,12 @@ class RosenblattChaincop(TensorPlacement):
     ValueError
         If the controls ask for a Sinkhorn projection or carry a setting a
         pair copula cannot honor, or ``u`` or ``x`` has the wrong layout.
+
+    Notes
+    -----
+    A row of ``u`` with a missing value is a gap row in every factor: a step
+    of a chronological series, which a time-series backend keeps in its
+    history and a tabular one refuses.
     """
     narrowed = (
       FitControlsRosenblattBicop(device=self._device)
@@ -311,6 +317,7 @@ class RosenblattChaincop(TensorPlacement):
       self._set_placement(narrowed.device)
     self.controls = narrowed
     u_t, x_t = self._inputs(u, x)
+    u_t = spread_gaps(u_t)
     factors: list[ConditionalMargin] = []
     for k in range(1, self.d):
       factor = self._new_factor()
@@ -318,6 +325,30 @@ class RosenblattChaincop(TensorPlacement):
       factors.append(factor)
     self.factors_ = factors
     return self
+
+  def fitted_logpdf(self) -> torch.Tensor:
+    """The copula log-density at each fitted row, out of fold.
+
+    The sum of the factors'
+    :meth:`~npcc.core.margin.ConditionalMargin.fitted_logpdf`: each factor's
+    density at its own response, read off a backend that did not have it in
+    its context. For a chronological backend this is the one-step-ahead log
+    density of the copula, every factor's forecast issued from the rows
+    before.
+
+    Returns
+    -------
+    torch.Tensor, shape (n,)
+        One log density per fitted row; ``nan`` at a gap or warm-up row of
+        any factor.
+
+    Raises
+    ------
+    RuntimeError
+        If the chain has not been fitted.
+    """
+    self._check_fitted()
+    return torch.stack([f.fitted_logpdf() for f in self.factors_]).sum(dim=0)
 
   def factor_pdfs(
     self, u: torch.Tensor, /, *, x: torch.Tensor | None = None
