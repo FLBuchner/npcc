@@ -734,7 +734,7 @@ def test_a_mass_corrects_the_divergence_and_needs_its_ess(
   units = tables["mass_units"]
   unit = units[(units["arm"] == "vine") & (units["member"] == "mixture")]
   assert not unit["estimable"].any()
-  assert unit[["mass", "mass_cv", "mass_cv_se"]].isna().all(None)
+  assert unit[["mass", "mass_cv", "mass_cv_se"]].isna().all(axis=None)
 
 
 def test_the_chain_is_the_control_variate_of_a_mass(tmp_path: Path) -> None:
