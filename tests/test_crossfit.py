@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from typing import Any, Unpack, cast
 
 import pytest
@@ -13,7 +14,10 @@ from npcc.core import (
   FitControlsRosenblattBicop,
   FitControlsRosenblattVinecop,
   RosenblattBicop,
+  RosenblattChaincop,
+  RosenblattDist,
   RosenblattVinecop,
+  registry,
 )
 from npcc.core._crossfit import fold_assignment
 from npcc.core.margin import MarginOptions
@@ -57,10 +61,15 @@ def _responses(n: int, seed: int = 0) -> torch.Tensor:
   return torch.randn(n, generator=gen, dtype=torch.float64)
 
 
-def test_no_fitted_row_is_read_off_a_context_holding_its_response() -> None:
-  """``fitted_cdf`` never predicts a row from a context containing it.
+def test_iid_cross_fitting_never_puts_a_rows_response_in_its_own_context() -> (
+  None
+):
+  """The i.i.d. ``fitted_cdf`` of row ``i`` never sees row ``i``'s response.
 
-  That is the whole point of the method: a backend that has a response in
+  A recording backend logs, for every prediction, the rows it predicts and
+  the rows its context was fitted on; no predicted row may be among them.
+
+  That is what the method is for: a backend that has a response in
   its context places it better than a new one, and a copula fitted on such
   transforms is fitted on data more uniform than any it meets. Every row is
   predicted exactly once, by a model fitted on the other folds, and the
@@ -137,7 +146,9 @@ def test_cross_fitted_transforms_differ_from_the_in_sample_ones() -> None:
   pits = folded.fitted_cdf()
   assert folded.pit_folds == 5
   assert not torch.allclose(pits, in_sample.fitted_cdf())
-  torch.testing.assert_close(folded.cdf(y, x=x), before, rtol=0, atol=0)
+  # The refit on every row repeats the fit up to the least-squares solver's
+  # rounding.
+  torch.testing.assert_close(folded.cdf(y, x=x), before, rtol=0, atol=1e-12)
   assert pits is folded.fitted_cdf()
 
 
@@ -281,3 +292,109 @@ def test_the_vine_fits_its_second_tree_on_out_of_fold_h_functions(
       assert any(
         torch.allclose(tree2[:, col], h, rtol=0, atol=1e-12) for h in in_sample
       )
+
+
+class LeakSpy(LinearGaussianBackend):
+  """The linear-Gaussian backend, recording any row predicted from itself.
+
+  A row is told by its feature vector, continuous and so distinct per row:
+  a prediction whose query row is among the rows the model was last fitted
+  on read that row's response off its own context. Every instance appends
+  to the class's ledger, so one fit's margins and pairs are checked
+  together, whatever constructed them.
+  """
+
+  #: ``(instance id, rows predicted, rows predicted from themselves)``.
+  ledger: list[tuple[int, int, int]] = []  # noqa: RUF012 - shared on purpose
+  _context: set[tuple[float, ...]]
+
+  def _fit_model(self, x: torch.Tensor, z: torch.Tensor) -> None:
+    self._context = {tuple(row) for row in x.tolist()}
+    super()._fit_model(x, z)
+
+  def _predict_quantiles(
+    self, x: torch.Tensor, alphas: torch.Tensor
+  ) -> torch.Tensor:
+    rows = [tuple(row) for row in x.tolist()]
+    leaked = sum(row in self._context for row in rows)
+    LeakSpy.ledger.append((id(self), len(rows), leaked))
+    return super()._predict_quantiles(x, alphas)
+
+
+@pytest.fixture
+def leak_spy() -> Iterator[list[tuple[int, int, int]]]:
+  """Register :class:`LeakSpy` as ``"leak-spy"``; yield its cleared ledger."""
+
+  def factory(**kwargs: object) -> LeakSpy:
+    margin = {
+      k: v for k, v in kwargs.items() if k in MarginOptions.__annotations__
+    }
+    return LeakSpy(**cast("MarginOptions", margin))
+
+  LeakSpy.ledger = []
+  registry.register_backend("leak-spy", factory)
+  try:
+    yield LeakSpy.ledger
+  finally:
+    registry._REGISTRY.pop("leak-spy", None)
+
+
+def _leak_controls() -> FitControlsRosenblattVinecop:
+  return FitControlsRosenblattVinecop(
+    backend="leak-spy", transform="probit", device="cpu"
+  )
+
+
+def test_the_default_vine_fit_reads_no_edge_off_its_own_rows(
+  leak_spy: list[tuple[int, int, int]],
+) -> None:
+  """A plain ``RosenblattVinecop.fit`` never predicts a row from itself.
+
+  Nothing is asked of the caller: on the default path every edge's
+  h-functions handed to the next tree are out of fold, so no backend at any
+  edge of any tree is queried at a row its context holds. The tree-1 pairs
+  must have predicted every row, or the check is empty.
+  """
+  u = _copula_data(60, 3, seed=5)
+  structure = RVineStructure.from_order([1, 2, 3])
+  vine = RosenblattVinecop(None, structure).fit(u, _leak_controls())
+
+  assert leak_spy
+  assert all(leaked == 0 for _, _, leaked in leak_spy)
+  predicted: dict[int, int] = {}
+  for owner, rows, _ in leak_spy:
+    predicted[owner] = predicted.get(owner, 0) + rows
+  for pair in vine.pair_copulas[0]:
+    assert isinstance(pair, RosenblattBicop)
+    for margin in (pair.v_given_ux_, pair.u_given_vx_):
+      assert predicted.get(id(margin)) == 60
+
+
+@pytest.mark.parametrize("decomposition", ["vine", "chain"])
+def test_the_default_distribution_fit_reads_no_row_off_itself(
+  leak_spy: list[tuple[int, int, int]], decomposition: str
+) -> None:
+  """A plain ``RosenblattDist.fit`` never predicts a row from itself.
+
+  The margins' transforms are out of fold, and so is every vine edge's;
+  the chain needs none beyond the margins'. With regressors, each margin's
+  rows are told apart by them, so the check reaches the margins too.
+  """
+  gen = torch.Generator().manual_seed(6)
+  x = torch.randn(50, 2, generator=gen, dtype=torch.float64)
+  z = torch.randn(50, 3, generator=gen, dtype=torch.float64)
+  y = z + 0.7 * z[:, [0]] + x[:, [0]]
+  copula = (
+    RosenblattVinecop(None, RVineStructure.from_order([1, 2, 3]))
+    if decomposition == "vine"
+    else RosenblattChaincop([2, 3, 1])
+  )
+  margins = [LeakSpy(transform="identity", device="cpu") for _ in range(3)]
+  RosenblattDist(copula, margins).fit(y, _leak_controls(), x=x)
+
+  assert all(leaked == 0 for _, _, leaked in leak_spy)
+  predicted: dict[int, int] = {}
+  for owner, rows, _ in leak_spy:
+    predicted[owner] = predicted.get(owner, 0) + rows
+  for margin in margins:
+    assert predicted.get(id(margin)) == 50

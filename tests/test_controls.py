@@ -93,6 +93,7 @@ def test_to_dict_contains_all_settings() -> None:
     sinkhorn_iters=5,
     projection_grid_size=51,
     cdf_n_int=16,
+    pit_folds=3,
   )
 
   settings = controls.to_dict()
@@ -109,6 +110,7 @@ def test_to_dict_contains_all_settings() -> None:
     "sinkhorn_iters": 5,
     "projection_grid_size": 51,
     "cdf_n_int": 16,
+    "pit_folds": 3,
   }
 
 
