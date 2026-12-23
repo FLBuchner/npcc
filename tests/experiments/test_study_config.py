@@ -270,6 +270,39 @@ def test_a_grown_axis_keeps_the_signature(
   assert {c.key for c in config.cells()} <= {c.key for c in grown.cells()}
 
 
+def test_a_backend_stops_at_its_largest_d() -> None:
+  """A capped backend must form no cell above its cap, and resume as before.
+
+  S1 runs TabICL and Nori at d <= 10 only; a cap that formed their d = 20
+  cells anyway would spend the budget on cells the design leaves out, and
+  one that entered the signature would refuse the resume of a run whose
+  cap was set after it started.
+  """
+  capped = StudyConfig(
+    name="cap",
+    settings=("iid",),
+    dims=(5, 20),
+    ns=(100,),
+    reps=2,
+    backends=("tabpfn-quantiles", "tabicl"),
+    dgps=(DgpSpec("a", "A"),),
+    backend_max_d={"tabicl": 10},
+  )
+  assert capped.backends_at(20) == ("tabpfn-quantiles",)
+  assert [(c.rep, c.d, c.backend) for c in capped.cells()] == [
+    (rep, d, backend)
+    for rep in (0, 1)
+    for d, backend in ((5, "tabpfn-quantiles"), (5, "tabicl"))
+    + ((20, "tabpfn-quantiles"),)
+  ]
+  uncapped = replace(capped, backend_max_d={})
+  assert capped.signature(0) == uncapped.signature(0)
+  with pytest.raises(ValueError, match="keyed by the study's backends"):
+    replace(capped, backend_max_d={"nori": 10})
+  with pytest.raises(ValueError, match="at least one d"):
+    replace(capped, backend_max_d={"tabicl": 4})
+
+
 def test_a_decomposition_stops_at_its_largest_d(
   register_hermetic_backends: None,
 ) -> None:
@@ -396,3 +429,21 @@ def test_s1_d20_rep0_runs_s1s_own_cells() -> None:
   for cell in pilot.cells():
     ours = cell_seeds(cell, pilot, 317)
     assert ours == cell_seeds(by_key[cell.key], s1, 317)
+
+
+def test_s1_runs_its_decided_grid_replicate_major() -> None:
+  """S1's one resumed run must produce exactly the decided grid, by replicate.
+
+  TabICL and Nori are too slow at d = 20, so the grid holds them at d <= 10
+  only; and a run cut off before its last replicate must leave a balanced
+  design, which it does only if every cell of a replicate runs before any of
+  the next.
+  """
+  s1 = load_study(_ROOT / "configs" / "study_s1.toml")
+  cells = s1.cells()
+  assert len(cells) == 10 * 3 * 3 * (2 * 3 + 1)
+  assert {c.backend for c in cells if c.d == 20} == {"tabpfn-quantiles"}
+  assert [c.rep for c in cells] == sorted(c.rep for c in cells)
+  per_rep = {r: [c for c in cells if c.rep == r] for r in range(s1.reps)}
+  first = [replace(c, rep=0) for c in per_rep[0]]
+  assert all([replace(c, rep=0) for c in per_rep[r]] == first for r in per_rep)

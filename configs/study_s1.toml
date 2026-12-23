@@ -1,6 +1,8 @@
 # S1, the conditional i.i.d. study: the mixture, simplified vine and
 # non-simplified vine DGPs, chain and vine (K = 5) on each tabular backend,
-# against the independence copula on the same margins. The repetitions are
+# against the independence copula on the same margins. TabICL and Nori run at
+# d = 5 and 10 only, TabPFN at every d. The cells run replicate-major, so a
+# run cut short leaves whole replicates. The repetitions are
 # settled by the timing pilot P0; the test design is 2^13 Sobol points, with
 # the nested first 2^11 and 2^12 also scored. Should the vine at d = 20
 # get fewer repetitions, set decomposition_max_d = { vine = 10 } here and run
@@ -17,6 +19,7 @@ d = [5, 10, 20]
 n = [500, 1000, 2000]
 reps = 10
 backends = ["tabpfn-quantiles", "tabicl", "nori"]
+backend_max_d = { tabicl = 10, nori = 10 }
 test_points = 8192
 test_prefixes = [2048, 4096]
 
