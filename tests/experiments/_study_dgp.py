@@ -3,8 +3,7 @@
 It satisfies the runner's ``ConditionalDGP`` protocol: ``Y | x`` is normal
 with every pair at correlation ``rho(x1) = rho + 0.3 (x1 - 1/2)`` and every
 mean at ``x2 - 1/2``. With ``fixed_x`` it draws no covariates and is the
-law at that covariate value, a covariate left out sitting at ``1/2``. Its
-test design, :func:`sobol_test_points`, stands in for the DGP module's.
+law at that covariate value, a covariate left out sitting at ``1/2``.
 """
 
 from __future__ import annotations
@@ -49,6 +48,7 @@ class GaussianTruth:
     self.rho = rho
     self.fixed_x = fixed_x
     self.p = 0 if fixed_x is not None else 2
+    self.n_uniforms = d
 
   def _full(self, x: torch.Tensor) -> torch.Tensor:
     if self.fixed_x is None:
@@ -70,6 +70,11 @@ class GaussianTruth:
 
   def sample(self, x: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
     z = torch.randn(x.shape[0], self.d, generator=generator, dtype=x.dtype)
+    return self.from_normal_scores(z, x)
+
+  def from_uniforms(self, w: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    w = w.clamp(1e-12, 1.0 - 1e-12)
+    z = math.sqrt(2.0) * torch.erfinv(2.0 * w - 1.0)
     return self.from_normal_scores(z, x)
 
   def from_normal_scores(
@@ -114,20 +119,3 @@ def draw_dgp(
   if fixed_x is not None:
     fixed = (fixed_x.get("x1", 0.5), fixed_x.get("x2", 0.5))
   return GaussianTruth(d, rho + shift, fixed)
-
-
-def sobol_test_points(
-  dgp: GaussianTruth, *, m: int, seed: int
-) -> tuple[torch.Tensor, torch.Tensor]:
-  """Joint test points from a scrambled Sobol sequence, nested in ``m``.
-
-  The first ``p`` coordinates are the covariates, the next ``d`` the
-  response's normal scores, mapped through the inverse Rosenblatt map.
-  """
-  engine = torch.quasirandom.SobolEngine(
-    dgp.p + dgp.d, scramble=True, seed=seed
-  )
-  q = engine.draw(m, dtype=torch.float64).clamp(1e-12, 1.0 - 1e-12)
-  x = q[:, : dgp.p]
-  z = math.sqrt(2.0) * torch.erfinv(2.0 * q[:, dgp.p :] - 1.0)
-  return x, dgp.from_normal_scores(z, x)

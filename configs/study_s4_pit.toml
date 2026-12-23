@@ -12,8 +12,8 @@ backends = ["tabpfn-quantiles", "tabicl", "nori"]
 pit_folds = [1, 5]
 
 [[study.dgps]]
-label = "simplified"
-kind = "A"
+label = "vine"
+kind = "vine"
 
 [study.reference]
 backend = "tabpfn-quantiles"

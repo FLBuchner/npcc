@@ -28,13 +28,14 @@ from npcc.core import (
 )
 from npcc.core.margin import MarginOptions
 from npcc.experiments.config import RunConfig
+from npcc.experiments.dgps import sobol_test_points
 from npcc.experiments.study import cli, runner
 from npcc.experiments.study.config import Cell, DgpSpec, StudyConfig
 from tests.conftest import LinearGaussianBackend
 from tests.experiments import _study_dgp
 
 TRUTHS = runner.Truths(
-  draw_dgp=_study_dgp.draw_dgp, test_points=_study_dgp.sobol_test_points
+  draw_dgp=_study_dgp.draw_dgp, test_points=sobol_test_points
 )
 
 

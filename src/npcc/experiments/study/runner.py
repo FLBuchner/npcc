@@ -46,7 +46,6 @@ import logging
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from importlib import import_module
 from pathlib import Path
 from typing import Any, cast
 
@@ -82,7 +81,11 @@ from npcc.experiments._study import (
   write_table,
 )
 from npcc.experiments.config import RunConfig
-from npcc.experiments.dgps import ConditionalDGP, draw_dgp
+from npcc.experiments.dgps import (
+  ConditionalDGP,
+  draw_dgp,
+  sobol_test_points,
+)
 from npcc.experiments.study._timing import StepTimer
 from npcc.experiments.study.config import (
   TLL,
@@ -114,7 +117,6 @@ __all__ = [
   "read_cell_tables",
   "run_study",
   "score_cell",
-  "sobol_test_points",
   "summarize_study",
 ]
 
@@ -155,41 +157,6 @@ DrawDgp = Callable[..., ConditionalDGP]
 #: ``test_points(dgp, *, m, seed) -> (x, y)``, the first points of any
 #: size a prefix of the larger.
 TestPoints = Callable[..., tuple[torch.Tensor, torch.Tensor]]
-
-
-def sobol_test_points(
-  dgp: ConditionalDGP, *, m: int, seed: int
-) -> tuple[torch.Tensor, torch.Tensor]:
-  """``npcc.experiments.dgps.sobol_test_points``, looked up when called.
-
-  Parameters
-  ----------
-  dgp : ConditionalDGP
-      The truth.
-  m : int
-      The number of points.
-  seed : int
-      The scrambling seed.
-
-  Returns
-  -------
-  x : torch.Tensor, shape (m, p)
-      The covariate rows.
-  y : torch.Tensor, shape (m, d)
-      One response per row, drawn from the truth.
-
-  Raises
-  ------
-  NotImplementedError
-      If :mod:`npcc.experiments.dgps` does not provide it.
-  """
-  found = vars(import_module("npcc.experiments.dgps")).get("sobol_test_points")
-  if found is None:
-    raise NotImplementedError(
-      "npcc.experiments.dgps must provide sobol_test_points(dgp, *, m, seed), "
-      "the joint Sobol test design of the plan; it does not yet"
-    )
-  return cast("TestPoints", found)(dgp, m=m, seed=seed)
 
 
 @dataclass(frozen=True)
@@ -234,9 +201,9 @@ def _check_truth(dgp: ConditionalDGP, setting: str, label: str, d: int) -> None:
 def check_dgps(config: StudyConfig, truths: Truths = DGPS) -> None:
   """Draw every DGP and a few test points once, before any cell runs.
 
-  A parameter ``draw_dgp`` refuses, a truth with covariates in the
-  unconditional setting, or a missing test design then fails the run at its
-  start rather than in its first cell of that DGP.
+  A parameter ``draw_dgp`` refuses, or a truth with covariates in the
+  unconditional setting, then fails the run at its start rather than in its
+  first cell of that DGP.
 
   Parameters
   ----------

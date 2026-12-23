@@ -12,5 +12,5 @@ backends = ["tabpfn-quantiles", "tabicl", "nori"]
 decomposition_max_d = { vine = 20 }
 
 [[study.dgps]]
-label = "simplified"
-kind = "A"
+label = "vine"
+kind = "vine"

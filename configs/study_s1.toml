@@ -15,15 +15,15 @@ backends = ["tabpfn-quantiles", "tabicl", "nori"]
 
 [[study.dgps]]
 label = "mixture"
-kind = "C"
+kind = "mixture"
 
 [[study.dgps]]
-label = "simplified"
-kind = "A"
+label = "vine"
+kind = "vine"
 
 [[study.dgps]]
-label = "nonsimplified"
-kind = "B"
+label = "nsvine"
+kind = "nsvine"
 
 [study.reference]
 backend = "tabpfn-quantiles"

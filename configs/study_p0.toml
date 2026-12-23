@@ -15,8 +15,8 @@ test_points = 16384
 test_prefixes = [2048, 4096, 8192]
 
 [[study.dgps]]
-label = "simplified"
-kind = "A"
+label = "vine"
+kind = "vine"
 
 [study.reference]
 backend = "tabpfn-quantiles"

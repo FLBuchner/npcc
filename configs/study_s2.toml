@@ -13,18 +13,18 @@ references = ["tll"]
 
 [[study.dgps]]
 label = "mixture"
-kind = "C"
-unconditional_params = { fixed_x = { x1 = 0.5 } }
+kind = "mixture"
+unconditional_params = { fixed_x = {} }
 
 [[study.dgps]]
-label = "simplified"
-kind = "A"
-unconditional_params = { fixed_x = { x1 = 0.5 } }
+label = "vine"
+kind = "vine"
+unconditional_params = { fixed_x = {} }
 
 [[study.dgps]]
-label = "nonsimplified"
-kind = "B"
-unconditional_params = { fixed_x = { x1 = 0.5 } }
+label = "nsvine"
+kind = "nsvine"
+unconditional_params = { fixed_x = {} }
 
 [study.reference]
 backend = "tabpfn-quantiles"

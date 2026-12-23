@@ -30,7 +30,7 @@ backends = ["normal-quantile"]
 
 [[study.dgps]]
 label = "a"
-kind = "A"
+kind = "vine"
 unconditional_params = {{ fixed_x = {{ x1 = 0.5 }} }}
 """
 
@@ -222,7 +222,11 @@ def test_the_tll_reference_runs_in_unconditional_cells_of_its_own(
 
 @pytest.mark.parametrize(
   "path",
-  sorted((_ROOT / "configs" / "study").glob("*.toml")),
+  # The new runner's configs; the older study_*.toml belong to other runners.
+  [
+    _ROOT / "configs" / f"study_{name}.toml"
+    for name in ("example", "p0", "s1", "s2", "s4_k", "s4_pit", "s5")
+  ],
   ids=lambda p: p.stem,
 )
 def test_every_shipped_study_config_loads(path: Path) -> None:
