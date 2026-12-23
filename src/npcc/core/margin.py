@@ -41,6 +41,37 @@ from npcc.core._placement import TensorPlacement, default_batch_size
 from npcc.core._quantile_table import QuantileTable, normal_scores
 from npcc.core._transform import Transform, normal_cdf, resolve_transform
 
+#: Number of points the auxiliary feature of an unconditional fit is averaged
+#: over at prediction; see :class:`ConditionalMargin`.
+AUXILIARY_NODES = 5
+
+
+def auxiliary_nodes(
+  *, dtype: torch.dtype, device: torch.device
+) -> torch.Tensor:
+  """The points the auxiliary feature is averaged over at prediction.
+
+  The ``K`` quantiles ``Phi^{-1}((k - 1/2) / K)`` of ``N(0, 1)``, the
+  auxiliary feature's law, with ``K`` = :data:`AUXILIARY_NODES`: an
+  equal-weight quadrature of that law, symmetric about its median.
+
+  Parameters
+  ----------
+  dtype : torch.dtype
+      Floating dtype of the result.
+  device : torch.device
+      Device of the result.
+
+  Returns
+  -------
+  torch.Tensor
+      The nodes, ascending, shape ``(AUXILIARY_NODES,)``.
+  """
+  levels = (
+    torch.arange(AUXILIARY_NODES, dtype=torch.float64) + 0.5
+  ) / AUXILIARY_NODES
+  return torch.special.ndtri(levels).to(dtype=dtype, device=device)
+
 
 @dataclass(frozen=True)
 class QuantileTableConfig:
@@ -225,14 +256,18 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
   declares :attr:`requires_features`, and is then fitted on one auxiliary
   feature: ``xi_1, ..., xi_n`` drawn independently and identically from
   ``N(0, 1)``, independently of the responses, by a CPU generator seeded with
-  :attr:`noise_feature_seed`. Every prediction without ``x`` is read at
-  ``xi = 0``, the median of its law. Since ``xi`` is independent of ``Y``,
+  :attr:`noise_feature_seed`. Since ``xi`` is independent of ``Y``,
   ``F_{Y | xi} = F_Y`` for every ``xi``, so the feature leaves the estimand
   unchanged: the backend is handed an uninformative input it needs, not a
-  conditioning variable. The feature is a function of ``n`` and the seed
-  alone, so the fit is as deterministic as the backend is. A backend that
-  does not require features is fitted on a constant column instead, unless
-  the seed is set.
+  conditioning variable. A fitted backend's answer still varies with the
+  ``xi`` it is read at, so every prediction averages it out: the quantile
+  function is the mean of the backend's quantile functions at the
+  :data:`AUXILIARY_NODES` points ``xi_k = Phi^{-1}((k - 1/2) / K)``,
+  ``k = 1, ..., K``, which is again a quantile function. Such a margin is
+  evaluated without ``x``, and refuses one. The feature is a function of
+  ``n`` and the seed alone, so the fit is as deterministic as the backend
+  is. A backend that does not require features is fitted on a constant
+  column instead, unless the seed is set.
   """
 
   supports_covariates: bool = True
@@ -246,6 +281,9 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
   #: that does refuses an unconditional fit unless
   #: :attr:`noise_feature_seed` is set; see the class's notes.
   requires_features: bool = False
+  #: Whether the last fit drew the auxiliary feature, which every prediction
+  #: then averages out.
+  _auxiliary: bool = False
 
   transform: Transform
   quantile_table_config: QuantileTableConfig
@@ -403,9 +441,10 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
 
     An absent ``x`` becomes a single column of zeros rather than a zero-width
     one: the inner regressors are third-party estimators that require at least
-    one feature. It is the row every unconditional prediction is read at --
-    the median of the auxiliary feature when the fit drew one, and otherwise
-    the constant the backend was fitted on; see the class's notes.
+    one feature. It is the row every unconditional prediction is read at:
+    the constant the backend was fitted on, or, when the fit drew the
+    auxiliary feature, a placeholder each prediction replaces by the nodes
+    it averages over; see the class's notes.
 
     The layout is upstream's:
     :func:`pyvinecopulib.core.extend.prepare_covariates` performs the check
@@ -454,8 +493,10 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     Raises
     ------
     ValueError
-        If ``x`` is not two-dimensional.
+        If ``x`` is not two-dimensional, or the margin was fitted without
+        covariates, on the auxiliary feature.
     """
+    self._refuse_unconditional_x(x)
     x_t = self._prep(x)
 
     if x_t.ndim != 2:
@@ -535,6 +576,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     z_t = self._transform_y(y_t)
 
     self._fitted = False
+    self._auxiliary = x is None and self.noise_feature_seed is not None
     self._last_table = None
     self._fit_rows = None
     self._fitted_values = None
@@ -859,7 +901,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     for start in range(0, n_obs, effective_batch_size):
       end = min(start + effective_batch_size, n_obs)
 
-      quantiles = self._predict_quantiles(distinct[start:end], alphas)
+      quantiles = self._predict_rows(distinct[start:end], alphas)
 
       expected_shape = (end - start, n_alphas)
 
@@ -890,6 +932,39 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     )
     return out
 
+  def _predict_rows(
+    self, x: torch.Tensor, alphas: torch.Tensor
+  ) -> torch.Tensor:
+    """Predict a chunk's quantiles, averaging out the auxiliary feature.
+
+    After an unconditional fit on the auxiliary feature, every row is the
+    unconditional query, so each gets the mean of the quantile rows predicted
+    at the :data:`AUXILIARY_NODES` nodes, each sorted first so the mean is a
+    quantile function; see the class's notes.
+    """
+    if not self._auxiliary:
+      return self._predict_quantiles(x, alphas)
+    nodes = auxiliary_nodes(dtype=x.dtype, device=x.device).unsqueeze(1)
+    quantiles = self._predict_quantiles(nodes, alphas)
+    expected = (nodes.shape[0], alphas.shape[0])
+    if quantiles.shape != expected:
+      raise RuntimeError(
+        "_predict_quantiles must return shape (n_chunk, n_alphas); "
+        f"got {tuple(quantiles.shape)}, expected {expected}."
+      )
+    mean = quantiles.sort(dim=1).values.mean(dim=0, keepdim=True)
+    return mean.expand(x.shape[0], -1)
+
+  def _refuse_unconditional_x(self, x: torch.Tensor | None) -> None:
+    """Refuse covariates at a margin fitted on the auxiliary feature."""
+    if x is not None and self._auxiliary:
+      raise ValueError(
+        f"{type(self).__name__} fitted without x must be evaluated without "
+        f"x; got x of shape {tuple(x.shape)}. It was fitted on the auxiliary "
+        "feature, which every prediction averages out; refit it on the "
+        "covariates to condition on them."
+      )
+
   def _rows(
     self, values: torch.Tensor, x: torch.Tensor | None, name: str
   ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -898,6 +973,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     The values are placed as well as the rows: the table is predicted on this
     margin's device, so a response left on another one would meet it there.
     """
+    self._refuse_unconditional_x(x)
     values_t = self._prep(values).reshape(-1)
     x_t = self._conditioning(values_t, x)
 

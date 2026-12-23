@@ -18,6 +18,7 @@ import torch
 from npcc import QuantileTableConfig, TabPFNQuantileBackend, create_backend
 from npcc.core import ConditionalMargin
 from npcc.core.backends._history import OneStepMargin
+from npcc.core.margin import auxiliary_nodes
 from tests.conftest import (
   ARForecaster,
   FeatureHungryBackend,
@@ -25,6 +26,9 @@ from tests.conftest import (
   NormalQuantileBackend,
   normal_density_y,
 )
+
+#: The nodes the auxiliary feature is averaged over, as a column of rows.
+NODES = auxiliary_nodes(dtype=torch.float64, device=torch.device("cpu"))
 
 
 def responses(n: int = 60, seed: int = 3) -> torch.Tensor:
@@ -58,13 +62,13 @@ def test_an_unconditional_fit_without_the_seed_is_refused_naming_it() -> None:
   assert not margin.is_fitted
 
 
-def test_the_auxiliary_feature_is_drawn_from_the_seed_and_read_at_zero() -> (
+def test_the_auxiliary_feature_is_drawn_from_the_seed_and_read_at_nodes() -> (
   None
 ):
-  """The backend is fitted on ``N(0, 1)`` draws and predicts at their median.
+  """The backend is fitted on ``N(0, 1)`` draws and predicts at fixed nodes.
 
   A fit on a constant column is refused by the real learners; a prediction
-  at anything other than one fixed row would make the margin a different
+  at anything other than fixed rows would make the margin a different
   distribution at every call.
   """
   y = responses()
@@ -79,9 +83,62 @@ def test_the_auxiliary_feature_is_drawn_from_the_seed_and_read_at_zero() -> (
 
   margin.cdf(responses(5, seed=4))
   assert len(margin.predicted_at) == 1
-  torch.testing.assert_close(
-    margin.predicted_at[0], torch.zeros((1, 1), dtype=torch.float64)
+  torch.testing.assert_close(margin.predicted_at[0], NODES.unsqueeze(1))
+
+
+class ScaleByFeature(ConditionalMargin):
+  """Predicts ``Normal(0, (1 + xi^2)^2)`` at feature ``xi``.
+
+  Its spread depends on where it is read, so the read-out of an
+  unconditional fit shows in its answers.
+  """
+
+  requires_features = True
+
+  def _fit_model(self, x: torch.Tensor, z: torch.Tensor) -> None:
+    return None
+
+  def _predict_quantiles(
+    self, x: torch.Tensor, alphas: torch.Tensor
+  ) -> torch.Tensor:
+    scale = 1.0 + x[:, :1].square()
+    return scale * torch.special.ndtri(alphas).unsqueeze(0)
+
+
+def test_a_prediction_averages_the_quantile_functions_over_the_nodes() -> None:
+  """The auxiliary feature is averaged out, not read at one value.
+
+  A backend's answer varies with the feature value it is read at, though the
+  truth does not; read at one value, it keeps that value's error. The mean
+  of the quantile functions at the nodes is the quantile function of
+  ``Normal(0, s^2)`` with ``s`` the nodes' mean of ``1 + xi^2``.
+  """
+  margin = ScaleByFeature(
+    transform="identity", device="cpu", noise_feature_seed=0
   )
+  margin.fit(responses())
+  p = torch.tensor([0.1, 0.5, 0.8], dtype=torch.float64)
+
+  scale = (1.0 + NODES.square()).mean()
+
+  torch.testing.assert_close(
+    margin.icdf(p), scale * torch.special.ndtri(p), rtol=1e-6, atol=1e-6
+  )
+
+
+def test_a_margin_fitted_on_the_auxiliary_feature_refuses_x() -> None:
+  """Covariates at evaluation would be read as the auxiliary feature.
+
+  The backend never saw them, so any answer would be that of an arbitrary
+  value of a feature that carries nothing about the response.
+  """
+  margin = hungry(0, pit_folds=1).fit(responses())
+  x = torch.zeros((3, 1), dtype=torch.float64)
+
+  with pytest.raises(ValueError, match="evaluated without x"):
+    margin.pdf(responses(3), x=x)
+  with pytest.raises(ValueError, match="evaluated without x"):
+    margin.cdf_grid(responses(4), x=x)
 
 
 def test_the_same_seed_gives_the_same_margin_and_another_one_does_not() -> None:
@@ -122,9 +179,8 @@ def test_each_fold_is_fitted_on_its_rows_of_the_auxiliary_feature() -> None:
   assert sum(fold.shape[0] for fold in folds) == 4 * y.shape[0]
   for fold in folds:
     assert bool(torch.isin(fold, full).all())
-  assert all(bool((rows == 0).all()) for rows in margin.predicted_at), (
-    "every fold is read where the margin is read"
-  )
+  for rows in margin.predicted_at:
+    torch.testing.assert_close(rows, NODES.unsqueeze(1))
 
 
 def test_duplicate_responses_share_a_fold_despite_the_feature() -> None:
