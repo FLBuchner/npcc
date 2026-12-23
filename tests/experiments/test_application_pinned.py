@@ -6,6 +6,11 @@ with Td and w derived and a 5d design, out-of-fold training PITs, float32
 quantiles, the (T, RH, p) subset and the projected log score. A change to
 the code must leave its margins and copula scores as they were, so the run's
 numbers stay what the merged code computes.
+
+The vine-mixture arms and the chain arm's sample scores were re-pinned when
+vines began fitting their later trees on out-of-fold h-functions and the
+chain moved into ``npcc.core``, drawing from torch's seeded generator; the
+margins and the chain's densities did not move.
 """
 
 from __future__ import annotations

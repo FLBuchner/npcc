@@ -43,6 +43,9 @@ class NoriBackend(ConditionalMargin):
     Device used by Nori and returned tensors.
   batch_size
     Maximum number of conditioning rows evaluated in one prediction call.
+  pit_folds
+    Number of folds the fitted rows' probability integral transforms are
+    cross-fitted over.
   **nori_kwargs
     Additional arguments passed to ``NoriRegressor``.
   """
@@ -57,6 +60,7 @@ class NoriBackend(ConditionalMargin):
     eps: float = 1e-6,
     device: str | torch.device | None = None,
     batch_size: int | None = None,
+    pit_folds: int = 5,
     **nori_kwargs: Any,  # noqa: ANN401 - forwarded to NoriRegressor
   ) -> None:
     super().__init__(
@@ -65,6 +69,7 @@ class NoriBackend(ConditionalMargin):
       eps=eps,
       device=device,
       batch_size=batch_size,
+      pit_folds=pit_folds,
     )
     self.nori_kwargs = dict(nori_kwargs)
     self.nori_kwargs.setdefault("device", str(self._device))

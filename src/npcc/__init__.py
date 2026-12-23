@@ -6,11 +6,13 @@ supported import path in its own right.
 
 from npcc.core.backends.tabpfn_quantile import TabPFNQuantileBackend
 from npcc.core.bicop import RosenblattBicop
+from npcc.core.chaincop import RosenblattChaincop, draw_orders
 from npcc.core.controls import (
   FitControlsRosenblattBicop,
   FitControlsRosenblattVinecop,
   Transform,
 )
+from npcc.core.dist import RosenblattDist
 from npcc.core.errors import (
   BackendError,
   EstimatorConfigError,
@@ -20,6 +22,7 @@ from npcc.core.errors import (
   UnknownBackendError,
 )
 from npcc.core.margin import ConditionalMargin, QuantileTableConfig
+from npcc.core.mixture import RosenblattMixture, mixture_log_density
 from npcc.core.registry import (
   BackendSpec,
   available_backends,
@@ -29,8 +32,11 @@ from npcc.core.registry import (
   validate_backend_kwargs,
 )
 from npcc.core.rolling import RollingVines, fit_rolling_vines
-from npcc.core.vinecop import RosenblattVinecop
-from npcc.core.vinedist import RosenblattVinedist
+from npcc.core.vinecop import (
+  RosenblattVinecop,
+  select_structure,
+  weighted_random_structure,
+)
 
 __all__ = [
   "BackendError",
@@ -45,15 +51,21 @@ __all__ = [
   "QuantileTableConfig",
   "RollingVines",
   "RosenblattBicop",
+  "RosenblattChaincop",
+  "RosenblattDist",
+  "RosenblattMixture",
   "RosenblattVinecop",
-  "RosenblattVinedist",
   "TabPFNQuantileBackend",
   "Transform",
   "UnknownBackendError",
   "available_backends",
   "create_backend",
   "documented_n_range",
+  "draw_orders",
   "fit_rolling_vines",
+  "mixture_log_density",
   "register_backend",
+  "select_structure",
   "validate_backend_kwargs",
+  "weighted_random_structure",
 ]

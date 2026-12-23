@@ -5,8 +5,8 @@ A truth, its random-structure competitor and its test set are keyed on
 copula and the same test points and the curve over ``n`` is comparable.
 
 Every arm estimates the joint distribution on the data scale, margins and
-copula together: the NPCC arms as a :class:`~npcc.core.vinedist.
-RosenblattVinedist` whose margins and pairs all see ``x``, and ``tll`` as a
+copula together: the NPCC arms as a :class:`~npcc.core.dist.
+RosenblattDist` whose margins and pairs all see ``x``, and ``tll`` as a
 :class:`pyvinecopulib.Vinedist` with kernel-density margins and TLL pairs on
 the true structure, neither of which sees ``x``.
 
@@ -29,13 +29,14 @@ average member and against its first, the selected structure.
 
 **Chain.** ``chain`` asks what a vine adds at all. On the same fitted margins
 it fits ``min(chain_k, d!)`` chain-rule copula densities
-(:class:`~npcc.experiments.chain.ChainCopula`), each along a variable order,
+(:class:`~npcc.core.chaincop.RosenblattChaincop`), each along a variable order,
 the orders distinct and drawn uniformly per ``(d, rep)``
 (:func:`chain_orders`), and scores their
 equal-weight mixture exactly as ``mixture`` scores its vines. Each order is
 also scored on its own, as the arm ``chain-m<k>``. Factor ``k`` of an order
 conditions on the earlier scores and ``x`` together and has a torch seed of
-its own (:func:`chain_factor_seeds`).
+its own (:func:`chain_factor_seeds`), the first of which seeds the
+order's fit.
 
 **GAM vines.** E2b's arms are fitted in R by the grid's ``gamvine_script``,
 one script run per arm and cell (:mod:`~npcc.experiments._external_vine`),
@@ -80,13 +81,18 @@ from pyvinecopulib.core import (
   NonSimplifiedContext,
   SimplifiedContext,
 )
-from pyvinecopulib.core.extend import to_numpy
 
+from npcc.core.chaincop import RosenblattChaincop, draw_orders
 from npcc.core.controls import FitControlsRosenblattVinecop
+from npcc.core.dist import RosenblattDist
 from npcc.core.margin import ConditionalMargin, QuantileTableConfig
+from npcc.core.mixture import mixture_log_density
 from npcc.core.registry import create_backend
-from npcc.core.vinecop import RosenblattVinecop
-from npcc.core.vinedist import RosenblattVinedist
+from npcc.core.vinecop import (
+  RosenblattVinecop,
+  select_structure,
+  weighted_random_structure,
+)
 from npcc.experiments import (
   _external,
   _external_vine,
@@ -103,7 +109,6 @@ from npcc.experiments._study import (
   summarize,
   sweep,
 )
-from npcc.experiments.chain import ChainCopula, draw_orders
 from npcc.experiments.config import EstimatorSpec, RunConfig
 from npcc.experiments.vine_config import (
   GAMVINE_ARMS,
@@ -193,7 +198,7 @@ def chain_orders(base_seed: int, d: int, rep: int, k: int) -> list[list[int]]:
   -------
   list of list of int
       ``min(k, d!)`` distinct orders by
-      :func:`~npcc.experiments.chain.draw_orders`, order ``j`` (1-based)
+      :func:`~npcc.core.chaincop.draw_orders`, order ``j`` (1-based)
       from the seed ``derive_seed(base_seed, "chain", d, rep, j)``: where no
       draw repeats, exactly the orders each seed's first draw gives.
   """
@@ -229,23 +234,6 @@ def chain_factor_seeds(
   ]
 
 
-def mixture_log_density(member_logs: torch.Tensor) -> torch.Tensor:
-  """The log-density of the members' equal-weight mixture.
-
-  Parameters
-  ----------
-  member_logs : torch.Tensor, shape (k, n)
-      Each member's log-density at the same ``n`` points.
-
-  Returns
-  -------
-  torch.Tensor, shape (n,)
-      ``log((1 / k) * sum_j exp(member_logs[j]))``, computed without leaving
-      log space, so members that underflow in density still count.
-  """
-  return torch.logsumexp(member_logs, dim=0) - math.log(member_logs.shape[0])
-
-
 def joint_log_densities(
   copula_logs: torch.Tensor, margin_logs: list[torch.Tensor]
 ) -> tuple[torch.Tensor, torch.Tensor]:
@@ -255,7 +243,7 @@ def joint_log_densities(
   margins' times the mixture of the copula densities. Each margin term is
   added after the copula term, in variable order, as
   ``VinedistBase.logpdf`` adds them, so a member's log-density is the one
-  :class:`~npcc.core.vinedist.RosenblattVinedist` gives for that member.
+  :class:`~npcc.core.dist.RosenblattDist` gives for that member.
 
   Parameters
   ----------
@@ -278,64 +266,6 @@ def joint_log_densities(
     mixture = mixture + term
     members = members + term
   return mixture, members
-
-
-def select_structure(u: torch.Tensor) -> pv.RVineStructure:
-  """The structure Dissmann's algorithm with TLL pairs selects on ``u``.
-
-  E3d's ``tll-ns`` call (``scripts/paper/e3/e3d_npcc_fit.py``): pyvinecopulib's
-  compiled selection with TLL as the only family, otherwise default
-  controls, on one thread. It sees the copula-scale data only, not ``x``.
-
-  Parameters
-  ----------
-  u : torch.Tensor, shape (n, d)
-      Copula-scale observations.
-
-  Returns
-  -------
-  pyvinecopulib.RVineStructure
-      The selected structure.
-  """
-  controls = pv.FitControlsVinecop(
-    family_set=[pv.BicopFamily.tll], num_threads=1
-  )
-  data = to_numpy(u, dtype=np.float64)
-  # pyvinecopulib's compiled `Vinecop` is untyped here.
-  selected = pv.Vinecop.from_data(data, controls=controls).structure
-  return cast("pv.RVineStructure", selected)
-
-
-def weighted_random_structure(u: torch.Tensor, seed: int) -> pv.RVineStructure:
-  """A structure of weighted random spanning trees on ``u``.
-
-  :func:`select_structure`'s call with pyvinecopulib's ``random_weighted``
-  tree algorithm: each tree is a random spanning tree whose chance grows with
-  its edges' ``|Kendall's tau|``, rather than the maximum one. TLL pairs and
-  one thread, as there; ``x`` is not seen.
-
-  Parameters
-  ----------
-  u : torch.Tensor, shape (n, d)
-      Copula-scale observations.
-  seed : int
-      The draw's seed; the same ``u`` and seed give the same structure.
-
-  Returns
-  -------
-  pyvinecopulib.RVineStructure
-      The drawn structure.
-  """
-  controls = pv.FitControlsVinecop(
-    family_set=[pv.BicopFamily.tll],
-    tree_algorithm="random_weighted",
-    seeds=[seed],
-    num_threads=1,
-  )
-  data = to_numpy(u, dtype=np.float64)
-  # pyvinecopulib's compiled `Vinecop` is untyped here.
-  drawn = pv.Vinecop.from_data(data, controls=controls).structure
-  return cast("pv.RVineStructure", drawn)
 
 
 def regime_fingerprint() -> dict[str, list[float]]:
@@ -433,6 +363,7 @@ def _new_margins(
       device=controls.device,
       batch_size=controls.batch_size,
       backend_kwargs=controls.backend_kwargs,
+      pit_folds=controls.pit_folds,
     )
     for _ in range(d)
   ]
@@ -448,11 +379,11 @@ def _fit_npcc(
   device: str | None,
   projection_grid_size: int,
   batch_size: int | None,
-) -> tuple[RosenblattVinedist, RosenblattVinecop, float]:
+) -> tuple[RosenblattDist, RosenblattVinecop, float]:
   """Fit one NPCC arm; return the distribution, its copula, the selection time.
 
   With ``structure=None`` the margins are fitted first, as
-  :meth:`RosenblattVinedist.fit` fits them, and :func:`select_structure`
+  :meth:`RosenblattDist.fit` fits them, and :func:`select_structure`
   picks the structure from their probability integral transforms. The vine
   is then fitted on it, and the two parts are composed. The selection time
   is ``nan`` when a structure is given.
@@ -469,34 +400,34 @@ def _fit_npcc(
   margins = _new_margins(controls, y.shape[1])
   if structure is not None:
     vine = RosenblattVinecop(None, structure, device=device, context=context)
-    dist = RosenblattVinedist(vine, margins).fit(y, controls, x=x)
+    dist = RosenblattDist(vine, margins).fit(y, controls, x=x)
     return dist, vine, math.nan
-  # `RosenblattVinedist.fit` in two halves, with the selection between them:
+  # `RosenblattDist.fit` in two halves, with the selection between them:
   # each margin is fitted on its column with no margin controls, and the
-  # copula on the transforms `copula_data` assembles from those margins.
+  # copula on their out-of-fold transforms, `fitted_copula_data`.
   for j, margin in enumerate(margins):
     margin.fit(y[:, j], None, x=x)
-  u = RosenblattVinedist.copula_data(margins, y, x=x)
+  u = RosenblattDist.fitted_copula_data(margins, y, x=x)
   t0 = perf_counter()
   structure = select_structure(u)
   selection_time = perf_counter() - t0
   vine = RosenblattVinecop(None, structure, device=device, context=context)
   vine.fit(u, controls, x=x)
-  return RosenblattVinedist(vine, margins), vine, selection_time
+  return RosenblattDist(vine, margins), vine, selection_time
 
 
 def _fit_margins(
   controls: FitControlsRosenblattVinecop, y: torch.Tensor, x: torch.Tensor
 ) -> tuple[list[ConditionalMargin], torch.Tensor]:
-  """Fit the margins as :meth:`RosenblattVinedist.fit` does; return their PITs.
+  """Fit the margins as :meth:`RosenblattDist.fit` does; return their PITs.
 
   Each margin is fitted on its column with no margin controls, and the copula
-  data are the transforms ``copula_data`` assembles from them.
+  data are their out-of-fold transforms, ``fitted_copula_data``.
   """
   margins = _new_margins(controls, y.shape[1])
   for j, margin in enumerate(margins):
     margin.fit(y[:, j], None, x=x)
-  return margins, RosenblattVinedist.copula_data(margins, y, x=x)
+  return margins, RosenblattDist.fitted_copula_data(margins, y, x=x)
 
 
 def _margin_terms(
@@ -513,7 +444,7 @@ def _margin_terms(
   """
   y_eval = torch.cat(points.y)
   with torch.inference_mode():
-    layout = RosenblattVinedist.copula_data(margins, y_eval, x=x_eval)
+    layout = RosenblattDist.copula_data(margins, y_eval, x=x_eval)
     y_eval = y_eval.to(device=layout.device)
     margin_logs = [
       m.logpdf(y_eval[:, j], x=x_eval) for j, m in enumerate(margins)
@@ -541,7 +472,7 @@ def _mixture_densities(
 ]:
   """Fit the mixture's members and evaluate each at the test points.
 
-  The margins are fitted once, as :meth:`RosenblattVinedist.fit` fits them.
+  The margins are fitted once, as :meth:`RosenblattDist.fit` fits them.
   On the transforms they give, the first member's structure is selected as
   the ``selected`` arm's is, and each other member's is drawn by
   :func:`weighted_random_structure` from its seed in ``member_seeds``. Each
@@ -661,7 +592,8 @@ def _chain_densities(
   copula_pdfs: list[torch.Tensor] = []
   for order, seeds in zip(orders, factor_seeds, strict=True):
     t0 = perf_counter()
-    density = ChainCopula(order, controls).fit(u, x=x, seeds=seeds)
+    torch.manual_seed(seeds[0])
+    density = RosenblattChaincop(order).fit(u, controls, x=x)
     fit_time += perf_counter() - t0
     t0 = perf_counter()
     with torch.inference_mode():

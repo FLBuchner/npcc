@@ -14,11 +14,15 @@ import pyvinecopulib as pv
 import torch
 from pyvinecopulib.core import NonSimplifiedContext, SimplifiedContext
 
-from npcc.core import FitControlsRosenblattBicop, FitControlsRosenblattVinecop
+from npcc.core import (
+  FitControlsRosenblattBicop,
+  FitControlsRosenblattVinecop,
+  RosenblattChaincop,
+  draw_orders,
+)
 from npcc.core.vinecop import RosenblattVinecop
 from npcc.experiments import scenarios, vine_runner, vine_scenarios
 from npcc.experiments._study import derive_seed
-from npcc.experiments.chain import ChainCopula, draw_order
 from npcc.experiments.config import EstimatorSpec, RunConfig
 from npcc.experiments.vine_config import VineCell, VineGridConfig
 
@@ -131,7 +135,7 @@ def test_the_selected_arm_fits_as_the_random_arm_does(
   """On one structure, the selected arm's fit must be the random arm's.
 
   The arms are compared paired, so a two-step fit that differed from
-  ``RosenblattVinedist.fit`` in anything but the structure -- the margins'
+  ``RosenblattDist.fit`` in anything but the structure -- the margins'
   controls, the data's placement, the copula's context -- would show up in
   selected - random as if the structure caused it.
   """
@@ -428,7 +432,7 @@ def test_a_mixture_of_one_reproduces_the_selected_arm(
   """With k = 1 the mixture is the selected arm, fitted and scored the same.
 
   Its joint density is assembled from parts rather than through
-  ``RosenblattVinedist.pdf``, so any drift there would show here as a
+  ``RosenblattDist.pdf``, so any drift there would show here as a
   mixture that is not its own single member.
   """
   grid = _mixture_grid(arms=["selected", "mixture"], mixture_k=1)
@@ -574,23 +578,22 @@ def test_a_chain_of_one_order_is_that_order(
 def test_orders_and_factor_seeds_follow_derive_seed(
   register_linear_gaussian_backend: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-  """Each order and each factor's torch seed must be a function of its key.
+  """Each order and each order's torch seed must be a function of its key.
 
   Orders come from (d, rep) alone, so every n in a repetition mixes the same
   ones, and seeds from the cell, the estimator, the order and the factor, so
-  a rerun reproduces the cell and no two factors share a draw. The orders
-  are fitted on the margins' transforms, as the vines are.
+  a rerun reproduces the cell and no two factors share a draw; an order's
+  fit is seeded with its first factor's. The orders are fitted on the
+  margins' transforms, as the vines are.
   """
-  seen: list[tuple[list[int], list[int], torch.Tensor]] = []
-  original = vine_runner.ChainCopula.fit
+  seen: list[tuple[list[int], int, torch.Tensor]] = []
+  original = RosenblattChaincop.fit
 
-  def spy(
-    self: Any, u: torch.Tensor, *args: Any, seeds: Any = None, **kwargs: Any
-  ) -> Any:
-    seen.append((list(self.order), list(seeds), u.clone()))
-    return original(self, u, *args, seeds=seeds, **kwargs)
+  def spy(self: Any, u: torch.Tensor, *args: Any, **kwargs: Any) -> Any:
+    seen.append((list(self.order), torch.initial_seed(), u.clone()))
+    return original(self, u, *args, **kwargs)
 
-  monkeypatch.setattr(vine_runner.ChainCopula, "fit", spy)
+  monkeypatch.setattr(RosenblattChaincop, "fit", spy)
   k, d = 4, 5
   grid = _chain_grid(arms=["chain"], chain_k=k, dims=[d])
   cell = grid.cells()[0]
@@ -599,14 +602,18 @@ def test_orders_and_factor_seeds_follow_derive_seed(
   orders = vine_runner.chain_orders(317, d, 0, k)
   assert orders == vine_runner.chain_orders(317, d, 0, k)
   assert orders == [
-    draw_order(d, derive_seed(317, "chain", d, 0, j)) for j in range(1, k + 1)
+    draw_orders(d, [derive_seed(317, "chain", d, 0, j)])[0]
+    for j in range(1, k + 1)
   ]
   assert len({tuple(o) for o in orders}) > 1
   assert [order for order, _, _ in seen] == orders
 
   cell_seed = derive_seed(317, "cell", d, cell.n, 0)
   est = grid.estimators[0]
-  seeds = [s for _, s, _ in seen]
+  seeds = [
+    vine_runner.chain_factor_seeds(cell_seed, est.estimator_id, j, d)
+    for j in range(1, k + 1)
+  ]
   assert seeds == [
     [
       derive_seed(cell_seed, "chain", est.estimator_id, j, f)
@@ -614,6 +621,7 @@ def test_orders_and_factor_seeds_follow_derive_seed(
     ]
     for j in range(1, k + 1)
   ]
+  assert [s for _, s, _ in seen] == [row[0] for row in seeds]
   flat = [s for row in seeds for s in row]
   assert len(set(flat)) == len(flat)
 
@@ -646,7 +654,7 @@ def test_a_mixture_of_chain_densities_is_pointwise_above_its_orders_mean(
   )
   logs = torch.stack(
     [
-      ChainCopula(order, controls).fit(u, x=x).logpdf(u_eval, x=x_eval)
+      RosenblattChaincop(order).fit(u, controls, x=x).logpdf(u_eval, x=x_eval)
       for order in vine_runner.chain_orders(317, 4, 0, 3)
     ]
   )

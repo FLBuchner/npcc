@@ -5,7 +5,8 @@ conditional-density model from.
 
 A *factory* is any callable that accepts the common construction kwargs
 (``transform``, ``quantile_table_config``, ``eps``, ``device``,
-``batch_size``) plus arbitrary backend-specific keyword arguments, and returns a
+``batch_size``, ``pit_folds``) plus arbitrary backend-specific keyword
+arguments, and returns a
 :class:`~npcc.core.margin.ConditionalMargin`.
 
 Built-in backends are registered lazily: the factory imports its backend
@@ -180,12 +181,15 @@ def create_backend(
   device: str | torch.device | None,
   batch_size: int | None,
   backend_kwargs: Mapping[str, Any] | None = None,
+  pit_folds: int = 5,
 ) -> ConditionalMargin:
   """Instantiate the backend registered under ``name``.
 
   ``backend_kwargs`` are validated against the backend's :class:`BackendSpec`
   (unknown or mis-typed keys raise :class:`InvalidBackendKwargsError`) and then
-  forwarded to the factory alongside the common construction kwargs.
+  forwarded to the factory alongside the common construction kwargs, which
+  include ``pit_folds``, the fold count of
+  :meth:`~npcc.core.margin.ConditionalMargin.fitted_cdf`.
   """
   spec = backend_spec(name)
   kwargs = dict(backend_kwargs or {})
@@ -196,6 +200,7 @@ def create_backend(
     eps=eps,
     device=device,
     batch_size=spec.default_batch_size if batch_size is None else batch_size,
+    pit_folds=pit_folds,
     **kwargs,
   )
 

@@ -1,4 +1,12 @@
-"""Fixed-structure vines built from Rosenblatt pair copulas."""
+"""Vines of Rosenblatt pair copulas, and the structures they are fitted on.
+
+A vine is fitted along a structure it is given. Two functions choose one from
+copula-scale data, as the structure mixture of
+:class:`~npcc.core.mixture.RosenblattMixture` does: :func:`select_structure`
+runs Dissmann's algorithm, and :func:`weighted_random_structure` draws random
+spanning trees that favor strongly dependent pairs. Both pool the data over
+the covariates and fit nonparametric (TLL) pair copulas to score edges.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +14,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, ClassVar, Self, cast
 
 import numpy as np
+import pyvinecopulib as pv
 import torch
 from pyvinecopulib import RVineStructure
 from pyvinecopulib.core import (
@@ -15,9 +24,110 @@ from pyvinecopulib.core import (
   NonSimplifiedContext,
   VinecopBase,
 )
+from pyvinecopulib.core.extend import to_numpy
 
 from npcc.core._placement import TensorPlacement, resolve_device
 from npcc.core.bicop import RosenblattBicop, _reject_discrete
+
+
+def select_structure(u: torch.Tensor) -> RVineStructure:
+  """The structure Dissmann's algorithm selects on ``u`` with TLL pairs.
+
+  pyvinecopulib's compiled selection, with the transformation local-likelihood
+  family as the only one and otherwise default controls, on one thread. It
+  sees the copula-scale data only, pooled over any covariates.
+
+  Parameters
+  ----------
+  u : torch.Tensor, shape (n, d)
+      Copula-scale observations.
+
+  Returns
+  -------
+  pyvinecopulib.RVineStructure
+      The selected structure.
+  """
+  controls = pv.FitControlsVinecop(
+    family_set=[pv.BicopFamily.tll], num_threads=1
+  )
+  data = to_numpy(u, dtype=np.float64)
+  # pyvinecopulib's compiled `Vinecop` is untyped here.
+  selected = pv.Vinecop.from_data(data, controls=controls).structure
+  return cast("RVineStructure", selected)
+
+
+def weighted_random_structure(u: torch.Tensor, seed: int) -> RVineStructure:
+  """A structure of weighted random spanning trees on ``u``.
+
+  :func:`select_structure`'s call with pyvinecopulib's ``random_weighted``
+  tree algorithm: each tree is a random spanning tree drawn with probability
+  proportional to the product of its edges' absolute Kendall's taus, rather
+  than the maximum one. TLL pairs and one thread, as there, and the data are
+  pooled over any covariates.
+
+  Parameters
+  ----------
+  u : torch.Tensor, shape (n, d)
+      Copula-scale observations.
+  seed : int
+      The draw's seed; the same ``u`` and seed give the same structure.
+
+  Returns
+  -------
+  pyvinecopulib.RVineStructure
+      The drawn structure.
+  """
+  controls = pv.FitControlsVinecop(
+    family_set=[pv.BicopFamily.tll],
+    tree_algorithm="random_weighted",
+    seeds=[seed],
+    num_threads=1,
+  )
+  data = to_numpy(u, dtype=np.float64)
+  # pyvinecopulib's compiled `Vinecop` is untyped here.
+  drawn = pv.Vinecop.from_data(data, controls=controls).structure
+  return cast("RVineStructure", drawn)
+
+
+class _TrainingPair:
+  """A pair just fitted, as the fit cascade sees it.
+
+  The cascade reads the next tree's pseudo-observations off each fitted
+  pair's ``hfunc1`` and ``hfunc2`` at the rows the pair was fitted on. This
+  view answers both with the pair's out-of-fold values at those rows,
+  :meth:`~npcc.core.bicop.RosenblattBicop.fitted_hfunc1` and
+  :meth:`~npcc.core.bicop.RosenblattBicop.fitted_hfunc2`, so no pseudo-
+  observation of a later tree was computed by a backend that had seen it.
+  It answers nothing else, and :meth:`RosenblattVinecop.set_pair_copulas`
+  installs the pair it wraps.
+  """
+
+  supports_covariates: bool = True
+
+  def __init__(self, pair: RosenblattBicop, n: int) -> None:
+    self.pair = pair
+    self._n = n
+
+  def _check_rows(self, u: torch.Tensor) -> None:
+    if u.shape[0] != self._n:
+      raise RuntimeError(
+        f"A pair in the fit cascade must be evaluated at its {self._n} "
+        f"fitted rows; got {u.shape[0]}."
+      )
+
+  def hfunc1(
+    self, u: torch.Tensor, *, x: torch.Tensor | None = None
+  ) -> torch.Tensor:
+    del x
+    self._check_rows(u)
+    return self.pair.fitted_hfunc1()
+
+  def hfunc2(
+    self, u: torch.Tensor, *, x: torch.Tensor | None = None
+  ) -> torch.Tensor:
+    del x
+    self._check_rows(u)
+    return self.pair.fitted_hfunc2()
 
 
 class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
@@ -94,7 +204,7 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
 
   def _install_pairs(
     self,
-    pair_copulas: Sequence[Sequence[BicopLike[torch.Tensor]]],
+    pair_copulas: Sequence[Sequence[BicopLike[torch.Tensor] | _TrainingPair]],
     *,
     device: str | torch.device | None = None,
   ) -> None:
@@ -107,8 +217,14 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
 
     For each pair, the implementation is checked; for the matrix, one tree per
     truncation level and ``d - tree - 1`` edges in each. The pairs must share
-    one device, which is this vine's; a requested ``device`` must be it.
+    one device, which is this vine's; a requested ``device`` must be it. A pair
+    the fit cascade saw through a :class:`_TrainingPair` is installed as the
+    pair it wraps.
     """
+    pair_copulas = [
+      [p.pair if isinstance(p, _TrainingPair) else p for p in row]
+      for row in pair_copulas
+    ]
     for pair in (pair for row in pair_copulas for pair in row):
       if not isinstance(pair, RosenblattBicop):
         raise TypeError(
@@ -164,13 +280,22 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
   ) -> Self:
     """Fit every pair along the fixed structure, on this vine's placement.
 
-    Overridden only to place the inputs. The inherited implementation hands
-    them to the fit engine untouched -- which is right for a vine whose pairs
-    answer in whatever namespace they were given, and wrong here: the engine
-    allocates its per-tree scratch in the namespace of the ``u`` it received,
-    while a :class:`~npcc.core.bicop.RosenblattBicop` always answers in torch
-    on its own device. Handed a NumPy ``u``, the cascade would try to assign a
-    CUDA tensor into a NumPy row.
+    **Placement.** The inherited implementation hands the inputs to the fit
+    engine untouched -- which is right for a vine whose pairs answer in
+    whatever namespace they were given, and wrong here: the engine allocates
+    its per-tree scratch in the namespace of the ``u`` it received, while a
+    :class:`~npcc.core.bicop.RosenblattBicop` always answers in torch on its
+    own device. Handed a NumPy ``u``, the cascade would try to assign a CUDA
+    tensor into a NumPy row.
+
+    **Pseudo-observations.** Each tree after the first is fitted on the
+    h-functions of the tree before it at the training rows. Unless a
+    ``fit_edge`` is given, those are read out of fold: each value comes from
+    a backend that did not have that row's response in its context (see
+    :meth:`~npcc.core.bicop.RosenblattBicop.fitted_hfunc1`), with as many
+    folds as the controls' ``pit_folds``. A ``fit_edge`` of the caller's own
+    has its pairs' ``hfunc1`` and ``hfunc2`` read at the training rows
+    instead.
 
     Parameters
     ----------
@@ -198,9 +323,33 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
       controls,
       var_types=var_types,
       x=None if x is None else self._prep(x),
-      fit_edge=fit_edge,
+      fit_edge=self._out_of_fold_edge(controls)
+      if fit_edge is None
+      else fit_edge,
       fit_level=fit_level,
     )
+
+  def _out_of_fold_edge(
+    self, controls: ControlsLike | None
+  ) -> Callable[..., Any]:
+    """The default pair fitter, handing the cascade out-of-fold h-functions.
+
+    The pair itself is fitted as the inherited default fits ``bicop_class``;
+    what changes is only what the cascade reads off it, through
+    :class:`_TrainingPair`.
+    """
+    fit_pair = self._resolve_fit_edge(None, controls)
+
+    def fit_edge(
+      tree: int,
+      edge: int,
+      u_e: torch.Tensor,
+      x_e: torch.Tensor | None = None,
+    ) -> _TrainingPair:
+      pair = fit_pair(tree, edge, u_e, x_e)
+      return _TrainingPair(cast("RosenblattBicop", pair), int(u_e.shape[0]))
+
+    return fit_edge
 
   def get_pair_copula(
     self,
@@ -212,7 +361,7 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
 
   def set_pair_copulas(
     self,
-    pair_copulas: list[list[BicopLike[torch.Tensor]]],
+    pair_copulas: Sequence[Sequence[BicopLike[torch.Tensor] | _TrainingPair]],
   ) -> None:
     """Install pair copulas produced by the inherited fit engine."""
     self._install_pairs(pair_copulas)

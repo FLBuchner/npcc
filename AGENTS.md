@@ -14,7 +14,11 @@ estimation. Python >= 3.11, managed with `uv`.
 The package builds on [pyvinecopulib](https://github.com/vinecopulib/pyvinecopulib)
 1.0's extension points: `RosenblattBicop` is a `BicopBase`,
 `ConditionalMargin` a `MarginBase`, `RosenblattVinecop` a `VinecopBase`, and
-`RosenblattVinedist` a `VinedistBase`. **Its conventions are this project's
+`RosenblattDist` a `VinedistBase`. The chain rule, `RosenblattChaincop`, is
+the vine's competing decomposition of the same copula and extends no base:
+pyvinecopulib has no chain-rule extension point, and `RosenblattDist` hosts
+it, or a `RosenblattMixture` of either, through the members `VinedistBase`
+calls by name. **Its conventions are this project's
 conventions** wherever the two could differ — argument order, the fitting
 idiom, module naming, the typing policy. Where this repository
 departs, the departure is named below with its reason.
@@ -90,11 +94,12 @@ would pin a fact about someone else's dependency tree.
 ## Module naming
 
 - **An unprefixed module is an import path.** It holds one public thing, or a
-  small coherent set of them: `bicop.py`, `vinecop.py`, `vinedist.py`,
-  `margin.py`, `controls.py`, `errors.py`, `registry.py`.
+  small coherent set of them: `bicop.py`, `vinecop.py`, `chaincop.py`,
+  `mixture.py`, `dist.py`, `margin.py`, `controls.py`, `errors.py`,
+  `registry.py`.
 - **An underscore-prefixed module is internal, and is named for what it
-  does** — `_placement.py`, `_interp.py`, `_trim.py` — following
-  pyvinecopulib's `_<level>_<thing>` scheme.
+  does** — `_placement.py`, `_interp.py`, `_trim.py`, `_crossfit.py` —
+  following pyvinecopulib's `_<level>_<thing>` scheme.
 - **Names inside an underscore-prefixed module carry no second underscore.**
   `_placement.py` exports `resolve_device`, not `_resolve_device`. The
   module's prefix already says "not an import path".

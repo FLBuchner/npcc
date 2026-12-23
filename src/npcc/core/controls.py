@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 import torch
 
+from npcc.core._crossfit import check_pit_folds
 from npcc.core._transform import TRANSFORMS, Transform
 from npcc.core.margin import QuantileTableConfig
 from npcc.core.registry import validate_backend_kwargs
@@ -56,6 +57,12 @@ class FitControlsRosenblattBicop:
     Number of trapezoid steps the per-row ``cdf`` integrates over. The
     Cartesian-grid ``cdf_grid`` keeps its own, finer default: it shares one
     grid across the whole product and can afford it.
+  pit_folds
+    Number of folds every conditional estimator cross-fits its fitted rows'
+    probability integral transforms over (see
+    :meth:`~npcc.core.margin.ConditionalMargin.fitted_cdf`). They are the
+    pseudo-observations a vine's next tree is fitted on. ``1`` reads them in
+    sample.
   """
 
   backend: str = "tabpfn-quantiles"
@@ -71,6 +78,7 @@ class FitControlsRosenblattBicop:
   sinkhorn_iters: int | None = None
   projection_grid_size: int = 101
   cdf_n_int: int = 12
+  pit_folds: int = 5
 
   def __post_init__(self) -> None:
     """Validate and normalize the controls.
@@ -125,6 +133,8 @@ class FitControlsRosenblattBicop:
     if self.cdf_n_int < 2:
       raise ValueError("cdf_n_int must be at least 2.")
 
+    check_pit_folds(self.pit_folds)
+
     self.backend_kwargs = dict(self.backend_kwargs)
     validate_backend_kwargs(self.backend, self.backend_kwargs)
 
@@ -142,6 +152,7 @@ class FitControlsRosenblattBicop:
       "sinkhorn_iters": self.sinkhorn_iters,
       "projection_grid_size": self.projection_grid_size,
       "cdf_n_int": self.cdf_n_int,
+      "pit_folds": self.pit_folds,
     }
 
 
@@ -152,6 +163,7 @@ class FitControlsRosenblattVinecop(FitControlsRosenblattBicop):
   A vine's controls are also valid pair-copula controls. Consequently, the
   backend configuration is passed unchanged to every pair copula in the vine.
 
-  The class currently adds no vine-specific fields because NPCC requires a
-  fixed structure and does not perform selection.
+  The class adds no vine-specific fields: a vine is fitted along a structure
+  it is given, which :func:`~npcc.core.vinecop.select_structure` and
+  :func:`~npcc.core.vinecop.weighted_random_structure` choose outside it.
   """

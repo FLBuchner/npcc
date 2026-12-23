@@ -19,13 +19,13 @@ covariates are passed as they are.
 - ``npcc-mixture-<backend>-<scope>``, E10's mixture
   (:mod:`~npcc.experiments.vine_runner`): ``mixture_k`` non-simplified vines
   on the same margins, the first on the structure
-  :func:`~npcc.experiments.vine_runner.select_structure` selects from the
+  :func:`~npcc.core.vinecop.select_structure` selects from the
   training transforms, each other on weighted random spanning trees
-  (:func:`~npcc.experiments.vine_runner.weighted_random_structure`). Its
+  (:func:`~npcc.core.vinecop.weighted_random_structure`). Its
   copula density is the members' mean. Each member is also returned and
   scored as ``<arm>-m<k>``, so the selected structure's vine is ``-m1``;
 - ``npcc-chain-<backend>-<scope>``, E11's chain-rule mixture
-  (:class:`~npcc.experiments.chain.ChainCopula`): ``min(mixture_k, d!)``
+  (:class:`~npcc.core.chaincop.RosenblattChaincop`): ``min(mixture_k, d!)``
   copula densities written down by the chain rule along distinct variable
   orders drawn uniformly per station, as the vine study's ``chain`` arm draws
   them per repetition, by the same functions, on the same margins. Its copula density
@@ -116,8 +116,14 @@ import pyvinecopulib as pv
 import torch
 from pyvinecopulib.core.extend import to_numpy
 
+from npcc.core.chaincop import RosenblattChaincop
 from npcc.core.controls import FitControlsRosenblattVinecop
-from npcc.core.vinecop import RosenblattVinecop
+from npcc.core.mixture import mixture_log_density
+from npcc.core.vinecop import (
+  RosenblattVinecop,
+  select_structure,
+  weighted_random_structure,
+)
 from npcc.experiments import _external, _external_vine
 from npcc.experiments._study import derive_seed, release_gpu
 from npcc.experiments.application.derived import derive, physical_violations
@@ -128,15 +134,8 @@ from npcc.experiments.application.joint_scores import (
   variogram_score,
 )
 from npcc.experiments.application.marginal_set import MarginalSet
-from npcc.experiments.chain import ChainCopula
 from npcc.experiments.config import EstimatorSpec
-from npcc.experiments.vine_runner import (
-  chain_factor_seeds,
-  chain_orders,
-  mixture_log_density,
-  select_structure,
-  weighted_random_structure,
-)
+from npcc.experiments.vine_runner import chain_factor_seeds, chain_orders
 
 logger = logging.getLogger(__name__)
 
@@ -1043,7 +1042,7 @@ class _Vines:
 
   def _sample(
     self,
-    model: RosenblattVinecop | ChainCopula,
+    model: RosenblattVinecop | RosenblattChaincop,
     salt: tuple[object, ...],
     n_draws: int | None = None,
   ) -> np.ndarray:
@@ -1183,8 +1182,9 @@ class _Vines:
       seeds = chain_factor_seeds(cell_seed, estimator_id, j, d)
       _synchronize()
       t0 = perf_counter()
-      chain = ChainCopula(order, self.controls).fit(
-        self.u_train, x=self.x_train, seeds=seeds
+      torch.manual_seed(seeds[0])
+      chain = RosenblattChaincop(order).fit(
+        self.u_train, self.controls, x=self.x_train
       )
       _synchronize()
       timings = {"fit": perf_counter() - t0}

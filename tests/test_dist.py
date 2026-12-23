@@ -1,6 +1,8 @@
-"""Tests for original-scale Rosenblatt vine distributions."""
+"""Original-scale distributions over either decomposition of the copula."""
 
 from __future__ import annotations
+
+from typing import Any, cast
 
 import pytest
 import torch
@@ -11,12 +13,17 @@ from npcc.core import (
   ConditionalMargin,
   FitControlsRosenblattVinecop,
   QuantileTableConfig,
+  RosenblattChaincop,
+  RosenblattDist,
   RosenblattVinecop,
-  RosenblattVinedist,
   create_backend,
 )
 from npcc.core._placement import resolve_device
-from tests.conftest import NormalQuantileBackend, hermetic_backend
+from tests.conftest import (
+  LinearGaussianBackend,
+  NormalQuantileBackend,
+  hermetic_backend,
+)
 
 
 def make_structure() -> RVineStructure:
@@ -48,7 +55,7 @@ def make_controls(
 
 def make_distribution(
   controls: FitControlsRosenblattVinecop,
-) -> RosenblattVinedist:
+) -> RosenblattDist:
   structure = make_structure()
   margins = [
     create_backend(
@@ -68,7 +75,7 @@ def make_distribution(
     structure,
     device=controls.device,
   )
-  return RosenblattVinedist(vinecop, margins)
+  return RosenblattDist(vinecop, margins)
 
 
 def fit_distribution(
@@ -76,14 +83,14 @@ def fit_distribution(
   *,
   backend: str = "normal-quantile",
   x: torch.Tensor | None = None,
-) -> RosenblattVinedist:
+) -> RosenblattDist:
   controls = make_controls(backend)
   distribution = make_distribution(controls)
   return distribution.fit(make_data(), controls, x=x)
 
 
-def test_rosenblatt_vinedist_subclasses_vinedist_base() -> None:
-  assert issubclass(RosenblattVinedist, VinedistBase)
+def test_rosenblatt_dist_subclasses_vinedist_base() -> None:
+  assert issubclass(RosenblattDist, VinedistBase)
 
 
 def test_constructor_binds_fixed_parts(
@@ -351,7 +358,7 @@ def test_one_unfitted_margin_is_not_shared_across_variables(
   one_margin = _RecordingMargin()
   assert not one_margin.is_fitted
 
-  distribution = RosenblattVinedist(
+  distribution = RosenblattDist(
     RosenblattVinecop(None, structure, device=controls.device),
     one_margin,
   )
@@ -411,3 +418,128 @@ def test_fit_without_covariates_hands_the_pairs_none(
   distribution.fit(make_data(), controls)
 
   assert pair_fit_widths == [None, None, 1]
+
+
+def _linear_margins(
+  n_vars: int, *, pit_folds: int = 5
+) -> list[ConditionalMargin]:
+  return [
+    LinearGaussianBackend(
+      transform="identity", device="cpu", pit_folds=pit_folds
+    )
+    for _ in range(n_vars)
+  ]
+
+
+def _dependent_data(n: int, seed: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
+  """Original-scale data whose location and dependence move with ``x``."""
+  gen = torch.Generator().manual_seed(seed)
+  x = torch.randn(n, 2, generator=gen, dtype=torch.float64)
+  z = torch.randn(n, 3, generator=gen, dtype=torch.float64)
+  return z + 0.8 * z[:, [0]] + x[:, [0]], x
+
+
+@pytest.mark.parametrize("pit_folds", [1, 5])
+def test_the_copula_is_fitted_on_the_out_of_fold_transforms(
+  register_linear_gaussian_backend: None,
+  monkeypatch: pytest.MonkeyPatch,
+  pit_folds: int,
+) -> None:
+  """The copula half sees each margin's ``fitted_cdf``, not its in-sample cdf.
+
+  In-sample transforms of a backend that has the response in its context
+  are more uniform than any it meets later, and a copula fitted on them
+  overstates the dependence it can predict. With one fold the two coincide,
+  which is the setting reproducing a fit made before cross-fitting.
+  """
+  y, x = _dependent_data(80)
+  seen: list[torch.Tensor] = []
+  original = RosenblattChaincop.fit
+
+  def record(
+    self: RosenblattChaincop, u: torch.Tensor, /, *args: Any, **kwargs: Any
+  ) -> RosenblattChaincop:
+    seen.append(torch.as_tensor(u).clone())
+    return original(self, u, *args, **kwargs)
+
+  monkeypatch.setattr(RosenblattChaincop, "fit", record)
+  controls = FitControlsRosenblattVinecop(
+    backend="linear-gaussian", transform="probit", device="cpu"
+  )
+  dist = RosenblattDist(
+    RosenblattChaincop([2, 3, 1]), _linear_margins(3, pit_folds=pit_folds)
+  ).fit(y, controls, x=x)
+
+  expected = torch.stack(
+    [cast("ConditionalMargin", m).fitted_cdf() for m in dist.margins], dim=1
+  )
+  assert len(seen) == 1
+  torch.testing.assert_close(seen[0], expected, rtol=0, atol=0)
+  in_sample = dist.copula_layout(y, x=x)
+  if pit_folds == 1:
+    torch.testing.assert_close(seen[0], in_sample, rtol=0, atol=1e-12)
+  else:
+    assert not torch.allclose(seen[0], in_sample)
+
+
+def test_fitted_copula_data_refuses_margins_fitted_on_other_rows(
+  register_linear_gaussian_backend: None,
+) -> None:
+  """Transforms of other rows than ``y``'s are refused, not paired with them.
+
+  The fitted transforms are those of the rows the margin was fitted on; set
+  beside another sample they would give the copula mismatched rows.
+  """
+  y, x = _dependent_data(40)
+  margins = [
+    m.fit(y[:30, j], x=x[:30]) for j, m in enumerate(_linear_margins(3))
+  ]
+  with pytest.raises(ValueError, match="fitted on the 40 rows of y"):
+    RosenblattDist.fitted_copula_data(margins, y, x=x)
+  with pytest.raises(ValueError, match=r"must have shape \(n, 3\)"):
+    RosenblattDist.fitted_copula_data(margins, y[:, :2], x=x)
+
+
+@pytest.mark.parametrize("decomposition", ["chain", "vine"])
+def test_a_distribution_hosts_either_decomposition(
+  register_linear_gaussian_backend: None, decomposition: str
+) -> None:
+  """A chain and a vine fit and evaluate through the same distribution.
+
+  The base class reads a vine's ``structure`` in places; a chain has none,
+  so any of those reached by fit, density, draws or the transforms would
+  break the decomposition the class claims to host. The joint log-density
+  must be Sklar's sum: the copula's at the marginal transforms plus the
+  margins'.
+  """
+  y, x = _dependent_data(120)
+  copula: RosenblattChaincop | RosenblattVinecop = (
+    RosenblattChaincop([3, 1, 2])
+    if decomposition == "chain"
+    else RosenblattVinecop(None, RVineStructure.from_order([3, 1, 2]))
+  )
+  controls = FitControlsRosenblattVinecop(
+    backend="linear-gaussian", transform="probit", device="cpu"
+  )
+  dist = RosenblattDist(copula, _linear_margins(3)).fit(y, controls, x=x)
+  assert dist.copula is copula
+  test_y, test_x = _dependent_data(20, seed=1)
+
+  u = dist.copula_layout(test_y, x=test_x)
+  margins = sum(
+    cast("ConditionalMargin", m).logpdf(test_y[:, j], x=test_x)
+    for j, m in enumerate(dist.margins)
+  )
+  torch.testing.assert_close(
+    dist.logpdf(test_y, x=test_x),
+    copula.logpdf(u, x=test_x) + margins,
+    rtol=1e-10,
+    atol=1e-10,
+  )
+  w = dist.rosenblatt(test_y, x=test_x)
+  torch.testing.assert_close(
+    dist.inverse_rosenblatt(w, x=test_x), test_y, rtol=1e-6, atol=1e-6
+  )
+  draws = dist.sample(20, x=test_x, seeds=[3])
+  assert draws.shape == (20, 3)
+  assert torch.isfinite(draws).all()
