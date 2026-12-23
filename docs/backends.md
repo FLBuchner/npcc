@@ -50,8 +50,14 @@ the case's own past window. All three subclass `OneStepMargin`
 (`backends/_history.py`). Fit rows are time steps, oldest first, on a regular
 clock; a step with a missing response stays in the series as a `NaN` row.
 A forecast reads the last `context_length` rows of the response and of the
-features, and the query row's features. Prediction at new rows reads each row
-as a scenario for the step after the last fitted one, `T + 1`.
+features, and the query row's features. The last `pending_rows` of the window
+(default 0) are gaps, responses and features alike, for a response not yet
+verified at issue time, and a window with fewer than `min_history` observed
+responses (default 2) gets no forecast. Prediction at new rows reads each row
+as a scenario for the step after the last fitted one, `T + 1`; inside
+`forecast_at(rows)` (`_forecast.py`), query `i` is the forecast of fitted row
+`rows[i]` from its own window. [time-series.md](time-series.md) states the
+whole contract.
 
 | | Native levels | Maximum context | Source of the maximum |
 | --- | --- | --- | --- |
@@ -152,18 +158,34 @@ its own row's response.
   (`backends/_history.py`) forecasts row `s` from at most `context_length`
   rows before it, with row `s`'s features as the query (past-only ones
   zeroed). Rows after `s`, and row `s`'s own response, never reach the
-  model. A row with a missing response, or with fewer than two observed
-  responses in its window, gets `NaN`. `pit_folds` has no effect here: there
-  is no in-sample switch for a forecaster.
+  model. A row with a missing response, or whose window holds fewer than
+  `min_history` observed responses, gets `NaN`, and each level of a
+  decomposition adds its own warm-up. There is no in-sample switch: a
+  forecaster refuses any `pit_folds` but the default.
+- **Scores from the same readings.** `fitted_logpdf()` is the out-of-sample
+  log density of every fitted row, read off the tables `fitted_cdf` uses:
+  on a margin, a chain, a vine, a mixture and a `RosenblattDist`
+  (`margin.py`, `chaincop.py`, `vinecop.py`, `mixture.py`, `dist.py`). For
+  a forecaster it is the prequential log score, with no refit per origin.
 - **Where they are used.** The margins' transforms, which the copula is
   fitted on (`RosenblattDist.fitted_copula_data`, `dist.py`); a vine's
   pseudo-observations for its second and later trees, the out-of-fold
   h-functions `RosenblattBicop.fitted_hfunc1` / `fitted_hfunc2`
-  (`bicop.py`, read by `RosenblattVinecop._out_of_fold_edge`,
+  (`bicop.py`, read through `_TrainingPair` by the vine's fit cascade,
   `vinecop.py`); and the data a vine mixture selects its structures on. A
   chain-rule factor's response and features are all columns of the margins'
   transforms, so a chain computes no pseudo-observation of its own
   (`chaincop.py`, module docstring).
+
+The tests that pin the rule: `test_iid_cross_fitting_never_puts_a_rows_response_in_its_own_context`,
+`test_identical_rows_share_a_fold` and
+`test_the_vine_fits_its_second_tree_on_out_of_fold_h_functions`
+(`tests/test_crossfit.py`); `test_the_copula_is_fitted_on_the_out_of_fold_transforms`
+(`tests/test_dist.py`); `test_no_look_ahead_at_every_level`,
+`test_pending_rows_are_gaps_in_every_window`,
+`test_min_history_withholds_thin_windows` and
+`test_one_step_margin_refuses_other_fold_counts`
+(`tests/test_forecasting.py`).
 
 ## Known gap
 

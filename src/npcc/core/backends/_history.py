@@ -2,7 +2,7 @@
 
 A forecaster's context is the case's own past rather than a set of training
 cases, so a fitted :class:`OneStepMargin` keeps its whole series and answers
-two questions of it:
+three questions of it:
 
 - **Prediction at new rows.** ``pdf`` / ``cdf`` / ``icdf`` with ``x`` read each
   row as a scenario for the step after the last fitted row, ``T + 1``, given
@@ -13,6 +13,20 @@ two questions of it:
   through that forecast. No row's response is ever in its own context, which is
   what makes a chronological backend's PITs usable as the next level's
   responses in any decomposition, chain rule or vine.
+  :meth:`OneStepMargin.fitted_logpdf` reads the log density off the same
+  forecasts, in the same passes.
+- **Forecasts at fitted rows.** Inside :func:`~npcc.core.forecast_at`, a query
+  row is the forecast of a fitted row ``s`` instead of ``T + 1``: the forecast
+  its pseudo-observation was read from, here evaluated anywhere.
+
+**The window of row s.** Rows ``s - context_length, ..., s - 1``, or every row
+before ``s`` while ``s < context_length``. Its last ``pending_rows`` rows are
+gaps, response and features alike, for a series whose responses are verified
+only some steps after they are issued; and the forecast is made only when
+the rest holds at least ``min_history`` observed responses. Missing slots are
+NaN in the targets and features the model receives, and every call batches
+windows of one length and one missing pattern, so a forecast does not depend
+on which other windows shared its call.
 
 **Adding a forecaster.** A third adapter is one subclass and one registry
 line. The subclass implements two members:
@@ -29,9 +43,9 @@ line. The subclass implements two members:
 
 The registry line in :mod:`npcc.core.registry` names the adapter with
 ``supports_missing_history=True``, ``requires_chronological_history=True`` and
-``default_batch_size=ONE_STEP_BATCH_SIZE``, and accepts the ``model_path``,
-``context_length`` and ``history_columns`` keyword arguments. The subclass
-takes ``context_length`` without a default, and its ``_forecast_windows``
+``default_batch_size=ONE_STEP_BATCH_SIZE``, and accepts the keyword arguments
+of :data:`~npcc.core.registry.ONE_STEP_KWARGS`. The subclass takes
+``context_length`` without a default, and its ``_forecast_windows``
 refuses a window longer than the model's own maximum rather than truncate it. Weights load once
 per checkpoint, modification time and device, behind a lock, as in the TimesFM
 and TS-ICL adapters.
@@ -46,6 +60,9 @@ from typing import Unpack
 
 import torch
 
+from npcc.core._crossfit import PIT_FOLDS
+from npcc.core._forecast import active_rows
+from npcc.core._quantile_table import QuantileTable
 from npcc.core.margin import (
   ConditionalMargin,
   MarginOptions,
@@ -60,8 +77,8 @@ class OneStepMargin(ConditionalMargin):
   Fit rows are time steps, oldest first, on a regular clock. A step whose
   response is not observed stays in the series as a row with a missing
   response, so that every window keeps its spacing; its features may be
-  missing too. Prediction at new rows and :meth:`fitted_cdf` are described in
-  the module docstring.
+  missing too. Prediction at new rows, :meth:`fitted_cdf` and the window of a
+  row are described in the module docstring.
 
   Parameters
   ----------
@@ -74,15 +91,29 @@ class OneStepMargin(ConditionalMargin):
   history_columns : int, default=0
       Trailing features observed only in the past. A query carries zero
       placeholders for them.
+  pending_rows : int, default=0
+      Rows at the end of every window whose response is not yet known when
+      the forecast is issued, such as yesterday's for a 24-hour forecast
+      verified an hour after it is valid. They are gaps in the window, every
+      feature included, since a pseudo-observation of that row is pending too.
+  min_history : int, default=2
+      Observed responses a window needs before its row is forecast. A row
+      with fewer has no prequential value, so the next level is not fitted on
+      forecasts from a near-empty context.
   **margin : MarginOptions
-      Common margin settings. Leave the probability grid at its defaults.
+      Common margin settings. Leave the probability grid at its defaults,
+      and ``pit_folds`` too: the fitted rows' readings are always
+      prequential, never cross-fitted nor in sample.
   """
 
   supports_missing_history = True
 
   _history: torch.Tensor
   _target: torch.Tensor
-  _prequential: tuple[QuantileTableConfig, float, torch.Tensor] | None = None
+  #: The prequential readings, with the grid and ``eps`` they were read at.
+  _prequential: (
+    tuple[QuantileTableConfig, float, torch.Tensor, torch.Tensor] | None
+  ) = None
 
   def __init__(
     self,
@@ -90,21 +121,41 @@ class OneStepMargin(ConditionalMargin):
     model_path: str | Path,
     context_length: int,
     history_columns: int = 0,
+    pending_rows: int = 0,
+    min_history: int = 2,
     **margin: Unpack[MarginOptions],
   ) -> None:
     if margin.get("batch_size") is None:
       margin["batch_size"] = ONE_STEP_BATCH_SIZE
     super().__init__(**margin)
+    if self.pit_folds != PIT_FOLDS:
+      raise ValueError(
+        f"{type(self).__name__} must keep pit_folds at its default "
+        f"{PIT_FOLDS}; got {self.pit_folds}. A one-step forecaster "
+        "reads every fitted row prequentially, from the rows before it."
+      )
     if type(context_length) is not int or context_length < 2:
       raise ValueError(
         f"context_length must be at least 2; got {context_length}"
       )
-    if type(history_columns) is not int or history_columns < 0:
+    for name, value in (
+      ("history_columns", history_columns),
+      ("pending_rows", pending_rows),
+    ):
+      if type(value) is not int or value < 0:
+        raise ValueError(f"{name} must be nonnegative; got {value}")
+    if (
+      type(min_history) is not int
+      or not 2 <= min_history <= context_length - pending_rows
+    ):
       raise ValueError(
-        f"history_columns must be nonnegative; got {history_columns}"
+        "min_history must lie between 2 and context_length - pending_rows "
+        f"= {context_length - pending_rows}; got {min_history}"
       )
     self.context_length = context_length
     self.history_columns = history_columns
+    self.pending_rows = pending_rows
+    self.min_history = min_history
     self.model_path = Path(model_path).expanduser().resolve()
 
   def _check_grid(self) -> None:
@@ -125,12 +176,12 @@ class OneStepMargin(ConditionalMargin):
     history = x.detach().clone()
     target = z.detach().clone()
     self._check_history(target.float(), history.float())
-    # Prediction at new rows reads the most recent window alone.
-    window = self.context_length
-    self._check_history(target[-window:].float(), history[-window:].float())
     self._history = history
     self._target = target
     self._prequential = None
+    # Prediction at new rows reads the most recent window alone.
+    last, features = self._window(target.new_tensor([len(target)]).long())
+    self._check_history(last[0].float(), features[0].float())
 
   def _check_history(self, target: torch.Tensor, history: torch.Tensor) -> None:
     if self.history_columns > history.shape[-1]:
@@ -163,24 +214,97 @@ class OneStepMargin(ConditionalMargin):
         f"{type(self).__name__} must receive zero placeholders for history_columns"
       )
 
+  def _window(
+    self, rows: torch.Tensor, length: int | None = None
+  ) -> tuple[torch.Tensor, torch.Tensor]:
+    """The windows of ``rows``, pending slots masked, all of one length.
+
+    ``length`` defaults to the window of the first row; every row must have
+    at least that many rows before it.
+    """
+    if length is None:
+      length = min(int(rows[0]), self.context_length)
+    index = rows[:, None] + torch.arange(-length, 0, device=rows.device)
+    targets = self._target[index]
+    features = self._history[index]
+    pending = min(self.pending_rows, length)
+    if pending:
+      targets[:, -pending:] = math.nan
+      features[:, -pending:] = math.nan
+    return targets, features
+
+  def _observed_before(self, rows: torch.Tensor) -> torch.Tensor:
+    """How many responses each row's window holds, pending slots excluded."""
+    seen = torch.cat(
+      (
+        rows.new_zeros(1),
+        self._target.isfinite().long().cumsum(0),
+      )
+    )
+    start = (rows - self.context_length).clamp_min(0)
+    stop = (rows - self.pending_rows).clamp_min(start)
+    return seen[stop] - seen[start]
+
   def _predict_quantiles(
     self, x: torch.Tensor, alphas: torch.Tensor
   ) -> torch.Tensor:
-    window = self.context_length
     self._check_queries(x, self._history.shape[1])
+    n = self._target.new_tensor([len(self._target)]).long()
+    self._check_ready(n)
+    target, history = self._window(n)
+    # One window for every scenario: expanded, not copied, so an adapter can
+    # recognize it as shared.
     return self._forecast_windows(
-      self._target[-window:].float().expand(len(x), -1),
-      self._history[-window:].float().expand(len(x), -1, -1),
+      target.float().expand(len(x), -1),
+      history.float().expand(len(x), -1, -1),
       x,
     )
+
+  def _check_ready(self, rows: torch.Tensor) -> None:
+    n = len(self._target)
+    if ((rows < 1) | (rows > n)).any():
+      raise ValueError(
+        f"forecast rows must lie between 1 and {n}, the step after the "
+        f"series; got {rows.min().item()} to {rows.max().item()}"
+      )
+    short = rows[self._observed_before(rows) < self.min_history]
+    if len(short):
+      raise ValueError(
+        f"{type(self).__name__} must have min_history={self.min_history} "
+        f"observed responses in the window of every forecast row; row "
+        f"{int(short[0])} has fewer"
+      )
+
+  def _predict_quantile_table(
+    self,
+    x: torch.Tensor,
+    *,
+    batch_size: int | None = None,
+  ) -> QuantileTable:
+    rows = active_rows()
+    if rows is None:
+      return super()._predict_quantile_table(x, batch_size=batch_size)
+    self._check_fitted()
+    if len(rows) != len(x):
+      raise ValueError(
+        f"forecast_at must name one row per query; got {len(rows)} rows "
+        f"for {len(x)} queries"
+      )
+    rows = rows.to(x.device)
+    self._check_ready(rows)
+    quantiles = self._forecast_rows(
+      rows, x, self._resolve_batch_size(batch_size)
+    )
+    return self._reconstruct(quantiles, self._native_levels(quantiles))
 
   def fitted_cdf(self) -> torch.Tensor:
     """Return the prequential PIT of every fitted row.
 
-    Row ``s`` is forecast from at most ``context_length`` rows before it, with
-    row ``s``'s features as the query and its ``history_columns`` replaced by
-    zero placeholders, and its response is read through that forecast. Rows
-    after ``s``, and row ``s``'s own response, never reach the forecaster.
+    Row ``s`` is forecast from its window, the rows before it that the module
+    docstring describes, with row ``s``'s features as the query and its
+    ``history_columns`` replaced by zero placeholders, and its response is
+    read through that forecast. Rows after ``s``, and row ``s``'s own
+    response, never reach the forecaster.
 
     Windows are batched by length and missing slots, the grouping
     :meth:`forecast_windows` requires, so a value does not depend on
@@ -193,63 +317,92 @@ class OneStepMargin(ConditionalMargin):
     torch.Tensor
         Probabilities of shape ``(n,)``, on the scale of :meth:`cdf`, in
         ``float64`` on this margin's device. A row whose response is missing,
-        or whose window holds fewer than two observed responses, is NaN.
+        or whose window holds fewer than ``min_history`` observed responses,
+        is NaN.
     """
+    return self._out_of_fold()[0].clone()
+
+  def fitted_logpdf(self) -> torch.Tensor:
+    """Return the prequential log density of every fitted row.
+
+    Read off the forecast :meth:`fitted_cdf` reads each row's PIT off, in the
+    same pass: the one-step-ahead log score of the series, on the scale of
+    :meth:`pdf`.
+
+    Returns
+    -------
+    torch.Tensor
+        Log densities of shape ``(n,)``; NaN where :meth:`fitted_cdf` is.
+    """
+    return self._out_of_fold()[1].clone()
+
+  def _out_of_fold(self) -> tuple[torch.Tensor, torch.Tensor]:
     self._check_fitted()
     cfg = self.quantile_table_config
     cached = self._prequential
     if cached is not None and cached[0] == cfg and cached[1] == self.eps:
-      return cached[2].clone()
+      return cached[2], cached[3]
 
     target = self._target
-    n = target.shape[0]
-    window = self.context_length
-    observed = target.isfinite()
-    seen = torch.cat(
-      (observed.new_zeros(1, dtype=torch.long), observed.cumsum(0))
+    rows = torch.arange(len(target), device=target.device)
+    ready = target.isfinite() & (
+      self._observed_before(rows) >= self.min_history
     )
-    rows = torch.arange(n, device=target.device)
-    start = (rows - window).clamp_min(0)
-    ready = observed & (seen[rows] - seen[start] >= 2)
-
     responses = self._response_transform.inverse(target)
-    out = torch.full_like(responses, math.nan)
+    cdf = torch.full_like(responses, math.nan)
+    logpdf = torch.full_like(responses, math.nan)
+    fitted = rows[ready]
+    if len(fitted):
+      quantiles = self._forecast_rows(
+        fitted, self._history[fitted], self.batch_size
+      )
+      table = self._reconstruct(quantiles, self._native_levels(quantiles))
+      values = responses[fitted, None].to(quantiles)
+      cdf[fitted] = table.cdf(values).squeeze(1)
+      logpdf[fitted] = table.pdf(values).squeeze(1).log()
 
-    short = rows[ready & (rows < window)]
-    for s in short.tolist():
-      self._prequential_cdf(out, responses, short.new_tensor([s]), s)
+    self._prequential = (cfg, self.eps, cdf, logpdf)
+    return cdf, logpdf
 
-    full = rows[ready & (rows >= window)]
-    if len(full):
-      gaps = (~observed).to(torch.uint8)
-      missing = gaps.unfold(0, window, 1)[full - window]
-      _, group = torch.unique(missing, dim=0, return_inverse=True)
-      order = group.argsort(stable=True)
-      sizes = group.bincount().tolist()
-      for members in full[order].split(sizes):
-        for chunk in members.split(self.batch_size):
-          self._prequential_cdf(out, responses, chunk, window)
+  def _forecast_rows(
+    self, rows: torch.Tensor, queries: torch.Tensor, batch_size: int
+  ) -> torch.Tensor:
+    """Forecast each row from its own window, at its own query.
 
-    self._prequential = (cfg, self.eps, out)
-    return out.clone()
-
-  def _prequential_cdf(
-    self,
-    out: torch.Tensor,
-    responses: torch.Tensor,
-    rows: torch.Tensor,
-    length: int,
-  ) -> None:
-    """Forecast ``rows`` from their last ``length`` rows and fill ``out``."""
-    index = rows[:, None] + torch.arange(-length, 0, device=rows.device)
-    queries = self._history[rows].clone()
+    Rows of one window length and one missing pattern are batched together,
+    ``batch_size`` windows a call, ordered by length; a row repeated with the
+    same query is forecast once. The queries' ``history_columns`` become zero
+    placeholders.
+    """
+    queries = queries.clone()
     if self.history_columns:
       queries[:, -self.history_columns :] = 0
-    quantiles = self.forecast_windows(
-      self._target[index], self._history[index], queries
-    )
-    table = self._reconstruct(quantiles, self._native_levels(quantiles))
-    out[rows] = table.cdf(responses[rows, None].to(quantiles)).squeeze(1)
+    keys = torch.cat((rows[:, None].to(queries), queries), dim=1)
+    distinct, inverse = torch.unique(keys, dim=0, return_inverse=True)
+    rows, queries = distinct[:, 0].long(), distinct[:, 1:]
+
+    observed = self._target.isfinite()
+    lengths = rows.clamp_max(self.context_length)
+    out: torch.Tensor | None = None
+    for length in torch.unique(lengths).tolist():
+      members = (lengths == length).nonzero().squeeze(1)
+      index = rows[members, None] + torch.arange(-length, 0, device=rows.device)
+      missing = ~observed[index]
+      pending = min(self.pending_rows, length)
+      if pending:
+        missing[:, -pending:] = True
+      _, group = torch.unique(missing, dim=0, return_inverse=True)
+      order = group.argsort(stable=True)
+      for same in members[order].split(group.bincount().tolist()):
+        for chunk in same.split(batch_size):
+          targets, features = self._window(rows[chunk], length)
+          quantiles = self.forecast_windows(targets, features, queries[chunk])
+          if out is None:
+            out = quantiles.new_empty((len(rows), quantiles.shape[1]))
+          out[chunk] = quantiles
+    if out is None:
+      raise ValueError("forecast rows must not be empty")
+    return out[inverse.to(out.device)]
 
   def forecast_windows(
     self, targets: torch.Tensor, features: torch.Tensor, queries: torch.Tensor

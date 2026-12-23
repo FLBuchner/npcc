@@ -55,6 +55,8 @@ class TSICLBackend(OneStepMargin):
   history_columns : int, default=0
       Trailing features observed only in the past. Supply zero placeholders
       for them at prediction. The forecaster sees missing values there.
+  pending_rows, min_history : int
+      As in :class:`~npcc.core.backends._history.OneStepMargin`.
   **margin : MarginOptions
       Common margin settings. Leave the probability grid at its defaults.
   """
@@ -65,12 +67,16 @@ class TSICLBackend(OneStepMargin):
     model_path: str | Path = "~/.cache/npcc/tsicl-v2.ckpt",
     context_length: int,
     history_columns: int = 0,
+    pending_rows: int = 0,
+    min_history: int = 2,
     **margin: Unpack[MarginOptions],
   ) -> None:
     super().__init__(
       model_path=model_path,
       context_length=context_length,
       history_columns=history_columns,
+      pending_rows=pending_rows,
+      min_history=min_history,
       **margin,
     )
 

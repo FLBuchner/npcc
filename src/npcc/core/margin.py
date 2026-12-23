@@ -169,6 +169,14 @@ class MarginOptions(TypedDict, total=False):
   pit_folds: int
 
 
+def _read(
+  table: QuantileTable, y: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+  """The CDF and log density of one table row per response."""
+  values = y.unsqueeze(1)
+  return table.cdf(values).squeeze(1), table.pdf(values).squeeze(1).log()
+
+
 class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
   """Abstract backend-powered conditional continuous margin.
 
@@ -222,11 +230,12 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
   #: What the last fit saw: the conditioning rows, the responses and their
   #: transforms, which :meth:`fitted_cdf` cross-fits over.
   _fit_rows: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None
-  #: :meth:`fitted_cdf`'s answer, computed once per fit, with the fold count,
-  #: ``eps`` and configuration it was computed under.
-  _fitted_pits: tuple[int, float, QuantileTableConfig, torch.Tensor] | None = (
-    None
-  )
+  #: :meth:`fitted_cdf`'s and :meth:`fitted_logpdf`'s answers, computed
+  #: together once per fit, with the fold count, ``eps`` and configuration
+  #: they were computed under.
+  _fitted_values: (
+    tuple[int, float, QuantileTableConfig, torch.Tensor, torch.Tensor] | None
+  ) = None
   #: The last table predicted, with what it was predicted from: the rows, the
   #: chunk size, the configuration and ``eps`` it was built with, and whether
   #: inference mode was on.
@@ -484,7 +493,7 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     self._fitted = False
     self._last_table = None
     self._fit_rows = None
-    self._fitted_pits = None
+    self._fitted_values = None
     self._fit_model(x_t, z_t)
     self._nobs = y_t.shape[0]
     # Copies, so a caller who edits its tensors in place after the fit cannot
@@ -542,18 +551,43 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     RuntimeError
         If the margin has not been fitted.
     """
+    return self._out_of_fold()[0].clone()
+
+  def fitted_logpdf(self) -> torch.Tensor:
+    """The log density of each fitted row at its own response, out of fold.
+
+    Read off the same tables as :meth:`fitted_cdf`, so each value comes from
+    a model whose context did not contain that row's response: the held-out
+    log score of the fitted rows, which needs no second fit. It is on the
+    response scale, as :meth:`pdf` is.
+
+    Returns
+    -------
+    torch.Tensor, shape (n,)
+        One log density per fitted row, in fit order; ``nan`` where
+        :meth:`fitted_cdf` is.
+
+    Raises
+    ------
+    RuntimeError
+        If the margin has not been fitted.
+    """
+    return self._out_of_fold()[1].clone()
+
+  def _out_of_fold(self) -> tuple[torch.Tensor, torch.Tensor]:
+    """Both out-of-fold readings of the fitted rows, computed once per fit."""
     self._check_fitted()
     check_pit_folds(self.pit_folds)
     key = (self.pit_folds, self.eps, self.quantile_table_config)
-    cached = self._fitted_pits
+    cached = self._fitted_values
     if cached is not None and cached[:3] == key:
-      return cached[3].clone()
-    pits = self._cross_fitted_cdf()
+      return cached[3], cached[4]
+    cdf, logpdf = self._cross_fitted()
     if torch.is_inference_mode_enabled():
-      self._fitted_pits = None
+      self._fitted_values = None
     else:
-      self._fitted_pits = (*key, pits)
-    return pits.clone()
+      self._fitted_values = (*key, cdf, logpdf)
+    return cdf, logpdf
 
   def _fold_copy(self) -> Self:
     """A copy of this margin to fit one fold's backend on.
@@ -566,10 +600,10 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     fold = copy.copy(self)
     fold._last_table = None
     fold._fit_rows = None
-    fold._fitted_pits = None
+    fold._fitted_values = None
     return fold
 
-  def _cross_fitted_cdf(self) -> torch.Tensor:
+  def _cross_fitted(self) -> tuple[torch.Tensor, torch.Tensor]:
     """Read each fold off a copy of the backend fitted without it."""
     if self._fit_rows is None:
       raise RuntimeError("The model is not fitted.")
@@ -577,27 +611,27 @@ class ConditionalMargin(TensorPlacement, MarginBase[torch.Tensor], ABC):
     n = y.shape[0]
 
     if self.pit_folds == 1:
-      table = self._predict_quantile_table(x)
-      return table.cdf(y.unsqueeze(1)).squeeze(1)
+      return _read(self._predict_quantile_table(x), y)
 
-    out = torch.full_like(y, math.nan)
+    cdf = torch.full_like(y, math.nan)
+    logpdf = torch.full_like(y, math.nan)
     if n < 2:
-      return out
+      return cdf, logpdf
 
     folds = fold_assignment(
       torch.cat([x, y.unsqueeze(1)], dim=1), self.pit_folds
     ).to(y.device)
     n_folds = int(folds.max()) + 1
     if n_folds < 2:
-      return out
+      return cdf, logpdf
     for fold in range(n_folds):
       held = folds == fold
       model = self._fold_copy()
       model._fit_model(x[~held], z[~held])
       table = model._predict_quantile_table(x[held])
-      out[held] = table.cdf(y[held].unsqueeze(1)).squeeze(1)
+      cdf[held], logpdf[held] = _read(table, y[held])
       del model, table
-    return out
+    return cdf, logpdf
 
   def _honors(self, support: tuple[float | None, float | None]) -> bool:
     """Whether a declared support is the one this margin's transform fixes."""

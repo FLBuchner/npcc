@@ -39,11 +39,12 @@ that is one of
 | Mixture over orders | `RosenblattMixture(d=d, decomposition="chain", k=5)` |
 | Mixture over structures | `RosenblattMixture(d=d, decomposition="vine", k=5)` |
 
-A mixture is the equal-weight average of `k` members it draws at its first
-fit: `min(k, d!)` distinct orders (`draw_orders`), or the structure
-Dissmann's algorithm selects (`select_structure`) and up to `k - 1` distinct
-weighted random spanning-tree structures (`weighted_random_structure`), so
-fewer than `k` where `d` admits fewer vines (three at `d = 3`). A vine's pair
+A mixture is the equal-weight average of `k` members (`MixtureMember`, a
+chain or a vine), given or drawn at its first fit: `min(k, d!)` distinct
+orders (`draw_orders`), or the structure Dissmann's algorithm selects
+(`select_structure`) and up to `k - 1` distinct weighted random
+spanning-tree structures (`weighted_random_structure`), so fewer than `k`
+where `d` admits fewer vines (three at `d = 3`). A vine's pair
 copulas are `RosenblattBicop`s, each estimated from its two Rosenblatt
 directions $V \mid U, \mathbf Z$ and $U \mid V, \mathbf Z$, and
 non-simplified by default: an edge's pair conditions on its conditioning set
@@ -85,7 +86,12 @@ h-functions a vine's second and later trees are fitted on.
   `create_backend(..., pit_folds=k)`, and on the copula's controls,
   `FitControlsRosenblattVinecop(pit_folds=k)`.
 - **Forecasters** read them prequentially: step $s$'s transform is the
-  forecast of step $s$ from the steps before it.
+  forecast of step $s$ from the steps before it. There is no in-sample
+  switch, and a forecaster refuses any other `pit_folds`.
+
+The same readings give `fitted_logpdf()`, the out-of-sample log density of
+every training row, on a margin, a copula of either decomposition, a
+mixture and a `RosenblattDist`: a held-out score with no second fit.
 
 A chain-rule factor's response and features are all margins' transforms, so
 the chain computes none of its own.
@@ -165,9 +171,13 @@ $\mathbf X_{t+1}$ where it is known at $t$. A forecaster is a
 are time steps, oldest first, on a regular clock, and a missing step stays
 as a `NaN` row; its `context_length` $L$ is required, with no default, and
 a window longer than the model's maximum is refused; and its
-pseudo-observations are prequential. The same two decompositions then apply.
-[docs/time-series.md](docs/time-series.md) covers the forecasting
-estimators.
+pseudo-observations are prequential. `pending_rows` and `min_history` say
+which rows of a window are not yet known at issue and how many observed ones
+a forecast needs. The same two decompositions and mixtures then apply, and
+`forecast_at(rows)` reads a query as the forecast of a fitted step rather
+than of the step after the series.
+[docs/time-series.md](docs/time-series.md) states the contract and gives
+the example.
 
 ## Notebooks
 

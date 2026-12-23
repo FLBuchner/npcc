@@ -39,6 +39,7 @@ from pyvinecopulib import RVineStructure
 from pyvinecopulib.core import ConditioningContext, ControlsLike
 from pyvinecopulib.core.extend import prepare_covariates
 
+from npcc.core._forecast import restricted_rows
 from npcc.core._placement import TensorPlacement
 from npcc.core.chaincop import RosenblattChaincop, draw_orders
 from npcc.core.vinecop import (
@@ -345,6 +346,25 @@ class RosenblattMixture(TensorPlacement):
     self._check_fitted()
     return torch.stack([m.logpdf(u, x=x) for m in self._members])
 
+  def fitted_logpdf(self) -> torch.Tensor:
+    """The mixture's copula log-density at each fitted row, out of fold.
+
+    :func:`mixture_log_density` of the members' own ``fitted_logpdf``, so
+    every member's density is read off backends that did not have the row's
+    responses in their context; for a chronological backend, the mixture's
+    one-step-ahead log density. A member's own stays available through
+    :attr:`members`.
+
+    Returns
+    -------
+    torch.Tensor, shape (n,)
+        One log density per fitted row; ``nan`` where any member has none.
+    """
+    self._check_fitted()
+    return mixture_log_density(
+      torch.stack([m.fitted_logpdf() for m in self._members])
+    )
+
   def logpdf(
     self, u: torch.Tensor, /, *, x: torch.Tensor | None = None
   ) -> torch.Tensor:
@@ -487,12 +507,15 @@ class RosenblattMixture(TensorPlacement):
       m = int(rows.sum())
       if m == 0:
         continue
-      out[rows] = member.sample(
-        m,
-        x=None if x_t is None else x_t[rows],
-        qrng=qrng,
-        seeds=[int(member_seeds[j])] if seeds else None,
-      )
+      # Inside `forecast_at`, each draw forecasts its own row; the member
+      # draws only some of them.
+      with restricted_rows(rows):
+        out[rows] = member.sample(
+          m,
+          x=None if x_t is None else x_t[rows],
+          qrng=qrng,
+          seeds=[int(member_seeds[j])] if seeds else None,
+        )
     return out
 
   def rosenblatt(

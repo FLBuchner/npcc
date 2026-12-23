@@ -108,8 +108,8 @@ would pin a fact about someone else's dependency tree.
   `registry.py`.
 - **An underscore-prefixed module is internal, and is named for what it
   does** — `_placement.py`, `_interp.py`, `_trim.py`, `_crossfit.py`,
-  `_quantile_table.py`, `backends/_history.py` — following pyvinecopulib's
-  `_<level>_<thing>` scheme.
+  `_forecast.py`, `_quantile_table.py`, `backends/_history.py` — following
+  pyvinecopulib's `_<level>_<thing>` scheme.
 - **Names inside an underscore-prefixed module carry no second underscore.**
   `_placement.py` exports `resolve_device`, not `_resolve_device`. The
   module's prefix already says "not an import path".
@@ -152,7 +152,7 @@ Inherited from pyvinecopulib, and not to be diverged from:
   whatever the object cannot infer.** `fit`, `select` and `from_data` take
   `(data, controls)` positionally; `var_types`, `x`, `weights` and the
   callbacks are keyword-only. A covariate matrix passed positionally binds to
-  `controls`, which is why `_bicop_controls` refuses an array in that slot
+  `controls`, which is why `bicop_controls` refuses an array in that slot
   with a message naming the order.
 - **`fit` returns `self`; `from_data` constructs.** `RosenblattBicop()` must
   stay constructible with no arguments — `BicopBase.from_data` is

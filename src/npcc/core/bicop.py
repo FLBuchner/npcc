@@ -52,9 +52,9 @@ device before the Cartesian-grid fast path evaluates it.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from copy import copy
-from dataclasses import fields
 from typing import NamedTuple, Self
 
 import torch
@@ -69,8 +69,8 @@ from pyvinecopulib.utils import ghalton, wdm
 from npcc.core._interp import interp
 from npcc.core._placement import TensorPlacement
 from npcc.core._transform import TRANSFORMS
-from npcc.core._trim import check_open_unit
-from npcc.core.controls import FitControlsRosenblattBicop
+from npcc.core._trim import check_open_unit, spread_gaps
+from npcc.core.controls import FitControlsRosenblattBicop, bicop_controls
 from npcc.core.margin import ConditionalMargin, QuantileTableConfig
 from npcc.core.registry import create_backend
 
@@ -123,76 +123,6 @@ def _reject_discrete(var_types: Sequence[str] | None) -> None:
     "density rather than an atom's probability, so put a Bicop or a "
     "TorchTllBicop on a discrete edge."
   )
-
-
-def _bicop_controls(
-  controls: ControlsLike | None,
-) -> FitControlsRosenblattBicop:
-  """Coerce a ``ControlsLike`` into this estimator's own controls.
-
-  What a consumer is handed is the ``ControlsLike`` contract -- an object with
-  a ``to_dict`` -- so :meth:`RosenblattBicop.fit` may not declare less than
-  that, and this is where it narrows. A
-  :class:`~npcc.core.controls.FitControlsRosenblattVinecop` passes straight
-  through, a vine's controls being valid pair controls.
-
-  Anything else is read through ``to_dict`` and rebuilt, so a foreign controls
-  object carrying exactly these settings works. One carrying a setting this
-  estimator can neither honor nor delegate is **refused** rather than dropped,
-  which is what ``ControlsLike`` asks of a consumer.
-
-  Parameters
-  ----------
-  controls : ControlsLike, or None
-      The caller's fit configuration, or ``None`` for the defaults.
-
-  Returns
-  -------
-  FitControlsRosenblattBicop
-      Controls this estimator can read field by field.
-
-  Raises
-  ------
-  TypeError
-      If ``controls`` is an array -- the argument-order mistake -- or carries
-      no ``to_dict``.
-  ValueError
-      If it carries a setting this estimator cannot honor.
-  """
-  if controls is None:
-    return FitControlsRosenblattBicop()
-
-  if isinstance(controls, FitControlsRosenblattBicop):
-    return controls
-
-  if hasattr(controls, "shape"):
-    raise TypeError(
-      "RosenblattBicop received an array where `controls` goes. The order is "
-      "(observations, controls) with everything else keyword-only, so "
-      "covariates are passed as `x=`: fit(u, controls, x=covariates)."
-    )
-
-  to_dict = getattr(controls, "to_dict", None)
-  if to_dict is None:
-    raise TypeError(
-      "controls must be a FitControlsRosenblattBicop, or a ControlsLike -- an "
-      f"object with `to_dict`; got {type(controls).__name__}."
-    )
-
-  settings = dict(to_dict())
-  unknown = sorted(
-    set(settings) - {f.name for f in fields(FitControlsRosenblattBicop)}
-  )
-
-  if unknown:
-    plural = "them" if len(unknown) > 1 else "it"
-    raise ValueError(
-      f"RosenblattBicop cannot honor {', '.join(unknown)} from "
-      f"{type(controls).__name__}, and will not drop {plural} silently; pass "
-      "a FitControlsRosenblattBicop instead."
-    )
-
-  return FitControlsRosenblattBicop(**settings)
 
 
 def _sinkhorn_project(
@@ -292,7 +222,7 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
   supports_covariates: bool = True
 
   def __init__(self, controls: ControlsLike | None = None) -> None:
-    self._apply_controls(_bicop_controls(controls))
+    self._apply_controls(bicop_controls(controls))
 
   def _apply_controls(
     self,
@@ -498,6 +428,10 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
   ) -> Self:
     """Fit both Rosenblatt directions.
 
+    A row of ``u`` with a missing value is a gap row: a step of a
+    chronological series, which a time-series backend keeps in its history
+    and a tabular one refuses. A row missing one score is missing both.
+
     Parameters
     ----------
     u
@@ -517,10 +451,11 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
     _reject_discrete(var_types)
 
     if controls is not None:
-      self._apply_controls(_bicop_controls(controls))
+      self._apply_controls(bicop_controls(controls))
 
     # `_apply_controls` may just have changed `eps`, which `_prep_args` reads.
-    uv_t = self._prep_args(u)
+    # A row missing either score is a gap for both directions.
+    uv_t = spread_gaps(self._prep_args(u))
     u_t, v_t = uv_t[:, 0], uv_t[:, 1]
     x_t = self._covariates(x, uv_t.shape[0])
 
@@ -893,6 +828,36 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
         where the backend has none.
     """
     return self._kept_inside(self.u_given_vx_.fitted_cdf())
+
+  def fitted_logpdf(self) -> torch.Tensor:
+    """The log density at each fitted row, out of fold.
+
+    The two directions' :meth:`~npcc.core.margin.ConditionalMargin.fitted_logpdf`
+    averaged as :meth:`pdf` averages their densities: each value read off
+    backends that did not have that row's responses in their context, and
+    for a chronological backend the one-step-ahead log density of the pair.
+
+    Returns
+    -------
+    torch.Tensor, shape (n,)
+        One log density per fitted row; ``nan`` where either direction has
+        none.
+
+    Raises
+    ------
+    ValueError
+        If the pair projects its density with a Sinkhorn iteration, which
+        needs the density on a grid rather than at the fitted rows.
+    """
+    if self.sinkhorn_iters is not None:
+      raise ValueError(
+        "RosenblattBicop.fitted_logpdf must be read with sinkhorn_iters=None; "
+        f"got {self.sinkhorn_iters}. The projection rescales the density on "
+        "a grid, which the fitted rows do not provide."
+      )
+    forward = self.v_given_ux_.fitted_logpdf()
+    reverse = self.u_given_vx_.fitted_logpdf()
+    return torch.logaddexp(forward, reverse) - math.log(2.0)
 
   def _kept_inside(self, values: torch.Tensor) -> torch.Tensor:
     """Clamp ``eps`` inside ``(0, 1)``, as every h-function value is."""

@@ -103,17 +103,25 @@ def score_case(
   return {"station": station, "issue": issue, "arm": arm, **metrics}
 
 
-def summarize(scores: pd.DataFrame, margins: pd.DataFrame, out: Path) -> None:
+def summarize(
+  scores: pd.DataFrame,
+  margins: pd.DataFrame,
+  out: Path,
+  *,
+  primary: str = "vine-mixture",
+) -> None:
   """Write score means, paired date intervals and marginal calibration.
 
   Parameters
   ----------
   scores : pandas.DataFrame
-      One row per station, issue and arm, including the mixture.
+      One row per station, issue and arm, including ``primary``.
   margins : pandas.DataFrame
       One row per station, issue and measured variable.
   out : pathlib.Path
       Summary directory.
+  primary : str, default="vine-mixture"
+      The arm every other arm is compared with, case by case.
   """
   if (
     scores.duplicated([*_CASE, "arm"]).any()
@@ -130,11 +138,11 @@ def summarize(scores: pd.DataFrame, margins: pd.DataFrame, out: Path) -> None:
       "Every scored case must have three matching marginal results"
     )
   if (
-    "mixture" not in set(scores["arm"])
+    primary not in set(scores["arm"])
     or (scores.groupby(_CASE).size() != scores["arm"].nunique()).any()
   ):
     raise ValueError(
-      "The mixture and all references must cover identical cases"
+      f"The {primary} arm and all references must cover identical cases"
     )
 
   metrics = [
@@ -146,8 +154,8 @@ def summarize(scores: pd.DataFrame, margins: pd.DataFrame, out: Path) -> None:
   pairs = []
   for metric in _PRIMARY:
     wide = scores.pivot(index=_CASE, columns="arm", values=metric)
-    for reference in wide.columns.drop("mixture"):
-      diff = wide["mixture"] - wide[reference]
+    for reference in wide.columns.drop(primary):
+      diff = wide[primary] - wide[reference]
       mean, low, high = date_block_interval(
         diff.index.get_level_values("station").to_numpy(),
         diff.index.get_level_values("issue").to_numpy(),
@@ -160,7 +168,7 @@ def summarize(scores: pd.DataFrame, margins: pd.DataFrame, out: Path) -> None:
       "score",
       "reference",
       "n_cases",
-      "mixture_minus_reference",
+      "primary_minus_reference",
       "low",
       "high",
     ],

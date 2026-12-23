@@ -13,8 +13,9 @@ then the copula on the margins' probability integral transforms of the fitted
 rows. Each transform is the margin's
 :meth:`~npcc.core.margin.ConditionalMargin.fitted_cdf`, computed without that
 row's response in the backend's context: a backend that has seen a response
-places it better than a new one, and a copula fitted on such transforms would
-be fitted on data more uniform than any it is evaluated on.
+places it better than a new one, so in-sample transforms are under-dispersed,
+crowded toward ``0.5``, and a copula fitted on them would be fitted on data
+less spread than any it is evaluated on.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from pyvinecopulib.core.extend import prepare_covariates
 from pyvinecopulib.margins import as_margin, resolve_margin_controls
 
 from npcc.core._placement import TensorPlacement, resolve_device
+from npcc.core._trim import spread_gaps
 
 #: Clamp of the fitted transforms, the bounds pyvinecopulib's ``trim`` keeps
 #: every copula argument inside in ``float64``.
@@ -153,7 +155,7 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
   @classmethod
   def fitted_copula_data(
     cls,
-    margins: Sequence[Any],
+    margins: Sequence[MarginLike[torch.Tensor]],
     y: torch.Tensor,
     *,
     x: torch.Tensor | None = None,
@@ -167,13 +169,20 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
     library -- contributes its in-sample ``cdf`` at ``y`` instead. The
     values are clamped inside ``(0, 1)`` as :meth:`copula_data` clamps them.
 
+    A row where any margin has no value -- a gap or warm-up row of a
+    chronological series -- is missing in every column, so that the copula's
+    regressions all see one series of gap rows.
+
     Parameters
     ----------
     margins : sequence of MarginLike
         One fitted margin per variable, in variable order, fitted on ``y``
         and ``x``.
     y : torch.Tensor, shape (n, d)
-        The observations the margins were fitted on.
+        The observations the margins were fitted on. That they are is the
+        caller's promise: a margin's fitted transforms are checked against
+        ``y``'s row count only, and ``y`` itself is read only by a margin
+        without ``fitted_cdf``.
     x : torch.Tensor, shape (n, p), or None, optional
         The covariates they were fitted on, read only by a margin without
         ``fitted_cdf``.
@@ -187,7 +196,7 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
     ------
     ValueError
         If ``y`` does not carry one column per margin, a margin has atoms, or
-        a margin's fitted rows are not ``y``'s.
+        a margin's fitted transforms are not one per row of ``y``.
     """
     resolved = [as_margin(m) for m in margins]
     if y.ndim != 2 or y.shape[1] != len(resolved):
@@ -217,7 +226,8 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
           f"its fitted transforms have shape {tuple(column.shape)}"
         )
       columns.append(column.to(device=y.device, dtype=y.dtype))
-    return torch.clamp(torch.stack(columns, dim=1), _TRIM, 1.0 - _TRIM)
+    u = torch.clamp(torch.stack(columns, dim=1), _TRIM, 1.0 - _TRIM)
+    return spread_gaps(u)
 
   def fit(
     self,
@@ -299,3 +309,85 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
     )
     self._bind_dist(copula, margins)
     return self
+
+  def select(
+    self,
+    y: torch.Tensor,
+    /,
+    controls: ControlsLike | None = None,
+    *,
+    margin_controls: object = None,
+    x: torch.Tensor | None = None,
+  ) -> Self:
+    """Refuse: neither half of this distribution re-selects.
+
+    The inherited method re-estimates the margins in place and only then asks
+    the copula to re-select, which a Rosenblatt copula refuses, so it would
+    fail with the margins already changed. Choose a structure with
+    :func:`~npcc.core.vinecop.select_structure` and :meth:`fit` instead.
+
+    Parameters
+    ----------
+    y : torch.Tensor, shape (n, d)
+        Observations on the original scale; unused.
+    controls : ControlsLike, or None, optional
+        Unused.
+    margin_controls : object, or None, optional
+        Unused.
+    x : torch.Tensor, shape (n, p), or None, optional
+        Unused.
+
+    Returns
+    -------
+    RosenblattDist
+        Never returns.
+
+    Raises
+    ------
+    NotImplementedError
+        Always.
+    """
+    del y, controls, margin_controls, x
+    raise NotImplementedError(
+      f"{type(self).__name__}.select must not be called: a Rosenblatt copula "
+      "does not re-select. Construct the copula on a structure from "
+      "select_structure and call fit instead."
+    )
+
+  def fitted_logpdf(self) -> torch.Tensor:
+    """The joint log density at each fitted row, out of fold.
+
+    The margins' :meth:`~npcc.core.margin.ConditionalMargin.fitted_logpdf`
+    plus the copula's ``fitted_logpdf`` at the same rows: every piece is read
+    off a backend that did not have the row's own responses in its context.
+    With chronological backends it is the prequential log score of the
+    series, each factor or edge read from its forecast issued at the row
+    before, so one fit scores every row of a test period; with tabular ones,
+    the cross-fitted log score of the fitted rows.
+
+    Returns
+    -------
+    torch.Tensor, shape (n,)
+        One log density per fitted row, on the original scale; ``nan`` at a
+        gap or warm-up row.
+
+    Raises
+    ------
+    TypeError
+        If a margin or the copula has no ``fitted_logpdf``.
+    """
+    parts = [*self._margins, self._vinecop]
+    readers = [getattr(part, "fitted_logpdf", None) for part in parts]
+    missing = [
+      type(part).__name__
+      for part, reader in zip(parts, readers, strict=True)
+      if reader is None
+    ]
+    if missing:
+      raise TypeError(
+        f"{type(self).__name__}.fitted_logpdf needs a fitted_logpdf on every "
+        f"margin and on the copula; {', '.join(missing)} has none. Fit "
+        "ConditionalMargin margins and a Rosenblatt copula."
+      )
+    logs = [torch.as_tensor(reader()) for reader in readers if reader]
+    return torch.stack([v.to(logs[0]) for v in logs]).sum(dim=0)
