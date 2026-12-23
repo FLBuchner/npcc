@@ -57,6 +57,7 @@ timestral = [
 
 [project.scripts]
 npcc-application = "npcc.experiments.application.cli:main"
+npcc-summary = "npcc.experiments.summary.cli:main"
 npcc-study = "npcc.experiments.study.cli:main"
 
 [dependency-groups]
@@ -280,7 +281,7 @@ dictionary = ".codespell-prose.txt,-"
 ignore-multiline-regex = "codespell:ignore-begin *\\n.*?codespell:ignore-end *\\n"
 # `*.pdf` skips the committed figure assets: codespell decodes their binary
 # content into spurious "typos".
-skip = ".claude/*,*/htmlcov/*,*/results/*,*/uv.lock,*/.venv/*,*.codespell-prose.txt,*test_prose.py,*.pdf"
+skip = ".claude/*,*/htmlcov/*,*/results/*,summaries/*,*/summaries/*,*/uv.lock,*/.venv/*,*.codespell-prose.txt,*test_prose.py,*.pdf"
 # Domain vocabulary and author names read as misspellings. `aas` is Kjersti
 # Aas; `nd` and `iff` are mathematical.
 ignore-words-list = "aas,nd,iff,ans,te,strat"

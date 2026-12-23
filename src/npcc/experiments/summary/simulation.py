@@ -1,0 +1,742 @@
+"""The simulation studies' tables and figure inputs, S1 to S5.
+
+Each builder takes the collected cells of one study
+(:func:`~npcc.experiments.summary.collect.collect`) and returns the tables
+the paper's experiment plan fixes for it, by name, as long tables: one row
+per entry and metric (``kl``, the joint divergence from the truth, or
+``copula_kl``, the copula's alone at the true transforms).
+
+**Units.** The unit of replication is the replicate: one truth, one
+training sample and one test design -- in S3 one simulated series. Every
+entry is the mean over the units present, ``units`` says how many, and
+``se`` is their standard deviation over the square root of ``units``
+(``nan`` below two). The test-point error is inside each unit's value.
+Differences between arms are paired within a unit. An entry pooled over
+DGPs or ``n`` first averages each unit's differences over the pooled cells,
+``cells`` of them, then summarizes over units. A partial set of cells gives
+the same tables with fewer units.
+
+**Arms.** A cell's arms are named by ``arm``: its decomposition, ``chain``,
+``vine`` or ``independence``, with ``-<copula backend>`` appended where the
+copula backend is not the cell's margin backend (``vine-tll``). Every arm of
+a cell shares its margins. Each mixture is scored at its full size and the
+full test design, except in the curve over the mixture size (S4).
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from typing import cast
+
+import numpy as np
+import pandas as pd
+
+from npcc.experiments._study import read_table
+from npcc.experiments.summary.collect import Collected
+
+__all__ = [
+  "INDEPENDENCE",
+  "REFERENCES",
+  "against",
+  "cell_costs",
+  "describe",
+  "full_scores",
+  "pool",
+  "s1_tables",
+  "s2_tables",
+  "s3_tables",
+  "s4_tables",
+  "s5_tables",
+]
+
+INDEPENDENCE = "independence"
+
+#: Each study's reference arm for paired differences, as fixed by the plan:
+#: the vine with TabPFN in S1, S2 and S4, and the vine with TimesFM at
+#: ``L = 730`` on every native level in S3.
+REFERENCES: Mapping[str, Mapping[str, object]] = {
+  "iid": {
+    "backend": "tabpfn-quantiles",
+    "decomposition": "vine",
+    "copula_backend": "tabpfn-quantiles",
+  },
+  "forecasting": {
+    "backend": "timesfm",
+    "decomposition": "vine",
+    "copula_backend": "timesfm",
+    "context_length": 730,
+    "native_levels": "native",
+  },
+}
+
+#: The axes of a cell besides the replicate, in the order tables list them.
+_CELL_AXES: tuple[str, ...] = (
+  "setting",
+  "dgp",
+  "d",
+  "n",
+  "backend",
+  "pit_folds",
+  "context_length",
+  "native_levels",
+)
+#: What pairs two arms: one replicate of one DGP, ``d`` and ``n``.
+_UNIT: tuple[str, ...] = ("setting", "dgp", "d", "n", "rep")
+
+
+def _present(frame: pd.DataFrame, columns: Sequence[str]) -> list[str]:
+  """The entries of ``columns`` that ``frame`` has, in order."""
+  return [c for c in columns if c in frame.columns]
+
+
+def _arm(frame: pd.DataFrame) -> pd.Series:
+  """Each row's arm name; see the module's notes."""
+  own = frame["copula_backend"].isin(["none"]) | (
+    frame["copula_backend"] == frame["backend"]
+  )
+  suffix = "-" + frame["copula_backend"].astype(str)
+  return (
+    frame["decomposition"]
+    .astype(str)
+    .where(own, frame["decomposition"].astype(str) + suffix)
+  )
+
+
+def full_scores(scores: pd.DataFrame) -> pd.DataFrame:
+  """Each arm's score at its full mixture size and the full test design.
+
+  Parameters
+  ----------
+  scores : pandas.DataFrame
+      The ``scores`` table of the collected cells.
+
+  Returns
+  -------
+  pandas.DataFrame
+      The rows at each cell's largest ``n_test`` and each arm's largest
+      ``k``, with an ``arm`` column.
+  """
+  if scores.empty:
+    return scores
+  frame = scores[
+    scores["n_test"] == scores.groupby("cell")["n_test"].transform("max")
+  ]
+  arm = ["cell", "decomposition", "copula_backend"]
+  frame = frame[frame["k"] == frame.groupby(arm)["k"].transform("max")].copy()
+  frame["arm"] = _arm(frame)
+  return frame.reset_index(drop=True)
+
+
+def describe(
+  frame: pd.DataFrame, by: Sequence[str], value: str = "value"
+) -> pd.DataFrame:
+  """The mean of ``value`` over units within each group, and its error.
+
+  Parameters
+  ----------
+  frame : pandas.DataFrame
+      One row per unit and group.
+  by : sequence of str
+      The group columns; those ``frame`` lacks are left out.
+  value : str, default="value"
+      The column summarized.
+
+  Returns
+  -------
+  pandas.DataFrame
+      The groups with ``units``, ``mean`` and ``se``; ``se`` is ``nan``
+      for a group of one unit.
+  """
+  keys = _present(frame, by)
+  if frame.empty:
+    return pd.DataFrame(columns=[*keys, "units", "mean", "se"])
+  out = cast(
+    "pd.DataFrame",
+    frame.groupby(keys, as_index=False, dropna=False, sort=True).agg(
+      units=(value, "size"), mean=(value, "mean"), sd=(value, "std")
+    ),
+  )
+  out["se"] = out["sd"] / np.sqrt(out["units"])
+  return out.drop(columns="sd")
+
+
+def against(
+  frame: pd.DataFrame,
+  reference: Mapping[str, object],
+  on: Sequence[str],
+) -> pd.DataFrame:
+  """Every row's value less its unit's reference value, as ``diff``.
+
+  Parameters
+  ----------
+  frame : pandas.DataFrame
+      Scores with a ``value`` column.
+  reference : mapping of str to object
+      The column values that pick the reference rows.
+  on : sequence of str
+      The columns a row shares with its reference: the unit and the axes
+      held fixed in the comparison. Those ``frame`` lacks are left out.
+
+  Returns
+  -------
+  pandas.DataFrame
+      The rows that have a reference, with ``reference`` and ``diff``.
+  """
+  if frame.empty:
+    return frame.assign(
+      reference=pd.Series(dtype=float), diff=pd.Series(dtype=float)
+    )
+  keys = _present(frame, on)
+  mask = pd.Series(True, index=frame.index)
+  for column, wanted in reference.items():
+    if column in frame.columns:
+      mask &= frame[column] == wanted
+  ref = frame.loc[mask, [*keys, "value"]].rename(columns={"value": "reference"})
+  paired = frame.merge(ref, on=keys, how="inner")
+  paired["diff"] = paired["value"] - paired["reference"]
+  return paired
+
+
+def pool(
+  frame: pd.DataFrame,
+  by: Sequence[str],
+  value: str = "diff",
+  unit: Sequence[str] = ("rep",),
+) -> pd.DataFrame:
+  """Average each unit over the cells ``by`` leaves out, then describe.
+
+  Parameters
+  ----------
+  frame : pandas.DataFrame
+      One row per unit and cell.
+  by : sequence of str
+      The group columns kept.
+  value : str, default="diff"
+      The column pooled.
+  unit : sequence of str, default=("rep",)
+      What a unit is, within a group.
+
+  Returns
+  -------
+  pandas.DataFrame
+      :func:`describe` of the per-unit means, with ``cells``, the number of
+      unit-cell values pooled into the group.
+  """
+  keys = _present(frame, by)
+  if frame.empty:
+    return pd.DataFrame(columns=[*keys, "units", "mean", "se", "cells"])
+  per_unit = cast(
+    "pd.DataFrame",
+    frame.groupby([*keys, *unit], as_index=False, dropna=False).agg(
+      value=(value, "mean"), cells=(value, "size")
+    ),
+  )
+  out = describe(per_unit, keys)
+  cells = per_unit.groupby(keys, as_index=False, dropna=False)["cells"].sum()
+  return out.merge(cells, on=keys, how="left")
+
+
+def _pairing(*extra: str) -> list[str]:
+  """The unit, the metric and the test size, plus ``extra`` held fixed."""
+  return [*_UNIT, "metric", "n_test", *extra]
+
+
+def _gain(scores: pd.DataFrame) -> pd.DataFrame:
+  """``gain``: the independence copula's divergence less each arm's."""
+  fixed = _pairing("backend", "pit_folds", "context_length", "native_levels")
+  paired = against(scores, {"decomposition": INDEPENDENCE}, fixed)
+  paired = paired[paired["decomposition"] != INDEPENDENCE].copy()
+  paired["gain"] = -paired["diff"]
+  return paired
+
+
+def _chain_minus_vine(scores: pd.DataFrame) -> pd.DataFrame:
+  """``diff``: each chain's divergence less the vine's on its backends."""
+  fixed = _pairing(
+    "backend", "pit_folds", "context_length", "native_levels", "copula_backend"
+  )
+  pair = scores[scores["decomposition"].isin(["chain", "vine"])]
+  paired = against(pair, {"decomposition": "vine"}, fixed)
+  return paired[paired["decomposition"] == "chain"]
+
+
+def _margin_kl(scores: pd.DataFrame) -> pd.DataFrame:
+  """The margins' divergence, summed over the variables, per cell.
+
+  The independence copula's joint log ratio is the margins' log-density
+  less the truth's, and its copula log ratio is minus the true copula's,
+  so the difference of its two divergences is the mean over the test points
+  of the true marginal log-densities less the fitted ones: the sum over the
+  variables of each margin's divergence from the true margin.
+  """
+  indep = scores[scores["decomposition"] == INDEPENDENCE]
+  keys = [*_present(indep, ("cell", *_CELL_AXES, "rep")), "n_test"]
+  wide = indep.pivot_table(
+    index=keys, columns="metric", values="value", dropna=False
+  ).reset_index()
+  if "kl" not in wide or "copula_kl" not in wide:
+    return pd.DataFrame(columns=[*keys, "value"])
+  wide["value"] = wide["kl"] - wide["copula_kl"]
+  return wide.drop(columns=["kl", "copula_kl"])
+
+
+def _with_bounds(frame: pd.DataFrame) -> pd.DataFrame:
+  """``lo`` and ``hi``: the mean less and plus two standard errors."""
+  frame = frame.copy()
+  frame["lo"] = frame["mean"] - 2.0 * frame["se"]
+  frame["hi"] = frame["mean"] + 2.0 * frame["se"]
+  return frame
+
+
+_ARM_BY: tuple[str, ...] = (
+  "dgp",
+  "d",
+  "n",
+  "backend",
+  "pit_folds",
+  "context_length",
+  "native_levels",
+  "arm",
+  "decomposition",
+  "copula_backend",
+  "metric",
+)
+
+
+def cell_costs(collected: Collected) -> pd.DataFrame:
+  """Each finished cell's wall time and peak memory, from its timing rows.
+
+  Parameters
+  ----------
+  collected : Collected
+      The cells.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per cell: its axes, ``seconds`` summed over its steps,
+      ``gpu_peak_mb`` and ``rss_peak_mb``, the largest over its steps, and
+      ``device_name``, every device its steps ran on.
+  """
+  timing = collected.tables.get("timing", pd.DataFrame())
+  if timing.empty:
+    return pd.DataFrame()
+  keys = _present(timing, ("cell", *_CELL_AXES, "rep"))
+  out = cast(
+    "pd.DataFrame",
+    timing.groupby(keys, as_index=False, dropna=False).agg(
+      seconds=("seconds", "sum"),
+      gpu_peak_mb=("gpu_peak_alloc_mb", "max"),
+      rss_peak_mb=("rss_mb", "max"),
+      device_name=(
+        "device_name",
+        lambda s: "+".join(sorted({str(v) for v in s})),
+      ),
+    ),
+  )
+  return out
+
+
+def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
+  """S1, the conditional i.i.d. study: Figure S1-a and Tables S1-b and S1-c.
+
+  Parameters
+  ----------
+  collected : Collected
+      S1's cells.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``figure_s1a``: each arm's divergence by DGP, ``d``, ``n`` and backend,
+      with ``lo`` and ``hi`` at two standard errors -- every cell, so it is
+      also the supplement's full table, and the copula versions are its
+      ``copula_kl`` rows. ``table_s1b``: chain less vine, paired, by DGP,
+      ``d``, ``n`` and backend. ``table_s1c``: each arm less the reference
+      (the vine with TabPFN), paired, by backend, decomposition and ``d``,
+      per DGP pooled over ``n`` and, as ``dgp = "all"``, pooled over DGPs
+      and ``n``. ``table_s1c_gain``: the gain over independence on the same
+      margins, pooled alike. ``s1_margin_kl``: the margins' divergence,
+      summed over the variables, by DGP, ``d``, ``n`` and backend, and as
+      ``dgp = "all"`` pooled over DGPs and ``n``.
+  """
+  scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
+  if scores.empty:
+    return {}
+  out = {"figure_s1a": _with_bounds(describe(scores, _ARM_BY))}
+  out["table_s1b"] = describe(
+    _chain_minus_vine(scores),
+    ("dgp", "d", "n", "backend", "copula_backend", "metric"),
+    "diff",
+  )
+  versus = against(scores, REFERENCES["iid"], _pairing("pit_folds"))
+  out["table_s1c"] = _per_dgp_and_all(
+    versus, ("d", "backend", "arm", "metric"), "diff"
+  )
+  out["table_s1c_gain"] = _per_dgp_and_all(
+    _gain(scores), ("d", "backend", "arm", "metric"), "gain"
+  )
+  margin = _margin_kl(scores)
+  out["s1_margin_kl"] = pd.concat(
+    [
+      describe(margin, ("dgp", "d", "n", "backend")),
+      pool(margin, ("d", "backend"), "value").assign(dgp="all"),
+    ],
+    ignore_index=True,
+  )
+  return out
+
+
+def _per_dgp_and_all(
+  frame: pd.DataFrame, by: Sequence[str], value: str
+) -> pd.DataFrame:
+  """Pool per DGP over ``n``, then over DGPs and ``n`` as ``dgp = "all"``."""
+  per_dgp = pool(frame, ("dgp", *by), value)
+  pooled = pool(frame, by, value).assign(dgp="all")
+  return pd.concat([per_dgp, pooled], ignore_index=True)
+
+
+def s2_tables(collected: Collected) -> dict[str, pd.DataFrame]:
+  """S2, the unconditional study: Table S2.
+
+  Parameters
+  ----------
+  collected : Collected
+      S2's cells.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``table_s2``: each arm's divergence by DGP, ``n`` and margin backend,
+      with ``diff_mean`` and ``diff_se``, the arm less the TLL vine fitted
+      on the same backend's transforms, paired.
+  """
+  scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
+  if scores.empty:
+    return {}
+  by = ("dgp", "d", "n", "backend", "arm", "metric")
+  means = describe(scores, by)
+  versus = against(
+    scores, {"copula_backend": "tll"}, _pairing("backend", "pit_folds")
+  )
+  diffs = describe(versus, by, "diff").rename(
+    columns={"units": "pairs", "mean": "diff_mean", "se": "diff_se"}
+  )
+  keys = _present(means, by)
+  return {"table_s2": means.merge(diffs, on=keys, how="left")}
+
+
+def _points_margins(collected: Collected, keys: pd.Series) -> pd.DataFrame:
+  """Per-variable margin divergences and test-transform spreads, per cell.
+
+  They come from the ``points`` columns ``margin_logpdf_<j>``,
+  ``true_margin_logpdf_<j>`` and ``u_<j>``, which a cell computed before
+  they were stored does not have; such a cell contributes no row.
+  """
+  rows: list[dict[str, object]] = []
+  for key in keys:
+    points = read_table(collected.cell_dir(str(key)) / "points", collected.fmt)
+    j = 0
+    while f"margin_logpdf_{j}" in points.columns:
+      fitted = points[f"margin_logpdf_{j}"].to_numpy(dtype=float)
+      true = points.get(f"true_margin_logpdf_{j}")
+      u = points.get(f"u_{j}")
+      rows.append(
+        {
+          "cell": key,
+          "variable": j,
+          "margin_kl": math.nan
+          if true is None
+          else float(np.mean(true.to_numpy(dtype=float) - fitted)),
+          "test_pit_sd": math.nan
+          if u is None
+          else float(np.std(u.to_numpy(dtype=float), ddof=1)),
+        }
+      )
+      j += 1
+  return pd.DataFrame(rows)
+
+
+def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
+  """S3, forecasting: Tables S3-a, S3-b and S3b, and the A1 backend choice.
+
+  Parameters
+  ----------
+  collected : Collected
+      S3's cells, and S3b's for the quantile grid; the unit is the series.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``table_s3a``: each arm's divergence by ``d``, ``L`` and backend on
+      every native level, with ``gain_mean`` and ``gain_se`` over
+      independence and ``ref_mean`` and ``ref_se`` against the vine with
+      TimesFM at ``L = 730``. ``table_s3a_chain_vine``: chain less vine.
+      ``table_s3b_margins``: the margins' summed divergence per backend,
+      ``d`` and ``L``; with ``variable``, per variable where the cells
+      stored it, and the spread of the training and test transforms.
+      ``table_s3b_grid``: each native-level subset's divergence less that
+      of every native level, paired, by backend, decomposition, ``d`` and
+      ``L``. ``a1_backend``: see :func:`a1_backend_choice`.
+  """
+  scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
+  if scores.empty:
+    return {}
+  by = ("d", "context_length", "native_levels", "backend", "arm", "metric")
+  native = scores[scores["native_levels"] == "native"]
+  means = describe(native, by)
+  gain = describe(_gain(native), by, "gain").rename(
+    columns={"units": "gain_units", "mean": "gain_mean", "se": "gain_se"}
+  )
+  versus = against(native, REFERENCES["forecasting"], _pairing())
+  ref = describe(versus, by, "diff").rename(
+    columns={"units": "ref_units", "mean": "ref_mean", "se": "ref_se"}
+  )
+  keys = _present(means, by)
+  table = means.merge(gain, on=keys, how="left").merge(ref, on=keys, how="left")
+  out = {"table_s3a": table}
+  out["table_s3a_chain_vine"] = describe(
+    _chain_minus_vine(native),
+    ("d", "context_length", "native_levels", "backend", "metric"),
+    "diff",
+  )
+  out["table_s3b_margins"] = _s3_margins(collected, native)
+  grid = against(
+    scores[scores["decomposition"] != INDEPENDENCE],
+    {"native_levels": "native"},
+    _pairing("backend", "context_length", "decomposition", "copula_backend"),
+  )
+  out["table_s3b_grid"] = describe(
+    grid,
+    ("d", "context_length", "backend", "native_levels", "arm", "metric"),
+    "diff",
+  )
+  out["a1_backend"] = a1_backend_choice(collected, native)
+  return out
+
+
+def _s3_margins(collected: Collected, native: pd.DataFrame) -> pd.DataFrame:
+  """Table S3-b: summed and per-variable margin divergences, PIT spreads."""
+  by = ("d", "context_length", "backend")
+  summed = describe(_margin_kl(native), by).assign(variable="sum")
+  frames = [summed]
+  cells = collected.tables.get("cells", pd.DataFrame())
+  keys = (
+    cells.loc[cells["native_levels"] == "native", "cell"]
+    if not cells.empty
+    else pd.Series(dtype=str)
+  )
+  per_variable = _points_margins(collected, keys)
+  if not per_variable.empty:
+    axes = cells[[*_present(cells, ("cell", *_CELL_AXES)), "rep"]]
+    per_variable = per_variable.merge(axes, on="cell")
+    for column in ("margin_kl", "test_pit_sd"):
+      part = describe(per_variable, (*by, "variable"), column)
+      frames.append(part.assign(quantity=column))
+  pits = collected.tables.get("pits", pd.DataFrame())
+  if not pits.empty and "native_levels" in pits.columns:
+    pits = pits[pits["native_levels"] == "native"]
+    frames.append(
+      describe(pits, (*by, "variable"), "sd").assign(quantity="pit_sd")
+    )
+  frames[0] = frames[0].assign(quantity="margin_kl")
+  return pd.concat(frames, ignore_index=True)
+
+
+def a1_backend_choice(
+  collected: Collected, native: pd.DataFrame
+) -> pd.DataFrame:
+  """The plan's rule for A1's backend, applied to the S3 cells there are.
+
+  Each series' divergence for a backend is its joint divergence averaged
+  over the chain and vine mixtures, ``d`` and ``L``; the backend with the
+  lowest mean is the best, and every backend is paired with it over the
+  series. The rule picks the backend with the lowest cost per row among
+  those within one standard error of the best.
+
+  Parameters
+  ----------
+  collected : Collected
+      S3's cells, for their timing rows.
+  native : pandas.DataFrame
+      :func:`full_scores` of the cells on every native level.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per backend: ``units``, ``kl_mean``, ``diff_mean`` and
+      ``diff_se`` against the best, ``seconds_per_row`` -- the cells' wall
+      time over their rows, training and test --, ``within_one_se`` and
+      ``chosen``.
+  """
+  joint = native[
+    (native["metric"] == "kl") & native["decomposition"].isin(["chain", "vine"])
+  ]
+  if joint.empty:
+    return pd.DataFrame()
+  per_series = cast(
+    "pd.DataFrame",
+    joint.groupby(["backend", "dgp", "rep"], as_index=False)["value"].mean(),
+  )
+  means = per_series.groupby("backend")["value"].mean()
+  best = str(means.idxmin())
+  wide = per_series.pivot_table(
+    index=["dgp", "rep"], columns="backend", values="value"
+  )
+  rows: list[dict[str, object]] = []
+  costs = cell_costs(collected)
+  cells = collected.tables.get("cells", pd.DataFrame())
+  for backend, mean in means.items():
+    diff = (wide[backend] - wide[best]).dropna()
+    se = (
+      float(diff.std(ddof=1) / math.sqrt(len(diff)))
+      if len(diff) > 1
+      else math.nan
+    )
+    seconds = math.nan
+    if not costs.empty and not cells.empty:
+      mine = cells[cells["backend"] == backend]
+      steps = mine["n"].astype(float) + mine["n_test"].astype(float)
+      spent = costs.loc[costs["cell"].isin(mine["cell"]), "seconds"].sum()
+      seconds = float(spent / steps.sum()) if steps.sum() else math.nan
+    rows.append(
+      {
+        "backend": backend,
+        "units": int(per_series["backend"].eq(backend).sum()),
+        "kl_mean": float(mean),
+        "diff_mean": float(diff.mean()) if len(diff) else math.nan,
+        "diff_se": se,
+        "seconds_per_row": seconds,
+        "within_one_se": backend == best
+        or (bool(np.isfinite(se)) and float(diff.mean()) <= se),
+      }
+    )
+  table = pd.DataFrame(rows)
+  eligible = table[table["within_one_se"]]
+  cheapest = eligible.sort_values("seconds_per_row", na_position="last")
+  table["chosen"] = table["backend"] == cheapest["backend"].iloc[0]
+  return table
+
+
+def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
+  """S4, the ablations: Table S4-a and Figure S4-b.
+
+  Parameters
+  ----------
+  collected : Collected
+      The ablations' cells: the PIT ablation, S1's cells for the curve over
+      ``K``, and the ``K = 10`` slice.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``table_s4a``: in-sample less out-of-fold transforms (``pit_folds`` 1
+      less 5), paired, by DGP, ``d``, ``n``, backend and arm.
+      ``table_s4a_pit_sd``: the spread of the training transforms, by the
+      same and ``pit_folds``, averaged over the variables (uniform: 0.289).
+      ``figure_s4b``: each mixture's divergence against its size ``k``.
+  """
+  scores = collected.tables.get("scores", pd.DataFrame())
+  if scores.empty:
+    return {}
+  full = full_scores(scores)
+  out: dict[str, pd.DataFrame] = {}
+  folds = full[full["pit_folds"].isin([1, 5])]
+  versus = against(
+    folds,
+    {"pit_folds": 5},
+    _pairing("backend", "decomposition", "copula_backend"),
+  )
+  versus = versus[versus["pit_folds"] == 1]
+  out["table_s4a"] = describe(
+    versus, ("dgp", "d", "n", "backend", "arm", "metric"), "diff"
+  )
+  pits = collected.tables.get("pits", pd.DataFrame())
+  if not pits.empty:
+    per_cell = cast(
+      "pd.DataFrame",
+      pits.groupby(
+        ["cell", *_present(pits, (*_CELL_AXES, "rep"))], as_index=False
+      )["sd"].mean(),
+    )
+    out["table_s4a_pit_sd"] = describe(
+      per_cell, ("dgp", "d", "n", "backend", "pit_folds"), "sd"
+    )
+  top = scores[
+    scores["n_test"] == scores.groupby("cell")["n_test"].transform("max")
+  ]
+  curve = top[top["decomposition"] != INDEPENDENCE].copy()
+  curve["arm"] = _arm(curve)
+  out["figure_s4b"] = _with_bounds(
+    describe(
+      curve,
+      ("dgp", "d", "n", "backend", "pit_folds", "arm", "k", "metric"),
+    )
+  )
+  return out
+
+
+#: The timing steps of a copula fit and of its test evaluation.
+_FIT_STEPS: tuple[str, ...] = ("structure", "copula_fit")
+_EVAL_STEPS: tuple[str, ...] = ("copula_eval", "copula_eval_true")
+
+
+def s5_tables(collected: Collected) -> dict[str, pd.DataFrame]:
+  """S5, cost: Figure S5's input, from the timing rows.
+
+  Parameters
+  ----------
+  collected : Collected
+      S5's cells, all on one GPU.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``figure_s5``: per backend, decomposition, ``d`` and ``n``, the wall
+      time of fitting every member, of evaluating them on the test points,
+      the regressions fitted and the seconds per regression, each the mean
+      over units; ``margins`` rows give the margins' fit and evaluation.
+  """
+  timing = collected.tables.get("timing", pd.DataFrame())
+  if timing.empty:
+    return {}
+  timing = timing.copy()
+  timing["part"] = np.select(
+    [
+      timing["step"].isin(_FIT_STEPS),
+      timing["step"].isin(_EVAL_STEPS),
+      timing["step"].eq("margin_fit"),
+      timing["step"].isin(["copula_data", "margin_eval"]),
+    ],
+    ["fit", "eval", "fit", "eval"],
+    default="other",
+  )
+  timing["decomposition"] = timing["decomposition"].where(
+    timing["step"].isin(_FIT_STEPS + _EVAL_STEPS), "margins"
+  )
+  keys = [
+    "cell",
+    *_present(timing, ("dgp", "d", "n", "backend", "rep")),
+    "device_name",
+    "decomposition",
+  ]
+  timing = timing[timing["part"] != "other"]
+  wide = timing.pivot_table(
+    index=keys, columns="part", values="seconds", aggfunc="sum", fill_value=0.0
+  ).reset_index()
+  regressions = cast(
+    "pd.DataFrame",
+    timing[timing["part"] == "fit"]
+    .groupby(keys, as_index=False)["regressions"]
+    .sum(min_count=1),
+  )
+  wide = wide.merge(regressions, on=keys, how="left")
+  wide["seconds_per_regression"] = wide["fit"] / wide["regressions"]
+  by = ("dgp", "d", "n", "backend", "device_name", "decomposition")
+  frames = [
+    describe(wide, by, column).assign(quantity=column)
+    for column in ("fit", "eval", "regressions", "seconds_per_regression")
+    if column in wide.columns
+  ]
+  return {"figure_s5": pd.concat(frames, ignore_index=True)}

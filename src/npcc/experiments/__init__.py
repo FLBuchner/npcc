@@ -8,8 +8,9 @@ The simulation study of the paper's three settings is
 
     npcc-study --config configs/study_s1.toml --out results/s1
 
-and the weather application is :mod:`npcc.experiments.application`, run by
-``npcc-application``.
+the weather application is :mod:`npcc.experiments.application`, run by
+``npcc-application``, and the paper's tables come from the finished cells of
+both through :mod:`npcc.experiments.summary`, run by ``npcc-summary``.
 """
 
 from __future__ import annotations
