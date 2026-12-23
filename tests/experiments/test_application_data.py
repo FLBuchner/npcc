@@ -20,7 +20,6 @@ from npcc.experiments.application.data import (
   DATA_SHA256,
   EXCLUDED_FEATURES,
   SYNTHETIC_VARIABLES,
-  TIME_FEATURES,
   CaseSelection,
   StationData,
   data_sha256,
@@ -31,7 +30,6 @@ from npcc.experiments.application.data import (
   verify_data,
   write_synthetic,
 )
-from tests.experiments._application import write_data
 
 
 def _load(
@@ -49,7 +47,10 @@ _SELECTION = CaseSelection(
 
 @pytest.fixture(scope="module")
 def data_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-  return write_data(tmp_path_factory.mktemp("data"))
+  """Three stations, weekly: about 209 training and 52 test cases each."""
+  directory = tmp_path_factory.mktemp("data")
+  write_synthetic(directory, n_stations=3, step_days=7, seed=3)
+  return directory
 
 
 Edit = Callable[[xr.Dataset, xr.Dataset], tuple[xr.Dataset, xr.Dataset]]
@@ -101,7 +102,7 @@ def test_a_station_gets_its_midnight_day_ahead_cases_in_time_order(
   assert len(data.row_test) >= 50
   assert data.variables == SYNTHETIC_VARIABLES
   assert not set(EXCLUDED_FEATURES) & set(data.feature_names)
-  assert set(TIME_FEATURES) <= set(data.feature_names)
+  assert {"time:sin_dayofyear", "time:cos_dayofyear"} <= set(data.feature_names)
   assert list(data.feature_names) == sorted(data.feature_names)
 
 
@@ -236,35 +237,7 @@ def test_files_whose_rows_disagree_are_refused(
     _load(edited, 0, _SELECTION)
 
 
-@pytest.mark.parametrize(
-  ("scope", "variable", "expected"),
-  [
-    ("time", None, list(TIME_FEATURES)),
-    (
-      "emos",
-      "obs:relative_humidity",
-      ["coe:relative_humidity_ensavg", *TIME_FEATURES],
-    ),
-  ],
-)
-def test_the_narrow_scopes_pick_their_covariates_by_name(
-  scope: str, variable: str | None, expected: list[str]
-) -> None:
-  """A scope read by position would pick another covariate in another file."""
-  names = [
-    "coe:air_temperature_ensavg",
-    "coe:relative_humidity_ensavg",
-    "time:sin_dayofyear",
-    "coe:leadtime",
-    "time:cos_dayofyear",
-    "time:sin_hourofday",
-  ]
-  columns = feature_columns(names, scope, variable)
-
-  assert [names[c] for c in columns] == expected
-
-
-def test_the_all_scope_leaves_out_what_is_constant() -> None:
+def test_the_covariates_leave_out_what_is_constant() -> None:
   """The lead and the hour of day are constant within a station's cases."""
   names = [
     "coe:a_ensavg",
@@ -274,27 +247,16 @@ def test_the_all_scope_leaves_out_what_is_constant() -> None:
     "time:cos_dayofyear",
   ]
 
-  assert [names[c] for c in feature_columns(names, "all")] == [
+  assert [names[c] for c in feature_columns(names)] == [
     "coe:a_ensavg",
     "time:cos_dayofyear",
   ]
 
 
-@pytest.mark.parametrize(
-  ("names", "scope", "variable", "match"),
-  [
-    (["time:sin_dayofyear"], "time", None, "missing"),
-    (list(TIME_FEATURES), "emos", "obs:air_temperature", "missing"),
-    (list(TIME_FEATURES), "emos", None, "variable"),
-    (list(TIME_FEATURES), "hourly", None, "scope"),
-  ],
-)
-def test_a_scope_that_cannot_be_met_is_refused(
-  names: list[str], scope: str, variable: str | None, match: str
-) -> None:
-  """A model on fewer covariates than its scope names is another model."""
-  with pytest.raises(ValueError, match=match):
-    feature_columns(names, scope, variable)
+def test_no_covariate_is_refused() -> None:
+  """A station with no forecast covariate has nothing to condition on."""
+  with pytest.raises(ValueError, match="coe: or time:"):
+    feature_columns(["coe:leadtime", "other"])
 
 
 def test_synthetic_data_is_reproducible(tmp_path: Path) -> None:

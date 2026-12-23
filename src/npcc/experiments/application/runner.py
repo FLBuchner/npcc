@@ -1,758 +1,436 @@
-"""The four stages of an application run.
+"""The weather application's sweep: one cell per station and context length.
 
-- :func:`preflight` reads every selected station and checks the backends,
-  the copula arms and, when an arm needs it, R and boostCopula, fitting
-  nothing.
-- :func:`run_margins` fits every selected marginal model to every response
-  of every selected station and stores the predictions and scores.
-- :func:`run_copulas` fits every selected copula arm to every stored
-  marginal set. An arm that raises
-  :class:`~npcc.experiments.application.copulas.CopulaFailure` is recorded
-  as failed and the run goes on; any other error stops it.
-- :func:`evaluate` writes the aggregate tables under ``<out>/tables``.
+A cell fits one station's margins and copulas at one ``L`` and scores its
+test year. Cells run under the study harness (:func:`~npcc.experiments.
+_study.sweep`): each checkpoints its rows under ``out/cells/<key>/`` the
+moment it finishes, beside its stored arrays, so ``--resume`` reuses every
+finished cell once the run's signature matches, and ``--shard I/K`` splits
+the cells between processes.
 
-The two fitting stages are one process each, one station after another, with
-no concurrent GPU work; ``shard = (i, k)`` keeps every ``k``-th station from
-the ``i``-th, so ``k`` processes split the stations between them. Stations
-are increasing, so every process agrees on the split.
+A cell's folder holds, beside its row tables, ``predictions.npz`` (the
+margins' PITs and log densities at every row and the test quantiles),
+``logs.npz`` (every arm's and every member's copula log density at every
+row) and, with ``save_draws``, ``draws.npz`` (each arm's draws on all five
+scales at every test issue).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
-import shutil
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
-from itertools import chain
-from pathlib import Path
-from time import perf_counter
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, cast
 
+import numpy as np
 import pandas as pd
-import pyarrow.parquet as pq
+import torch
 
-from npcc.core.errors import MissingBackendDependencyError
-from npcc.experiments._study import derive_seed, release_gpu
-from npcc.experiments.application.config import (
-  ARM_DESIGN,
-  ApplicationConfig,
-  split_arm,
-)
+from npcc.experiments._study import release_gpu, sorted_frame, sweep
 from npcc.experiments.application.data import (
-  feature_columns,
+  data_sha256,
+  file_sha256,
   load_station,
   station_ids,
+  verify_data,
 )
-from npcc.experiments.application.derived import residuals
-from npcc.experiments.application.marginal_set import MarginalSet
-from npcc.experiments.application.margins import build_predictor, fit_station
-from npcc.experiments.application.scores import (
-  copula_tables,
-  marginal_tables,
-  nonfinite_log_scores,
-  physical_validity,
-  pit_uniformity,
-  summarize_timings,
+from npcc.experiments.application.forecast import (
+  ARMS,
+  copula_data,
+  copula_logs,
+  fit_margins,
+  fit_mixtures,
+  inverse_margins,
+  marginal_rows,
+  simulate,
 )
-from npcc.experiments.application.store import (
-  copula_dir,
-  copula_status,
-  ensure_station_data,
-  margin_dir,
-  read_copula_tables,
-  read_margin_table,
-  read_marginal_set,
-  read_station_data,
-  start_run,
-  station_dir,
-  stored_stations,
-  write_copula,
-  write_copula_failure,
-  write_margin,
-)
+from npcc.experiments.application.scores import VARIABLES, score_draws
+from npcc.experiments.application.series import DailySeries, daily_series
+from npcc.experiments.study._timing import StepTimer
+
+if TYPE_CHECKING:
+  from pathlib import Path
+
+  from npcc.experiments._study import RunConfig
+  from npcc.experiments.application.config import ApplicationConfig
 
 logger = logging.getLogger(__name__)
 
+Rows = list[dict[str, object]]
+
+#: The row tables every cell produces, in order.
+TABLES = ("scores", "margins", "members", "timing")
+_ORDER = {
+  "scores": ["station", "context_length", "issue", "arm"],
+  "margins": ["station", "context_length", "issue", "variable"],
+  "members": ["station", "context_length", "issue", "decomposition", "member"],
+}
+
 
 @dataclass(frozen=True)
-class RunOptions:
-  """What the command line chooses on top of the configuration.
+class Cell:
+  """One station at one context length.
 
   Attributes
   ----------
-  out : pathlib.Path or None
-      The run folder; ``preflight`` needs none.
-  stations : tuple of int or None
-      The stations; ``None`` for the configuration's.
-  models : tuple of str or None
-      The marginal models, from the configuration's; ``None`` for all.
-  arms : tuple of str or None
-      The copula arms, from the configuration's; ``None`` for all.
-  shard : tuple of int or None
-      ``(i, k)``: only every ``k``-th station, from the ``i``-th.
-  resume : bool
-      Skip the units a run of the same folder already wrote.
-  device : str or None
-      The device of every backend, over the configuration's.
-  min_free_gb : float or None
-      The copula stage stops before a unit when the disk under ``out`` has
-      less free space than this, in GB, leaving that unit unwritten, so a
-      ``--resume`` continues there once space is freed; ``None`` never
-      checks.
+  station : int
+      The station id.
+  context_length : int
+      ``L``, every forecaster's window.
   """
 
-  out: Path | None = None
-  stations: tuple[int, ...] | None = None
-  models: tuple[str, ...] | None = None
-  arms: tuple[str, ...] | None = None
-  shard: tuple[int, int] | None = None
-  resume: bool = False
-  device: str | None = None
-  min_free_gb: float | None = None
+  station: int
+  context_length: int
 
-  def __post_init__(self) -> None:
-    """Refuse an impossible shard."""
-    if self.shard is not None:
-      index, count = self.shard
-      if not 0 <= index < count:
-        raise ValueError(
-          f"shard must be I/K with 0 <= I < K; got {index}/{count}"
-        )
-
-  def echo(self) -> dict[str, object]:
-    """The options, as JSON-able values.
-
-    Returns
-    -------
-    dict
-        Every field.
-    """
-    return {
-      "out": None if self.out is None else str(self.out),
-      "stations": None if self.stations is None else list(self.stations),
-      "models": None if self.models is None else list(self.models),
-      "arms": None if self.arms is None else list(self.arms),
-      "shard": None if self.shard is None else list(self.shard),
-      "resume": self.resume,
-      "device": self.device,
-      "min_free_gb": self.min_free_gb,
-    }
+  @property
+  def key(self) -> str:
+    """The cell's folder name, such as ``s007_L365``."""
+    return f"s{self.station:03d}_L{self.context_length}"
 
 
-class LowDiskSpaceError(OSError):
-  """The disk under a run folder holds less free space than a run allows."""
-
-
-def check_free_space(out: Path, min_free_gb: float | None, before: str) -> None:
-  """Refuse to start a unit when the disk under ``out`` is nearly full.
+def application_cells(
+  cfg: ApplicationConfig, stations: tuple[int, ...] | None = None
+) -> list[Cell]:
+  """Every cell of a run, station by station.
 
   Parameters
   ----------
-  out : pathlib.Path
-      The run folder.
-  min_free_gb : float or None
-      The least free space, in GB; ``None`` checks nothing.
-  before : str
-      The unit about to start, for the message.
+  cfg : ApplicationConfig
+      The settings, which name the context lengths.
+  stations : tuple of int, optional
+      The stations, from the configured ones; every configured station by
+      default, and every station in the data when none is configured.
+
+  Returns
+  -------
+  list of Cell
+      One cell per station and context length.
 
   Raises
   ------
-  LowDiskSpaceError
-      If less than ``min_free_gb`` GB is free under ``out``.
+  ValueError
+      If a station is repeated or outside the configured ones.
   """
-  if min_free_gb is None:
-    return
-  free_gb = shutil.disk_usage(out).free / 1024**3
-  if free_gb < min_free_gb:
-    raise LowDiskSpaceError(
-      f"the disk under {out} must hold at least {min_free_gb:g} GB free "
-      f"before {before}; got {free_gb:.2f} GB. Free space, then rerun the "
-      "same command with --resume to continue from this unit."
-    )
-
-
-def _out(options: RunOptions) -> Path:
-  if options.out is None:
-    raise ValueError("out must name the run folder for this stage; got None")
-  return options.out
-
-
-def _subset(
-  name: str, chosen: Sequence[str] | None, allowed: Sequence[str]
-) -> tuple[str, ...]:
-  """The chosen names, in the configuration's order; all of them if none."""
-  if chosen is None:
-    return tuple(allowed)
-  unknown = sorted(set(chosen) - set(allowed))
-  if unknown:
+  ids = stations or cfg.stations or station_ids(cfg.data_dir)
+  if len(set(ids)) != len(ids) or (
+    cfg.stations is not None and not set(ids) <= set(cfg.stations)
+  ):
     raise ValueError(
-      f"{name} must be drawn from the configuration's {list(allowed)}; got "
-      f"{unknown}"
+      f"stations must be distinct and among the configured ones; got {ids}"
     )
-  return tuple(a for a in allowed if a in set(chosen))
+  return [Cell(s, length) for s in ids for length in cfg.context_lengths]
 
 
-def _stations(
-  config: ApplicationConfig, options: RunOptions, *, from_data: bool
-) -> tuple[int, ...]:
-  """The stations of this process: chosen, configured, or every one there is.
+def checkpoint_digest(path: Path | None) -> dict[str, str] | str | None:
+  """Fingerprint a checkpoint file, or every file of a checkpoint folder.
 
-  Every one there is means every station in the data for ``from_data``, and
-  every station with stored cases otherwise.
+  Parameters
+  ----------
+  path : pathlib.Path or None
+      Local model weights: a file, or a folder of them; ``None`` for a
+      backend that reads none.
+
+  Returns
+  -------
+  dict, str or None
+      The digest of the file, or of each file in the folder by its name;
+      hidden files, such as a download cache, are left out.
   """
-  if options.stations is not None:
-    stations = tuple(sorted(set(options.stations)))
-  elif config.stations is not None:
-    stations = tuple(sorted(config.stations))
-  elif from_data:
-    stations = station_ids(config.data_dir)
-  else:
-    stations = stored_stations(_out(options))
-  if options.shard is not None:
-    index, count = options.shard
-    stations = stations[index::count]
-  return stations
+  if path is None:
+    return None
+  if path.is_dir():
+    return {
+      f.name: file_sha256(f)
+      for f in sorted(path.iterdir())
+      if f.is_file() and not f.name.startswith(".")
+    }
+  return file_sha256(path)
 
 
-def _models(config: ApplicationConfig, options: RunOptions) -> tuple[str, ...]:
-  return _subset("models", options.models, config.models)
+def signature(cfg: ApplicationConfig) -> str:
+  """Stable hash of everything that changes what a cell computes.
 
+  The stations and context lengths are left out, since a cell is keyed by
+  its own, so a run that grows resumes on the cells it has; so are the
+  device, the batch size and ``save_draws``, which change throughput or
+  what is kept, not any score.
 
-def _arms(config: ApplicationConfig, options: RunOptions) -> tuple[str, ...]:
-  return _subset("copulas", options.arms, config.copula_arms)
-
-
-def _arms_by_model(
-  config: ApplicationConfig, models: Sequence[str], arms: Sequence[str]
-) -> dict[str, tuple[str, ...]]:
-  """The selected arms each selected model runs, as the configuration allows.
-
-  A model left with none is dropped, so its marginal sets are not read.
-  """
-  chosen = {
-    m: tuple(a for a in arms if a in config.copula_arms_for(m)) for m in models
-  }
-  return {m: a for m, a in chosen.items() if a}
-
-
-def _read_copula_units(
-  out: Path, stations: Sequence[int], units: Mapping[str, Sequence[str]]
-) -> dict[str, pd.DataFrame]:
-  """:func:`read_copula_tables` over each model's own arms, stacked."""
-  parts = [read_copula_tables(out, stations, [m], a) for m, a in units.items()]
-  stacked: dict[str, pd.DataFrame] = {}
-  for key in parts[0]:
-    frames = [p[key] for p in parts if not p[key].empty]
-    stacked[key] = (
-      pd.concat(frames, ignore_index=True) if frames else parts[0][key]
-    )
-  return stacked
-
-
-def _check_arms(arms: Sequence[str]) -> None:
-  """Refuse an arm the copula stage does not know, before fitting any."""
-  from npcc.experiments.application.copulas import COPULA_ARMS
-
-  unknown = [a for a in arms if split_arm(a)[0] not in COPULA_ARMS]
-  if unknown:
-    raise ValueError(
-      f"copula arms must be drawn from {list(COPULA_ARMS)}; got {unknown}"
-    )
-
-
-def check_boostcopula() -> str:
-  """Run the copula stage's boostCopula check, which fits nothing.
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings.
 
   Returns
   -------
   str
-      R's and each package's version.
+      A SHA-256 hex digest.
   """
-  from npcc.experiments.application.copulas import (
-    check_boostcopula as check,
-  )
+  echo = cfg.echo()
+  for name in ("stations", "context_lengths", "device", "batch_size"):
+    echo.pop(name)
+  echo.pop("save_draws")
+  echo.pop("model_paths")
+  echo.pop("data_dir")
+  payload = {
+    "schema": "npcc-application/a1-v1",
+    "settings": echo,
+    "inputs": verify_data(cfg.data_dir)
+    if cfg.verify
+    else data_sha256(cfg.data_dir),
+    "checkpoint": checkpoint_digest(cfg.model_path),
+  }
+  text = json.dumps(payload, sort_keys=True, default=str)
+  return hashlib.sha256(text.encode()).hexdigest()
 
-  return check()
 
-
-def _device(
-  config: ApplicationConfig, options: RunOptions, name: str
-) -> str | None:
-  return (
-    options.device if options.device is not None else config.device_for(name)
-  )
-
-
-def preflight(config: ApplicationConfig, options: RunOptions) -> list[str]:
-  """Check the data, the estimators and the copula stage; fit nothing.
+def load_series(cfg: ApplicationConfig, cell: Cell) -> DailySeries:
+  """A cell's station on the daily clock, its warm-up checked.
 
   Parameters
   ----------
-  config : ApplicationConfig
-      The configuration.
-  options : RunOptions
-      The selection.
+  cfg : ApplicationConfig
+      The settings.
+  cell : Cell
+      The cell.
+
+  Returns
+  -------
+  DailySeries
+      The station's series at the cell's context length.
+  """
+  data = load_station(cfg.data_dir, cell.station, cfg.selection, sha256=None)
+  series = daily_series(data, cfg, cell.context_length)
+  series.check_warmup()
+  return series
+
+
+def _log_steps(cell: Cell, timer: StepTimer, start: int) -> int:
+  """Log the steps timed since row ``start``; the next start."""
+  for row in timer.rows[start:]:
+    label = row["variable"]
+    if label is None:
+      label = row["decomposition"] or ""
+    logger.info(
+      "%s: %s %s, %.1f s", cell.key, row["step"], label, row["seconds"]
+    )
+  return len(timer.rows)
+
+
+def preflight(
+  cfg: ApplicationConfig, stations: tuple[int, ...] | None = None
+) -> list[str]:
+  """Check every cell's data and warm-up, fitting nothing.
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings.
+  stations : tuple of int, optional
+      The stations; as in :func:`application_cells`.
 
   Returns
   -------
   list of str
-      One line per check, for the command to print.
+      One line per cell.
   """
-  lines: list[str] = []
-  for name in ("x.nc", "y.nc"):
-    if not (config.data_dir / name).is_file():
-      raise FileNotFoundError(
-        f"data.dir must hold {name}; got {str(config.data_dir)!r}, resolved "
-        f"against {Path.cwd()}. Fetch the data with `npcc-application fetch`."
-      )
-  models = [config.marginal_model(m) for m in _models(config, options)]
-  arms = _arms(config, options)
-  for station in _stations(config, options, from_data=True):
-    data = load_station(
-      config.data_dir, station, config.selection, sha256=config.data_sha256
-    )
-    missing = sorted(set(data.variables) - set(config.responses))
-    absent = sorted(set(config.responses) - set(data.variables))
-    if missing or absent:
-      raise ValueError(
-        f"responses must be exactly station {station}'s "
-        f"{list(data.variables)}; "
-        f"missing {missing}, absent from the data {absent}"
-      )
-    for variable in data.variables:
-      config.responses[variable].to_model(
-        data.y_train[:, data.column(variable)], variable
-      )
-      config.responses[variable].to_model(
-        data.y_test[:, data.column(variable)], variable
-      )
-      for model in models:
-        feature_columns(data.feature_names, model.scope, variable)
-    feature_columns(data.feature_names, "time")
-    if config.derived:
-      found = residuals(
-        data.y_train[:, [data.column(v) for v in config.modeled]],
-        config.modeled,
-        config.derived,
-        data.y_train[:, [data.column(v) for v in config.derived]],
-        config.derivation,
-      )
-      lines.extend(
-        f"station {station}: derived {name} against the observed, training "
-        f"residual sd {stats['sd']:.3g}, max {stats['max_abs']:.3g}"
-        for name, stats in found.items()
-      )
+  if cfg.verify:
+    verify_data(cfg.data_dir)
+  lines = []
+  for cell in application_cells(cfg, stations):
+    series = load_series(cfg, cell)
     lines.append(
-      f"station {station}: {len(data.row_train)} training and "
-      f"{len(data.row_test)} test cases, {len(data.feature_names)} covariates, "
-      f"{len(data.variables)} responses"
+      f"{cell.key}: days {len(series.issue)}, test "
+      f"{int(series.test.sum())}, lead {cfg.selection.lead_hours} h"
     )
-  for model in models:
-    if model.backend is None:
-      continue
-    try:
-      build_predictor(
-        model,
-        next(iter(config.responses.values())),
-        config=config,
-        feature_names=[],
-        device="cpu",
-      )
-    except MissingBackendDependencyError as exc:
-      raise RuntimeError(f"{model.name} cannot be built: {exc}") from exc
-    lines.append(
-      f"{model.name}: {config.estimators_by_backend[model.backend].label} on "
-      f"{_device(config, options, model.backend) or 'its default device'}"
-    )
-  if arms:
-    try:
-      _check_arms(arms)
-    except ImportError as exc:
-      raise RuntimeError(
-        f"the copula stage must be importable to check the arms {list(arms)}; "
-        f"got {exc}"
-      ) from exc
-    lines.append(f"copula arms: {', '.join(arms)}")
-    lines.extend(
-      f"copula arms on {m}: {', '.join(config.copula_arms_for(m))}"
-      for m in config.models
-      if m in config.copula_arms_by_margin
-    )
-    if any(a.startswith("boostcopula") for a in arms):
-      lines.append(f"boostCopula: {check_boostcopula()}")
   return lines
 
 
-def run_margins(config: ApplicationConfig, options: RunOptions) -> None:
-  """Fit and store every selected marginal model at every selected station.
+def compute_cell(
+  cell: Cell, cfg: ApplicationConfig, *, device: str, cell_dir: Path
+) -> list[Rows]:
+  """Fit and score one cell, and store its arrays in ``cell_dir``.
 
   Parameters
   ----------
-  config : ApplicationConfig
-      The configuration.
-  options : RunOptions
-      The run folder and selection.
-  """
-  out = _out(options)
-  models = [config.marginal_model(m) for m in _models(config, options)]
-  stations = _stations(config, options, from_data=True)
-  if not options.resume:
-    done = [
-      str(margin_dir(out, s, m.name))
-      for s in stations
-      for m in models
-      if margin_dir(out, s, m.name).exists()
-    ]
-    if done:
-      raise FileExistsError(
-        f"the margins must not be stored yet without --resume; found "
-        f"{done[:5]}{' ...' if len(done) > 5 else ''}"
-      )
-  start_run(out, config, {"stage": "margins", **options.echo()})
-  logger.info("margins: %d stations, %d models", len(stations), len(models))
-  for station in stations:
-    start = perf_counter()
-    data = load_station(
-      config.data_dir, station, config.selection, sha256=config.data_sha256
-    )
-    ensure_station_data(out, data, seconds=perf_counter() - start)
-    for model in models:
-      if margin_dir(out, station, model.name).exists():
-        logger.info("station %d: %s already stored", station, model.name)
-        continue
-      device = (
-        None
-        if model.backend is None
-        else _device(config, options, model.backend)
-      )
-      margins = fit_station(data, model, config=config, device=device)
-      write_margin(
-        out,
-        station,
-        model.name,
-        predictions=margins.predictions,
-        scores=margins.scores,
-        timings=margins.timings,
-        info=margins.info,
-      )
-      logger.info("station %d: %s stored", station, model.name)
-      release_gpu()
-
-
-def run_copulas(config: ApplicationConfig, options: RunOptions) -> None:
-  """Fit and store every selected copula arm on every selected marginal set.
-
-  Parameters
-  ----------
-  config : ApplicationConfig
-      The configuration.
-  options : RunOptions
-      The run folder and selection.
-  """
-  from npcc.experiments.application.copulas import (
-    CopulaFailure,
-    run_copula_arm,
-  )
-
-  out = _out(options)
-  arms = _arms(config, options)
-  _check_arms(arms)
-  units = _arms_by_model(config, _models(config, options), arms)
-  stations = _stations(config, options, from_data=False)
-  if not options.resume:
-    done = [
-      str(copula_dir(out, s, m, a))
-      for s in stations
-      for m, model_arms in units.items()
-      for a in model_arms
-      if copula_status(out, s, m, a) is not None
-    ]
-    if done:
-      raise FileExistsError(
-        f"the copula arms must not be stored yet without --resume; found "
-        f"{done[:5]}{' ...' if len(done) > 5 else ''}"
-      )
-  if any(a.startswith("boostcopula") for a in chain(*units.values())):
-    check_boostcopula()
-  # The copula stage derives each fit's seed from this one, the station, the
-  # marginal model and the arm; its random structures from this one and the
-  # station alone, so they are shared across marginal models and backends.
-  seed = derive_seed(config.base_seed, "copulas")
-  start_run(out, config, {"stage": "copulas", **options.echo()})
-  logger.info(
-    "copulas: %d stations, %d models, %d arms on them",
-    len(stations),
-    len(units),
-    sum(len(a) for a in units.values()),
-  )
-  for station in stations:
-    rows = read_station_data(out, station).row_test
-    for model, model_arms in units.items():
-      sets: dict[str | None, MarginalSet] = {}
-      for arm in model_arms:
-        status = copula_status(out, station, model, arm)
-        if status is not None:
-          logger.info(
-            "station %d: %s %s already %s", station, model, arm, status
-          )
-          continue
-        check_free_space(
-          out, options.min_free_gb, f"station {station}'s {model} {arm}"
-        )
-        base, design = split_arm(arm)
-        if design not in sets:
-          sets[design] = _marginal_set(config, out, station, model, design)
-        ms = sets[design]
-        start = perf_counter()
-        try:
-          results = run_copula_arm(
-            base,
-            ms,
-            estimators=config.estimators_by_backend,
-            n_draws=config.n_draws,
-            sample_batch_size=config.sample_batch_size,
-            mixture_k=config.mixture_k,
-            seed=seed,
-            device=_device(config, options, arm),
-            subsets=config.score_subsets,
-            # Another design's arm estimates every response's CRPS from its
-            # draws, as the main design does when it derives responses; its
-            # independence and Gaussian arms, asked to, also score the main
-            # design's modeled responses, in the main design's column.
-            sample_crps=design is not None,
-            project_onto=(
-              config.modeled
-              if design is not None and config.projected_log_score
-              else None
-            ),
-            projected_column=(
-              "joint_nll_modeled" if config.derived else "joint_nll"
-            ),
-            # Another design's joint log score is stored and compared
-            # nowhere, so a density that underflows at a case leaves it
-            # infinite there rather than failing the unit, whose draws
-            # every score that is compared comes from.
-            finite_log_score=design is None,
-          )
-          if design is not None:
-            # The fit and its seeds are the base arm's, so an arm and its
-            # other design's share their random numbers; the results carry
-            # the design in their names, members included.
-            results = [
-              replace(r, arm=f"{r.arm}{ARM_DESIGN}{design}") for r in results
-            ]
-        except CopulaFailure as error:
-          write_copula_failure(out, ms, arm, error, rows=rows, seed=seed)
-          logger.warning(
-            "station %d: %s %s failed and is recorded: %s",
-            station,
-            model,
-            arm,
-            error,
-          )
-        else:
-          write_copula(
-            out,
-            ms,
-            arm,
-            results,
-            rows=rows,
-            seed=seed,
-            wall_seconds=perf_counter() - start,
-            save_draws=config.save_draws,
-            nll_column=None if design is None else f"joint_nll_{design}",
-            finite_log_score=design is None,
-          )
-          logger.info("station %d: %s %s stored", station, model, arm)
-        release_gpu()
-
-
-def _marginal_set(
-  config: ApplicationConfig,
-  out: Path,
-  station: int,
-  model: str,
-  design: str | None,
-) -> MarginalSet:
-  """What an arm of ``design`` reads from one stored margin unit."""
-  chosen = config.design(design)
-  return read_marginal_set(
-    out,
-    station,
-    model,
-    modeled=chosen.modeled,
-    derived=chosen.derived,
-    derivation=config.derivation,
-  )
-
-
-def _bounds(
-  out: Path, stations: Sequence[int], models: Sequence[str]
-) -> pd.DataFrame:
-  """The cases at a bound of the unit interval, where a margin counted them.
-
-  They are the cases the response's boundary nudge moves inside it, such as
-  RH = 100 moved to 99.95, counted per station, split and marginal model.
-  """
-  keys = ("at_upper_train", "at_upper_test", "at_lower_train", "at_lower_test")
-  rows = []
-  for station in stations:
-    for model in models:
-      info = json.loads(
-        (margin_dir(out, station, model) / "info.json").read_text()
-      )
-      for variable, detail in info["variables"].items():
-        if "at_upper_train" in detail:
-          rows.append(
-            {
-              "station": station,
-              "model": model,
-              "variable": variable,
-              **{k: detail[k] for k in keys},
-            }
-          )
-  return pd.DataFrame(rows)
-
-
-def _pit_columns(
-  out: Path, stations: Sequence[int], models: Sequence[str]
-) -> pd.DataFrame:
-  """Every margin unit's stored PITs, without its quantiles."""
-  frames = []
-  for station in stations:
-    for model in models:
-      path = margin_dir(out, station, model) / "predictions.parquet"
-      names = set(pq.read_schema(path).names)
-      wanted = ["station", "model", "variable", "split", "pit"]
-      wanted += [c for c in ("pit_out_of_fold",) if c in names]
-      frames.append(pd.read_parquet(path, columns=wanted))
-  return pd.concat(frames, ignore_index=True)
-
-
-def _residuals(
-  config: ApplicationConfig, out: Path, stations: Sequence[int]
-) -> pd.DataFrame:
-  """The derivation against each station's observed training responses."""
-  if not config.derived:
-    return pd.DataFrame()
-  rows = []
-  for station in stations:
-    data = read_station_data(out, station)
-    modeled = [data.column(v) for v in config.modeled]
-    derived = [data.column(v) for v in config.derived]
-    found = residuals(
-      data.y_train[:, modeled],
-      config.modeled,
-      config.derived,
-      data.y_train[:, derived],
-      config.derivation,
-    )
-    rows.extend(
-      {"station": station, "variable": name, **stats}
-      for name, stats in found.items()
-    )
-  return pd.DataFrame(rows)
-
-
-def _write_csv(tables: Mapping[str, pd.DataFrame], directory: Path) -> None:
-  directory.mkdir(parents=True, exist_ok=True)
-  for name, frame in tables.items():
-    path = directory / f"{name}.csv"
-    temporary = path.with_name(f".{path.name}.partial")
-    frame.to_csv(temporary, index=False)
-    temporary.replace(path)
-
-
-def evaluate(config: ApplicationConfig, options: RunOptions) -> list[str]:
-  """Write the aggregate tables of a run folder, fitting nothing.
-
-  Margins: per station, pooled and over stations, each model with its CRPS
-  skill and log-score gain on seasonal EMOS; and their timings. Copulas,
-  where the copula stage has run: the same for each arm against
-  independence on its own margins, with every failed unit, and the timings.
-  An arm that failed at any selected station is left out of every copula
-  table but the failures, so the arms compared cover the same cases. Each
-  unit of another design also has its count of non-finite log scores
-  (:func:`~npcc.experiments.application.scores.nonfinite_log_scores`).
-
-  Parameters
-  ----------
-  config : ApplicationConfig
-      The configuration.
-  options : RunOptions
-      The run folder and selection.
+  cell : Cell
+      The cell.
+  cfg : ApplicationConfig
+      The settings.
+  device : str
+      The device of every forecaster.
+  cell_dir : pathlib.Path
+      The cell's folder; the sweep marks the cell done only after this
+      returns.
 
   Returns
   -------
-  list of str
-      The tables written.
+  list of Rows
+      One list of rows per entry of :data:`TABLES`, in order.
+
+  Raises
+  ------
+  ValueError
+      If an arm has no finite copula density at a test issue.
   """
-  out = _out(options)
-  stations = _stations(config, options, from_data=False)
-  if not stations:
-    raise FileNotFoundError(f"{out} must hold stored stations to evaluate")
-  models = _models(config, options)
-  seed = config.base_seed
-  scores = read_margin_table(out, stations, models, "scores")
-  margin = marginal_tables(scores, seed=seed)
-  timings = read_margin_table(out, stations, models, "timings")
-  tables: dict[str, pd.DataFrame] = {
-    "margins_by_station": margin["by_station"],
-    "margins_pooled": margin["pooled"],
-    "margins_station_mean": margin["station_mean"],
-    "margins_timings": summarize_timings(timings, ["model"]),
-    "margins_timings_by_station": timings.groupby(
-      ["station", "model", "stage"], as_index=False
-    )["seconds"].sum(),
-  }
-  tables["margins_pit_uniformity"] = pit_uniformity(
-    _pit_columns(out, stations, models)
+  series = load_series(cfg, cell)
+  timer = StepTimer(
+    torch.device(device),
+    {
+      "station": cell.station,
+      "context_length": cell.context_length,
+      "backend": cfg.backend,
+    },
   )
-  bounds = _bounds(out, stations, models)
-  if not bounds.empty:
-    tables["bounds_by_station"] = bounds
-  residual = _residuals(config, out, stations)
-  if not residual.empty:
-    tables["derivation_residuals"] = residual
-  ran = any(
-    (station_dir(out, s) / "copulas" / m).is_dir()
-    for s in stations
-    for m in models
-  )
-  units = _arms_by_model(config, models, _arms(config, options))
-  if ran and units:
-    copula = _read_copula_units(out, stations, units)
-    cases = copula["scores"]
-    failures = copula["failures"]
-    nonfinite = nonfinite_log_scores(cases)
-    if not nonfinite.empty:
-      tables["copulas_nonfinite_log_scores"] = nonfinite
-    if not failures.empty:
-      failed = set(zip(failures["model"], failures["arm"], strict=True))
-      keep = [
-        (m, a) not in failed
-        for m, a in zip(cases["model"], cases["run_arm"], strict=True)
-      ]
-      cases = cases.loc[keep]
-    repeated = cases.duplicated(["station", "model", "arm", "row"])
-    if repeated.any():
+  margins = fit_margins(series, device, timer)
+  logged = _log_steps(cell, timer, 0)
+  mixtures = fit_mixtures(series, copula_data(margins.pits), device, timer)
+  logged = _log_steps(cell, timer, logged)
+  logs, members = copula_logs(mixtures)
+  tests = np.flatnonzero(series.test)
+  for name, values in logs.items():
+    if not np.isfinite(values[tests]).all():
       raise ValueError(
-        "copula results must name each arm once per marginal set; an arm's "
-        "result repeats another's name"
+        f"The {name} copula must have a finite density at every test issue; "
+        "check the warm-up with the preflight stage"
       )
-    tables["copula_failures"] = failures
-    if not cases.empty:
-      summary = copula_tables(cases, seed=seed)
-      tables["copulas_by_station"] = summary["by_station"]
-      tables["copulas_pooled"] = summary["pooled"]
-      tables["copulas_station_mean"] = summary["station_mean"]
-      validity = physical_validity(cases, config.n_draws)
-      if not validity.empty:
-        tables["copulas_physical_validity"] = validity
-    copula_timings = copula["timings"]
-    if not copula_timings.empty:
-      tables["copulas_timings"] = summarize_timings(
-        copula_timings, ["model", "arm"]
+  logs["independence"] = np.zeros(len(series.issue))
+  uniforms = simulate(series, mixtures, device, timer)
+  logged = _log_steps(cell, timer, logged)
+  del mixtures
+  observed = series.y[tests]
+  scale = np.nanstd(series.y[series.training_rows()], axis=0)
+  case = {
+    "station": cell.station,
+    "context_length": cell.context_length,
+  }
+  scores: Rows = []
+  draws: dict[str, np.ndarray] = {}
+  with timer.step("score"):
+    for arm in ARMS:
+      draws[arm] = inverse_margins(uniforms[arm], margins.quantiles)
+      frame = score_draws(
+        observed,
+        draws[arm],
+        scale,
+        logs[arm][tests],
+        margins.logpdf[tests],
       )
-  _write_csv(tables, out / "tables")
-  return sorted(tables)
+      frame.insert(0, "arm", arm)
+      frame.insert(0, "issue", series.issue[tests])
+      for name, value in reversed(case.items()):
+        frame.insert(0, name, value)
+      scores.extend(frame.to_dict("records"))
+  _log_steps(cell, timer, logged)
+  cell_dir.mkdir(parents=True, exist_ok=True)
+  np.savez(
+    cell_dir / "predictions.npz",
+    issue=series.issue,
+    test=series.test,
+    pits=margins.pits,
+    logpdf=margins.logpdf,
+    quantiles=margins.quantiles,
+  )
+  np.savez(
+    cell_dir / "logs.npz",
+    allow_pickle=False,
+    issue=series.issue,
+    **logs,
+    **{f"{k}_members": v for k, v in members.items()},
+  )
+  if cfg.save_draws:
+    np.savez(
+      cell_dir / "draws.npz",
+      allow_pickle=False,
+      issue=series.issue[tests],
+      variables=np.array(VARIABLES),
+      **{k: v.astype(np.float32) for k, v in draws.items()},
+    )
+  member_rows = [
+    {
+      **case,
+      "issue": series.issue[i],
+      "decomposition": name.removesuffix("-mixture"),
+      "member": j,
+      "copula_logpdf": float(values[j, i]),
+    }
+    for name, values in members.items()
+    for j in range(len(values))
+    for i in tests
+  ]
+  release_gpu()
+  return [scores, marginal_rows(series, margins), member_rows, timer.rows]
+
+
+def run_application(
+  cfg: ApplicationConfig,
+  run: RunConfig,
+  *,
+  stations: tuple[int, ...] | None = None,
+  resume: bool = False,
+) -> tuple[dict[str, pd.DataFrame], float]:
+  """Sweep every cell, checkpointing each as it finishes.
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings.
+  run : RunConfig
+      Output folder, format, workers and shard; its device, when set,
+      overrides the configuration's.
+  stations : tuple of int, optional
+      The stations; as in :func:`application_cells`.
+  resume : bool, default=False
+      Reuse the cells already finished in ``run.out``.
+
+  Returns
+  -------
+  tables : dict of str to pandas.DataFrame
+      Every cell's rows, one table per entry of :data:`TABLES`.
+  wall : float
+      Seconds spent computing the pending cells.
+  """
+  device = run.device or cfg.device
+  cells_root = run.out / "cells"
+  frames, wall = sweep(
+    application_cells(cfg, stations),
+    lambda cell: compute_cell(
+      cell, cfg, device=device, cell_dir=cells_root / cell.key
+    ),
+    tables=TABLES,
+    run=run,
+    signature=signature(cfg),
+    study="application",
+    resume=resume,
+  )
+  tables = {
+    name: sorted_frame(frame, _ORDER[name]) if name in _ORDER else frame
+    for name, frame in zip(TABLES, frames, strict=True)
+  }
+  return tables, wall
+
+
+def summarize_timing(timing: pd.DataFrame) -> pd.DataFrame:
+  """Seconds per step, summed over a cell's variables, across cells.
+
+  Parameters
+  ----------
+  timing : pandas.DataFrame
+      The ``timing`` table.
+
+  Returns
+  -------
+  pandas.DataFrame
+      Per context length, step and decomposition: the number of cells, and
+      the mean, the maximum and the total of each cell's seconds.
+  """
+  keys = ["context_length", "step", "decomposition", "k"]
+  per_cell = timing.groupby(["station", *keys], dropna=False, as_index=False)[
+    "seconds"
+  ].sum()
+  summary = per_cell.groupby(keys, dropna=False, as_index=False).agg(
+    cells=("seconds", "size"),
+    mean_seconds=("seconds", "mean"),
+    max_seconds=("seconds", "max"),
+    total_seconds=("seconds", "sum"),
+  )
+  return cast("pd.DataFrame", summary)

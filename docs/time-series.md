@@ -134,25 +134,32 @@ in mind that each level of a decomposition adds `min_history` rows of
 warm-up. The full-window rows took 252 calls for 256 rows: a gap anywhere in the
 window gives a row a pattern that no other row shares.
 
-## Model A2: daily weather forecasts
+## Model A1: daily weather forecasts
 
-[`configs/application_a2.toml`](../configs/application_a2.toml) forecasts
-temperature, relative humidity and pressure at each station, one issue per
-day. It compares the chain rule, the chain-rule mixture and the R-vine
-mixture ($K = 5$) with Gaussian and independence copulas on shared margins.
-Structures and the Gaussian correlation come from training rows verified
-before the first test issue. `past_observations` chooses $Z$.
+[`configs/application_a1.toml`](../configs/application_a1.toml) forecasts
+temperature, relative humidity and pressure at each of the 131 MeteoSwiss
+stations, one issue a day (00 UTC, +24 h, a one-hour reporting delay), with
+2017-2020 as history and 2021 as the test year. The dew point and the mixing
+ratio are derived from each draw. One backend serves every regression
+(`backend`, or `--backend`), and the context length is an axis
+(`context_lengths = [365, 730]`): one cell per station and $L$. The arms are
+the chain-rule and R-vine mixtures ($K = 5$), their first members, and the
+independence copula, all on the same margins; structures come from training
+rows verified before the first test issue. A relative humidity of exactly
+100 % is moved to 99.95 % when the series is built. `past_observations`
+chooses $Z$.
 
 ```bash
-cfg=configs/application_a2.toml
+cfg=configs/application_a1.toml
 uv run npcc-application preflight --config "$cfg" --stations 0
-for stage in margins copulas evaluate; do
-  uv run npcc-application "$stage" --config "$cfg" --out results/a2 --stations 0 || break
-done
+uv run npcc-application run --config "$cfg" --out results/a1 --stations 0
 ```
 
-The `tables/` directory holds `rolling_margins.csv` (marginal calibration),
-`rolling_scores.csv` (log, energy and variogram scores and CRPS per arm) and
-`rolling_paired.csv` (the vine mixture minus each other arm, with date-block
-intervals). `scripts/paper/application/rolling_study.py` profiles one station
-and times each step.
+`run` takes `--resume` and `--shard I/K` like `npcc-study`. Each cell keeps its
+arrays under `cells/<key>/` (`predictions.npz`, `logs.npz`, `draws.npz`). The
+tables are `scores` (joint log score, energy and variogram scores, each
+variable's CRPS from the draws, physical violations), `margins` (PIT, log
+density and quantile CRPS), `members` (each mixture member's copula log
+density) and `timing`, with the summaries `summary_scores`, `summary_paired`
+(the vine mixture minus each other arm, with date-block intervals),
+`summary_margins` and `summary_timing`, all per $L$.

@@ -100,24 +100,11 @@ def test_validating_backend_kwargs_needs_no_optional_extra() -> None:
 
 
 def test_the_application_command_needs_no_backend_extra() -> None:
-  """``npcc-application``'s import reaches no backend; its stages build them.
+  """``npcc-application``'s import reaches no backend; its run builds one.
 
-  A marginal run that needs only EMOS and TabPFN must not fail for want of
-  TabICL, nor pay for importing the copula stage before it runs.
+  Fetching the data or a preflight must not fail for want of a forecaster's
+  extra.
   """
-  probe = (
-    "import sys\n"
-    "import npcc.experiments.application.cli\n"
-    "print('npcc.experiments.application.copulas' in sys.modules)\n"
-  )
-  result = subprocess.run(
-    [sys.executable, "-c", probe],
-    capture_output=True,
-    text=True,
-    check=True,
-    cwd=_ROOT,
-  )
-  assert result.stdout.split() == ["False"]
   assert _imported_by("import npcc.experiments.application.cli") == set()
 
 

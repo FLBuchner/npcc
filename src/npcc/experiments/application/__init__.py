@@ -1,6 +1,9 @@
-"""The weather application: station-wise margins and conditional copulas.
+"""The weather application (A1): daily one-step forecasts at every station.
 
-Forecasts of five surface variables at 24 h lead, one station at a time:
-marginal models fitted on 2017-2020 and scored on 2021, then copulas fitted
-to the margins' probability integral transforms and scored jointly.
+Temperature, relative humidity and pressure at a 24 h lead, one issue a day,
+each station one daily series. Every regression -- the margins, every chain
+factor, every pair direction -- is a one-step forecaster of one backend, and
+the dew point and the mixing ratio are derived from each joint draw. The
+command is ``npcc-application`` (:mod:`~npcc.experiments.application.cli`);
+the configuration is ``configs/application_a1.toml``.
 """

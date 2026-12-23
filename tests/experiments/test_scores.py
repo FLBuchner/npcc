@@ -68,3 +68,27 @@ def test_the_energy_score_needs_two_draws() -> None:
   """One draw has no second half, and its spread term would be empty."""
   with pytest.raises(ValueError, match="at least two"):
     scores.energy_score(np.zeros((2, 1, 3)), np.zeros((2, 3)))
+
+
+def test_the_sample_crps_is_its_formula() -> None:
+  """The CRPS of the draws must average every pair, the draw itself included.
+
+  A pair term over distinct pairs only, or the energy score's halves, would
+  score the same draws differently; the double sum, written out, does not.
+  """
+  rng = np.random.default_rng(2)
+  draws = rng.normal(size=(4, 9))
+  observed = rng.normal(size=4)
+  want = [
+    np.abs(draws[i] - observed[i]).mean()
+    - 0.5 * np.abs(draws[i][:, None] - draws[i][None]).mean()
+    for i in range(4)
+  ]
+  np.testing.assert_allclose(
+    scores.crps_sample(draws, observed), want, rtol=1e-12
+  )
+  np.testing.assert_allclose(
+    scores.crps_sample(np.full((1, 1), 2.0), np.array([5.0])), [3.0]
+  )
+  with pytest.raises(ValueError, match="shapes"):
+    scores.crps_sample(np.zeros((2, 0)), np.zeros(2))

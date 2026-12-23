@@ -1,0 +1,37 @@
+# Model A1: daily weather forecasts at every MeteoSwiss station, one issue a
+# day. Every margin, chain factor and pair direction is a one-step forecaster
+# of one backend; see docs/time-series.md. Dates refer to the forecast issue
+# in UTC; training is warm-up and history, nothing is refitted.
+#
+#   npcc-application preflight --config configs/application_a1.toml
+#   npcc-application run --config configs/application_a1.toml --out OUT \
+#     [--backend timesfm] [--stations 0 1] [--context-lengths 365] \
+#     [--device cuda] [--shard I/K] [--resume]
+[application]
+backend = "tsicl"
+data_dir = "~/npcc-data/meteoswiss_zanetta2023"
+stations = "all"
+verify = true
+lead_hours = 24
+init_hour = 0
+reporting_lag_hours = 1
+train = [2017-01-01, 2020-12-31]
+test = [2021-01-01, 2021-12-31]
+# L: one cell per station and context length.
+context_lengths = [365, 730]
+min_history = 64
+# Z beyond each regression's own past and the known predictors: true adds
+# the three measured variables' past values as past-only covariates.
+past_observations = false
+k = 5
+device = "cuda"
+batch_size = 16
+base_seed = 317
+n_draws = 1000
+save_draws = true
+
+# Each backend's checkpoint; --backend picks among them.
+[application.model_paths]
+tsicl = "~/.cache/npcc/tsicl-v2.ckpt"
+timesfm = "~/.cache/npcc/timesfm-3.0-pytorch"
+timestral = "~/.cache/npcc/timestral-209m"
