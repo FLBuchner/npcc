@@ -228,10 +228,10 @@ def _arm_ratios(
   """Each arm's full-mixture log ratios, by (decomposition, copula backend)."""
   arms: dict[tuple[str, str], dict[str, np.ndarray]] = {}
   ordered = pointwise.sort_values(["member", "test_index"])
-  for key, frame in ordered.groupby(
+  for group, frame in ordered.groupby(
     ["decomposition", "copula_backend"], sort=True
   ):
-    names = cast("tuple[str, str]", key)
+    names = cast("tuple[str, str]", group)
     k = int(frame["member"].max()) + 1
     arms[(str(names[0]), str(names[1]))] = {
       metric: log_mean_exp(frame[column].to_numpy(dtype=float).reshape(k, -1))
@@ -376,10 +376,10 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
       continue
     ordered = pointwise.sort_values(["member", "test_index"])
     arms: dict[tuple[str, str], np.ndarray] = {}
-    for key, frame in ordered.groupby(
+    for group, frame in ordered.groupby(
       ["decomposition", "copula_backend"], sort=True
     ):
-      names = cast("tuple[str, str]", key)
+      names = cast("tuple[str, str]", group)
       k = int(frame["member"].max()) + 1
       ratios = frame["copula_log_ratio"].to_numpy(dtype=float).reshape(k, -1)
       arms[(str(names[0]), str(names[1]))] = ratios
