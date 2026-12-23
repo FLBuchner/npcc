@@ -306,7 +306,7 @@ and in the backend, so no estimator branches on the setting.
   `_quantile_table.py` reads them with the same `QuantileTableConfig` settings
   for every backend. No backend tunes the smoothing, the tails or the levels
   for itself; one with a fixed grid refuses a configuration that would change
-  its levels.
+  its levels, beyond keeping a subset of them (`native_levels`).
 
 ## Docstrings and prose
 

@@ -65,7 +65,8 @@ An i.i.d. learner's context is the training cases; a forecaster's is the
 case's own past window. Every backend returns conditional quantiles, and one
 read-out turns them into a distribution function, a density and a quantile
 function that agree with one another, with the same settings for every
-backend. [docs/backends.md](docs/backends.md) has the details, each with the
+backend; `QuantileTableConfig(native_levels=...)` reads a forecaster from a
+subset of its levels, so that forecasters can be compared on one grid. [docs/backends.md](docs/backends.md) has the details, each with the
 code path it can be checked against. `available_backends()` lists the
 registered names and `register_backend(name, factory)` adds one.
 

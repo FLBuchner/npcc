@@ -113,9 +113,12 @@ that agree with one another (`_quantile_table.py`, module docstring):
 1. **Levels.** An i.i.d. learner is asked for 21 levels
    `alpha_k = Phi(t_k)`, `t_k` equally spaced on `[-3.25, 3.25]`, so from
    0.00058 to 0.99942 (`QuantileTableConfig`, `margin.py`). A forecaster's
-   own levels are used as they are, at their own normal scores
-   (`_native_levels`), and its margin refuses any other grid
-   (`OneStepMargin._check_grid`).
+   own levels are used at their own normal scores (`_native_levels`), all of
+   them or the subset `QuantileTableConfig.native_levels` keeps, for example
+   TS-ICL's 99 thinned to TimesFM's nine; the model is still called on its
+   whole grid. A forecaster's margin refuses a changed `n_quantiles` or
+   `normal_limit` (`OneStepMargin._check_grid`), and an i.i.d. learner's
+   refuses `native_levels` (`ConditionalMargin._native_subset`).
 2. **Smoothing.** The sorted row is fitted by penalized least squares on
    its second differences, weighted by the precision of a sample quantile,
    with bandwidth `smoothing` (0.65 normal-score units) at the median; slopes
