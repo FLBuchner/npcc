@@ -4,8 +4,9 @@ Row ``s`` is the forecast issued on day ``s``. A day without a complete
 record is a gap row, NaN in every response and covariate, so every window of
 a one-step forecaster keeps its spacing.
 
-**Relative humidity at saturation.** The measured humidity is modeled on the
-logit scale, where an observation of exactly 100 % has no density. Such
+**Relative humidity at saturation.** The measured humidity is modeled as a
+fraction on the probit scale, which keeps its forecasts strictly between 0
+and 100 % and where an observation of exactly 100 % has no density. Such
 observations are moved to :data:`HUMIDITY_CAP` here, when the series is
 built, so every regression, score and PIT reads the same value and no
 backend handles the bound. The dew point and the mixing ratio keep their
@@ -58,7 +59,7 @@ def cap_humidity(values: np.ndarray, station: int) -> np.ndarray:
   Raises
   ------
   ValueError
-      If a value lies outside ``(0, 100]``, where the logit scale has no
+      If a value lies outside ``(0, 100]``, where the probit scale has no
       point to move it to.
   """
   out = np.array(values, dtype=np.float64, copy=True)

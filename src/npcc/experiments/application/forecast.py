@@ -92,10 +92,12 @@ class MarginSpec:
 
 
 #: Each modeled variable's margin, in the order of ``MODELED``. Relative
-#: humidity, bounded by 0 and 100, is modeled on the logit of its fraction.
+#: humidity, bounded by 0 and 100, is modeled on the probit of its fraction,
+#: so that no draw exceeds saturation and puts the dew point above the air
+#: temperature.
 MARGINS = (
   MarginSpec("identity", 1.0, _READ_OUT, _EPS),
-  MarginSpec("logit", 100.0, _READ_OUT, _EPS),
+  MarginSpec("probit", 100.0, _READ_OUT, _EPS),
   MarginSpec("identity", 1.0, _READ_OUT, _EPS),
 )
 #: The number of modeled variables, the width of every array below.

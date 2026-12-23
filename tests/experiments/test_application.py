@@ -180,7 +180,7 @@ def _run(config: Path, *extra: str, folder: str = "run") -> Path:
 
 @pytest.mark.usefixtures("register_ar_forecaster")
 def test_saturation_is_moved_at_loading(config: Path) -> None:
-  """A humidity of exactly 100 % has no density on the logit scale.
+  """A humidity of exactly 100 % has no density on the probit scale.
 
   The series every regression and score reads must hold
   :data:`HUMIDITY_CAP` where the data holds 100, and nothing else may move:
@@ -485,6 +485,33 @@ def test_the_arms_draw_from_common_random_numbers(
   np.testing.assert_array_equal(later_levels, levels[1:])
 
 
+def test_humidity_draws_stay_below_saturation(
+  fitted: tuple[DailySeries, Margins, dict[str, RosenblattMixture]],
+) -> None:
+  """No draw may put the humidity outside ``(0, 100)`` or Td above T.
+
+  A humidity margin on an unbounded scale draws above 100 % in its upper
+  tail, and such a draw derives a dew point above the air temperature, a
+  state the atmosphere does not reach, which the energy score and the dew
+  point's CRPS then reward or punish as if it could. Every sampled arm's
+  draws, the copula's own and the extreme levels ``1e-6`` and ``1 - 1e-6``,
+  must keep the humidity strictly inside the interval and the dew point at
+  most the temperature.
+  """
+  series, margins, mixtures = fitted
+  rows = scored_issues(series)
+  uniforms = simulate(series, mixtures, rows, "cpu", _timer())
+  extremes = np.array([1e-6, 0.5, 1.0 - 1e-6])[None, :, None]
+  uniforms["extremes"] = np.tile(extremes, (len(rows), 1, len(MODELED)))
+  # Columns: temperature, humidity, pressure, then the dew point.
+  temperature, humidity, dew = 0, 1, len(MODELED)
+  for name, u in uniforms.items():
+    draws = inverse_margins(series, margins, u, rows, "cpu")
+    rh = draws[..., humidity]
+    assert ((rh > 0.0) & (rh < 100.0)).all(), name
+    assert (draws[..., dew] <= draws[..., temperature] + 1e-9).all(), name
+
+
 def test_the_draws_come_from_the_margins_read_out(
   fitted: tuple[DailySeries, Margins, dict[str, RosenblattMixture]],
 ) -> None:
@@ -521,11 +548,12 @@ def test_a1_runs_the_estimator_s3_selects(study_config: str) -> None:
   agree: the copulas' controls (response and feature transforms, read-out,
   ``eps``), each regression's backend settings (``min_history``, the
   checkpoint and any test-time averaging a backend takes; TS-ICL's ``tta``
-  is fixed in its adapter, so both read the same), the margins' read-out, the mixture size, and the margins' response transform. The
-  differences allowed are the pending row, which A1's reporting delay holds
-  out of every window and S3's series does not have, and relative
-  humidity's margin, modeled on the logit of its fraction since it is
-  bounded where S3's series are not.
+  is fixed in its adapter, so both read the same), the margins' read-out,
+  the mixture size, and the margins' response transform. The differences
+  allowed are the pending row, which A1's reporting delay holds out of every
+  window and S3's series does not have, and relative humidity's margin,
+  modeled on the probit of its fraction rather than S3's identity since it
+  is bounded where S3's series are not.
   """
   root = Path(__file__).parents[2] / "configs"
   study = load_study(root / study_config)
@@ -536,7 +564,8 @@ def test_a1_runs_the_estimator_s3_selects(study_config: str) -> None:
     assert spec.eps == study.eps
     if name != MODELED[1]:
       assert spec.transform == study.margin_transform, name
-  assert MARGINS[1].transform == "logit"
+  assert MARGINS[1].transform == "probit"
+  assert MARGINS[1].transform != study.margin_transform
   cells = [c for c in study.cells() if c.setting == "forecasting"]
   assert cells
   for cell in cells:
