@@ -53,7 +53,6 @@ and TS-ICL adapters.
 
 from __future__ import annotations
 
-import inspect
 import math
 from abc import abstractmethod
 from pathlib import Path
@@ -61,6 +60,7 @@ from typing import Unpack
 
 import torch
 
+from npcc.core._crossfit import PIT_FOLDS
 from npcc.core._forecast import active_rows
 from npcc.core._quantile_table import QuantileTable
 from npcc.core.margin import (
@@ -69,12 +69,6 @@ from npcc.core.margin import (
   QuantileTableConfig,
 )
 from npcc.core.registry import ONE_STEP_BATCH_SIZE
-
-#: The fold count every configuration path hands a margin unless told
-#: otherwise, read off the base so the two cannot drift apart.
-_DEFAULT_PIT_FOLDS: int = (
-  inspect.signature(ConditionalMargin).parameters["pit_folds"].default
-)
 
 
 class OneStepMargin(ConditionalMargin):
@@ -134,10 +128,10 @@ class OneStepMargin(ConditionalMargin):
     if margin.get("batch_size") is None:
       margin["batch_size"] = ONE_STEP_BATCH_SIZE
     super().__init__(**margin)
-    if self.pit_folds != _DEFAULT_PIT_FOLDS:
+    if self.pit_folds != PIT_FOLDS:
       raise ValueError(
         f"{type(self).__name__} must keep pit_folds at its default "
-        f"{_DEFAULT_PIT_FOLDS}; got {self.pit_folds}. A one-step forecaster "
+        f"{PIT_FOLDS}; got {self.pit_folds}. A one-step forecaster "
         "reads every fitted row prequentially, from the rows before it."
       )
     if type(context_length) is not int or context_length < 2:

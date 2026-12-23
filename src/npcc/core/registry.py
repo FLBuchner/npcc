@@ -12,8 +12,8 @@ arguments, and returns a
 Built-in backends are registered lazily: the factory imports its backend
 module (and, for the optional-extra backends, its third-party
 dependency) only when the backend is actually requested, so ``import
-npcc`` and :func:`available_backends` never import TabICL, Nori, TimesFM or
-TS-ICL.
+npcc`` and :func:`available_backends` never import TabICL, Nori, TimesFM,
+TS-ICL or Timestral.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from typing import Any, cast
 
 import torch
 
+from npcc.core._crossfit import PIT_FOLDS
 from npcc.core._transform import Transform
 from npcc.core.errors import (
   InvalidBackendKwargsError,
@@ -60,7 +61,10 @@ class BackendSpec:
   opt-out backend. A mapping restricts the keys a study config may pass to its
   own, and checks each value against the type it names, so typos fail at
   config-load time instead of hours into a run. ``n_range`` is the backend's
-  documented sample-size range.
+  documented sample-size range. It bounds every fit the backend makes, and a
+  margin cross-fitting its fitted rows' transforms over ``pit_folds`` folds
+  fits each fold's backend on about ``(pit_folds - 1) / pit_folds`` of its
+  rows: a lower bound of 300 asks for 375 rows at five folds.
 
   A backend requiring chronological history reads its fit rows as a time
   series, oldest first: a row's context is the rows before it, never a set of
@@ -92,6 +96,10 @@ class BackendSpec:
 
 
 _REGISTRY: dict[str, BackendSpec] = {}
+
+#: The ``"module:Class"`` adapter of every built-in backend, by name, so the
+#: adapter's own declarations can be read beside its spec's.
+_BUILTIN_TARGETS: dict[str, str] = {}
 
 
 def register_backend(
@@ -192,7 +200,7 @@ def create_backend(
   device: str | torch.device | None,
   batch_size: int | None,
   backend_kwargs: Mapping[str, Any] | None = None,
-  pit_folds: int = 5,
+  pit_folds: int = PIT_FOLDS,
 ) -> ConditionalMargin:
   """Instantiate the backend registered under ``name``.
 
@@ -261,6 +269,7 @@ def _register_builtin(
       Forwarded to :func:`register_backend`.
   """
   module_name, class_name = target.split(":")
+  _BUILTIN_TARGETS[name] = target
 
   if install_hint is None and extra is not None:
     install_hint = (
