@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import shutil
 from collections.abc import Iterator
-from dataclasses import replace
+from dataclasses import fields, replace
 from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar, cast
@@ -20,7 +20,12 @@ import pandas as pd
 import pytest
 import torch
 
-from npcc.core import RosenblattChaincop, RosenblattVinecop, registry
+from npcc.core import (
+  FitControlsRosenblattVinecop,
+  RosenblattChaincop,
+  RosenblattVinecop,
+  registry,
+)
 from npcc.core.margin import MarginOptions
 from npcc.experiments._study import RunConfig
 from npcc.experiments.dgps import sobol_test_points
@@ -428,6 +433,22 @@ def test_a_variant_with_its_own_h_folds_leaves_u_and_the_chain_alone(
   arms = pd.read_csv(cell / "arms.csv")
   mine = arms[arms["decomposition"] == f"vine-{training}"]
   assert set(mine["settings"]) == {'{"pit_folds": 2}'}
+
+
+@pytest.mark.parametrize(("name", "folds"), [("folds10", 10), ("folds20", 20)])
+def test_a_fold_training_overrides_the_copula_folds_alone(
+  name: str, folds: int
+) -> None:
+  """A fold training must change the h-functions' folds and nothing else.
+
+  Its arm is compared with the study's vine on the same margins, so any
+  other setting it carried would be credited to the folds; and a setting no
+  vine control has would reach no estimator at all.
+  """
+  assert runner.TRAININGS[name] == {"pit_folds": folds}
+  names = {f.name for f in fields(FitControlsRosenblattVinecop)}
+  for settings in runner.TRAININGS.values():
+    assert set(settings) <= names
 
 
 @pytest.mark.usefixtures("noisy")

@@ -237,7 +237,17 @@ MARGIN_SOURCES: tuple[str, ...] = ("fitted", "stored", "refit")
 #: name: each the settings of :func:`copula_controls` it overrides. An arm of
 #: decomposition ``g`` fitted with training ``t`` is labeled ``g-t`` in every
 #: table, beside the arm ``g`` fitted with the study's settings.
-TRAININGS: dict[str, dict[str, object]] = {}
+#:
+#: ``folds10`` and ``folds20`` cross-fit the pair copulas' h-functions -- the
+#: pseudo-observations of every tree after the first -- over more folds than
+#: the study's ``pit_folds``. Each fold's backend then sees more of the rows
+#: and its errors are closer to those of the fit on all of them, which is what
+#: the next tree meets at the test points. The margins' transforms, and so the
+#: chain, keep the study's folds.
+TRAININGS: dict[str, dict[str, object]] = {
+  "folds10": {"pit_folds": 10},
+  "folds20": {"pit_folds": 20},
+}
 
 #: Clamp of the true transforms the copulas are evaluated at, as
 #: :meth:`~npcc.core.RosenblattDist.fitted_copula_data` clamps its own.
