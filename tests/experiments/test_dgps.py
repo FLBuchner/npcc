@@ -13,14 +13,17 @@ import pyvinecopulib as pv
 import torch
 from scipy import stats
 
+from npcc.experiments._study import derive_seed
 from npcc.experiments.dgps import (
+  KINDS,
   FixedCovariateDGP,
-  GaussianMixtureDGP,
+  MixtureDGP,
   VineDGP,
   _pairs,
   _rvine,
   draw_dgp,
-  draw_test_points,
+  shapes,
+  sobol_test_points,
 )
 from npcc.experiments.dgps.margins import (
   LocationScaleMargins,
@@ -28,6 +31,7 @@ from npcc.experiments.dgps.margins import (
   sn_logsf,
   sn_ppf,
 )
+from npcc.experiments.dgps.mixture import clayton_inverse_rosenblatt
 
 
 def _gen(seed: int = 0) -> torch.Generator:
@@ -40,9 +44,9 @@ def _vine(kind: str, d: int, seed: int) -> VineDGP:
   return dgp
 
 
-def _fixed_vinecop(dgp: VineDGP, x1: float) -> pv.Vinecop:
-  """The vine truth at one ``x1`` as a parametric pyvinecopulib vine."""
-  x = np.full((1, dgp.p), x1)
+def _fixed_vinecop(dgp: VineDGP, x0: float) -> pv.Vinecop:
+  """The vine truth at ``x = (x0, ..., x0)`` as a parametric vine."""
+  x = np.full((1, dgp.p), x0)
   fn = dgp._parameter_fn(x)
   pcs = [
     [
@@ -108,7 +112,7 @@ def test_margins_match_scipy_and_have_unit_variance_errors() -> None:
     log_scale_slopes=(0.3, -0.8, 0.6),
     noises=("normal", "student5", "skewnormal4"),
   )
-  x = np.array([[0.2, 0.9, 0.1]])
+  x = np.array([[0.2, 0.1, 0.9, 0.4]])
   mu = (0.2 - 0.5) * np.array([1.5, -0.5, 2.0])
   sigma = np.exp((0.9 - 0.5) * np.array([0.3, -0.8, 0.6]))
   alpha = 4.0
@@ -135,7 +139,7 @@ def test_margins_match_scipy_and_have_unit_variance_errors() -> None:
   )
 
 
-@pytest.mark.parametrize("kind", ["A", "B", "C"])
+@pytest.mark.parametrize("kind", KINDS)
 def test_true_pits_are_uniform_on_simulated_data(kind: str) -> None:
   """The sampler and the margin cdf must describe the same law.
 
@@ -151,13 +155,37 @@ def test_true_pits_are_uniform_on_simulated_data(kind: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Pair families and the R-vine engine
+# Shapes, pair families and the R-vine engine
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", shapes.SHAPES)
+def test_shapes_map_the_unit_interval_into_itself(name: str) -> None:
+  """A shape leaving [0, 1] would push a tau out of its tree's band."""
+  s = np.linspace(0.0, 1.0, 1001)
+  r = shapes.shape(name, s)
+  assert r.min() >= 0.0 and r.max() <= 1.0
+  expected = {
+    "linear": s,
+    "sinusoidal": (1 + np.sin(2 * np.pi * s)) / 2,
+    "quadratic": (2 * s - 1) ** 2,
+    "constant": np.full_like(s, 0.5),
+  }[name]
+  np.testing.assert_allclose(r, expected, atol=1e-15)
+
+
+def test_tree_bands_follow_the_stated_upper_ends() -> None:
+  """The band must narrow with the tree and never fall below tau_min."""
+  assert [shapes.tau_max(t) for t in (1, 2, 3)] == pytest.approx(
+    [0.70, 0.49, 0.343]
+  )
+  assert shapes.tau_max(9) == 0.05
+  assert shapes.tau_max(19) == 0.05
 
 
 @pytest.mark.parametrize("family", _pairs.FAMILIES)
 def test_tau_maps_reproduce_kendalls_tau(family: str) -> None:
-  """A wrong tau-to-parameter map moves every edge off its stated regime."""
+  """A wrong tau-to-parameter map moves every edge off its stated tau."""
   tau = np.array([1e-3, 0.05, 0.3, 0.7])
   theta = _pairs.tau_to_parameter(family, tau)
   cop = pv.Bicop(_pairs._PV_FAMILY[family])
@@ -175,11 +203,11 @@ def test_tau_maps_refuse_a_tau_out_of_range() -> None:
 def test_vine_engine_matches_pyvinecopulib_at_fixed_x(seed: int) -> None:
   """The hand-written R-vine recursion must be pyvinecopulib's at fixed x.
 
-  At one covariate value DGP A is an ordinary parametric vine, so its
-  density, Rosenblatt transform and inverse must reproduce ``Vinecop``'s; an
-  indexing slip in the matrix walk would not.
+  At one covariate value the simplified vine is an ordinary parametric vine,
+  so its density, Rosenblatt transform and inverse must reproduce
+  ``Vinecop``'s; an indexing slip in the matrix walk would not.
   """
-  dgp = _vine("A", 5, seed)
+  dgp = _vine("vine", 5, seed)
   vc = _fixed_vinecop(dgp, 0.3)
   u = vc.sample(300, seeds=[seed + 1])
   x = torch.full((300, dgp.p), 0.3, dtype=torch.float64)
@@ -197,13 +225,13 @@ def test_vine_engine_matches_pyvinecopulib_at_fixed_x(seed: int) -> None:
   np.testing.assert_allclose(inv, vc.inverse_rosenblatt(w), atol=1e-8)
 
 
-@pytest.mark.parametrize("kind", ["A", "B"])
+@pytest.mark.parametrize("kind", ["vine", "nsvine"])
 def test_rosenblatt_inverts_the_sampler(kind: str) -> None:
   """Forward and inverse transforms must be one map, row by row.
 
-  For B this is the non-simplified case pyvinecopulib cannot check: a pair
-  reading the wrong conditioning values in one direction only would break
-  the round trip.
+  For the non-simplified vine this is the case pyvinecopulib cannot check:
+  a pair reading the wrong conditioning values in one direction only would
+  break the round trip.
   """
   dgp = _vine(kind, 6, 3)
   g = _gen(2)
@@ -216,7 +244,7 @@ def test_rosenblatt_inverts_the_sampler(kind: str) -> None:
   np.testing.assert_allclose(back, w, atol=1e-7)
 
 
-@pytest.mark.parametrize("kind", ["A", "B"])
+@pytest.mark.parametrize("kind", ["vine", "nsvine"])
 def test_rosenblatt_of_simulated_data_is_uniform(kind: str) -> None:
   """The sampler must draw from the density's own conditional laws.
 
@@ -236,10 +264,14 @@ def test_rosenblatt_of_simulated_data_is_uniform(kind: str) -> None:
   assert np.abs(off).max() < 0.08
 
 
-def test_b_reduces_to_a_when_the_conditioning_effect_is_zero() -> None:
-  """B with gamma = 0 must be A exactly: same draws, density and sample."""
-  a = _vine("A", 6, 21)
-  b = draw_dgp("B", 6, seed=21, conditioning_effect=0.0)
+def test_lambda_zero_reproduces_the_simplified_vine() -> None:
+  """The non-simplified vine at lambda = 0 must be the simplified one exactly.
+
+  Same draws, same density and same sample, bit for bit: that nesting is
+  what lets the paper attribute the gap between the two truths to lambda.
+  """
+  a = _vine("vine", 6, 21)
+  b = draw_dgp("nsvine", 6, seed=21, conditioning_weight=0.0)
   assert isinstance(b, VineDGP)
   assert a.edges == b.edges
   np.testing.assert_array_equal(a.structure.matrix, b.structure.matrix)
@@ -251,36 +283,69 @@ def test_b_reduces_to_a_when_the_conditioning_effect_is_zero() -> None:
   )
 
 
-def test_b_pairs_depend_on_their_conditioning_values() -> None:
-  """A B that ignored u_D would be A under another name.
+def test_nsvine_pairs_depend_on_their_conditioning_values() -> None:
+  """A non-simplified vine that ignored u_D would be the simplified one.
 
-  Per row, B's density differs from A's on the same draws, and the tau of a
-  tree-2 edge moves with its conditioning value as the stated formula says.
+  A tree-2 edge's tau follows the stated index ``(s_x + ubar) / 2``, and the
+  density differs from the simplified vine's on the same draws.
   """
-  a = _vine("A", 5, 8)
-  b = _vine("B", 5, 8)
-  x1 = np.array([0.4, 0.4])
+  a = _vine("vine", 5, 8)
+  b = _vine("nsvine", 5, 8)
+  s_x = np.array([0.4, 0.4])
   cond = np.array([[0.1], [0.9]])
-  tau_a = a.edge_tau(1, 0, x1, cond)
-  tau_b = b.edge_tau(1, 0, x1, cond)
-  np.testing.assert_allclose(tau_b, tau_a * (1 + 0.4 * (2 * cond[:, 0] - 1)))
+  spec = b.edges[1][0]
+  expected = shapes.in_range(0.05, 0.49, spec.shape, (s_x + cond[:, 0]) / 2)
+  sign = -1.0 if spec.rotation in (90, 270) else 1.0
+  np.testing.assert_allclose(b.edge_tau(1, 0, s_x, cond), sign * expected)
+  np.testing.assert_allclose(
+    a.edge_tau(1, 0, s_x, cond),
+    sign * shapes.in_range(0.05, 0.49, spec.shape, s_x),
+  )
   x = a.sample_x(300, _gen(6))
   y = a.sample(x, _gen(7))
   assert float((a.logpdf(y, x) - b.logpdf(y, x)).abs().max()) > 1e-3
 
 
-def test_vine_tau_bands_decay_with_the_tree() -> None:
-  """Deep trees as strong as tree 1 would make the truth far from simplified."""
-  dgp = _vine("B", 8, 2)
-  x1 = np.linspace(0, 1, 101)
+def test_vine_taus_stay_in_their_tree_band() -> None:
+  """A tau outside its tree's band breaks the stated bounds on dependence.
+
+  Checked over the index and over extreme conditioning values, for every
+  edge of a d = 12 non-simplified vine.
+  """
+  dgp = _vine("nsvine", 12, 2)
+  s_x = np.linspace(0, 1, 101)
   for tree in range(dgp.d - 1):
-    hi = max(0.7 ** (tree + 1), 0.05)
+    hi = max(0.05, 0.7 ** (tree + 1))
     for edge in range(dgp.d - tree - 1):
-      cond = np.full((101, tree), 0.999)
-      tau = np.abs(dgp.edge_tau(tree, edge, x1, cond))
-      factor = 1.4 if tree >= 1 else 1.0
-      assert tau.max() <= factor * hi + 1e-12
-      assert tau.min() > 0.0
+      for c in (0.0, 0.5, 1.0):
+        cond = np.full((101, tree), c)
+        tau = np.abs(dgp.edge_tau(tree, edge, s_x, cond))
+        assert tau.min() >= 0.05 - 1e-12
+        assert tau.max() <= hi + 1e-12
+
+
+def test_covariates_act_where_stated() -> None:
+  """x1 must move only the margins, x2 only the copula, x4 nothing."""
+  for kind in KINDS:
+    dgp = draw_dgp(kind, 4, seed=30)
+    g = _gen(31)
+    x = dgp.sample_x(200, g)
+    y = dgp.sample(x, g)
+    u = dgp.margin_cdf(y, x)
+    for col, margins_move, copula_moves in (
+      (0, True, False),
+      (1, False, True),
+      (2, True, True),
+      (3, False, False),
+    ):
+      x2 = x.clone()
+      x2[:, col] = 1.0 - x2[:, col]
+      moved_m = not torch.allclose(dgp.margin_cdf(y, x2), u)
+      moved_c = not torch.allclose(
+        dgp.copula_logpdf(u, x2), dgp.copula_logpdf(u, x)
+      )
+      assert moved_m == margins_move, (kind, col)
+      assert moved_c == copula_moves, (kind, col)
 
 
 def _vine_key(structure: pv.RVineStructure) -> frozenset[tuple[object, ...]]:
@@ -320,53 +385,107 @@ def test_structure_sampler_is_uniform_over_regular_vines(
 
 
 # ---------------------------------------------------------------------------
-# DGP C
+# The mixture
 # ---------------------------------------------------------------------------
 
 
+def _mixture(d: int, seed: int) -> MixtureDGP:
+  dgp = draw_dgp("mixture", d, seed=seed)
+  assert isinstance(dgp, MixtureDGP)
+  return dgp
+
+
 def test_mixture_density_is_the_weighted_sum() -> None:
-  """C's density must be x1 c_F + (1 - x1) c_B, with the right weight side."""
-  dgp = draw_dgp("C", 4, seed=3)
-  assert isinstance(dgp, GaussianMixtureDGP)
+  """The mixture's density must be w c_G + (1 - w) c_C(reflected).
+
+  Each component is checked against an independent formula: the Gaussian
+  against scipy's multivariate normal with the equicorrelation matrix, the
+  Clayton against the d-th mixed derivative of its distribution function.
+  """
+  dgp = _mixture(4, 3)
   u = np.random.default_rng(1).uniform(0.02, 0.98, size=(50, 4))
-  x = np.random.default_rng(2).uniform(size=(50, 3))
+  x = np.random.default_rng(2).uniform(size=(50, 4))
+  w, rho, theta = dgp.parameters(x)
   z = stats.norm.ppf(u)
-
-  def c(corr: np.ndarray) -> np.ndarray:
-    mvn = stats.multivariate_normal(np.zeros(4), corr)
-    return np.exp(mvn.logpdf(z) - stats.norm.logpdf(z).sum(axis=1))
-
-  expected = x[:, 0] * c(dgp.corr_factor) + (1 - x[:, 0]) * c(dgp.corr_block)
+  gauss = np.array(
+    [
+      stats.multivariate_normal(
+        np.zeros(4), (1 - r) * np.eye(4) + r * np.ones((4, 4))
+      ).logpdf(zi)
+      - stats.norm.logpdf(zi).sum()
+      for zi, r in zip(z, rho, strict=True)
+    ]
+  )
+  v = np.where(np.isin(np.arange(4), dgp.reflected), 1 - u, u)
+  t = theta[:, None]
+  ssum = (v ** (-t)).sum(axis=1) - 3
+  clay = (
+    np.prod([1 + k * theta for k in range(4)], axis=0)
+    * np.prod(v ** (-1 - t), axis=1)
+    * ssum ** (-4 - 1 / theta)
+  )
+  expected = w * np.exp(gauss) + (1 - w) * clay
   got = dgp.copula_logpdf(torch.from_numpy(u), torch.from_numpy(x)).exp()
   np.testing.assert_allclose(got.numpy(), expected, rtol=1e-10)
 
 
-def test_mixture_components_are_valid_and_as_described() -> None:
-  """An indefinite or mislabeled component would not be the stated truth."""
-  dgp = draw_dgp("C", 20, seed=4)
-  assert isinstance(dgp, GaussianMixtureDGP)
-  for corr in (dgp.corr_factor, dgp.corr_block):
-    np.testing.assert_allclose(np.diag(corr), 1.0)
-    assert np.linalg.eigvalsh(corr).min() > 0.0
-  off = ~np.eye(20, dtype=bool)
-  assert dgp.corr_factor[off].min() >= 0.49 - 1e-12
-  block = dgp.corr_block[off]
-  assert np.abs(block).max() <= 0.49 + 1e-12
-  assert (block < 0).any() and (block > 0).any() and (block == 0).any()
+def test_mixture_parameters_stay_in_their_ranges() -> None:
+  """A weight at 0 or 1, or a tau past 0.70, is not the stated truth."""
+  dgp = _mixture(6, 4)
+  x = np.random.default_rng(3).uniform(size=(2000, 4))
+  w, rho, theta = dgp.parameters(x)
+  tau_g = 2 / np.pi * np.arcsin(rho)
+  tau_c = theta / (theta + 2)
+  assert w.min() >= 0.2 - 1e-12 and w.max() <= 0.8 + 1e-12
+  for tau in (tau_g, tau_c):
+    assert tau.min() >= 0.05 - 1e-12 and tau.max() <= 0.70 + 1e-12
 
 
-def test_mixture_sampler_follows_the_weight() -> None:
-  """A sampler with the weights swapped would still have uniform margins.
+def test_mixture_reflects_half_the_coordinates() -> None:
+  """Without the reflection the Clayton would add only positive dependence.
 
-  At x1 near 1 the draws must carry the factor component's strong positive
-  correlation, at x1 near 0 the block component's.
+  S has floor(d / 2) coordinates; Clayton draws are positively associated
+  within S and within its complement, negatively across.
   """
-  dgp = draw_dgp("C", 5, seed=6)
-  assert isinstance(dgp, GaussianMixtureDGP)
-  for x1, corr in ((0.999, dgp.corr_factor), (0.001, dgp.corr_block)):
-    x = torch.tensor([[x1, 0.5, 0.5]], dtype=torch.float64).repeat(4000, 1)
-    z = stats.norm.ppf(dgp.copula_sample(x, _gen(8)).numpy())
-    np.testing.assert_allclose(np.corrcoef(z.T), corr, atol=0.06)
+  dgp = _mixture(6, 5)
+  assert len(dgp.reflected) == 3
+  x = torch.tensor([[0.5, 0.5, 0.5, 0.5]], dtype=torch.float64).repeat(4000, 1)
+  w = torch.rand((4000, 7), generator=_gen(8), dtype=torch.float64)
+  w[:, -1] = 0.999  # every draw from the Clayton component
+  u = dgp.margin_cdf(dgp.from_uniforms(w, x), x).numpy()
+  tau = stats.kendalltau
+  inside = set(dgp.reflected)
+  for i, j in itertools.combinations(range(6), 2):
+    t = tau(u[:, i], u[:, j]).statistic
+    if (i in inside) == (j in inside):
+      assert t > 0.05
+    else:
+      assert t < -0.05
+
+
+def test_component_samplers_draw_the_stated_laws() -> None:
+  """Each component's inverse Rosenblatt map must draw its own copula.
+
+  The Clayton map is compared with the independent Marshall-Olkin
+  construction (gamma frailty) by two-sample Kolmogorov-Smirnov tests on the
+  minimum and the product of the coordinates; the Gaussian map's normal
+  scores must have the equicorrelation of the component.
+  """
+  rng = np.random.default_rng(9)
+  n, theta = 20000, 2.0
+  v = clayton_inverse_rosenblatt(rng.uniform(size=(n, 3)), np.full(n, theta))
+  frailty = rng.gamma(1 / theta, size=(n, 1))
+  mo = (1 + rng.exponential(size=(n, 3)) / frailty) ** (-1 / theta)
+  for stat in (np.min, np.prod):
+    assert stats.ks_2samp(stat(v, axis=1), stat(mo, axis=1)).pvalue > 1e-3
+  dgp = _mixture(5, 6)
+  x = torch.full((n, 4), 0.5, dtype=torch.float64)
+  w = torch.rand((n, 6), generator=_gen(10), dtype=torch.float64)
+  w[:, -1] = 0.0  # every draw from the Gaussian component
+  _, rho, _ = dgp.parameters(x.numpy())
+  zg = stats.norm.ppf(dgp._copula_from_uniforms(w.numpy(), x.numpy()))
+  corr = np.corrcoef(zg.T)[~np.eye(5, dtype=bool)]
+  np.testing.assert_allclose(corr, rho[0], atol=0.03)
 
 
 # ---------------------------------------------------------------------------
@@ -374,7 +493,7 @@ def test_mixture_sampler_follows_the_weight() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["A", "B", "C"])
+@pytest.mark.parametrize("kind", KINDS)
 def test_copula_density_integrates_to_one(kind: str) -> None:
   """An unnormalized truth makes every KL estimate biased by its log mass.
 
@@ -388,18 +507,20 @@ def test_copula_density_integrates_to_one(kind: str) -> None:
   zz = np.stack(np.meshgrid(z, z, indexing="ij"), -1).reshape(-1, 2)
   u = torch.from_numpy(stats.norm.cdf(zz))
   jac = stats.norm.logpdf(zz).sum(axis=1)
-  for x1 in (0.1, 0.5, 0.9):
-    x = torch.tensor([[x1, 0.5, 0.5]], dtype=torch.float64).repeat(len(zz), 1)
+  for s in (0.1, 0.5, 0.9):
+    row = torch.tensor([[0.5, s, s, 0.5]], dtype=torch.float64)
+    x = row.repeat(len(zz), 1)
     mass = np.exp(dgp.copula_logpdf(u, x).numpy() + jac).sum() * dz * dz
     assert mass == pytest.approx(1.0, abs=2e-3)
 
 
-@pytest.mark.parametrize("kind", ["A", "B", "C"])
+@pytest.mark.parametrize("kind", KINDS)
 def test_copula_density_integrates_to_one_at_d3(kind: str) -> None:
   """A density wrong in its trees >= 2 only would still integrate at d = 2.
 
-  At d = 3 the second tree, where B's pairs read their conditioning value,
-  is integrated too, on a coarser normal-score grid.
+  At d = 3 the second tree, where the non-simplified pairs read their
+  conditioning value, and the mixture's trivariate Clayton, are integrated
+  too, on a coarser normal-score grid.
   """
   dgp = draw_dgp(kind, 3, seed=13)
   z = np.linspace(-6, 6, 121)
@@ -407,20 +528,20 @@ def test_copula_density_integrates_to_one_at_d3(kind: str) -> None:
   zz = np.stack(np.meshgrid(z, z, z, indexing="ij"), -1).reshape(-1, 3)
   u = torch.from_numpy(stats.norm.cdf(zz))
   jac = stats.norm.logpdf(zz).sum(axis=1)
-  x = torch.tensor([[0.35, 0.5, 0.5]], dtype=torch.float64).repeat(len(zz), 1)
+  row = torch.tensor([[0.5, 0.35, 0.35, 0.5]], dtype=torch.float64)
+  x = row.repeat(len(zz), 1)
   mass = np.exp(dgp.copula_logpdf(u, x).numpy() + jac).sum() * dz**3
   assert mass == pytest.approx(1.0, abs=1e-2)
 
 
-@pytest.mark.parametrize("kind", ["A", "B", "C"])
+@pytest.mark.parametrize("kind", KINDS)
 def test_logpdf_is_copula_plus_margins(kind: str) -> None:
   """Sklar's decomposition is what the copula-only KL relies on."""
   dgp = draw_dgp(kind, 4, seed=14)
-  g = _gen(10)
-  x, y = draw_test_points(dgp, n_x=3, m=50, generator=g)
+  x, y = sobol_test_points(dgp, m=128, seed=1)
   u = dgp.margin_cdf(y, x)
   joint = dgp.logpdf(y, x)
-  assert isinstance(dgp, (VineDGP, GaussianMixtureDGP))
+  assert isinstance(dgp, (VineDGP, MixtureDGP))
   marg = torch.from_numpy(dgp.margins.logpdf(y.numpy(), x.numpy()).sum(axis=1))
   torch.testing.assert_close(joint, dgp.copula_logpdf(u, x) + marg)
 
@@ -431,14 +552,12 @@ def test_seeds_reproduce_exactly_and_differ_across_truths() -> None:
   The same seed must give the same truth and the same draws; a different
   seed must give a different one.
   """
-  from npcc.experiments._study import derive_seed
-
   seeds = {
-    (dgp, d, rep): derive_seed("S1", dgp, d, rep)
-    for dgp, d, rep in itertools.product("ABC", (5, 10), (0, 1))
+    (kind, d, rep): derive_seed("S1", kind, d, rep)
+    for kind, d, rep in itertools.product(KINDS, (5, 10), (0, 1))
   }
   assert len(set(seeds.values())) == len(seeds)
-  for kind in "ABC":
+  for kind in KINDS:
     s = seeds[(kind, 5, 0)]
     one, two = draw_dgp(kind, 5, seed=s), draw_dgp(kind, 5, seed=s)
     other = draw_dgp(kind, 5, seed=seeds[(kind, 5, 1)])
@@ -450,31 +569,85 @@ def test_seeds_reproduce_exactly_and_differ_across_truths() -> None:
     assert not torch.equal(one.logpdf(y, x), other.logpdf(y, x))
 
 
+# ---------------------------------------------------------------------------
+# The Sobol test design
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_sobol_points_are_nested_and_seeded(kind: str) -> None:
+  """P0 compares scores on the nested first 2^k points of one design.
+
+  A prefix must be the smaller design itself, the same seed must give the
+  same points, and another (DGP, d, rep) seed different ones.
+  """
+  dgp = draw_dgp(kind, 5, seed=16)
+  x, y = sobol_test_points(dgp, m=2048, seed=derive_seed("S1", kind, 5, 0))
+  xs, ys = sobol_test_points(dgp, m=512, seed=derive_seed("S1", kind, 5, 0))
+  assert x.shape == (2048, 4) and y.shape == (2048, 5)
+  torch.testing.assert_close(x[:512], xs, rtol=0.0, atol=0.0)
+  torch.testing.assert_close(y[:512], ys, rtol=0.0, atol=0.0)
+  xo, _ = sobol_test_points(dgp, m=512, seed=derive_seed("S1", kind, 5, 1))
+  assert not torch.equal(xs, xo)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_sobol_points_follow_the_truth(kind: str) -> None:
+  """The test points must be draws of (X, Y) from the truth itself.
+
+  X is uniform, the true PITs of Y given X are uniform, and for the vines the
+  Rosenblatt transform of those PITs is uniform in every coordinate (the
+  inverse Rosenblatt map honors the non-simplified pairs).
+  """
+  dgp = draw_dgp(kind, 4, seed=17)
+  x, y = sobol_test_points(dgp, m=4096, seed=3)
+  u = dgp.margin_cdf(y, x)
+  for j in range(dgp.p):
+    assert stats.kstest(x[:, j].numpy(), "uniform").pvalue > 1e-3
+  for j in range(dgp.d):
+    assert stats.kstest(u[:, j].numpy(), "uniform").pvalue > 1e-3
+  if isinstance(dgp, VineDGP):
+    r = dgp.rosenblatt(u, x).numpy()
+    for j in range(dgp.d):
+      assert stats.kstest(r[:, j], "uniform").pvalue > 1e-3
+
+
+def test_unconditional_sobol_points_have_no_covariates() -> None:
+  """S2's design must carry p = 0 covariates and draw Y at x0."""
+  dgp = draw_dgp("mixture", 3, seed=18, fixed_x={})
+  x, y = sobol_test_points(dgp, m=256, seed=4)
+  assert x.shape == (256, 0) and y.shape == (256, 3)
+  assert torch.isfinite(dgp.logpdf(y, x)).all()
+
+
 def test_fixed_covariate_truth_is_the_conditional_one_at_x0() -> None:
   """The unconditional truth of S2 must be the conditional one at x0."""
-  base = draw_dgp("B", 4, seed=15)
-  fixed = draw_dgp("B", 4, seed=15, fixed_x={"x1": 0.3})
+  base = draw_dgp("nsvine", 4, seed=15)
+  fixed = draw_dgp("nsvine", 4, seed=15, fixed_x={"x2": 0.3})
   assert isinstance(fixed, FixedCovariateDGP)
   assert fixed.p == 0
-  assert fixed.x0 == (0.3, 0.5, 0.5)
+  assert fixed.x0 == (0.5, 0.3, 0.5, 0.5)
+  default = draw_dgp("vine", 4, seed=15, fixed_x={})
+  assert isinstance(default, FixedCovariateDGP)
+  assert default.x0 == (0.5,) * 4
   empty = fixed.sample_x(100, _gen(13))
   assert empty.shape == (100, 0)
   y = fixed.sample(empty, _gen(14))
-  x = torch.tensor([[0.3, 0.5, 0.5]], dtype=torch.float64).repeat(100, 1)
+  x = torch.tensor([[0.5, 0.3, 0.5, 0.5]], dtype=torch.float64).repeat(100, 1)
   torch.testing.assert_close(y, base.sample(x, _gen(14)))
   torch.testing.assert_close(fixed.logpdf(y, empty), base.logpdf(y, x))
   with pytest.raises(ValueError, match="fixed_x keys"):
-    draw_dgp("A", 4, seed=1, fixed_x={"x9": 0.5})
+    draw_dgp("vine", 4, seed=1, fixed_x={"x9": 0.5})
 
 
 def test_draw_dgp_refuses_what_it_cannot_honor() -> None:
   """A silently ignored setting would run a different study than configured."""
   with pytest.raises(ValueError, match="kind must be one of"):
-    draw_dgp("D", 4, seed=1)
-  with pytest.raises(ValueError, match="takes no conditioning_effect"):
-    draw_dgp("A", 4, seed=1, conditioning_effect=0.2)
+    draw_dgp("A", 4, seed=1)
+  with pytest.raises(ValueError, match="takes no conditioning_weight"):
+    draw_dgp("vine", 4, seed=1, conditioning_weight=0.2)
   with pytest.raises(TypeError):
-    draw_dgp("C", 4, seed=1, not_a_setting=1.0)
-  dgp = draw_dgp("A", 4, seed=1)
-  with pytest.raises(ValueError, match=r"x must have shape \(n, 3\)"):
+    draw_dgp("mixture", 4, seed=1, not_a_setting=1.0)
+  dgp = draw_dgp("vine", 4, seed=1)
+  with pytest.raises(ValueError, match=r"x must have shape \(n, 4\)"):
     dgp.logpdf(torch.zeros(2, 4, dtype=torch.float64), torch.zeros(2, 2))

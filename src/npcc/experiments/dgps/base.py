@@ -3,13 +3,20 @@
 A :class:`ConditionalDGP` is one drawn truth: the joint law of ``Y`` (``d``
 variables) given ``X`` (``p`` covariates), with an exact density. Every
 tensor crossing it is float64 on the CPU, and ``x`` has shape ``(n, p)``
-even when ``p = 0``.
+even when ``p = 0``. A truth is also a map from ``n_uniforms`` independent
+uniforms to a draw of ``Y | X = x`` (:meth:`ConditionalDGP.from_uniforms`):
+the inverse Rosenblatt transform of the copula, followed by the margins'
+quantiles, plus a coordinate that picks a mixture's component. Feeding it
+quasi-random points gives the test design of
+:func:`~npcc.experiments.dgps.sobol_test_points`.
 
 :class:`CopulaDGP` builds one from :class:`~.margins.LocationScaleMargins`
 and a conditional copula by Sklar's theorem,
 ``f(y | x) = c(F_1(y_1 | x), ..., F_d(y_d | x) | x) prod_j f_j(y_j | x)``.
-Its covariates are ``X ~ Unif[0, 1]^p``: ``x1`` drives the copula and the
-margins' location, ``x2`` the margins' scale, and the rest have no effect.
+Its covariates are ``X ~ Unif[0, 1]^p``, ``p = 4`` by default: ``x1`` moves
+the margins only, ``x2`` the dependence only, ``x3`` both (the margins'
+scale and the dependence), and ``x4`` nothing. The dependence reads the
+index ``s_x = (x2 + x3) / 2``.
 """
 
 from __future__ import annotations
@@ -26,8 +33,11 @@ from npcc.experiments.dgps.margins import (
   clip_open,
 )
 
-#: The covariates a :class:`CopulaDGP` reads: ``x1`` and ``x2``.
-MIN_COVARIATES: int = 2
+#: The covariates a :class:`CopulaDGP` reads: ``x1``, ``x2`` and ``x3``.
+MIN_COVARIATES: int = 3
+
+#: The default covariate dimension: ``x4`` has no effect.
+N_COVARIATES: int = 4
 
 
 @runtime_checkable
@@ -37,6 +47,7 @@ class ConditionalDGP(Protocol):
   name: str
   d: int
   p: int
+  n_uniforms: int
 
   def sample_x(self, n: int, generator: torch.Generator) -> torch.Tensor:
     """Draw ``n`` covariate rows, ``(n, p)``."""
@@ -44,6 +55,10 @@ class ConditionalDGP(Protocol):
 
   def sample(self, x: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
     """Draw one ``Y`` per row of ``x`` from ``Y | X = x``, ``(n, d)``."""
+    ...
+
+  def from_uniforms(self, w: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """Map uniforms ``(n, n_uniforms)`` to draws of ``Y | X = x``, ``(n, d)``."""
     ...
 
   def logpdf(self, y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
@@ -76,32 +91,45 @@ class CopulaDGP(abc.ABC):
       The truth's label.
   margins : LocationScaleMargins
       The ``d`` true margins.
-  p : int, default 3
-      The covariate dimension, at least 2.
+  p : int, default N_COVARIATES
+      The covariate dimension, at least :data:`MIN_COVARIATES`.
+  extra_uniforms : int, default 0
+      Uniforms per draw beyond the copula's ``d``: 1 for a mixture's
+      component pick.
   """
 
   def __init__(
-    self, name: str, margins: LocationScaleMargins, p: int = 3
+    self,
+    name: str,
+    margins: LocationScaleMargins,
+    p: int = N_COVARIATES,
+    extra_uniforms: int = 0,
   ) -> None:
     if p < MIN_COVARIATES:
       raise ValueError(
-        f"{type(self).__name__} reads x1 and x2, so p must be >= "
+        f"{type(self).__name__} reads x1, x2 and x3, so p must be >= "
         f"{MIN_COVARIATES}; got {p}"
       )
     self.name = name
     self.margins = margins
     self.d = margins.d
     self.p = p
+    self.n_uniforms: int = self.d + extra_uniforms
 
   @abc.abstractmethod
   def _copula_logpdf(self, u: np.ndarray, x: np.ndarray) -> np.ndarray:
     """``log c(u | x)``, ``(n,)``, for ``u`` in the open unit cube."""
 
   @abc.abstractmethod
-  def _copula_sample(
-    self, x: np.ndarray, generator: torch.Generator
-  ) -> np.ndarray:
-    """One copula-scale draw per row of ``x``, ``(n, d)``."""
+  def _copula_from_uniforms(self, w: np.ndarray, x: np.ndarray) -> np.ndarray:
+    """Copula-scale draws from uniforms ``w``, ``(n, n_uniforms)``."""
+
+  def _uniforms(self, n: int, generator: torch.Generator) -> np.ndarray:
+    w = torch.rand(
+      (n, self.n_uniforms), generator=generator, dtype=torch.float64
+    )
+    # torch.rand is in [0, 1); 0 would be an infinite quantile.
+    return clip_open(w.numpy())
 
   def sample_x(self, n: int, generator: torch.Generator) -> torch.Tensor:
     """Draw ``n`` covariate rows, ``X ~ Unif[0, 1]^p``.
@@ -138,7 +166,33 @@ class CopulaDGP(abc.ABC):
         ``(n, d)``, in the open unit cube.
     """
     xn = _check("x", x, self.p, type(self).__name__)
-    return torch.from_numpy(clip_open(self._copula_sample(xn, generator)))
+    w = self._uniforms(xn.shape[0], generator)
+    return torch.from_numpy(clip_open(self._copula_from_uniforms(w, xn)))
+
+  def from_uniforms(self, w: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """Map independent uniforms to draws of ``Y | X = x``.
+
+    Columns ``0..d-1`` of ``w`` go through the copula's inverse Rosenblatt
+    transform and then the margins' quantiles; a mixture reads its component
+    from the remaining column.
+
+    Parameters
+    ----------
+    w : torch.Tensor
+        Uniforms, ``(n, n_uniforms)``; clipped into the open unit interval.
+    x : torch.Tensor
+        Covariates, ``(n, p)``.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(n, d)``.
+    """
+    owner = type(self).__name__
+    wn = clip_open(_check("w", w, self.n_uniforms, owner))
+    xn = _check("x", x, self.p, owner)
+    u = clip_open(self._copula_from_uniforms(wn, xn))
+    return torch.from_numpy(self.margins.ppf(u, xn))
 
   def sample(self, x: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
     """Draw one ``Y`` per row of ``x`` from ``Y | X = x``.
@@ -156,7 +210,8 @@ class CopulaDGP(abc.ABC):
         ``(n, d)``.
     """
     xn = _check("x", x, self.p, type(self).__name__)
-    u = clip_open(self._copula_sample(xn, generator))
+    w = self._uniforms(xn.shape[0], generator)
+    u = clip_open(self._copula_from_uniforms(w, xn))
     return torch.from_numpy(self.margins.ppf(u, xn))
 
   def margin_cdf(self, y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
@@ -251,6 +306,7 @@ class FixedCovariateDGP:
     self.name = base.name
     self.d = base.d
     self.p = 0
+    self.n_uniforms: int = base.n_uniforms
 
   def _expand(self, x: torch.Tensor) -> torch.Tensor:
     if x.ndim != 2 or x.shape[1] != 0:
@@ -293,6 +349,23 @@ class FixedCovariateDGP:
         ``(n, d)``.
     """
     return self.base.sample(self._expand(x), generator)
+
+  def from_uniforms(self, w: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """Map independent uniforms to draws of ``Y | X = x0``.
+
+    Parameters
+    ----------
+    w : torch.Tensor
+        Uniforms, ``(n, n_uniforms)``.
+    x : torch.Tensor
+        ``(n, 0)``.
+
+    Returns
+    -------
+    torch.Tensor
+        ``(n, d)``.
+    """
+    return self.base.from_uniforms(w, self._expand(x))
 
   def copula_sample(
     self, x: torch.Tensor, generator: torch.Generator
