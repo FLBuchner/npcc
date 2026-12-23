@@ -4,7 +4,7 @@ Two invariants, both of which the package documents and neither of which
 anything checked before.
 
 ``npcc.core.registry``'s module docstring promises that "``import npcc`` and
-:func:`available_backends` never import NGBoost / TabICL / LightGBM",
+:func:`available_backends` never import TabICL, Nori, TimesFM or TS-ICL",
 which is what makes the optional extras optional. Nothing enforced it, and one
 eager import anywhere in the chain -- a convenience re-export, a type
 annotation moved out from behind ``TYPE_CHECKING`` -- would turn an extra into
@@ -38,16 +38,11 @@ _SRC = _ROOT / "src" / "npcc"
 #: loads them whatever this package does, and asserting otherwise would pin a
 #: fact about someone else's dependency tree.
 _OPTIONAL = (
-  "catboost",
-  "lightgbm",
-  "ngboost",
-  "pytabkit",
   "synthefy_nori",
   "tabicl",
   "timesfm",
   "timesfm3",
   "tsicl",
-  "xgboost",
 )
 
 
@@ -97,7 +92,7 @@ def test_validating_backend_kwargs_needs_no_optional_extra() -> None:
   assert (
     _imported_by(
       "from npcc import FitControlsRosenblattBicop\n"
-      "FitControlsRosenblattBicop(backend='ngboost')"
+      "FitControlsRosenblattBicop(backend='tabicl')"
     )
     == set()
   )
@@ -106,7 +101,7 @@ def test_validating_backend_kwargs_needs_no_optional_extra() -> None:
 def test_the_application_command_needs_no_backend_extra() -> None:
   """``npcc-application``'s import reaches no backend; its stages build them.
 
-  A marginal run that needs only EMOS and LightGBM must not fail for want of
+  A marginal run that needs only EMOS and TabPFN must not fail for want of
   TabICL, nor pay for importing the copula stage before it runs.
   """
   probe = (

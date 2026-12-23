@@ -178,10 +178,10 @@ def test_a_backend_estimator_keeps_its_id_and_signature(tmp_path: Path) -> None:
   config.write_text(
     '[grid]\nfamilies = ["clayton"]\ntau_scenarios = ["linear"]\n'
     'normalize = ["none"]\nn = [30]\nn_rep = 1\n\n'
-    '[[grid.estimators]]\nlabel = "implicit"\nbackend = "lightgbm"\n'
+    '[[grid.estimators]]\nlabel = "implicit"\nbackend = "tabicl"\n'
     'transform = "probit"\n\n'
     '[[grid.estimators]]\nlabel = "explicit"\nkind = "backend"\n'
-    'backend = "lightgbm"\ntransform = "probit"\n'
+    'backend = "tabicl"\ntransform = "probit"\n'
   )
   ids = {e.estimator_id for e in load_grid(config).estimators}
   assert len(ids) == 1

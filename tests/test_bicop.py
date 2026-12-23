@@ -282,7 +282,7 @@ def test_projection_keeps_the_mass_of_a_flat_extrapolating_backend() -> None:
   where a fitted backend extrapolates flat and its density is orders of
   magnitude off. Those rows were scaled up as much, and the interpolated
   scalings carried that to every query near the edge: the projected density
-  integrated to about 3.6 here, and E1's CatBoost fits to up to 4.8.
+  integrated to about 3.6 here.
   """
   margin_keys = MarginOptions.__annotations__
   registry.register_backend(

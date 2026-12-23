@@ -35,11 +35,6 @@ backend = "tabicl"
 transform = "probit"
 
 [[grid.estimators]]
-label = "lightgbm-probit"
-backend = "lightgbm"
-transform = "probit"
-
-[[grid.estimators]]
 label = "tabpfn-quantiles-v3-probit-active"
 backend = "tabpfn-quantiles"
 transform = "probit"

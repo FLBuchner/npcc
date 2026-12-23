@@ -89,7 +89,7 @@ def fit_distribution(
   return distribution.fit(make_data(), controls, x=x)
 
 
-def test_rosenblatt_vinedist_subclasses_vinedist_base() -> None:
+def test_rosenblatt_dist_subclasses_vinedist_base() -> None:
   assert issubclass(RosenblattDist, VinedistBase)
 
 

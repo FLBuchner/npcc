@@ -57,9 +57,9 @@ forecasts of the data.
 
 ## The design
 
-**Margins.** Seven models, each fitted once per station to all five
+**Margins.** Five models, each fitted once per station to all five
 responses: seasonal EMOS (normal, truncated normal or beta by the response's
-support), and LightGBM, TabPFN-quantiles and TabICL, each on all covariates
+support), and TabPFN-quantiles and TabICL, each on all covariates
 or on EMOS's (the target's ensemble mean and the day of year), with the
 paper's E1 estimators (`[[estimators]]`, pinned to `configs/study.toml` by a
 test). RH is fitted on the logit scale, with RH = 100 (or 0) moved to 99.95
@@ -73,7 +73,7 @@ skill reads.
 **Out-of-fold training PITs.** A margin evaluated at the cases it was fitted
 to places them closer to its predictions than new ones: in the triple's
 first full run, TabPFN's in-sample training PITs had an SD of 0.26 to 0.27
-against 0.289 for uniform ones, LightGBM's down to 0.15. Each margin is
+against 0.289 for uniform ones. Each margin is
 therefore also fitted once per training year without that year's cases, and
 the copulas are fitted to those out-of-fold PITs; the test predictions stay
 those of the margin fitted on every training case. Units store both PITs,
@@ -96,10 +96,10 @@ test PITs.
 
 **Arms**, on every margin and in both designs: independence, Gaussian,
 boostCopula on all covariates (`r_methods/fit_boostcopula_vine.R`), and the
-chain-rule copula with TabPFN, TabICL and LightGBM inside on all covariates
+chain-rule copula with TabPFN and TabICL inside on all covariates
 (`npcc-chain-<backend>-all`). On `tabpfn-quantiles-all`, the main table, the
 triple also has boostCopula and the TabPFN chain on the day of year, and
-the npcc mixtures on all covariates and on the day of year: 88 arms per
+the npcc mixtures on all covariates and on the day of year: 54 arms per
 station.
 
 - *The chain mixture* is E11's (`npcc.core.RosenblattChaincop`):
@@ -237,7 +237,7 @@ stops before a unit, exiting 3, when the disk fills.
 `launch.sh` runs it all from a clean worktree at a named commit, with its
 provenance (`logs/provenance.txt`, `logs/launcher.log`), in priority order:
 the margins (EMOS first, which stores every station's cases; then TabPFN
-and TabICL on the GPU beside LightGBM on CPU shards); then the copulas as a
+and TabICL on the GPU); then the copulas as a
 GPU pipeline (the npcc arms with TabPFN or TabICL inside) beside a CPU
 pipeline (the rest), each in three phases: (a) `tabpfn-quantiles-all` in the
 triple, (b) its 5d arms and `emos-seasonal` in both designs, (c) the rest;
@@ -252,6 +252,11 @@ scratch crawls; `start.sh` launches into a run folder on scratch, with
 `env.sh` as `launch.sh`'s `SETUP`.
 
 ## Runs
+
+The runs below also had LightGBM margins (`lightgbm-all`, `lightgbm-emos`)
+and a chain-rule arm with LightGBM inside, 88 arms per station; the package
+has since dropped every backend but the in-context learners. Each run is
+reproducible from the commit it names.
 
 - `~/scratch/npcc-runs/application_full_2026-11-18` on Baobab: the run section
   4 reports, `configs/application.toml` at 9f4068f (then named

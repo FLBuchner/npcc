@@ -12,8 +12,8 @@ arguments, and returns a
 Built-in backends are registered lazily: the factory imports its backend
 module (and, for the optional-extra backends, its third-party
 dependency) only when the backend is actually requested, so ``import
-npcc`` and :func:`available_backends` never import NGBoost / TabICL /
-LightGBM.
+npcc`` and :func:`available_backends` never import TabICL, Nori, TimesFM or
+TS-ICL.
 """
 
 from __future__ import annotations
@@ -273,19 +273,6 @@ def _register_builtin(
   )
 
 
-_FINETUNE_KWARGS: dict[str, type] = {
-  "epochs": int,
-  "learning_rate": float,
-  "early_stopping": bool,
-}
-_PYTABKIT_KWARGS: dict[str, type] = {
-  "hpo": bool,
-  "n_cv": int,
-  "n_refit": int,
-  "random_state": int,
-  "n_epochs": int,
-}
-
 # TabPFN model version (v2.5 / v3) is a hyperparameter, not a distinct
 # backend: pass `backend_kwargs = { model_version = "v2.5" }` (default v3).
 _register_builtin(
@@ -293,20 +280,6 @@ _register_builtin(
   "npcc.core.backends.tabpfn_quantile:TabPFNQuantileBackend",
   kwarg_types={"model_kwargs": dict, "model_version": str},
   n_range=(None, 100_000),
-)
-# Fine-tuning is native to the core `tabpfn` package (no extra).
-_register_builtin(
-  "tabpfn-finetune",
-  "npcc.core.backends.tabpfn_finetune:FinetunedTabPFNBackend",
-  kwarg_types={
-    **_FINETUNE_KWARGS,
-    "ce_loss_weight": float,
-    "crps_loss_weight": float,
-    "crls_loss_weight": float,
-    "mse_loss_weight": float,
-    "mae_loss_weight": float,
-  },
-  n_range=(None, 50_000),
 )
 _register_builtin(
   "timesfm",
@@ -334,79 +307,6 @@ _register_builtin(
     "history_columns": int,
   },
 )
-_register_builtin(
-  "ngboost",
-  "npcc.core.backends.ngboost:NGBoostBackend",
-  extra="ngboost",
-  kwarg_types={
-    "n_estimators": int,
-    "learning_rate": float,
-    "minibatch_frac": float,
-    "random_state": int,
-  },
-)
-_register_builtin(
-  "lightgbm",
-  "npcc.core.backends.lightgbm_quantile:LightGBMQuantileBackend",
-  extra="lightgbm",
-  kwarg_types={
-    "n_estimators": int,
-    "learning_rate": float,
-    "max_depth": int,
-    "num_leaves": int,
-    "min_child_samples": int,
-    "min_child_weight": float,
-    "subsample": float,
-    "subsample_freq": int,
-    "colsample_bytree": float,
-    "reg_alpha": float,
-    "reg_lambda": float,
-    "n_jobs": int,
-    "random_state": int,
-  },
-)
-_register_builtin(
-  "xgboost",
-  "npcc.core.backends.xgboost_quantile:XGBoostQuantileBackend",
-  extra="xgboost",
-  kwarg_types={
-    "n_estimators": int,
-    "learning_rate": float,
-    "max_depth": int,
-    "min_child_weight": float,
-    "subsample": float,
-    "colsample_bytree": float,
-    "reg_alpha": float,
-    "reg_lambda": float,
-    "n_jobs": int,
-    "random_state": int,
-  },
-)
-_register_builtin(
-  "catboost",
-  "npcc.core.backends.catboost_quantile:CatBoostQuantileBackend",
-  extra="catboost",
-  kwarg_types={
-    "iterations": int,
-    "learning_rate": float,
-    "depth": int,
-    "l2_leaf_reg": float,
-    "thread_count": int,
-    "random_seed": int,
-  },
-)
-_register_builtin(
-  "pytabkit-realmlp",
-  "npcc.core.backends.pytabkit:PyTabKitRealMLPBackend",
-  extra="pytabkit",
-  kwarg_types=_PYTABKIT_KWARGS,
-)
-_register_builtin(
-  "pytabkit-tabm",
-  "npcc.core.backends.pytabkit:PyTabKitTabMBackend",
-  extra="pytabkit",
-  kwarg_types=_PYTABKIT_KWARGS,
-)
 # Nori's NoriRegressor kwargs are model-release-specific; left unrestricted.
 _register_builtin(
   "nori",
@@ -423,12 +323,5 @@ _register_builtin(
   "npcc.core.backends.tabicl:TabICLBackend",
   extra="tabicl",
   kwarg_types={"model_kwargs": dict},
-  n_range=(300, 48_000),
-)
-_register_builtin(
-  "tabicl-finetune",
-  "npcc.core.backends.tabicl_finetune:FinetunedTabICLBackend",
-  extra="tabicl",
-  kwarg_types=_FINETUNE_KWARGS,
   n_range=(300, 48_000),
 )

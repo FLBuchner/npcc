@@ -143,7 +143,6 @@ def test_shipped_configs_fit_e1s_estimators_on_one_grid() -> None:
   assert [backends.covariates(e) for e in backends.estimators] == [
     "all",
     "all",
-    "all",
     "active",
     "none",
   ]

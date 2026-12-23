@@ -81,25 +81,28 @@ def test_cells_and_estimators_are_explicit(tmp_path: Path) -> None:
 
 def test_estimator_backend_kwargs_flow_through(tmp_path: Path) -> None:
   text = _TOML + (
-    '\n[[grid.estimators]]\nlabel = "lightgbm-deep"\nbackend = "lightgbm"\n'
-    'transform = "logit"\nbackend_kwargs = { max_depth = 8 }\n'
+    '\n[[grid.estimators]]\nlabel = "tabicl-wide"\nbackend = "tabicl"\n'
+    'transform = "logit"\n'
+    "backend_kwargs = { model_kwargs = { n_estimators = 8 } }\n"
   )
   grid = load_grid(_write(tmp_path, text))
   est = grid.estimators[-1]
-  assert est.backend == "lightgbm"
-  assert dict(est.backend_kwargs) == {"max_depth": 8}
+  assert est.backend == "tabicl"
+  assert dict(est.backend_kwargs) == {"model_kwargs": {"n_estimators": 8}}
 
 
 def test_same_backend_different_kwargs_distinct_ids(tmp_path: Path) -> None:
   text = _TOML + (
-    '\n[[grid.estimators]]\nlabel = "lightgbm-shallow"\nbackend = "lightgbm"\n'
-    'transform = "logit"\nbackend_kwargs = { max_depth = 3 }\n'
-    '\n[[grid.estimators]]\nlabel = "lightgbm-deep"\nbackend = "lightgbm"\n'
-    'transform = "logit"\nbackend_kwargs = { max_depth = 9 }\n'
+    '\n[[grid.estimators]]\nlabel = "tabicl-narrow"\nbackend = "tabicl"\n'
+    'transform = "logit"\n'
+    "backend_kwargs = { model_kwargs = { n_estimators = 1 } }\n"
+    '\n[[grid.estimators]]\nlabel = "tabicl-wide"\nbackend = "tabicl"\n'
+    'transform = "logit"\n'
+    "backend_kwargs = { model_kwargs = { n_estimators = 8 } }\n"
   )
   grid = load_grid(_write(tmp_path, text))
   shallow, deep = grid.estimators[-2], grid.estimators[-1]
-  assert shallow.backend == deep.backend == "lightgbm"
+  assert shallow.backend == deep.backend == "tabicl"
   assert shallow.estimator_id != deep.estimator_id
 
 
@@ -117,8 +120,8 @@ def test_unknown_transform_rejected(tmp_path: Path) -> None:
 
 def test_bad_backend_kwargs_rejected(tmp_path: Path) -> None:
   text = _TOML + (
-    '\n[[grid.estimators]]\nlabel = "lightgbm-typo"\nbackend = "lightgbm"\n'
-    'transform = "logit"\nbackend_kwargs = { max_dpeth = 3 }\n'
+    '\n[[grid.estimators]]\nlabel = "tabicl-typo"\nbackend = "tabicl"\n'
+    'transform = "logit"\nbackend_kwargs = { model_kwrags = {} }\n'
   )
   with pytest.raises(InvalidBackendKwargsError, match="unknown backend_kwargs"):
     load_grid(_write(tmp_path, text))
@@ -126,10 +129,10 @@ def test_bad_backend_kwargs_rejected(tmp_path: Path) -> None:
 
 def test_mistyped_backend_kwarg_rejected(tmp_path: Path) -> None:
   text = _TOML + (
-    '\n[[grid.estimators]]\nlabel = "lightgbm-bad"\nbackend = "lightgbm"\n'
-    'transform = "logit"\nbackend_kwargs = { max_depth = 3.5 }\n'
+    '\n[[grid.estimators]]\nlabel = "tabicl-bad"\nbackend = "tabicl"\n'
+    'transform = "logit"\nbackend_kwargs = { model_kwargs = 3 }\n'
   )
-  with pytest.raises(InvalidBackendKwargsError, match="max_depth"):
+  with pytest.raises(InvalidBackendKwargsError, match="model_kwargs"):
     load_grid(_write(tmp_path, text))
 
 
@@ -221,7 +224,7 @@ def test_shipped_study_config_loads() -> None:
   assert grid.n == [200, 500, 1000, 2000]
   assert grid.n_rep == 10
   assert grid.normalize == [None]
-  assert len(grid.estimators) == 8
+  assert len(grid.estimators) == 5
   # The paper presents the probit transform only, so a second transform
   # here would put two estimators per backend into every table.
   assert {e.transform for e in grid.estimators} == {"probit"}
@@ -233,9 +236,6 @@ def test_shipped_study_config_loads() -> None:
     "tabpfn-quantiles",
     "nori",
     "tabicl",
-    "lightgbm",
-    "xgboost",
-    "catboost",
   }
   # TabPFN entries pin the model version through backend_kwargs.
   versions = {
@@ -426,9 +426,6 @@ def test_the_misspecification_configs_share_one_grid(
     "tabpfn-quantiles",
     "tabicl",
     "nori",
-    "lightgbm",
-    "xgboost",
-    "catboost",
   }
   assert [(e.label, e.backend, e.script) for e in external.estimators] == [
     ("gamcopula", "gamCopula", "r_methods/fit_gamcopula.R"),
@@ -477,7 +474,7 @@ def test_holdout_n_is_read_from_the_grid_and_refused_below_two(
   body = (
     '[grid]\nfamilies = ["clayton"]\ntau_scenarios = ["linear"]\n'
     'normalize = ["none"]\nn = [30]\nn_rep = 1\nholdout_n = {n}\n\n'
-    '[[grid.estimators]]\nlabel = "lightgbm-probit"\nbackend = "lightgbm"\n'
+    '[[grid.estimators]]\nlabel = "tabicl-probit"\nbackend = "tabicl"\n'
     'transform = "probit"\n'
   )
   config.write_text(body.format(n=500))
