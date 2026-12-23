@@ -417,14 +417,17 @@ def test_thinning_keeps_the_read_out_close_to_a_normal(scale: float) -> None:
   """Thinned from 99 to 21 to nine levels, a normal must still read as one.
 
   The study compares heads on a common grid, which is only fair if the
-  thinned read-out stays a good distribution: the loss to the truth may grow
-  as levels are dropped, mostly through the wider tails beyond 0.1 and 0.9,
-  but must stay small. The 99 and 21 grids share their outermost levels, so
-  they lose about the same.
+  thinned read-out stays a good distribution. Inside the kept levels a normal
+  is read exactly, so the whole loss comes from the tails: the 99 and 21
+  grids share their outermost levels, 0.01 and 0.99, and lose the same,
+  about 1.8e-4 nats; the nine, with 10% of mass beyond each end, about
+  5.5e-3, the loss ``test_nine_native_levels_read_a_normal`` measures on
+  TimesFM's own grid.
   """
   kl = [
     _kl_to_the_normal(levels, 0.7, scale)
     for levels in (None, TIMESTRAL, TIMESFM)
   ]
-  assert all(0.0 < value < 0.01 for value in kl)
-  assert kl[0] <= kl[2] and kl[1] <= kl[2]
+  assert 0.0 < kl[0] < 5e-4
+  assert kl[1] == pytest.approx(kl[0], rel=1e-3)
+  assert 10 * kl[0] < kl[2] < 0.01
