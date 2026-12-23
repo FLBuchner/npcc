@@ -56,6 +56,7 @@ import pandas as pd
 import pyvinecopulib as pv
 import torch
 from pyvinecopulib import RVineStructure
+from pyvinecopulib.core import Kde1d
 
 from npcc.core import (
   FitControlsRosenblattVinecop,
@@ -566,7 +567,7 @@ def _kde_margins(
   margins: list[Any] = []
   for j in range(cell.d):
     with timer.step("margin_fit", variable=j):
-      kde = pv.Kde1d()
+      kde = Kde1d()
       kde.fit(y[:, j])
     margins.append(kde)
   with timer.step("copula_data"):

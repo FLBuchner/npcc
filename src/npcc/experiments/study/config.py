@@ -199,6 +199,11 @@ class DgpSpec:
     """The label and a short hash of the parameters, for a cell's key."""
     return f"{self.label}-{_digest(self.canonical_dict())[:8]}"
 
+  def __hash__(self) -> int:
+    # The parameter mappings are read-only views of dicts, which do not
+    # hash; the key carries the label and every parameter.
+    return hash(self.key)
+
 
 @dataclass(frozen=True)
 class ForecastingSpec:
