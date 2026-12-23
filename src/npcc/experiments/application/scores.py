@@ -2,14 +2,17 @@
 
 Every score is negatively oriented. The joint log score is read on the three
 measured variables, whose joint density the model has, at every test issue
-and for every arm. The dew point and the mixing ratio, functions of them,
-enter through the draws, which the sampled arms have at the scored issues
-only: the energy and variogram scores over all five variables, each divided
-by its training standard deviation first, and the derived variables' CRPS
+and for every arm. The draws, which the sampled arms have at the scored
+issues only, give the energy and variogram scores of the three measured
+variables (``energy``, ``variogram``), the reported ones, and of all five
+(``energy_all``, ``variogram_all``), each variable divided by its training
+standard deviation first; the dew point and the mixing ratio, functions of
+the measured three, also get their CRPS
 (:func:`~npcc.experiments.scores.crps_sample`) in their own units. Every
 draw score is a fair estimate. The margins, which every arm shares, are
-scored on their own, by the exact CRPS of their quantile tables
-(:func:`~npcc.experiments.scores.crps_quantiles`) and their PITs.
+scored on their own, by the CRPS of their read-out's quantile function
+(:func:`~npcc.experiments.scores.crps_quantiles` on a grid reaching into
+both tails) and their PITs.
 """
 
 from __future__ import annotations
@@ -36,8 +39,8 @@ CASE = ["station", "context_length", "issue"]
 DRAW_PAIRED = (
   "energy",
   "variogram",
-  "energy_trhp",
-  "variogram_trhp",
+  "energy_all",
+  "variogram_all",
   *(f"crps_{v.removeprefix('obs:')}" for v in DERIVED),
 )
 
@@ -75,9 +78,10 @@ def score_draws(
   Returns
   -------
   pandas.DataFrame
-      One row per issue: the energy and variogram scores on all five
-      variables and on the measured three (``_trhp``), each derived
-      variable's CRPS, and the share of draws breaking each physical check.
+      One row per issue: the energy and variogram scores on the measured
+      three variables, the reported ones, and on all five (``_all``), each
+      derived variable's CRPS, and the share of draws breaking each
+      physical check.
 
   Raises
   ------
@@ -97,10 +101,10 @@ def score_draws(
   x, y = draws / scale, observed / scale
   measured = len(MODELED)
   table = {
-    "energy": energy_score(x, y),
-    "variogram": variogram_score(x, y),
-    "energy_trhp": energy_score(x[..., :measured], y[:, :measured]),
-    "variogram_trhp": variogram_score(x[..., :measured], y[:, :measured]),
+    "energy": energy_score(x[..., :measured], y[:, :measured]),
+    "variogram": variogram_score(x[..., :measured], y[:, :measured]),
+    "energy_all": energy_score(x, y),
+    "variogram_all": variogram_score(x, y),
   }
   for j, variable in enumerate(VARIABLES[measured:], start=measured):
     table[crps_column(variable)] = crps_sample(draws[..., j], observed[:, j])

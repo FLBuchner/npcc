@@ -318,11 +318,11 @@ def compute_cell(
   ]
   draw_scores: Rows = []
   draws: dict[str, np.ndarray] = {}
-  # The test quantiles are stored by test row; the scored rows are a subset.
-  at = np.searchsorted(tests, scored)
   with timer.step("score"):
     for arm in SAMPLED:
-      draws[arm] = inverse_margins(uniforms[arm], margins.quantiles[at])
+      draws[arm] = inverse_margins(
+        series, margins, uniforms[arm], scored, device
+      )
       frame = score_draws(series.y[scored], draws[arm], scale)
       frame.insert(0, "arm", arm)
       frame.insert(0, "issue", series.issue[scored])

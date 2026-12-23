@@ -91,7 +91,7 @@ def crps_quantiles(
   ------
   ValueError
       If the shapes do not match, the levels are not increasing inside the
-      unit interval, or a row of quantiles decreases.
+      unit interval, or a row of quantiles decreases by more than rounding.
   """
   y = np.asarray(observed, dtype=np.float64)
   q = np.asarray(quantiles, dtype=np.float64)
@@ -103,7 +103,8 @@ def crps_quantiles(
     )
   if not (np.all(np.diff(a) > 0) and a[0] > 0 and a[-1] < 1):
     raise ValueError(f"levels must increase inside (0, 1); got {a}")
-  if np.any(np.diff(q, axis=1) < 0):
+  # A read-out's rounding may step back by a few ulps; more is a defect.
+  if np.any(np.diff(q, axis=1) < -1e-9 * (1.0 + np.abs(q[:, 1:]))):
     raise ValueError("quantiles must be nondecreasing along each row")
   knots = np.concatenate([[0.0], a, [1.0]])
   q = np.concatenate([q[:, :1], q, q[:, -1:]], axis=1)

@@ -9,8 +9,10 @@ period's log densities (:meth:`~npcc.RosenblattMixture.fitted_logpdf`), and
 draws at a test issue come from the same forecasts under
 :func:`~npcc.forecast_at`.
 
-The copula arms share the margins. The chain-rule and vine mixtures hold
-``k`` members each; their first members, the chain along the first drawn
+The copula arms share the margins. The chain-rule mixture holds ``k``
+orders and the vine mixture ``k`` distinct structures, or every vine when
+fewer exist, as at ``d = 3``, drawn as the simulation study draws them;
+their first members, the chain along the first drawn
 order and the vine on the structure Dissmann's algorithm selects, are arms of
 their own, and the independence copula is the reference. Structures are
 selected on the training rows verified before the first test issue, so
@@ -20,8 +22,10 @@ Every arm has a log score at every test issue. Draws, which cost a cascade
 of forecasts each, are taken for the two mixtures and the reference only,
 at every ``draw_stride``-th test day, under common random numbers: for a
 given station, day and draw, every arm inverts the same uniforms and both
-mixtures the same member, so a paired difference of draw scores carries
-little of the draws' own noise.
+mixtures read the same member choice, so a paired difference of draw scores
+carries little of the draws' own noise. Every draw is mapped to the
+variables' scales through the margins' own quantile functions, so the draws
+come from the density the log score evaluates.
 """
 
 from __future__ import annotations
@@ -47,6 +51,7 @@ from npcc.experiments.scores import crps_quantiles
 from npcc.experiments.study.runner import _draw_structures
 
 if TYPE_CHECKING:
+  from npcc import ConditionalMargin
   from npcc.core.controls import Transform
   from npcc.experiments.application.config import ApplicationConfig
   from npcc.experiments.application.series import DailySeries
@@ -55,8 +60,12 @@ if TYPE_CHECKING:
 #: Every regression's read-out of its quantile table: the default, which the
 #: simulation study reads every table with too.
 _READ_OUT = QuantileTableConfig()
-#: The levels of every test issue's marginal quantile table.
-LEVELS = np.arange(1, 200) / 200
+_EPS = 1e-6
+#: The levels every test issue's margins are read at for their CRPS: steps
+#: of 1/200, and 20 levels spaced geometrically in each tail down to the
+#: margins' ``eps``, so that the CRPS integrates the tails of the read-out.
+_TAIL = np.geomspace(_EPS, 1 / 200, 20, endpoint=False)
+LEVELS = np.concatenate([_TAIL, np.arange(1, 200) / 200, 1.0 - _TAIL[::-1]])
 #: Each modeled variable's margin: its transform and its unit relative to
 #: the model scale, 100 for a percentage modeled as a fraction.
 _RESPONSES: tuple[tuple[Transform, float], ...] = (
@@ -64,7 +73,6 @@ _RESPONSES: tuple[tuple[Transform, float], ...] = (
   ("logit", 100.0),
   ("identity", 1.0),
 )
-_EPS = 1e-6
 #: The number of modeled variables, the width of every array below.
 _D = len(MODELED)
 #: The copula arms, the vine mixture first: it is the paired reference.
@@ -92,11 +100,15 @@ class Margins:
   quantiles : numpy.ndarray, shape (n_test, len(LEVELS), 3)
       Each test issue's quantiles at :data:`LEVELS`, in the variables'
       units.
+  models : tuple of ConditionalMargin
+      The fitted margins, on the model scale, which the draws are mapped
+      through.
   """
 
   pits: np.ndarray
   logpdf: np.ndarray
   quantiles: np.ndarray
+  models: tuple[ConditionalMargin, ...]
 
 
 @torch.inference_mode()
@@ -129,6 +141,7 @@ def fit_margins(series: DailySeries, device: str, timer: StepTimer) -> Margins:
   pits = np.full((n, _D), np.nan)
   logpdf = np.full_like(pits, np.nan)
   quantiles = np.full((len(tests), len(LEVELS), _D), np.nan)
+  models = []
   rows = torch.as_tensor(tests).repeat_interleave(len(LEVELS))
   grid = _torch(np.tile(LEVELS, len(tests)), device)
   for j, (transform, scale) in enumerate(_RESPONSES):
@@ -149,6 +162,7 @@ def fit_margins(series: DailySeries, device: str, timer: StepTimer) -> Margins:
     with timer.step("margin_quantiles", variable=j), forecast_at(rows):
       q = margin.icdf(grid, x=x[rows])
     quantiles[..., j] = to_numpy(q).reshape(len(tests), -1) * scale
+    models.append(margin)
   if (
     not np.isfinite(pits[tests]).all()
     or not np.isfinite(logpdf[tests]).all()
@@ -158,7 +172,9 @@ def fit_margins(series: DailySeries, device: str, timer: StepTimer) -> Margins:
       "Test PITs, log densities and quantiles must be finite; check the "
       "warm-up with the preflight stage"
     )
-  return Margins(pits=pits, logpdf=logpdf, quantiles=quantiles)
+  return Margins(
+    pits=pits, logpdf=logpdf, quantiles=quantiles, models=tuple(models)
+  )
 
 
 def marginal_rows(
@@ -372,33 +388,58 @@ def common_uniforms(
 
   Returns
   -------
-  members : numpy.ndarray of int, shape (n, n_draws)
-      Each draw's mixture member, uniform on ``0, ..., k - 1``.
+  choices : numpy.ndarray, shape (n, n_draws)
+      Each draw's uniform choice of a mixture member, read by
+      :func:`member_index` against each mixture's own number of members.
   levels : numpy.ndarray, shape (n, n_draws, 3)
       Each draw's independent uniforms, the input of an inverse Rosenblatt
       transform, kept ``1e-10`` inside the unit interval.
   """
   cfg = series.cfg
   m = cfg.n_draws
-  members = np.empty((len(rows), m), dtype=np.int64)
+  choices = np.empty((len(rows), m))
   levels = np.empty((len(rows), m, _D))
   days = series.issue[rows].astype("datetime64[D]").astype(np.int64)
   for i, day in enumerate(days):
     rng = np.random.default_rng([cfg.base_seed, series.station, int(day)])
-    members[i] = rng.integers(cfg.k, size=m)
+    choices[i] = rng.random(m)
     levels[i] = rng.random((m, _D))
-  return members, np.clip(levels, _LEVEL_EPS, 1.0 - _LEVEL_EPS)
+  return choices, np.clip(levels, _LEVEL_EPS, 1.0 - _LEVEL_EPS)
+
+
+def member_index(choices: np.ndarray, k: int) -> np.ndarray:
+  """The member of a ``k``-member equal-weight mixture each choice picks.
+
+  Choice ``v`` in ``[0, 1)`` picks member ``floor(k v)``, uniform on
+  ``0, ..., k - 1``; mixtures of different sizes read the same choices, so
+  every draw lands on a member of each and their picks stay as close as the
+  sizes allow.
+
+  Parameters
+  ----------
+  choices : numpy.ndarray
+      Uniform choices in ``[0, 1)``, from :func:`common_uniforms`.
+  k : int
+      The mixture's number of members.
+
+  Returns
+  -------
+  numpy.ndarray of int
+      Member indices, of the shape of ``choices``.
+  """
+  return np.minimum((choices * k).astype(np.int64), k - 1)
 
 
 def _invert(
   mixture: RosenblattMixture,
-  members: np.ndarray,
+  choices: np.ndarray,
   levels: np.ndarray,
   rows: torch.Tensor,
   x: torch.Tensor,
 ) -> np.ndarray:
   """Each point's inverse Rosenblatt transform under its own member."""
   out = np.empty_like(levels)
+  members = member_index(choices, len(mixture.members))
   for j, member in enumerate(mixture.members):
     pick = np.flatnonzero(members == j)
     if not len(pick):
@@ -453,7 +494,7 @@ def simulate(
   cfg = series.cfg
   m = cfg.n_draws
   x = _torch(series.features(), device)
-  members, levels = common_uniforms(series, rows)
+  choices, levels = common_uniforms(series, rows)
   out = {"independence": levels}
   # A block of issues per call keeps the cascade's tables bounded.
   block = max(1, 4096 // m)
@@ -465,7 +506,7 @@ def simulate(
         at = torch.as_tensor(rows[span]).repeat_interleave(m)
         draws[span] = _invert(
           mixtures[name],
-          members[span].reshape(-1),
+          choices[span].reshape(-1),
           levels[span].reshape(-1, _D),
           at,
           x,
@@ -476,30 +517,49 @@ def simulate(
   return out
 
 
-def inverse_margins(uniforms: np.ndarray, quantiles: np.ndarray) -> np.ndarray:
+@torch.inference_mode()
+def inverse_margins(
+  series: DailySeries,
+  margins: Margins,
+  uniforms: np.ndarray,
+  rows: np.ndarray,
+  device: str,
+) -> np.ndarray:
   """Copula draws mapped to every variable's scale.
 
-  Draw ``s`` of issue ``i`` in modeled variable ``j`` is the linear
-  interpolation of ``(LEVELS, quantiles[i, :, j])`` at ``uniforms[i, s, j]``;
-  a level below the first or above the last takes the end quantile. The
-  derived variables are computed from each draw of the modeled ones.
+  Draw ``s`` of issue ``rows[i]`` in modeled variable ``j`` is margin
+  ``j``'s quantile at ``uniforms[i, s, j]``, read inside
+  :func:`~npcc.forecast_at` from that issue's one-step forecast: the
+  quantile function of the read-out whose density the log score evaluates.
+  The derived variables are computed from each draw of the modeled ones.
 
   Parameters
   ----------
+  series : DailySeries
+      The station.
+  margins : Margins
+      Its fitted margins.
   uniforms : numpy.ndarray, shape (n, m, 3)
-      Draws from the copula, in ``[0, 1]``.
-  quantiles : numpy.ndarray, shape (n, len(LEVELS), 3)
-      Each issue's marginal quantiles, nondecreasing along the level axis.
+      Draws from the copula, in ``(0, 1)``.
+  rows : numpy.ndarray of int, shape (n,)
+      Each issue's row.
+  device : str
+      The device of every forecaster.
 
   Returns
   -------
   numpy.ndarray, shape (n, m, 5)
       The draws, modeled variables then derived ones.
   """
+  n, m, _ = uniforms.shape
+  x = _torch(series.features(), device)
+  at = torch.as_tensor(rows).repeat_interleave(m)
   measured = np.empty_like(uniforms, dtype=np.float64)
-  for j in range(uniforms.shape[2]):
-    for i in range(uniforms.shape[0]):
-      measured[i, :, j] = np.interp(
-        uniforms[i, :, j], LEVELS, quantiles[i, :, j]
-      )
+  for j, (model, (_, scale)) in enumerate(
+    zip(margins.models, _RESPONSES, strict=True)
+  ):
+    levels = _torch(uniforms[..., j].reshape(-1), device)
+    with forecast_at(at):
+      q = model.icdf(levels, x=x[at])
+    measured[..., j] = to_numpy(q).reshape(n, m) * scale
   return np.concatenate([measured, derive(measured, MODELED, DERIVED)], axis=-1)

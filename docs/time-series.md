@@ -143,9 +143,12 @@ stations, one issue a day (00 UTC, +24 h, a one-hour reporting delay), with
 ratio are derived from each draw. One backend serves every regression
 (`backend`, or `--backend`), and the context length is an axis
 (`context_lengths = [365, 730]`): one cell per station and $L$. The arms are
-the chain-rule and R-vine mixtures ($K = 5$), their first members, and the
-independence copula, all on the same margins; structures come from training
-rows verified before the first test issue. A relative humidity of exactly
+the chain-rule and R-vine mixtures, their first members, and the
+independence copula, all on the same margins. The chain mixture holds
+$K = 5$ orders; the vine mixture holds $\min(K, \text{number of vines})$
+distinct structures, drawn as the simulation study draws them, which at
+$d = 3$ is all three. Structures come from training rows verified before the
+first test issue. A relative humidity of exactly
 100 % is moved to 99.95 % when the series is built. `past_observations`
 chooses $Z$. The copulas are fitted with the simulation study's controls:
 the probit response, the default read-out of every quantile table (the
@@ -162,12 +165,18 @@ Every arm has the joint log score at every test issue. Draws are taken
 only for the two mixtures and the independence copula, `n_draws = 100` per
 issue, at the first test day and every `draw_stride = 7`-th day after it (52
 days of 2021), under common random numbers: for a given station, day and
-draw, every arm inverts the same uniforms, and both mixtures the same
-member, seeded from `(base_seed, station, day)`. The draw scores are fair
-estimates, unbiased for the forecast's score whatever the number of draws.
-The margins, which every arm shares, are scored at every test issue without
-draws: the PIT, the log density, and the CRPS of the quantile table,
-integrated exactly on the table's read-out.
+draw, every arm inverts the same uniforms, and both mixtures read the same
+member choice, each against its own number of members, seeded from
+`(base_seed, station, day)`. Each draw is mapped to the variables' scales by
+the margins' own quantile functions, so it comes from the density the log
+score evaluates. The draw scores are fair estimates, unbiased for the
+forecast's score whatever the number of draws. The energy and variogram
+scores read the three measured variables, each divided by its training
+standard deviation (`energy`, `variogram`); the same over all five variables
+are `energy_all` and `variogram_all`. The margins, which every arm shares,
+are scored at every test issue without draws: the PIT, the log density, and
+the CRPS of the read-out's quantile function, integrated on 239 levels that
+reach $10^{-6}$ into each tail.
 
 `run` takes `--resume` and `--shard I/K` like `npcc-study`. Each cell keeps its
 arrays under `cells/<key>/` (`predictions.npz`, `logs.npz`, `draws.npz`). The

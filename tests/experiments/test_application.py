@@ -6,16 +6,19 @@ import datetime as dt
 import math
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pandas as pd
 import pytest
 import torch
 import xarray as xr
+from pyvinecopulib.core.extend import to_numpy
 from scipy import stats
 
+from npcc import RosenblattMixture, RosenblattVinecop, forecast_at
 from npcc.core import registry
+from npcc.core.mixture import _structure_key
 from npcc.experiments.application import cli
 from npcc.experiments.application.config import load_config
 from npcc.experiments.application.data import load_station, write_synthetic
@@ -26,11 +29,14 @@ from npcc.experiments.application.derived import (
 from npcc.experiments.application.forecast import (
   ARMS,
   SAMPLED,
+  Margins,
   common_uniforms,
   copula_controls,
   copula_data,
   fit_margins,
   fit_mixtures,
+  inverse_margins,
+  member_index,
   scored_issues,
   simulate,
 )
@@ -40,6 +46,7 @@ from npcc.experiments.application.series import (
   DERIVED,
   HUMIDITY_CAP,
   MODELED,
+  DailySeries,
   cap_humidity,
   daily_series,
 )
@@ -386,54 +393,121 @@ def test_unverified_values_do_not_move_a_forecast(
       np.testing.assert_array_equal(old[arm][-1, :, :3], new[arm][-1, :, :3])
 
 
+@pytest.fixture
+def fitted(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> tuple[DailySeries, Margins, dict[str, RosenblattMixture]]:
+  """One cell's margins and mixtures at ``k = 5``, more than the 3 vines."""
+  del calls
+  cfg = replace(load_config(config), k=5)
+  series = load_series(cfg, Cell(0, 8))
+  timer = StepTimer(torch.device("cpu"), {})
+  margins = fit_margins(series, "cpu", timer)
+  mixtures = fit_mixtures(series, copula_data(margins.pits), "cpu", timer)
+  return series, margins, mixtures
+
+
+def test_the_vine_mixture_holds_every_vine_once(
+  fitted: tuple[DailySeries, Margins, dict[str, RosenblattMixture]],
+) -> None:
+  """At ``d = 3`` and ``k = 5`` the vine mixture must hold the 3 vines once.
+
+  Five structures drawn without de-duplication repeat some of the three
+  vines that exist, which weighs them by multiples of 1/5 and may leave one
+  out; a draw then picking member 3 or 4 of a 3-member mixture would land on
+  no member. Every draw must be a valid copula point.
+  """
+  series, _, mixtures = fitted
+  vines = mixtures["vine-mixture"].members
+  keys = {_structure_key(cast("RosenblattVinecop", v).structure) for v in vines}
+  assert len(vines) == len(keys) == 3
+  assert len(mixtures["chain-mixture"].members) == 5
+  draws = simulate(series, mixtures, scored_issues(series), "cpu", _timer())
+  for arm in SAMPLED:
+    assert ((draws[arm] > 0) & (draws[arm] < 1)).all()
+
+
+def _timer() -> StepTimer:
+  return StepTimer(torch.device("cpu"), {})
+
+
 def test_the_arms_draw_from_common_random_numbers(
-  config: Path,
-  calls: list[tuple[int, int, int]],
+  fitted: tuple[DailySeries, Margins, dict[str, RosenblattMixture]],
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-  """Every sampled arm must invert the same uniforms, under the same member.
+  """Every sampled arm must invert the same uniforms, under one member choice.
 
   Arms drawn from independent uniforms differ by the draws' own noise as
   well as by their copulas, which a paired difference of draw scores then
   carries in full. With each member's inverse Rosenblatt transform replaced
   by one that writes its member's index into the first column and passes
-  the rest through, both mixtures' draws must be the same array, its other
-  columns the independence arm's. A day's numbers must depend on the base
-  seed, the station and the day only: not on ``L``, nor on the other days
-  drawn.
+  the rest through, each mixture's draws must hold the member the shared
+  choice picks among its own members, and the other columns the independence
+  arm's draws. A day's numbers must depend on the base seed, the station and
+  the day only: not on ``L``, nor on the other days drawn.
   """
-  del calls
-  cfg = load_config(config)
-  series = load_series(cfg, Cell(0, 8))
-  timer = StepTimer(torch.device("cpu"), {})
-  margins = fit_margins(series, "cpu", timer)
-  mixtures = fit_mixtures(series, copula_data(margins.pits), "cpu", timer)
+  series, _, mixtures = fitted
   for mixture in mixtures.values():
+    size = len(mixture.members)
     for j, member in enumerate(mixture.members):
 
       def tagged(
-        w: torch.Tensor, /, *, x: torch.Tensor | None = None, j: int = j
+        w: torch.Tensor,
+        /,
+        *,
+        x: torch.Tensor | None = None,
+        j: int = j,
+        size: int = size,
       ) -> torch.Tensor:
         del x
         out = w.clone()
-        out[:, 0] = (j + 0.5) / cfg.k
+        out[:, 0] = (j + 0.5) / size
         return out
 
       monkeypatch.setattr(member, "inverse_rosenblatt", tagged)
   rows = scored_issues(series)
   assert len(rows) == _N_SCORED
-  draws = simulate(series, mixtures, rows, "cpu", timer)
-  members, levels = common_uniforms(series, rows)
+  draws = simulate(series, mixtures, rows, "cpu", _timer())
+  choices, levels = common_uniforms(series, rows)
   np.testing.assert_array_equal(draws["independence"], levels)
   for name in ("vine-mixture", "chain-mixture"):
+    size = len(mixtures[name].members)
     np.testing.assert_array_equal(draws[name][..., 1:], levels[..., 1:])
-    np.testing.assert_array_equal(draws[name][..., 0], (members + 0.5) / cfg.k)
-  assert len(np.unique(members)) > 1
+    np.testing.assert_array_equal(
+      draws[name][..., 0], (member_index(choices, size) + 0.5) / size
+    )
+  assert len(np.unique(member_index(choices, 3))) > 1
 
-  other = load_series(cfg, Cell(0, 6))
-  later_members, later_levels = common_uniforms(other, scored_issues(other)[1:])
-  np.testing.assert_array_equal(later_members, members[1:])
+  other = load_series(series.cfg, Cell(0, 6))
+  later_choices, later_levels = common_uniforms(other, scored_issues(other)[1:])
+  np.testing.assert_array_equal(later_choices, choices[1:])
   np.testing.assert_array_equal(later_levels, levels[1:])
+
+
+def test_the_draws_come_from_the_margins_read_out(
+  fitted: tuple[DailySeries, Margins, dict[str, RosenblattMixture]],
+) -> None:
+  """A draw's level must come back through its margin's own distribution.
+
+  Draws read off a coarse table of quantiles, linear between levels and
+  held at the end ones, come from another distribution than the read-out
+  whose density the log score evaluates, with the tails cut at the table's
+  first and last level. Every modeled draw, put through its margin's CDF at
+  its issue, must return the uniform it was drawn at, tails included.
+  """
+  series, margins, _ = fitted
+  rows = scored_issues(series)
+  rng = np.random.default_rng(0)
+  uniforms = rng.uniform(1e-4, 1.0 - 1e-4, size=(len(rows), 7, 3))
+  uniforms[:, 0] = [1e-4, 0.5, 1.0 - 1e-4]
+  draws = inverse_margins(series, margins, uniforms, rows, "cpu")
+  x = torch.as_tensor(series.features())
+  at = torch.as_tensor(rows).repeat_interleave(7)
+  for j, (model, scale) in enumerate(zip(margins.models, (1.0, 100.0, 1.0))):
+    y = torch.as_tensor(draws[..., j].reshape(-1) / scale)
+    with forecast_at(at):
+      back = to_numpy(model.cdf(y, x=x[at])).reshape(len(rows), 7)
+    np.testing.assert_allclose(back, uniforms[..., j], atol=1e-6)
 
 
 @pytest.mark.parametrize("feature_transform", ["identity", "probit"])
