@@ -42,7 +42,7 @@ def test_paired_issues(tmp_path: Path) -> None:
   obs = np.array([10.0, 60, 1000, 2, 4])
   for station, day in [(0, 1), (0, 2), (1, 1)]:
     issue = np.datetime64(f"2021-01-0{day}")
-    for arm, nll in [("mixture", 2.0 * station), ("gaussian", 0.0)]:
+    for arm, nll in [("vine-mixture", 2.0 * station), ("gaussian", 0.0)]:
       rows.append(
         score_case(
           station, issue, arm, obs, np.tile(obs, (2, 1)), np.ones(5), nll
@@ -63,9 +63,9 @@ def test_paired_issues(tmp_path: Path) -> None:
   summarize(scores, calibration, tmp_path)
   means = pd.read_csv(tmp_path / "rolling_scores.csv", index_col="arm")
   pairs = pd.read_csv(tmp_path / "rolling_paired.csv", index_col="score")
-  assert means.loc["mixture", "joint_nll_modeled"] == pytest.approx(1)
+  assert means.loc["vine-mixture", "joint_nll_modeled"] == pytest.approx(1)
   assert pairs.loc[
-    "joint_nll_modeled", "mixture_minus_reference"
+    "joint_nll_modeled", "primary_minus_reference"
   ] == pytest.approx(1)
   assert set(pd.read_csv(tmp_path / "rolling_margins.csv")["variable"]) == set(
     MODELED

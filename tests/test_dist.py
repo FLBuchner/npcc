@@ -90,12 +90,15 @@ def fit_distribution(
 
 
 def test_rosenblatt_dist_subclasses_vinedist_base() -> None:
+  """A distribution outside ``VinedistBase`` loses the inherited surface."""
   assert issubclass(RosenblattDist, VinedistBase)
 
 
 def test_constructor_binds_fixed_parts(
   register_hermetic_backends: None,
 ) -> None:
+  """The constructor must bind the copula and one margin per variable as given,
+  not re-derive either from a default."""
   controls = make_controls()
   distribution = make_distribution(controls)
 
@@ -108,6 +111,8 @@ def test_constructor_binds_fixed_parts(
 def test_fit_fits_one_independent_margin_per_column(
   register_hermetic_backends: None,
 ) -> None:
+  """A single margin standing for every variable must be copied per column,
+  or the last column's fit would overwrite the others."""
   distribution = fit_distribution(register_hermetic_backends)
 
   assert all(
@@ -145,6 +150,7 @@ def test_fit_uses_one_backend_for_margins_and_pairs(
 def test_marginal_cdf_is_probability_integral_transform(
   register_hermetic_backends: None,
 ) -> None:
+  """``marginal_cdf`` must apply each margin to its own column, in order."""
   distribution = fit_distribution(register_hermetic_backends)
   y = torch.tensor(
     [
@@ -163,6 +169,8 @@ def test_marginal_cdf_is_probability_integral_transform(
 def test_joint_pdf_matches_sklar_factorization(
   register_hermetic_backends: None,
 ) -> None:
+  """The joint density must be the copula density at the margins' transforms
+  times the marginal densities, with neither factor dropped nor doubled."""
   distribution = fit_distribution(register_hermetic_backends)
   y = torch.tensor(
     [
@@ -183,6 +191,8 @@ def test_joint_pdf_matches_sklar_factorization(
 def test_conditional_fit_and_pdf_return_tensors(
   register_hermetic_backends: None,
 ) -> None:
+  """Covariates must reach both halves, and the density come back as one
+  ``float64`` value per row on the estimator's device."""
   generator = torch.Generator(device="cpu")
   generator.manual_seed(43)
   x = torch.randn(
@@ -202,6 +212,8 @@ def test_conditional_fit_and_pdf_return_tensors(
 def test_rosenblatt_round_trip(
   register_hermetic_backends: None,
 ) -> None:
+  """The inverse Rosenblatt transform must undo the transform on the original
+  scale, through margins and copula alike."""
   distribution = fit_distribution(register_hermetic_backends)
   y = make_data()[:5]
 
@@ -214,6 +226,8 @@ def test_rosenblatt_round_trip(
 def test_unconditional_sample_returns_original_scale_tensor(
   register_hermetic_backends: None,
 ) -> None:
+  """Draws must be on the original scale, shaped ``(n, d)``, and reproducible
+  from their seeds."""
   distribution = fit_distribution(register_hermetic_backends)
 
   first = distribution.sample(8, seeds=[42])
@@ -257,6 +271,7 @@ def test_fit_places_foreign_data_on_the_controls_device(
 def test_fit_rejects_dimension_mismatch(
   register_hermetic_backends: None,
 ) -> None:
+  """Data of the wrong width must be refused before any margin is refitted."""
   controls = make_controls()
   distribution = make_distribution(controls)
   y = torch.ones((10, 2), dtype=torch.float64)
@@ -268,6 +283,8 @@ def test_fit_rejects_dimension_mismatch(
 def test_fit_rejects_covariate_row_mismatch(
   register_hermetic_backends: None,
 ) -> None:
+  """Covariates with a row count other than the data's must be refused, not
+  broadcast."""
   controls = make_controls()
   distribution = make_distribution(controls)
   y = torch.ones((10, 3), dtype=torch.float64)
@@ -302,6 +319,8 @@ def test_fit_rejects_weights_carried_in_the_controls(
 def test_conditional_sample_returns_tensor(
   register_hermetic_backends: None,
 ) -> None:
+  """Conditional draws must give one row per covariate row, as ``float64`` on
+  the estimator's device."""
   generator = torch.Generator(device="cpu")
   generator.manual_seed(43)
   x = torch.randn(
@@ -448,9 +467,9 @@ def test_the_copula_is_fitted_on_the_out_of_fold_transforms(
   """The copula half sees each margin's ``fitted_cdf``, not its in-sample cdf.
 
   In-sample transforms of a backend that has the response in its context
-  are more uniform than any it meets later, and a copula fitted on them
-  overstates the dependence it can predict. With one fold the two coincide,
-  which is the setting reproducing a fit made before cross-fitting.
+  are under-dispersed, crowded toward ``0.5``, and a copula fitted on them
+  overstates the dependence it can predict. With one fold the two coincide:
+  every row is read in sample.
   """
   y, x = _dependent_data(80)
   seen: list[torch.Tensor] = []
@@ -543,3 +562,21 @@ def test_a_distribution_hosts_either_decomposition(
   draws = dist.sample(20, x=test_x, seeds=[3])
   assert draws.shape == (20, 3)
   assert torch.isfinite(draws).all()
+
+
+def test_select_is_refused_before_any_margin_moves(
+  register_hermetic_backends: None,
+) -> None:
+  """``select`` must refuse up front, leaving the fitted margins as they were.
+
+  The inherited method refits every margin in place and only then asks the
+  copula to re-select, which a Rosenblatt copula cannot: it would fail with
+  the margins already changed and the copula fitted on other transforms.
+  """
+  distribution = fit_distribution(register_hermetic_backends)
+  margins = list(distribution.margins)
+
+  with pytest.raises(NotImplementedError, match="select_structure"):
+    distribution.select(make_data() + 1.0, make_controls())
+
+  assert all(a is b for a, b in zip(distribution.margins, margins, strict=True))
