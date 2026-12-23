@@ -186,7 +186,8 @@ npcc-summary a1 --in <A1 run, one per backend> --out summaries/a1
 
 - **Table A1-a**: `table_a1a.csv`, per L, score and arm (vine and chain
   mixtures, their member 0, independence): the mean over station means
-  (`joint_nll` on every test day; `energy`, `variogram` and the derived
+  (`joint_nll` on every test day; `energy`, `variogram`, their `_all`
+  versions over the five variables, and the derived
   variables' `crps_*` on the scored days), with `diff_mean` against the
   vine mixture, paired by station. The uncertainty is A1's own date-block
   bootstrap, resampled jointly over the stations: `npcc-application` writes

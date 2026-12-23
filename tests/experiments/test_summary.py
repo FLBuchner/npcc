@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from npcc.experiments.application.scores import score_draws
 from npcc.experiments.summary import application, cli, sanity, simulation
 from npcc.experiments.summary.collect import collect, pointwise_pairs
 from tests.experiments._study_cells import Ratios, write_cell
@@ -324,6 +325,19 @@ def test_the_curve_over_k_keeps_every_mixture_size(tmp_path: Path) -> None:
   )
   curve = simulation.s4_tables(collect([tmp_path]))["figure_s4b"]
   assert sorted(curve.loc[curve["metric"] == "kl", "k"]) == [1, 2, 3, 4]
+
+
+def test_a1_reads_every_draw_score_the_application_writes() -> None:
+  """Table A1-a picks the draw scores out by name: a score renamed in the
+  application would drop out of the table without an error."""
+  rng = np.random.default_rng(3)
+  observed = np.tile([10.0, 60.0, 950.0, 3.0, 5.0], (4, 1))
+  draws = observed[:, None, :] * (1.0 + 0.01 * rng.standard_normal((4, 16, 5)))
+  frame = score_draws(observed, draws, np.ones(5))
+  written = {
+    c for c in frame.columns if not c.startswith(("crps_", "violation_"))
+  }
+  assert written == set(application.DRAW_SCORES)
 
 
 def test_a1_pairs_by_station_and_passes_the_bootstrap_through(

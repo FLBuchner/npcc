@@ -26,7 +26,7 @@ import pandas as pd
 from npcc.experiments.summary.collect import Collected
 from npcc.experiments.summary.simulation import describe
 
-__all__ = ["A1_TABLES", "PRIMARY", "a1_tables"]
+__all__ = ["A1_TABLES", "DRAW_SCORES", "PRIMARY", "a1_tables"]
 
 #: The row tables an application cell may hold.
 A1_TABLES: tuple[str, ...] = (
@@ -39,11 +39,11 @@ A1_TABLES: tuple[str, ...] = (
 #: The arm every other is paired with.
 PRIMARY = "vine-mixture"
 #: The scores of Table A1-a besides the log score, where a cell has them.
-_DRAW_SCORES: tuple[str, ...] = (
+DRAW_SCORES: tuple[str, ...] = (
   "energy",
   "variogram",
-  "energy_trhp",
-  "variogram_trhp",
+  "energy_all",
+  "variogram_all",
 )
 
 
@@ -99,7 +99,7 @@ def a1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
     draws = combined
   crps = [c for c in draws.columns if c.startswith("crps_")]
   station = pd.concat(
-    [_long(logs, ["joint_nll"]), _long(draws, [*_DRAW_SCORES, *crps])],
+    [_long(logs, ["joint_nll"]), _long(draws, [*DRAW_SCORES, *crps])],
     ignore_index=True,
   )
   if station.empty:
