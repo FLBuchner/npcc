@@ -27,8 +27,9 @@ every test point there.
 **Mixtures over K.** The members of a mixture are drawn as
 :class:`~npcc.core.RosenblattMixture` draws them -- for a chain, ``min(K,
 d!)`` distinct orders (:func:`~npcc.core.draw_orders`); for a vine, the
-structure Dissmann's algorithm selects followed by weighted random spanning
-trees -- and fitted one by one, so each is timed. Every member's copula
+structure Dissmann's algorithm selects followed by distinct weighted random
+spanning trees, fewer than ``K`` when ``d`` has fewer vines -- and fitted one
+by one, so each is timed. Every member's copula
 log-density at every test point is kept, and the mixture of the first ``k``
 members is scored for every ``k`` up to the number drawn: its log-density
 is the log-mean-exp of theirs, so the whole curve over ``k`` comes from one
@@ -54,6 +55,7 @@ import numpy as np
 import pandas as pd
 import pyvinecopulib as pv
 import torch
+from pyvinecopulib import RVineStructure
 
 from npcc.core import (
   FitControlsRosenblattVinecop,
@@ -105,6 +107,7 @@ __all__ = [
   "copula_controls",
   "default_draw_dgp",
   "fit_cell",
+  "member_seed",
   "paired_summary",
   "read_cell_tables",
   "run_study",
@@ -419,6 +422,36 @@ def cell_seeds(
   }
 
 
+def member_seed(
+  cell: Cell, config: StudyConfig, base_seed: int, decomposition: str
+) -> int:
+  """The seed a cell's members of one decomposition are drawn from.
+
+  It depends on the study, the DGP, ``d``, the replicate and the
+  decomposition alone, so every ``n`` and backend of a replicate draws its
+  chain's orders alike.
+
+  Parameters
+  ----------
+  cell : Cell
+      The cell.
+  config : StudyConfig
+      The study.
+  base_seed : int
+      The run's base seed.
+  decomposition : str
+      ``"chain"`` or ``"vine"``.
+
+  Returns
+  -------
+  int
+      The ``seed`` a :class:`~npcc.core.RosenblattMixture` drawing the same
+      members would be given.
+  """
+  axes = (cell.dgp.key, cell.d, cell.rep, decomposition)
+  return _seed(base_seed, config, "members", *axes)
+
+
 def copula_controls(
   config: StudyConfig, cell: Cell, backend: str, device: torch.device
 ) -> FitControlsRosenblattVinecop:
@@ -555,6 +588,63 @@ def _kde_margins(
   )
 
 
+#: Random structures drawn per member wanted, as
+#: :class:`~npcc.core.RosenblattMixture` draws them.
+_DRAWS_PER_MEMBER = 20
+
+
+def _structure_key(structure: RVineStructure) -> frozenset[tuple[object, ...]]:
+  """The edges of a structure: each tree's conditioned pairs and sets.
+
+  Two R-vine arrays can describe one vine, so structures are told apart by
+  their edges, as :class:`~npcc.core.RosenblattMixture` tells them apart.
+  """
+  order = [int(v) for v in structure.order]
+  edges: set[tuple[object, ...]] = set()
+  for tree in range(int(structure.trunc_lvl)):
+    for edge in range(len(order) - 1 - tree):
+      partner = int(structure.struct_array(tree, edge))
+      given = {int(structure.struct_array(t, edge)) for t in range(tree)}
+      edges.add((tree, frozenset({order[edge], partner}), frozenset(given)))
+  return frozenset(edges)
+
+
+def _draw_structures(
+  u: torch.Tensor,
+  k: int,
+  seed: int,
+  timer: StepTimer,
+  labels: dict[str, str],
+) -> list[RVineStructure]:
+  """Up to ``k`` distinct structures, drawn as the mixture draws them.
+
+  Dissmann's structure first, then weighted random spanning trees with the
+  seeds ``seed + 1``, ``seed + 2``, ..., a structure already held being
+  skipped, until ``k`` are held, every vine on ``d`` variables is, or
+  ``20 (k - 1)`` draws are spent. A draw that repeats a structure is timed
+  under the member it was drawn for. :class:`~npcc.core.RosenblattMixture`
+  offers no public draw that leaves the members unfitted, and the runner
+  fits and times each member itself; ``tests/experiments/
+  test_study_runner.py`` checks that both draw the same structures.
+  """
+  d = int(u.shape[1])
+  with timer.step("structure", member=0, **labels):
+    structures = [select_structure(u)]
+  held = {_structure_key(structures[0])}
+  n_vines = math.factorial(d) // 2 << ((d - 2) * (d - 3) // 2)
+  wanted = min(k, n_vines)
+  for draw in range(seed + 1, seed + 1 + _DRAWS_PER_MEMBER * (k - 1)):
+    if len(structures) >= wanted:
+      break
+    with timer.step("structure", member=len(structures), **labels):
+      drawn = weighted_random_structure(u, draw)
+    key = _structure_key(drawn)
+    if key not in held:
+      held.add(key)
+      structures.append(drawn)
+  return structures
+
+
 def _fit_members(
   fitted: FittedCell,
   config: StudyConfig,
@@ -573,14 +663,11 @@ def _fit_members(
     members.extend(RosenblattChaincop(o, device=device) for o in orders)
     regressions = d - 1
   else:
-    for j in range(config.k_max):
-      with timer.step("structure", member=j, **labels):
-        structure = (
-          select_structure(fitted.u)
-          if j == 0
-          else weighted_random_structure(fitted.u, seed + j)
-        )
-      members.append(RosenblattVinecop(None, structure, device=device))
+    structures = _draw_structures(fitted.u, config.k_max, seed, timer, labels)
+    members.extend(
+      RosenblattVinecop(None, structure, device=device)
+      for structure in structures
+    )
     # Two directions for each of the d (d - 1) / 2 pairs.
     regressions = d * (d - 1)
   controls = copula_controls(config, cell, backend, device)
@@ -700,15 +787,7 @@ def fit_cell(
     fitted.arms.append(_fit_tll(fitted))
   else:
     for decomposition in config.decompositions_at(cell.d):
-      seed = _seed(
-        base_seed,
-        config,
-        "members",
-        cell.dgp.key,
-        cell.d,
-        cell.rep,
-        decomposition,
-      )
+      seed = member_seed(cell, config, base_seed, decomposition)
       for backend in config.copula_backends_for(cell.backend):
         fitted.arms.append(
           _fit_members(fitted, config, decomposition, backend, seed)
@@ -1161,9 +1240,13 @@ def paired_summary(scores: pd.DataFrame, config: StudyConfig) -> pd.DataFrame:
     & (scores["pit_folds"] == reference.pit_folds)
     & (scores["decomposition"] == reference.decomposition)
     & (scores["copula_backend"] == reference.copula_backend)
-    & (scores["k"] == reference.k)
+    & (scores["k"] <= cast("int", reference.k))
   )
-  ref = scores.loc[is_ref, [*_PAIR, "value"]].rename(
+  # A mixture holds fewer members than asked where d has fewer distinct
+  # orders or structures; its largest is then the reference.
+  candidates = scores.loc[is_ref, [*_PAIR, "k", "value"]]
+  largest = candidates.groupby(list(_PAIR))["k"].transform("max")
+  ref = candidates.loc[candidates["k"] == largest, [*_PAIR, "value"]].rename(
     columns={"value": "reference"}
   )
   paired = scores.merge(ref, on=list(_PAIR), how="inner")

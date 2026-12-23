@@ -134,7 +134,7 @@ class DgpSpec:
   :mod:`npcc.experiments.dgps`, with ``unconditional_params`` added in the
   unconditional setting, where the drawn truth must have no covariates.
 
-  Parameters
+  Attributes
   ----------
   label : str
       The name it is reported under; unique within a study.
@@ -204,7 +204,7 @@ class DgpSpec:
 class ForecastingSpec:
   """The forecasting setting's own settings, validated but not yet run.
 
-  Parameters
+  Attributes
   ----------
   context_lengths : tuple of int
       The forecasters' context windows ``L``, in steps; an axis.
@@ -244,7 +244,7 @@ class ForecastingSpec:
 class ReferenceArm:
   """The arm every other is compared with, case by case, in the summaries.
 
-  Parameters
+  Attributes
   ----------
   backend : str
       The margins' backend, or ``"tll"``.
@@ -254,7 +254,8 @@ class ReferenceArm:
       The copula's backend; ``None`` for the margins' own, or ``"none"`` for
       the independence copula.
   k : int, or None, default=None
-      The mixture size; ``None`` for the study's ``k_max``.
+      The mixture size; ``None`` for the study's ``k_max``. Where a mixture
+      holds fewer members, its largest is the reference.
   pit_folds : int, or None, default=None
       ``None`` for the first entry of the study's ``pit_folds``.
   """
@@ -270,7 +271,7 @@ class ReferenceArm:
 class Cell:
   """One point of the study's product: what is fitted once and scored.
 
-  Parameters
+  Attributes
   ----------
   setting : {"unconditional", "iid", "forecasting"}
       The conditioning.
@@ -355,7 +356,7 @@ def _positive(name: str, value: object, low: int = 1) -> None:
 class StudyConfig:
   """A study: its axes and the settings every cell shares.
 
-  Parameters
+  Attributes
   ----------
   name : str
       The experiment's name, which seeds every truth and sample.

@@ -142,7 +142,7 @@ def test_every_copula_is_fitted_on_the_same_transforms(
   config = _config()
   cell = _cell(config)
   fitted = _fit(config, cell)
-  assert len(seen) == 3 + 3
+  assert len(seen) == sum(len(a.members) for a in fitted.arms)
   for u in seen:
     assert u is fitted.u
   x = fitted.x
@@ -179,6 +179,42 @@ def test_member_logs_reproduce_every_smaller_mixture(
         & (scores["metric"] == "log")
       ]
       assert float(row["value"].iloc[0]) == pytest.approx(-float(want.mean()))
+
+
+@pytest.mark.parametrize("decomposition", ["chain", "vine"])
+def test_the_members_are_those_the_mixture_draws(
+  backends: list[int], decomposition: str
+) -> None:
+  """The runner's members must be the ones RosenblattMixture would draw.
+
+  The runner draws them itself, to fit and time each; members drawn
+  otherwise -- a repeated structure, another seed -- would make the study's
+  mixture another estimator than the library's.
+  """
+  config = _config(dims=(4,), k_max=4)
+  cell = _cell(config)
+  fitted = _fit(config, cell)
+  (arm,) = [a for a in fitted.arms if a.decomposition == decomposition]
+  mixture = RosenblattMixture(
+    d=cell.d,
+    decomposition=cast("Any", decomposition),
+    k=config.k_max,
+    seed=runner.member_seed(cell, config, 1, decomposition),
+    device="cpu",
+  ).fit(
+    fitted.u,
+    runner.copula_controls(config, cell, "linear-gaussian", fitted.device),
+    x=fitted.x,
+  )
+
+  def describe(member: Any) -> object:
+    if isinstance(member, RosenblattChaincop):
+      return member.order
+    return np.asarray(member.matrix).tolist()
+
+  assert [describe(m) for m in arm.members] == [
+    describe(m) for m in mixture.members
+  ]
 
 
 def test_the_kl_is_the_log_score_less_the_entropy(backends: list[int]) -> None:
@@ -222,11 +258,14 @@ def test_every_step_has_a_timing_row(backends: list[int]) -> None:
   assert count[("copula_data", "-")] == 1
   assert count[("margin_eval", "-")] == 1
   assert count[("structure", "chain")] == 1
-  assert count[("structure", "vine")] == 3
+  held = {a.decomposition: len(a.members) for a in fitted.arms}
+  assert count[("structure", "vine")] >= held["vine"]
   for decomposition in ("chain", "vine"):
-    assert count[("copula_fit", decomposition)] == 3
-    assert count[("copula_eval", decomposition)] == 3
-    assert count[("sample", decomposition)] == 2
+    assert count[("copula_fit", decomposition)] == held[decomposition]
+    assert count[("copula_eval", decomposition)] == held[decomposition]
+    assert count[("sample", decomposition)] == len(
+      config.scored_ks(held[decomposition])
+    )
   assert count[("sample", "independence")] == 1
   fits = timing[timing["step"] == "copula_fit"].set_index("decomposition")
   assert set(fits.loc["chain", "regressions"]) == {2}
@@ -405,8 +444,8 @@ def test_the_cli_writes_every_table(
   A missing table, summary or echo would leave a run unanalyzable.
   """
   fake = ModuleType("npcc.experiments.dgps")
-  # A module object takes any attribute; this one stands in for the DGPs.
-  fake.draw_dgp = _study_dgp.draw_dgp
+  # The stand-in module starts empty, hence raising=False.
+  monkeypatch.setattr(fake, "draw_dgp", _study_dgp.draw_dgp, raising=False)
   monkeypatch.setitem(sys.modules, "npcc.experiments.dgps", fake)
   path = tmp_path / "study.toml"
   path.write_text(_TOML)
