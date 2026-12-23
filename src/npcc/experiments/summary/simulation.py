@@ -811,9 +811,9 @@ def _split_units(collected: Collected, scores: pd.DataFrame) -> pd.DataFrame:
 
   Every arm of a cell shares its margins, whose divergence is the
   independence arm's joint less copula divergence; the rest of an arm's
-  joint divergence is its copula's at the fitted transforms. That can be
-  negative where the copula repairs miscalibrated margins, which the
-  copula's divergence at the true transforms cannot show.
+  joint divergence is its copula's at the fitted transforms, and may be
+  negative. The copula's divergence at the true transforms is reported
+  beside it.
   """
   if scores.empty:
     return pd.DataFrame()
@@ -865,16 +865,27 @@ def _describe_split(units: pd.DataFrame) -> pd.DataFrame:
   return out
 
 
+#: The backends, context lengths and series A1's backend rule is taken over.
+A1_RULE_BACKENDS: tuple[str, ...] = ("timesfm", "timestral", "tsicl")
+A1_RULE_LENGTHS: tuple[int, ...] = (365, 730)
+A1_RULE_REPS: tuple[int, ...] = tuple(range(3, 13))
+#: The dimension of A1, the only one the rule reads.
+A1_RULE_D = 3
+
+
 def a1_backend_choice(
   collected: Collected, native: pd.DataFrame
 ) -> pd.DataFrame:
   """The plan's rule for A1's backend, applied to the S3 cells there are.
 
-  Each series' divergence for a backend is its joint divergence averaged
-  over the chain and vine mixtures, ``d`` and ``L``; the backend with the
-  lowest mean is the best, and every backend is paired with it over the
-  series. The rule picks the backend with the lowest cost per row among
-  those within one standard error of the best.
+  Among the backends whose joint KL is within one paired standard error of
+  the best, the rule takes the fastest per forecast row. A unit is one
+  backend, ``L`` and series at d = 3; its joint KL is the mean of the chain
+  and vine mixtures at their reported ``K``. Each series' value for a
+  backend averages its units over both ``L``, and each backend is paired
+  with the best over the series. The verdict is given only once all
+  ``len(A1_RULE_BACKENDS) * len(A1_RULE_LENGTHS) * len(A1_RULE_REPS)``
+  units are in.
 
   Parameters
   ----------
@@ -886,28 +897,40 @@ def a1_backend_choice(
   Returns
   -------
   pandas.DataFrame
-      One row per backend: ``units``, ``kl_mean``, ``diff_mean`` and
-      ``diff_se`` against the best, ``seconds_per_row`` -- the cells' wall
-      time over their rows, training and test --, ``within_one_se`` and
-      ``chosen``.
+      One row per backend: ``units`` (backend, ``L`` and series),
+      ``kl_mean``, ``diff_mean`` and ``diff_se`` against the best,
+      ``seconds_per_row`` -- the cells' wall time over their rows, training
+      and test --, ``within_one_se``, ``chosen`` (``None`` while the verdict
+      is withheld) and ``verdict``, one line for the table.
   """
   joint = native[
-    (native["metric"] == "kl") & native["decomposition"].isin(["chain", "vine"])
+    (native["metric"] == "kl")
+    & native["decomposition"].isin(["chain", "vine"])
+    & (native["d"] == A1_RULE_D)
+    & native["backend"].isin(A1_RULE_BACKENDS)
+    & native["context_length"].isin(A1_RULE_LENGTHS)
+    & native["rep"].isin(A1_RULE_REPS)
   ]
   if joint.empty:
     return pd.DataFrame()
+  unit = ["backend", "context_length", "dgp", "rep"]
+  arms = joint.groupby(unit, as_index=False).agg(
+    value=("value", "mean"), arms=("decomposition", "nunique")
+  )
+  units = arms[arms["arms"] == 2]
+  expected = len(A1_RULE_BACKENDS) * len(A1_RULE_LENGTHS) * len(A1_RULE_REPS)
   per_series = cast(
     "pd.DataFrame",
-    joint.groupby(["backend", "dgp", "rep"], as_index=False)["value"].mean(),
+    units.groupby(["backend", "dgp", "rep"], as_index=False)["value"].mean(),
   )
   means = per_series.groupby("backend")["value"].mean()
   best = str(means.idxmin())
-  wide = per_series.pivot_table(
-    index=["dgp", "rep"], columns="backend", values="value"
+  wide = per_series.set_index(["dgp", "rep", "backend"])["value"].unstack(
+    "backend"
   )
-  rows: list[dict[str, object]] = []
   costs = cell_costs(collected)
   cells = collected.tables.get("cells", pd.DataFrame())
+  rows: list[dict[str, object]] = []
   for backend, mean in means.items():
     diff = (wide[backend] - wide[best]).dropna()
     se = (
@@ -915,29 +938,48 @@ def a1_backend_choice(
       if len(diff) > 1
       else math.nan
     )
-    seconds = math.nan
-    if not costs.empty and not cells.empty:
-      mine = cells[cells["backend"] == backend]
-      steps = mine["n"].astype(float) + mine["n_test"].astype(float)
-      spent = costs.loc[costs["cell"].isin(mine["cell"]), "seconds"].sum()
-      seconds = float(spent / steps.sum()) if steps.sum() else math.nan
+    gap = float(diff.mean()) if len(diff) else math.nan
     rows.append(
       {
         "backend": backend,
-        "units": int(per_series["backend"].eq(backend).sum()),
+        "units": int(units["backend"].eq(backend).sum()),
         "kl_mean": float(mean),
-        "diff_mean": float(diff.mean()) if len(diff) else math.nan,
+        "diff_mean": gap,
         "diff_se": se,
-        "seconds_per_row": seconds,
+        "seconds_per_row": _seconds_per_row(costs, cells, str(backend)),
         "within_one_se": backend == best
-        or (bool(np.isfinite(se)) and float(diff.mean()) <= se),
+        or (bool(np.isfinite(se)) and gap <= se),
       }
     )
   table = pd.DataFrame(rows)
+  if len(units) < expected:
+    table["chosen"] = None
+    table["verdict"] = (
+      f"verdict withheld: {len(units)} of {expected} backend x L x rep units"
+    )
+    return table
   eligible = table[table["within_one_se"]]
-  cheapest = eligible.sort_values("seconds_per_row", na_position="last")
-  table["chosen"] = table["backend"] == cheapest["backend"].iloc[0]
+  fastest = eligible.sort_values(
+    "seconds_per_row", kind="stable", na_position="last"
+  )
+  chosen = str(fastest["backend"].iloc[0])
+  table["chosen"] = table["backend"] == chosen
+  table["verdict"] = (
+    f"{chosen}: the fastest per row within one paired SE of the best, {best}"
+  )
   return table
+
+
+def _seconds_per_row(
+  costs: pd.DataFrame, cells: pd.DataFrame, backend: str
+) -> float:
+  """A backend's wall time over its rows, training and test, at d = 3."""
+  if costs.empty or cells.empty:
+    return math.nan
+  mine = cells[(cells["backend"] == backend) & (cells["d"] == A1_RULE_D)]
+  rows = (mine["n"].astype(float) + mine["n_test"].astype(float)).sum()
+  spent = costs.loc[costs["cell"].isin(mine["cell"]), "seconds"].sum()
+  return float(spent / rows) if rows else math.nan
 
 
 def _in_sample_less_out_of_fold(top: pd.DataFrame) -> pd.DataFrame:

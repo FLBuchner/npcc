@@ -163,16 +163,23 @@ npcc-summary s3 --in $R/s3-d3-20261223-probit [--in <S3 d = 5>] \
   `margin_kl_<j>` per variable where the cells store it, and their sum
   `margin_kl_vars`, equal to `margin_kl`) and the copula's KL at the fitted
   transforms (`copula_kl_fitted`, joint less margins), beside the copula's
-  KL at the true transforms (`copula_kl_true`). A copula can repair
-  miscalibrated margins, so `copula_kl_fitted` can be negative; the KL at
-  the true transforms cannot show that.
+  KL at the true transforms (`copula_kl_true`). `copula_kl_fitted` may be
+  negative. `copula_kl_true` is not a ranking of forecasts: no forecast
+  attains it, since every forecast's copula is evaluated at its own fitted
+  transforms.
 - **Table S3b** (quantile grid): `table_s3b_grid.csv`, each native-level
   subset less TS-ICL's 99 native levels (`native`, from S3's own cells),
   paired.
-- **A1's backend** (supplement): `a1_backend.csv`, each backend's KL over
-  the series (chain and vine mixtures, d and L averaged per series), its
-  difference from the best with SE, its seconds per row, and the plan's
-  rule applied (`chosen`).
+- **A1's backend** (supplement): `a1_backend.csv`, the plan's rule at d = 3
+  over reps 3-12: among the backends whose joint KL is within one paired SE
+  of the best, the fastest per forecast row. A unit is one backend, L and
+  series, its joint KL the mean of the chain and vine mixtures at their
+  reported K; a series averages its two L, and the SE is that of the paired
+  difference to the best over the 10 series. Per backend: `units`,
+  `kl_mean`, `diff_mean` and `diff_se` against the best, `seconds_per_row`,
+  `within_one_se`, `chosen`, and `verdict`. Until all 60 backend x L x rep
+  units are in, `chosen` is empty and `verdict` reads "verdict withheld: n
+  of 60 backend x L x rep units".
 
 ## S3's feature transform: the pilot (supplement)
 

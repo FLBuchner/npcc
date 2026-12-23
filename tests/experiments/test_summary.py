@@ -14,7 +14,11 @@ import pytest
 
 from npcc.experiments.application.scores import score_draws
 from npcc.experiments.summary import application, cli, sanity, simulation
-from npcc.experiments.summary.collect import collect, pointwise_pairs
+from npcc.experiments.summary.collect import (
+  Collected,
+  collect,
+  pointwise_pairs,
+)
 from tests.experiments._study_cells import Ratios, write_cell
 
 M = 8
@@ -361,8 +365,7 @@ def test_the_forecasting_tables_pair_against_timesfm_at_730(
   tmp_path: Path,
 ) -> None:
   """S3's reference is TimesFM's vine at L = 730; pairing against another
-  window would mix the effect of L into every backend comparison. The A1
-  backend rule takes the cheapest backend within one SE of the best."""
+  window would mix the effect of L into every backend comparison."""
   for rep in range(4):
     level = 0.3 + 0.1 * rep
     # TS-ICL is behind by 0.002 on average, well inside one error.
@@ -394,14 +397,120 @@ def test_the_forecasting_tables_pair_against_timesfm_at_730(
   assert ref.loc[("timesfm", 365, "vine", "kl"), "ref_mean"] == pytest.approx(
     0.05
   )
-  choice = tables["a1_backend"].set_index("backend")
-  assert bool(choice.loc["tsicl", "chosen"])
+
+
+def _a1_rule(
+  kl: dict[str, float],
+  seconds: dict[str, float],
+  *,
+  swing: float = 0.02,
+  missing: int = 0,
+) -> pd.DataFrame:
+  """A1's backend rule on synthetic S3 scores and timings.
+
+  Each backend's joint KL is ``kl[backend]`` plus a series effect shared by
+  every backend and, for every backend but the first, a swing of
+  ``+-swing`` by series, which sets the paired SE; ``missing`` units are
+  left out from the end.
+  """
+  rows, timing, cells = [], [], []
+  first = next(iter(kl))
+  for backend, level in kl.items():
+    for length in simulation.A1_RULE_LENGTHS:
+      for rep in simulation.A1_RULE_REPS:
+        sign = 1.0 if rep % 2 else -1.0
+        value = level + 0.1 * rep + (0.0 if backend == first else sign * swing)
+        cell = f"{backend}-{length}-{rep}"
+        cells.append(
+          {"cell": cell, "backend": backend, "d": 3, "n": 1460, "n_test": 365}
+        )
+        timing.append(
+          {
+            "cell": cell,
+            "backend": backend,
+            "seconds": seconds[backend] * (1460 + 365),
+            "gpu_peak_alloc_mb": 1.0,
+            "rss_mb": 1.0,
+            "device_name": "fake",
+          }
+        )
+        for arm in ("chain", "vine"):
+          rows.append(
+            {
+              "cell": cell,
+              "dgp": "seasonal",
+              "d": 3,
+              "backend": backend,
+              "context_length": length,
+              "rep": rep,
+              "decomposition": arm,
+              "metric": "kl",
+              "value": value,
+            }
+          )
+  native = pd.DataFrame(rows)
+  if missing:
+    gone = native["cell"].drop_duplicates().iloc[-missing:]
+    native = native[~native["cell"].isin(gone)]
+  collected = Collected(
+    tables={"timing": pd.DataFrame(timing), "cells": pd.DataFrame(cells)},
+    sources=pd.DataFrame(columns=["cell", "part", "source"]),
+  )
+  return simulation.a1_backend_choice(collected, native).set_index("backend")
+
+
+def test_a1_takes_the_fastest_backend_within_one_se_of_the_best() -> None:
+  """A1's backend is the fastest per row among those within one paired SE
+  of the best joint KL. A best but slowest backend is passed over for a
+  faster one within one SE of it, and chosen when none is; ranking by KL
+  alone, or timing alone, would pick wrongly in one case or the other."""
+  seconds = {"timesfm": 5.0, "tsicl": 1.0, "timestral": 1.2}
+  close = _a1_rule(
+    {"timesfm": 0.50, "tsicl": 0.505, "timestral": 0.60}, seconds
+  )
+  assert close.loc["timesfm", "diff_mean"] == 0.0
+  assert close.loc["tsicl", "diff_se"] == pytest.approx(0.02 / np.sqrt(10 - 1))
+  assert bool(close.loc["tsicl", "within_one_se"])
+  assert not bool(close.loc["timestral", "within_one_se"])
+  assert bool(close.loc["tsicl", "chosen"])
+  assert close["chosen"].sum() == 1
+  far = _a1_rule({"timesfm": 0.50, "tsicl": 0.60, "timestral": 0.60}, seconds)
+  assert bool(far.loc["timesfm", "chosen"])
+  assert far["chosen"].sum() == 1
+
+
+def test_a1_breaks_a_tie_on_time_per_row() -> None:
+  """Two backends with the same joint KL on every series are both within
+  one SE of the best; the faster must be chosen, whichever is listed as
+  the best."""
+  tie = _a1_rule(
+    {"timestral": 0.5, "tsicl": 0.5, "timesfm": 0.9},
+    {"timesfm": 5.0, "tsicl": 1.0, "timestral": 1.2},
+    swing=0.0,
+  )
+  assert bool(tie.loc["tsicl", "chosen"])
+  assert not bool(tie.loc["timestral", "chosen"])
+
+
+def test_a1_withholds_its_verdict_until_every_unit_is_in() -> None:
+  """A verdict on part of the series could change once the rest arrive, so
+  until all 60 backend x L x series units are in, the table is printed
+  with no choice and says how many units it holds."""
+  partial = _a1_rule(
+    {"timesfm": 0.50, "tsicl": 0.60, "timestral": 0.60},
+    {"timesfm": 5.0, "tsicl": 1.0, "timestral": 1.2},
+    missing=1,
+  )
+  assert partial["chosen"].isna().all()
+  assert partial["verdict"].iloc[0] == (
+    "verdict withheld: 59 of 60 backend x L x rep units"
+  )
 
 
 def test_the_s3_split_separates_margins_from_the_copula(tmp_path: Path) -> None:
-  """A copula can repair miscalibrated margins, so its divergence at the
-  fitted transforms is below its divergence at the true ones, even below
-  zero; a table showing only the latter hides that. Independence's joint
+  """The copula's divergence at the fitted transforms, joint less margins,
+  differs from its divergence at the true ones and may be negative; a
+  table with only the latter would not report it. Independence's joint
   less copula divergence is the margins' divergence exactly, so the summed
   per-variable divergences must equal it."""
   rng = np.random.default_rng(11)
@@ -410,14 +519,14 @@ def test_the_s3_split_separates_margins_from_the_copula(tmp_path: Path) -> None:
   true = rng.normal(0.0, 0.05, (3, m))
   margins = (fitted - true).sum(axis=0)
   log_c = rng.normal(0.4, 0.1, m)
-  repair = 0.5 * -margins
+  offset = 0.5 * -margins
   arms = {
     ("chain", "timesfm"): (
       (margins - 0.1 * log_c)[None, :],
       (-0.1 * log_c)[None, :],
     ),
     ("vine", "timesfm"): (
-      (margins + repair - 0.05 * log_c)[None, :],
+      (margins + offset - 0.05 * log_c)[None, :],
       (-0.05 * log_c)[None, :],
     ),
     ("independence", "none"): ((margins - log_c)[None, :], -log_c[None, :]),
