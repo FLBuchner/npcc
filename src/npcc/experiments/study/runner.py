@@ -59,7 +59,7 @@ import hashlib
 import json
 import logging
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -376,7 +376,11 @@ def truth_digest(truth: ConditionalDGP | SeriesTruth) -> str:
 
 
 def resolve_cells(
-  config: StudyConfig, base_seed: int, truths: Truths = DGPS
+  config: StudyConfig,
+  base_seed: int,
+  truths: Truths = DGPS,
+  *,
+  reps: Collection[int] | None = None,
 ) -> list[Cell]:
   """Every cell of a study, each named by the truth it draws.
 
@@ -394,6 +398,8 @@ def resolve_cells(
       The run's base seed.
   truths : Truths, optional
       The DGP factory and test design.
+  reps : collection of int, or None, default=None
+      The replicates to keep; ``None`` keeps them all.
 
   Returns
   -------
@@ -403,7 +409,7 @@ def resolve_cells(
   """
   digests: dict[tuple[str, str, int, int], str] = {}
   cells: list[Cell] = []
-  for cell in config.cells():
+  for cell in config.cells(reps):
     seed = cell_seeds(cell, config, base_seed)["truth"]
     which = (cell.setting, cell.dgp.key, cell.d, seed)
     if which not in digests:
@@ -1453,6 +1459,7 @@ def run_study(
   *,
   resume: bool = False,
   truths: Truths = DGPS,
+  reps: Collection[int] | None = None,
 ) -> tuple[dict[str, pd.DataFrame], float]:
   """Sweep every cell of a study, checkpointing each as it finishes.
 
@@ -1467,6 +1474,9 @@ def run_study(
       Reuse the cells already finished in ``run.out``.
   truths : Truths, optional
       The DGP factory and test design.
+  reps : collection of int, or None, default=None
+      Compute only these replicates' cells; ``None`` computes them all. A
+      shard, ``run.shard``, is then taken of these cells alone.
 
   Returns
   -------
@@ -1480,7 +1490,7 @@ def run_study(
     run = replace(run, device=config.device)
   cells_root = run.out / "cells"
   frames, wall = sweep(
-    resolve_cells(config, run.base_seed, truths),
+    resolve_cells(config, run.base_seed, truths, reps=reps),
     lambda cell: compute_cell(
       cell,
       config,

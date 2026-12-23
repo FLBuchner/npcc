@@ -8,7 +8,10 @@ point of the product,
     setting x DGP x d x n x margin backend x pit_folds x replicate,
 
 with, in the forecasting setting, the context length ``L`` and the native
-levels read out in place of ``pit_folds``.
+levels read out in place of ``pit_folds``. A backend capped by
+``backend_max_d`` is left out above its largest ``d``. The cells run
+replicate-major: every cell of replicate 0, then of replicate 1, and so on,
+so a run cut short leaves each replicate whole and the design balanced.
 
 Within a cell the margins are fitted once and every copula estimator -- each
 decomposition, each copula backend, each mixture member, the independence
@@ -36,8 +39,10 @@ serve all its settings, and a series truth serves no other.
 
 **Resume.** A cell's key names its axes, its DGP's parameters through a
 short hash and, in a run, the truth they draw through another, so growing an
-axis keeps every finished cell and a changed DGP default keeps none. The signature
-:meth:`StudyConfig.signature` hashes only what changes what a cell computes.
+axis keeps every finished cell and a changed DGP default keeps none. The
+signature :meth:`StudyConfig.signature` hashes only what changes what a cell
+computes, so neither the axes nor ``backend_max_d``, which only choose the
+cells, enter it.
 """
 
 from __future__ import annotations
@@ -46,7 +51,7 @@ import hashlib
 import json
 import logging
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
@@ -486,6 +491,10 @@ class StudyConfig:
       The decompositions fitted in every cell.
   decomposition_max_d : mapping of str to int, default={}
       The largest ``d`` a decomposition is fitted at, by decomposition.
+  backend_max_d : mapping of str to int, default={}
+      The largest ``d`` a margin backend runs at, by backend; a backend left
+      out runs at every ``d``. It only chooses the cells, so it is not part
+      of the signature.
   k_max : int, default=5
       Members of each decomposition's mixture; a chain has at most ``d!``.
       Every member's test log-densities are stored, so the mixture of the
@@ -546,6 +555,7 @@ class StudyConfig:
   copula_backends: tuple[str, ...] = ()
   decompositions: tuple[Decomposition, ...] = DECOMPOSITIONS
   decomposition_max_d: Mapping[str, int] = field(default_factory=dict)
+  backend_max_d: Mapping[str, int] = field(default_factory=dict)
   k_max: int = 5
   independence: bool = True
   references: tuple[Reference, ...] = ()
@@ -640,6 +650,9 @@ class StudyConfig:
       "decomposition_max_d",
       MappingProxyType(dict(self.decomposition_max_d)),
     )
+    object.__setattr__(
+      self, "backend_max_d", MappingProxyType(dict(self.backend_max_d))
+    )
 
   def _check_backends(self) -> None:
     """Refuse an unknown backend, one no setting uses, or stray kwargs."""
@@ -672,6 +685,20 @@ class StudyConfig:
       )
     for name, kwargs in self.backend_kwargs.items():
       validate_backend_kwargs(name, kwargs)
+    unknown = sorted(set(self.backend_max_d) - set(self.backends))
+    if unknown:
+      raise ValueError(
+        f"study.backend_max_d must be keyed by the study's backends "
+        f"{list(self.backends)}; got the unknown {unknown}"
+      )
+    for name, value in self.backend_max_d.items():
+      _positive("backend_max_d", value, 2)
+      if value < min(self.dims):
+        raise ValueError(
+          f"study.backend_max_d must leave {name!r} at least one d, so "
+          f"its cap must be >= min(d) = {min(self.dims)}; got {value}; "
+          "drop the backend instead"
+        )
 
   def _check_noise_feature_seed(self) -> None:
     """Refuse an unconditional study whose ICL margins could not be fitted."""
@@ -797,6 +824,22 @@ class StudyConfig:
         f"{arm.native_levels!r}"
       )
 
+  def backends_at(self, d: int) -> tuple[str, ...]:
+    """The margin backends run at dimension ``d``.
+
+    Parameters
+    ----------
+    d : int
+        The number of variables.
+
+    Returns
+    -------
+    tuple of str
+        :attr:`backends` without those whose :attr:`backend_max_d` is below
+        ``d``.
+    """
+    return tuple(b for b in self.backends if d <= self.backend_max_d.get(b, d))
+
   def decompositions_at(self, d: int) -> tuple[Decomposition, ...]:
     """The decompositions fitted at dimension ``d``.
 
@@ -844,35 +887,59 @@ class StudyConfig:
     """
     return tuple(sorted({*self.test_prefixes, self.test_points}))
 
-  def cells(self) -> list[Cell]:
+  def cells(self, reps: Collection[int] | None = None) -> list[Cell]:
     """Every cell of the study, in a fixed order.
+
+    Parameters
+    ----------
+    reps : collection of int, or None, default=None
+        The replicates to keep, each in ``range(reps)``; ``None`` keeps them
+        all. The kept cells are in the same order, so a study split by
+        replicate computes each cell exactly once between its parts.
 
     Returns
     -------
     list of Cell
         The product of the axes, keeping each backend only in the settings
-        it serves.
+        it serves and up to its :attr:`backend_max_d`, replicate-major:
+        every cell of replicate 0 comes before any of replicate 1.
+
+    Raises
+    ------
+    ValueError
+        If ``reps`` names a replicate outside ``range(reps)``.
     """
-    out: list[Cell] = []
+    if reps is None:
+      return self._all_cells()
+    keep = set(reps)
+    outside = sorted(keep - set(range(self.reps)))
+    if outside:
+      raise ValueError(
+        f"reps must be in range({self.reps}) for study {self.name!r}; got "
+        f"{outside}"
+      )
+    return [c for c in self._all_cells() if c.rep in keep]
+
+  def _all_cells(self) -> list[Cell]:
+    """Every cell of the study, in the order :meth:`cells` documents."""
     if self.forecasting is not None:
       return self._forecasting_cells(self.forecasting)
-    for setting in self.settings:
-      for dgp in self.dgps:
-        for d in self.dims:
-          for n in self.ns:
-            for backend in self.backends:
-              if setting not in _serves(backend):
-                continue
-              _warn_outside_range(backend, n)
-              out.extend(
-                Cell(setting, dgp, d, n, backend, folds, rep)
-                for folds in self.pit_folds
-                for rep in range(self.reps)
-              )
-    return out
+    grid = [
+      (setting, dgp, d, n, backend, folds)
+      for setting in self.settings
+      for dgp in self.dgps
+      for d in self.dims
+      for n in self.ns
+      for backend in self.backends_at(d)
+      if setting in _serves(backend)
+      for folds in self.pit_folds
+    ]
+    for backend, n in sorted({(g[4], g[3]) for g in grid}):
+      _warn_outside_range(backend, n)
+    return [Cell(*point, rep) for rep in range(self.reps) for point in grid]
 
   def _forecasting_cells(self, spec: ForecastingSpec) -> list[Cell]:
-    """The forecasting study's cells, the product of its axes."""
+    """The forecasting study's cells, the product of its axes, by replicate."""
     return [
       Cell(
         "forecasting",
@@ -885,13 +952,13 @@ class StudyConfig:
         context_length=length,
         native_levels=levels,
       )
+      for rep in range(self.reps)
       for dgp in self.dgps
       for d in self.dims
       for n in self.ns
-      for backend in self.backends
+      for backend in self.backends_at(d)
       for length in spec.context_lengths
       for levels in spec.native_levels
-      for rep in range(self.reps)
     ]
 
   def resolved_reference(self) -> ReferenceArm | None:
@@ -1014,6 +1081,7 @@ class StudyConfig:
       "copula_backends": list(self.copula_backends),
       "decompositions": list(self.decompositions),
       "decomposition_max_d": dict(self.decomposition_max_d),
+      "backend_max_d": dict(self.backend_max_d),
       "k_max": self.k_max,
       "independence": self.independence,
       "references": list(self.references),
@@ -1080,6 +1148,7 @@ _TABLE_KEYS: tuple[str, ...] = (
   "forecasting",
   "backend_kwargs",
   "decomposition_max_d",
+  "backend_max_d",
   "reference",
 )
 _REQUIRED: tuple[str, ...] = (
@@ -1230,6 +1299,9 @@ def load_study(path: str | Path) -> StudyConfig:
   }
   fields["decomposition_max_d"] = dict(
     _table(study.get("decomposition_max_d", {}), "study.decomposition_max_d")
+  )
+  fields["backend_max_d"] = dict(
+    _table(study.get("backend_max_d", {}), "study.backend_max_d")
   )
   if "forecasting" in study:
     fields["forecasting"] = _parse_forecasting(study["forecasting"])

@@ -7,6 +7,7 @@ by the plain one.
 
 from __future__ import annotations
 
+import argparse
 from collections.abc import Iterator
 from dataclasses import replace
 from functools import partial
@@ -593,3 +594,72 @@ def test_the_cli_writes_every_table(
   assert (out / "config.json").exists()
   summary = pd.read_csv(out / "scores_summary.csv")
   assert {"tll", "none", "linear-gaussian"} <= set(summary["copula_backend"])
+
+
+def test_a_listed_position_shards_to_exactly_its_cell(
+  backends: list[int],
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+  capsys: pytest.CaptureFixture[str],
+) -> None:
+  """``--reps R --shard I/K`` must compute the cell listed at ``I`` alone.
+
+  A Slurm array runs one cell per task from these listed positions; a
+  position that sharded to another cell would compute one cell twice and
+  leave another out, and a part launched by replicate that collected tables
+  would overwrite the study's with a fraction of its cells.
+  """
+  monkeypatch.setattr(
+    cli, "run_study", partial(runner.run_study, truths=TRUTHS)
+  )
+  monkeypatch.setattr(
+    cli, "resolve_cells", partial(runner.resolve_cells, truths=TRUTHS)
+  )
+  path = tmp_path / "study.toml"
+  path.write_text(
+    _TOML.replace("n = [50]", "n = [50, 60]").replace("reps = 1", "reps = 2")
+  )
+  out = tmp_path / "out"
+  common = ["--config", str(path), "--out", str(out), "--format", "csv"]
+
+  assert cli.main([*common, "--reps", "1", "--list-cells"]) == 0
+  rows = [line.split("\t") for line in capsys.readouterr().out.splitlines()]
+  assert [(r[0], r[1], r[3]) for r in rows] == [
+    ("0", "1", "pending"),
+    ("1", "1", "pending"),
+  ]
+  assert not out.exists()
+
+  position, _, key, _ = rows[1]
+  shard = f"{position}/{len(rows)}"
+  assert cli.main([*common, "--reps", "1", "--shard", shard, "--resume"]) == 0
+  assert [p.name for p in (out / "cells").iterdir()] == [key]
+  assert (out / "cells" / key / "DONE").exists()
+  assert not (out / "scores.csv").exists()
+
+  assert cli.main([*common, "--reps", "1", "--list-cells"]) == 0
+  listed = capsys.readouterr().out.splitlines()
+  assert [line.split("\t")[3] for line in listed] == ["pending", "done"]
+
+
+@pytest.mark.parametrize(
+  ("text", "reps"),
+  [("3", (3,)), ("0-2,7", (0, 1, 2, 7)), ("5-5,4", (4, 5))],
+)
+def test_reps_reads_replicates_and_ranges(
+  text: str, reps: tuple[int, ...]
+) -> None:
+  """``--reps`` must name exactly the replicates written.
+
+  A range read one short, or a list read as one number, would launch a
+  machine on other replicates than the split assigned it, and two machines
+  could then compute one replicate.
+  """
+  assert cli._reps(text) == reps
+
+
+@pytest.mark.parametrize("text", ["", "a", "4-2", "1-", "-1", "1,,2"])
+def test_reps_refuses_what_it_cannot_read(text: str) -> None:
+  """A malformed ``--reps`` must be refused, not read as some replicates."""
+  with pytest.raises(argparse.ArgumentTypeError, match="reps"):
+    cli._reps(text)

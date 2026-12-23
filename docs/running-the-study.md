@@ -70,7 +70,9 @@ kind = "vine"
 | `study_example.toml` | One tiny i.i.d. cell, every step of the runner. |
 | `study_p0.toml` | The timing pilot: one cell per tabular backend and `d`. It sizes S1 and S5 and picks the test size. |
 | `study_s1.toml` | The conditional i.i.d. study. |
+| `study_s1_tabicl.toml`, `study_s1_d20.toml`, `study_s1_tabpfn_nori.toml` | S1 split by the GPU its cells need, each part holding S1's own cells: TabICL and `d = 20` on an 80 GB A100, TabPFN and Nori at `d <= 10` in 20 GB. `study_s1_d20_rep0.toml` is the `d = 20` pilot. |
 | `study_s2.toml` | The unconditional check, with the TLL reference. |
+| `study_s2_tabicl.toml`, `study_s2_tabpfn_nori.toml` | S2 split the same way: TabICL on an 80 GB A100, TabPFN and Nori in 24 GB. |
 | `study_s3_smoke.toml`, `study_s3_d3.toml`, `study_s3.toml`, `study_s3b.toml` | Forecasting; see below. |
 | `study_s4_k.toml`, `study_s4_pit.toml` | Slices of S1 under S1's seeds: `K` up to 10, and `pit_folds` 1 against 5. |
 | `study_s5.toml` | Cost, one replicate, up to `d = 50`. |
@@ -104,6 +106,18 @@ The other flags:
   `CUDA_VISIBLE_DEVICES` or `--device`), run `K` of these with `--resume`.
   Then run the same command once more without `--shard`, still with
   `--resume`, to collect the tables.
+- `--reps R` computes only replicates `R` (`5`, `0-4`, `0-2,7`) and, like
+  `--shard`, collects no tables; `--shard` then splits those cells alone.
+  It splits a study between machines by replicate. Their output
+  directories do not see each other, so `--resume` cannot stop two of them
+  computing one cell: give each replicate to one machine at a time. Copy
+  the parts' `cells/` into one directory and run the full config there with
+  `--resume` to collect the tables.
+- `--list-cells` prints the cells the command would compute, after `--reps`
+  and `--shard`, and computes nothing. Each line holds the cell's position,
+  its replicate, its key and `done` or `pending` in `--out`. With `K`
+  lines, `--reps R --shard I/K` computes the cell at position `I` alone,
+  which is how a Slurm array runs one cell per task.
 - `--device` overrides the config's.
 - `--base-seed` (default 317) is the seed every cell derives its seeds from.
 - `--format csv|parquet` (default parquet) sets the table format.

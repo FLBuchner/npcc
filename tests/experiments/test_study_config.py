@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from dataclasses import replace
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from npcc.experiments.study.config import (
   load_study,
   native_table_config,
 )
+from npcc.experiments.study.runner import cell_seeds
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -269,6 +271,39 @@ def test_a_grown_axis_keeps_the_signature(
   assert {c.key for c in config.cells()} <= {c.key for c in grown.cells()}
 
 
+def test_a_backend_stops_at_its_largest_d() -> None:
+  """A capped backend must form no cell above its cap, and resume as before.
+
+  S1 runs TabICL and Nori at d <= 10 only; a cap that formed their d = 20
+  cells anyway would spend the budget on cells the design leaves out, and
+  one that entered the signature would refuse the resume of a run whose
+  cap was set after it started.
+  """
+  capped = StudyConfig(
+    name="cap",
+    settings=("iid",),
+    dims=(5, 20),
+    ns=(100,),
+    reps=2,
+    backends=("tabpfn-quantiles", "tabicl"),
+    dgps=(DgpSpec("a", "A"),),
+    backend_max_d={"tabicl": 10},
+  )
+  assert capped.backends_at(20) == ("tabpfn-quantiles",)
+  assert [(c.rep, c.d, c.backend) for c in capped.cells()] == [
+    (rep, d, backend)
+    for rep in (0, 1)
+    for d, backend in ((5, "tabpfn-quantiles"), (5, "tabicl"))
+    + ((20, "tabpfn-quantiles"),)
+  ]
+  uncapped = replace(capped, backend_max_d={})
+  assert capped.signature(0) == uncapped.signature(0)
+  with pytest.raises(ValueError, match="keyed by the study's backends"):
+    replace(capped, backend_max_d={"nori": 10})
+  with pytest.raises(ValueError, match="at least one d"):
+    replace(capped, backend_max_d={"tabicl": 4})
+
+
 def test_a_decomposition_stops_at_its_largest_d(
   register_hermetic_backends: None,
 ) -> None:
@@ -332,7 +367,13 @@ def test_the_tll_reference_is_an_arm_not_a_cell(
       "example",
       "p0",
       "s1",
+      "s1_d20",
+      "s1_d20_rep0",
+      "s1_tabicl",
+      "s1_tabpfn_nori",
       "s2",
+      "s2_tabicl",
+      "s2_tabpfn_nori",
       "s3",
       "s3_d3",
       "s3_smoke",
@@ -372,3 +413,131 @@ def test_the_s3_configs_pair_their_cells() -> None:
   assert {c.dgp.key for c in s3b.cells()} == {c.dgp.key for c in s3.cells()}
   labels = {c.key.split("__")[-2] for c in s3b.cells()}
   assert labels == {"timestral21", "timesfm9"}
+
+
+def test_s1_d20_rep0_runs_s1s_own_cells() -> None:
+  """The d = 20 pilot must compute a cell S1 itself would, and resume into S1.
+
+  It runs on a GPU of its own ahead of S1, into S1's output directory; a
+  signature that drifted from S1's would make S1's resume refuse the whole
+  directory, and a seed or key that drifted would make S1 recompute the cell
+  or pair it with a different truth.
+  """
+  root = _ROOT / "configs"
+  s1 = load_study(root / "study_s1.toml")
+  pilot = load_study(root / "study_s1_d20_rep0.toml")
+  assert pilot.signature(317) == s1.signature(317)
+  assert [(c.dgp.label, c.d, c.n, c.backend, c.rep) for c in pilot.cells()] == [
+    ("vine", 20, 1000, "tabpfn-quantiles", 0)
+  ]
+  by_key = {c.key: c for c in s1.cells()}
+  assert {c.key for c in pilot.cells()} <= set(by_key)
+  for cell in pilot.cells():
+    ours = cell_seeds(cell, pilot, 317)
+    assert ours == cell_seeds(by_key[cell.key], s1, 317)
+
+
+def test_s1_runs_its_decided_grid_replicate_major() -> None:
+  """S1's one resumed run must produce exactly the decided grid, by replicate.
+
+  TabICL and Nori are too slow at d = 20, so the grid holds them at d <= 10
+  only; and a run cut off before its last replicate must leave a balanced
+  design, which it does only if every cell of a replicate runs before any of
+  the next.
+  """
+  s1 = load_study(_ROOT / "configs" / "study_s1.toml")
+  cells = s1.cells()
+  assert len(cells) == 10 * 3 * 3 * (2 * 3 + 1)
+  assert {c.backend for c in cells if c.d == 20} == {"tabpfn-quantiles"}
+  assert [c.rep for c in cells] == sorted(c.rep for c in cells)
+  per_rep = {r: [c for c in cells if c.rep == r] for r in range(s1.reps)}
+  first = [replace(c, rep=0) for c in per_rep[0]]
+  assert all([replace(c, rep=0) for c in per_rep[r]] == first for r in per_rep)
+
+
+#: Each study split into parts by the GPU its cells need.
+_PARTS = {
+  "s1": ("s1_tabicl", "s1_d20", "s1_tabpfn_nori"),
+  "s2": ("s2_tabicl", "s2_tabpfn_nori"),
+}
+
+
+@pytest.mark.parametrize("study", sorted(_PARTS))
+def test_a_studys_parts_hold_its_cells_once_under_any_split_by_replicate(
+  study: str,
+) -> None:
+  """A study's parts, split between machines by replicate, must hold it once.
+
+  The machines' output directories do not see each other, so a cell two
+  parts held would be computed twice, and one no part held would leave a
+  hole. A part whose signature or seeds drifted from the study's would make
+  its resume on the merged directory refuse it, or pair a cell with another
+  truth. Replicates move between machines as their throughput is measured,
+  so this must hold for any assignment, not only the first.
+  """
+  root = _ROOT / "configs"
+  whole = load_study(root / f"study_{study}.toml")
+  parts = {
+    name: load_study(root / f"study_{name}.toml") for name in _PARTS[study]
+  }
+  by_key = {c.key: c for c in whole.cells()}
+  for part in parts.values():
+    assert part.signature(317) == whole.signature(317)
+    for cell in part.cells():
+      assert cell_seeds(cell, part, 317) == cell_seeds(
+        by_key[cell.key], whole, 317
+      )
+
+  rng = random.Random(0)
+  reps = range(whole.reps)
+  assignments = [
+    {(name, r): 0 for name in parts for r in reps},
+    {
+      (name, r): int(name.endswith("_tabpfn_nori") and r >= 5)
+      for name in parts
+      for r in reps
+    },
+    *(
+      {(name, r): rng.randrange(2) for name in parts for r in reps}
+      for _ in range(20)
+    ),
+  ]
+  for assignment in assignments:
+    held = [
+      cell.key
+      for name, part in parts.items()
+      for machine in (0, 1)
+      for cell in part.cells(
+        [r for r in reps if assignment[name, r] == machine]
+      )
+    ]
+    assert len(held) == len(set(held))
+    assert set(held) == set(by_key)
+
+
+def test_the_s1_pilot_is_a_cell_of_one_part() -> None:
+  """S1's d = 20 pilot must be a cell of exactly one part, the d = 20 one.
+
+  The pilot runs first and that part's launch leaves its cell out; a pilot
+  cell in no part, or in another, would be computed twice or not be S1's.
+  """
+  root = _ROOT / "configs"
+  pilot = {c.key for c in load_study(root / "study_s1_d20_rep0.toml").cells()}
+  holders = [
+    name
+    for name in _PARTS["s1"]
+    if pilot <= {c.key for c in load_study(root / f"study_{name}.toml").cells()}
+  ]
+  assert holders == ["s1_d20"]
+
+
+def test_a_replicate_outside_the_study_is_refused() -> None:
+  """A part launched for a replicate the study lacks must fail at once.
+
+  Kept silently, ``--reps 10`` on a ten-replicate study would compute no
+  cell and report success, and the replicate meant would never run.
+  """
+  s1 = load_study(_ROOT / "configs" / "study_s1.toml")
+  assert {c.rep for c in s1.cells([3, 7])} == {3, 7}
+  with pytest.raises(ValueError, match=r"reps must be in range\(10\)"):
+    s1.cells([9, 10])

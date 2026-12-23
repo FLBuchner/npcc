@@ -1,0 +1,37 @@
+# S1's TabPFN and Nori cells at d = 5 and 10 (study_s1.toml): one of the three
+# parts S1 is split into by the GPU its cells need. These fit in 20 GB, so
+# they run on text-analytics-vm2 and on Baobab's 24 GB or larger GPUs, split
+# between the two by replicate with npcc-study --reps.
+#
+# The parts are study_s1_tabicl.toml, study_s1_d20.toml and
+# study_s1_tabpfn_nori.toml. Each keeps S1's name and every setting S1's
+# signature hashes, so its cells are S1's own, under the same seeds and keys,
+# and only the axes differ. Between them they hold S1's cells exactly once;
+# npcc-study --reps then splits a part between machines by replicate.
+# tests/experiments/test_study_config.py checks both.
+
+[study]
+name = "s1"
+settings = ["iid"]
+d = [5, 10]
+n = [500, 1000, 2000]
+reps = 10
+backends = ["tabpfn-quantiles", "nori"]
+test_points = 8192
+test_prefixes = [2048, 4096]
+
+[[study.dgps]]
+label = "mixture"
+kind = "mixture"
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+
+[[study.dgps]]
+label = "nsvine"
+kind = "nsvine"
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "vine"
