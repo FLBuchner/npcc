@@ -1,0 +1,40 @@
+# S2's TabPFN and Nori cells (study_s2.toml): one of the two parts S2 is
+# split into by the GPU its cells need. These fit in 24 GB.
+#
+# The parts are study_s2_tabicl.toml and study_s2_tabpfn_nori.toml. Each
+# keeps S2's name and every setting S2's signature hashes, so its cells are
+# S2's own, under the same seeds and keys, and only the backends differ.
+# Between them they hold S2's cells exactly once; npcc-study --reps then
+# splits a part between machines by replicate.
+# tests/experiments/test_study_config.py checks both.
+
+[study]
+name = "s2"
+settings = ["unconditional"]
+d = [5]
+n = [500, 2000]
+reps = 10
+backends = ["tabpfn-quantiles", "nori"]
+references = ["tll"]
+# As in study_s2.toml: the seed of the auxiliary N(0, 1) feature each ICL
+# margin is fitted on.
+noise_feature_seed = 0
+
+[[study.dgps]]
+label = "mixture"
+kind = "mixture"
+unconditional_params = { fixed_x = {} }
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+unconditional_params = { fixed_x = {} }
+
+[[study.dgps]]
+label = "nsvine"
+kind = "nsvine"
+unconditional_params = { fixed_x = {} }
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "vine"
