@@ -710,7 +710,7 @@ def test_recal_is_added_to_cells_computed_with_no_mixture_arm(
     device="cpu",
   )
   skip = ("chain", "vine")
-  joint = _run(config, tmp_path / "joint")
+  _run(config, tmp_path / "joint")
   _run(config, tmp_path / "skip", skip=skip)
   run = RunConfig(out=tmp_path / "skip", device="cpu", fmt="csv")
   added = runner.add_arms(
@@ -726,7 +726,7 @@ def test_recal_is_added_to_cells_computed_with_no_mixture_arm(
   scores = pd.read_csv(cell / "scores.csv")
   assert set(scores["decomposition"]) == {"independence", "recal"}
   assert np.isfinite(scores["value"]).all()
-  full_scores = joint["scores"]
+  full_scores = pd.read_csv(full / "scores.csv")
   by = ["k", "metric", "n_test"]
   mine = scores[scores["decomposition"] == "independence"].sort_values(by)
   theirs = full_scores[full_scores["decomposition"] == "independence"]
