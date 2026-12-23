@@ -2124,7 +2124,8 @@ def add_arms(
       spec = ArmSpec.from_label(label)
       if spec.decomposition not in skip and spec not in wanted:
         wanted.append(spec)
-    todo = [s for s in wanted if not _holds(records, s, cell.key)]
+    backends = config.copula_backends_for(cell.backend)
+    todo = [s for s in wanted if not _holds(records, s, cell.key, backends)]
     if not todo:
       continue
     data = read_copula_data(cell_dir)
@@ -2148,8 +2149,12 @@ def add_arms(
   return added
 
 
-def _holds(records: pd.DataFrame, spec: ArmSpec, key: str) -> bool:
-  """Whether a cell's ``arms`` table holds ``spec`` fitted.
+def _holds(
+  records: pd.DataFrame, spec: ArmSpec, key: str, backends: Collection[str]
+) -> bool:
+  """Whether a cell's ``arms`` table holds ``spec`` fitted on ``backends``.
+
+  The TLL vine shares the ``vine`` label and is told apart by its backend.
 
   Raises
   ------
@@ -2157,7 +2162,9 @@ def _holds(records: pd.DataFrame, spec: ArmSpec, key: str) -> bool:
       If it holds an arm of that label fitted with other settings.
   """
   mine = records[
-    (records["decomposition"] == spec.label) & (records["status"] == "done")
+    (records["decomposition"] == spec.label)
+    & records["copula_backend"].isin(backends)
+    & (records["status"] == "done")
   ]
   if mine.empty:
     return False
