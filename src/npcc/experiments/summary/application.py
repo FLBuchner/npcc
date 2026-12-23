@@ -16,6 +16,7 @@ read as well.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -56,11 +57,12 @@ def _long(frame: pd.DataFrame, scores: Sequence[str]) -> pd.DataFrame:
     .mean()
     .reset_index()
   )
-  return means.melt(
+  long = means.melt(
     id_vars=["station", "context_length", "arm"],
     var_name="score",
     value_name="value",
   )
+  return cast("pd.DataFrame", long)
 
 
 def a1_tables(collected: Collected) -> dict[str, pd.DataFrame]:

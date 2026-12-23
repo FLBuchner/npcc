@@ -17,6 +17,7 @@ import logging
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
 
@@ -83,7 +84,7 @@ def progress(collected: Collected, configs: Sequence[Path]) -> pd.DataFrame:
     finished = cells[cells["cell"].isin(collected.sources["cell"])]
     done = finished.groupby(axes, dropna=False).size().rename("done")
   table = pd.concat([wanted, done], axis=1).fillna(0).astype(int)
-  return table.reset_index()
+  return cast("pd.DataFrame", table.reset_index())
 
 
 def _projections(path: Path | None) -> pd.DataFrame | None:

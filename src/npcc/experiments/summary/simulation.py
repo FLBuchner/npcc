@@ -125,7 +125,7 @@ def full_scores(scores: pd.DataFrame) -> pd.DataFrame:
   arm = ["cell", "decomposition", "copula_backend"]
   frame = frame[frame["k"] == frame.groupby(arm)["k"].transform("max")].copy()
   frame["arm"] = _arm(frame)
-  return frame.reset_index(drop=True)
+  return cast("pd.DataFrame", frame.reset_index(drop=True))
 
 
 def describe(
@@ -158,7 +158,7 @@ def describe(
     ),
   )
   out["se"] = out["sd"] / np.sqrt(out["units"])
-  return out.drop(columns="sd")
+  return cast("pd.DataFrame", out.drop(columns="sd"))
 
 
 def against(
@@ -184,9 +184,10 @@ def against(
       The rows that have a reference, with ``reference`` and ``diff``.
   """
   if frame.empty:
-    return frame.assign(
+    empty = frame.assign(
       reference=pd.Series(dtype=float), diff=pd.Series(dtype=float)
     )
+    return cast("pd.DataFrame", empty)
   keys = _present(frame, on)
   mask = pd.Series(True, index=frame.index)
   for column, wanted in reference.items():
@@ -195,7 +196,7 @@ def against(
   ref = frame.loc[mask, [*keys, "value"]].rename(columns={"value": "reference"})
   paired = frame.merge(ref, on=keys, how="inner")
   paired["diff"] = paired["value"] - paired["reference"]
-  return paired
+  return cast("pd.DataFrame", paired)
 
 
 def pool(
@@ -234,7 +235,7 @@ def pool(
   )
   out = describe(per_unit, keys)
   cells = per_unit.groupby(keys, as_index=False, dropna=False)["cells"].sum()
-  return out.merge(cells, on=keys, how="left")
+  return cast("pd.DataFrame", out.merge(cells, on=keys, how="left"))
 
 
 def _pairing(*extra: str) -> list[str]:
@@ -248,7 +249,7 @@ def _gain(scores: pd.DataFrame) -> pd.DataFrame:
   paired = against(scores, {"decomposition": INDEPENDENCE}, fixed)
   paired = paired[paired["decomposition"] != INDEPENDENCE].copy()
   paired["gain"] = -paired["diff"]
-  return paired
+  return cast("pd.DataFrame", paired)
 
 
 def _chain_minus_vine(scores: pd.DataFrame) -> pd.DataFrame:
@@ -258,7 +259,7 @@ def _chain_minus_vine(scores: pd.DataFrame) -> pd.DataFrame:
   )
   pair = scores[scores["decomposition"].isin(["chain", "vine"])]
   paired = against(pair, {"decomposition": "vine"}, fixed)
-  return paired[paired["decomposition"] == "chain"]
+  return cast("pd.DataFrame", paired[paired["decomposition"] == "chain"])
 
 
 def _margin_kl(scores: pd.DataFrame) -> pd.DataFrame:
@@ -278,7 +279,7 @@ def _margin_kl(scores: pd.DataFrame) -> pd.DataFrame:
   if "kl" not in wide or "copula_kl" not in wide:
     return pd.DataFrame(columns=[*keys, "value"])
   wide["value"] = wide["kl"] - wide["copula_kl"]
-  return wide.drop(columns=["kl", "copula_kl"])
+  return cast("pd.DataFrame", wide.drop(columns=["kl", "copula_kl"]))
 
 
 def _with_bounds(frame: pd.DataFrame) -> pd.DataFrame:
@@ -394,7 +395,7 @@ def _per_dgp_and_all(
   """Pool per DGP over ``n``, then over DGPs and ``n`` as ``dgp = "all"``."""
   per_dgp = pool(frame, ("dgp", *by), value)
   pooled = pool(frame, by, value).assign(dgp="all")
-  return pd.concat([per_dgp, pooled], ignore_index=True)
+  return cast("pd.DataFrame", pd.concat([per_dgp, pooled], ignore_index=True))
 
 
 def s2_tables(collected: Collected) -> dict[str, pd.DataFrame]:
@@ -541,7 +542,7 @@ def _s3_margins(collected: Collected, native: pd.DataFrame) -> pd.DataFrame:
       describe(pits, (*by, "variable"), "sd").assign(quantity="pit_sd")
     )
   frames[0] = frames[0].assign(quantity="margin_kl")
-  return pd.concat(frames, ignore_index=True)
+  return cast("pd.DataFrame", pd.concat(frames, ignore_index=True))
 
 
 def a1_backend_choice(

@@ -1,7 +1,7 @@
 """The experiment plan's sanity checks and stop rules, on the cells there are.
 
-The plan (``paper/jcgs/experiments.md`` in npcc-paper, "Sanity gate and stop
-rules") fixes five rules; a rule that fires pauses the affected part of a
+The plan (``paper/jcgs/experiments.md`` in npcc-paper, its section on sanity
+checks and stop rules) fixes five rules; a rule that fires pauses the affected part of a
 study until the experiments session has looked at it:
 
 1. **Non-finite.** Any non-finite joint or copula divergence.
@@ -78,7 +78,7 @@ def _over_units(
   )
   one = out["units"] < 2
   out["se"] = np.where(one, out["unit_se"], out["sd"] / np.sqrt(out["units"]))
-  return out.drop(columns=["sd", "unit_se"])
+  return cast("pd.DataFrame", out.drop(columns=["sd", "unit_se"]))
 
 
 def _matches(wanted: object, value: object) -> bool:
