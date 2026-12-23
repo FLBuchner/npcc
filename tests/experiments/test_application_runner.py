@@ -174,7 +174,7 @@ def test_a_model_or_station_outside_the_configuration_is_refused(
 ) -> None:
   """The command line narrows the configuration; it never widens it."""
   with pytest.raises(ValueError, match="models must be drawn"):
-    _margins(config_path, tmp_path / "run", "--models", "lightgbm-all")
+    _margins(config_path, tmp_path / "run", "--models", "nori-all")
   with pytest.raises(SystemExit):
     _margins(config_path, tmp_path / "run", "--stations", "zero")
 

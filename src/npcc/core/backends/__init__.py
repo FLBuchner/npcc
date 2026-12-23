@@ -6,6 +6,6 @@ quantiles.
 
 Backends are constructed through the registry
 (:mod:`npcc.core.registry`), never imported eagerly here, so that the
-optional-extra backends (NGBoost, TabICL, LightGBM) only import their
+optional-extra backends (TabICL, Nori, TimesFM, TS-ICL) only import their
 third-party dependency when actually requested.
 """

@@ -72,7 +72,8 @@ base class, so every backend gets it for free.
 
 The paper's experiments fit every pair copula with `transform="probit"`,
 the normal scores behind TLL in (py)vinecopulib, and their configs name no
-other transform (E8 in [`scripts/paper/README.md`](scripts/paper/README.md)).
+other transform (E8 in the experiment record that
+[`scripts/paper/README.md`](scripts/paper/README.md) points to).
 Logit stays the library's default.
 
 The transform maps the response only. The conditioning score reaches the
@@ -85,38 +86,27 @@ are never mapped. Of the paper's configs, only the qnorm screen's sets it.
 ## Pluggable backends
 
 The inner conditional-density model is any registered backend, chosen by
-name:
+name. Every built-in one is a pretrained in-context learner: its fit stores
+the context it conditions on, and it predicts a table of conditional
+quantiles.
 
 | `backend=`             | Underlying model                          | Extra to install   |
 | ---------------------- | ----------------------------------------- | ------------------ |
 | `"tabpfn-quantiles"`   | TabPFN quantile output (default)          | — (core)           |
-| `"tabpfn-finetune"`    | TabPFN fine-tuned on a scoring rule       | — (core)           |
-| `"ngboost"`            | NGBoost parametric (analytic)             | `npcc[ngboost]`    |
-| `"lightgbm"`           | LightGBM quantile boosters, one per level | `npcc[lightgbm]`   |
-| `"xgboost"`            | XGBoost multi-level quantile model (CPU)  | `npcc[xgboost]`    |
-| `"catboost"`           | CatBoost MultiQuantile model (CPU)        | `npcc[catboost]`   |
-| `"pytabkit-realmlp"`   | PyTabKit RealMLP                          | `npcc[pytabkit]`   |
-| `"pytabkit-tabm"`      | PyTabKit TabM                             | `npcc[pytabkit]`   |
 | `"tabicl"`             | TabICL foundation model                   | `npcc[tabicl]`     |
-| `"tabicl-finetune"`    | TabICL fine-tuned on pinball loss         | `npcc[tabicl]`     |
 | `"nori"`               | Synthefy Nori                             | `npcc[nori]`       |
 | `"timesfm"`            | TimesFM 3 one-step forecaster             | `npcc[timesfm]`    |
-| `"tsicl"`              | TS-ICL v2 one-step forecaster             | `npcc[tsicl]`      |
+| `"tsicl"`              | TS-ICL one-step forecaster                | `npcc[tsicl]`      |
 | `"timestral"`          | Timestral one-step forecaster             | `npcc[timestral]`  |
+
+The first three take i.i.d. cases; `timesfm`, `tsicl` and `timestral`
+forecast one step ahead and need chronological history.
 
 `available_backends()` lists them, `documented_n_range(name)` gives a
 backend's supported sample-size range, and `register_backend(name, factory)`
 adds your own — with `kwarg_types={"depth": int, ...}` if its
 `backend_kwargs` should be checked when a study config loads.
-`npcc[backends]` installs every non-TabPFN extra at once.
-
-`"lightgbm"`, `"xgboost"` and `"catboost"` are the gradient-boosting backends,
-all on the CPU. LightGBM fits the 21 levels of a quantile table concurrently,
-in well under a second per Rosenblatt direction at the study's sample sizes;
-XGBoost fits them in one model in about a second (its CUDA path fails on
-virtualized GPUs), and CatBoost in one shared ensemble in a fraction of one.
-All three default to shallow trees and a short schedule, which did better
-than each library's own deeper defaults at these sample sizes.
+`npcc[backends]` installs TabICL and Nori at once.
 
 ### One base class
 
@@ -127,8 +117,7 @@ and implements two hooks: `_fit_model(w, z)` and
 `_predict_quantiles(w, alphas) -> (n, K)`, a table of conditional quantiles.
 Everything else — the chunked, memory-safe table prediction, the monotone
 re-sort, and the predict-once-per-row pdf/cdf/icdf/grid read-out — is
-inherited, whether the backend is a foundation model, a boosted ensemble or
-a parametric family (`ngboost` reads its SciPy distribution's quantiles).
+inherited, whichever model predicts the table.
 
 Recovery details: the levels are a normal grid, $\alpha_k = \Phi(t_k)$ with
 $t_k$ equally spaced on $[-3.25, 3.25]$ (pyvinecopulib's grid for
@@ -254,10 +243,7 @@ model = RosenblattBicop(controls)
 # Non-TabPFN backends need the matching extra; backend-specific
 # hyperparameters go in backend_kwargs.
 RosenblattBicop(FitControlsRosenblattBicop(
-    backend="ngboost", backend_kwargs={"n_estimators": 500},
-))
-RosenblattBicop(FitControlsRosenblattBicop(
-    backend="lightgbm", backend_kwargs={"n_estimators": 200},
+    backend="tabicl", backend_kwargs={"model_kwargs": {"n_estimators": 4}},
 ))
 
 # To pin the TabPFN model version:
@@ -463,11 +449,11 @@ executes them under pytest so a stale demo fails somewhere.
 # Pick exactly one PyTorch flavor: cpu, cu126, cu128, cu130, cu132
 uv sync --extra cpu
 
-# Optionally add non-TabPFN backends:
-uv sync --extra cpu --extra ngboost --extra lightgbm --extra tabicl
+# Optionally add the non-TabPFN in-context learners (TabICL and Nori):
+uv sync --extra cpu --extra backends
 ```
 
-The declared dependencies are `pyvinecopulib>=1.0.0`, `tabpfn>=8.0` and
+The declared dependencies are `pyvinecopulib>=1.0.0`, `tabpfn>=9.0` and
 `torch>=2.5`; the flavor extras only pin which PyTorch build is installed.
 All three resolve from PyPI, so nothing here builds a C++ extension.
 

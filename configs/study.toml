@@ -20,25 +20,19 @@
 # RTX 2080 Ti, workers=1, over a different grid from the one below: n_rep = 5,
 # n = [200,500,1000], 10 backends, giving ~2.06 h per seed and ~10.3 h total.
 # The grid below differs on three axes -- n_rep = 10, n gains 2000 (the
-# slowest point), and 8 estimators rather than 10 -- so that number is not a
-# budget for it. As configured this is 160 cells and 2560 fits (each cell fits
+# slowest point), and 5 estimators rather than 10 -- so that number is not a
+# budget for it. As configured this is 160 cells and 1600 fits (each cell fits
 # every estimator in both Rosenblatt directions).
 #
 # Time one cell on the target machine before committing to the full run:
 #   npcc-simstudy --config configs/study.toml --out /tmp/probe --workers 1
 # with `families`, `tau_scenarios` and `n` each cut to one entry and
 # `n_rep = 1`. Multiply by 160 and by the n-cost ratio.
-#
-# Backends intentionally EXCLUDED from this run (too slow for the full grid):
-#   - tabpfn-finetune / tabicl-finetune — GPU training loops (minutes x 2
-#     directions x 72 fits = many hours); run those in a separate small study.
 
 # CONCURRENCY. `--workers` runs whole data cells in a *thread* pool, so it
-# overlaps well where the work releases the GIL (the TabPFN and other torch
-# backends, and the LightGBM, XGBoost and CatBoost fits) and poorly where it
-# does not. The gradient-boosting backends already fit on every core, so they
-# gain least from more workers. All workers share one CUDA context and one
-# device, so on a single accelerator raise `--workers` for occupancy rather
+# overlaps well where the work releases the GIL (every backend here runs in
+# torch) and poorly where it does not. All workers share one CUDA context and
+# one device, so on a single accelerator raise `--workers` for occupancy rather
 # than expecting linear scaling, and watch memory: each concurrent cell holds
 # its own fitted backends.
 #
@@ -75,9 +69,8 @@ projection_grid_size = 30
 # CUDA and 400 on CPU, which is sized for an 8 GB laptop card. On a large
 # accelerator a bigger chunk cuts the number of forward passes; it is the
 # first knob to tune there. It changes throughput, and results only at the
-# rounding level: the gradient-boosting backends are bitwise unchanged, and
-# TabPFN, whose output depends slightly on which rows share a forward pass,
-# moves E1's metrics in the fifth decimal (scripts/qt_ab/bitwise_dedupe.py,
+# rounding level: TabPFN, whose output depends slightly on which rows share a
+# forward pass, moves E1's metrics in the fifth decimal (scripts/qt_ab/bitwise_dedupe.py,
 # run at ec90142 on CPU and bea64ce on CUDA, and tabpfn_chunking.py, at
 # 17ce7f4). So it is absent from the `--resume` signature and re-tuning it
 # keeps every cell already computed.
@@ -139,19 +132,4 @@ transform = "probit"
 [[grid.estimators]]
 label = "tabicl-probit"
 backend = "tabicl"
-transform = "probit"
-
-[[grid.estimators]]
-label = "lightgbm-probit"
-backend = "lightgbm"
-transform = "probit"
-
-[[grid.estimators]]
-label = "catboost-probit"
-backend = "catboost"
-transform = "probit"
-
-[[grid.estimators]]
-label = "xgboost-probit"
-backend = "xgboost"
 transform = "probit"

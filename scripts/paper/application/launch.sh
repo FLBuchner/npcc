@@ -16,7 +16,7 @@
 #                R; recorded in the launcher's settings.
 #   GPU_SHARDS   GPU processes side by side, each on every GPU_SHARDS-th
 #                station (1).
-#   SHARDS       CPU processes side by side (2).
+#   SHARDS       CPU copula processes side by side (2).
 #   GPU_THREADS  each GPU process's BLAS and OpenMP threads (2).
 #   GPU_CPUS, CPUS  taskset core lists for the GPU and the CPU processes;
 #                empty (the default) pins nothing, as inside a Slurm job's
@@ -28,11 +28,10 @@
 # Stages, each after checking the stop file and the free space:
 #   1. preflight;
 #   2. margins: emos-seasonal in one CPU process, which also stores every
-#      station's cases; then TabPFN and TabICL in the GPU processes beside
-#      LightGBM on the CPU shards;
+#      station's cases; then TabPFN and TabICL in the GPU processes;
 #   3. copulas: a GPU pipeline (the npcc arms with TabPFN or TabICL inside)
-#      and a CPU pipeline (independence, gaussian, boostCopula, and the
-#      chain with LightGBM inside) side by side, each in three phases:
+#      and a CPU pipeline (independence, gaussian and boostCopula) side by
+#      side, each in three phases:
 #        a. tabpfn-quantiles-all, the triple: the main table;
 #        b. tabpfn-quantiles-all's 5d arms, and emos-seasonal in both
 #           designs: the 5d comparison;
@@ -62,8 +61,7 @@ STOP=${STOP:-$OUT.STOP}
 SELF=$(readlink -f "$0")
 
 GPU_MODELS=(tabpfn-quantiles-all tabpfn-quantiles-emos tabicl-all tabicl-emos)
-CPU_MODELS=(lightgbm-all lightgbm-emos)
-ALL_MODELS=(emos-seasonal lightgbm-all lightgbm-emos tabpfn-quantiles-all tabpfn-quantiles-emos tabicl-all tabicl-emos)
+ALL_MODELS=(emos-seasonal tabpfn-quantiles-all tabpfn-quantiles-emos tabicl-all tabicl-emos)
 GPU_TRIPLE=(
   npcc-mixture-tabpfn-quantiles-all
   npcc-mixture-tabpfn-quantiles-time
@@ -72,8 +70,8 @@ GPU_TRIPLE=(
   npcc-chain-tabicl-all
 )
 GPU_5D=(npcc-chain-tabpfn-quantiles-all@5d npcc-chain-tabicl-all@5d)
-CPU_TRIPLE=(independence gaussian boostcopula-all boostcopula-time npcc-chain-lightgbm-all)
-CPU_5D=(independence@5d gaussian@5d boostcopula-all@5d npcc-chain-lightgbm-all@5d)
+CPU_TRIPLE=(independence gaussian boostcopula-all boostcopula-time)
+CPU_5D=(independence@5d gaussian@5d boostcopula-all@5d)
 
 if [ "$RESUME" = 1 ]; then
   [ -d "$OUT" ] || { echo "refused: RESUME=1 needs the run folder $OUT"; exit 1; }
@@ -174,12 +172,10 @@ guard "the EMOS margins"
 run margins_emos "${CPU_ENV[@]}" "${APP[@]}" margins --config "$CONFIG" --out "$OUT" "${PICK[@]}" "${AGAIN[@]}" --models emos-seasonal || exit 1
 
 guard "the npcc margins"
-sharded margins_cpu "$SHARDS" "${CPU_ENV[@]}" "${APP[@]}" margins --config "$CONFIG" --out "$OUT" "${PICK[@]}" "${AGAIN[@]}" --models "${CPU_MODELS[@]}" &
-cpu_margins=$!
-sharded margins_gpu "$GPU_SHARDS" "${GPU_ENV[@]}" "${APP[@]}" margins --config "$CONFIG" --out "$OUT" "${PICK[@]}" "${AGAIN[@]}" --models "${GPU_MODELS[@]}"
-rc=$?
-wait "$cpu_margins" || rc=1
-[ $rc -eq 0 ] || { log "margins failed"; exit 1; }
+sharded margins_gpu "$GPU_SHARDS" "${GPU_ENV[@]}" "${APP[@]}" margins --config "$CONFIG" --out "$OUT" "${PICK[@]}" "${AGAIN[@]}" --models "${GPU_MODELS[@]}" || {
+  log "margins failed"
+  exit 1
+}
 
 guard "the copula stage"
 pipeline cpu "$SHARDS" "${CPU_ENV[@]}" &

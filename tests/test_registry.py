@@ -24,19 +24,12 @@ from npcc.core.registry import backend_spec
 from tests.conftest import NormalQuantileBackend, hermetic_backend
 
 _BUILTINS = (
-  "catboost",
-  "lightgbm",
-  "ngboost",
   "nori",
-  "pytabkit-realmlp",
-  "pytabkit-tabm",
   "tabicl",
-  "tabicl-finetune",
-  "tabpfn-finetune",
   "tabpfn-quantiles",
-  "tsicl",
   "timesfm",
-  "xgboost",
+  "timestral",
+  "tsicl",
 )
 
 
@@ -76,12 +69,12 @@ def test_a_missing_extra_names_its_install_command(
   The adapter's import is blocked to stand in for the missing package; the
   factory must turn the ``ImportError`` into a ``pip install`` hint.
   """
-  monkeypatch.setitem(sys.modules, "npcc.core.backends.ngboost", None)
+  monkeypatch.setitem(sys.modules, "npcc.core.backends.tabicl", None)
 
   with pytest.raises(
-    MissingBackendDependencyError, match=r"pip install npcc\[ngboost\]"
+    MissingBackendDependencyError, match=r"pip install npcc\[tabicl\]"
   ):
-    create("ngboost")
+    create("tabicl")
 
 
 def test_a_registered_factory_receives_the_common_arguments() -> None:
@@ -102,9 +95,9 @@ def test_an_unknown_kwarg_fails_before_the_constructor() -> None:
 @pytest.mark.parametrize(
   ("name", "kwargs", "match"),
   [
-    ("lightgbm", {"max_dpeth": 4}, "unknown backend"),
-    ("lightgbm", {"max_depth": 3.5}, "max_depth must be int"),
-    ("lightgbm", {"max_depth": True}, "max_depth must be int"),
+    ("timesfm", {"context_lenght": 64}, "unknown backend"),
+    ("timesfm", {"context_length": 64.5}, "context_length must be int"),
+    ("timesfm", {"context_length": True}, "context_length must be int"),
     ("tabpfn-quantiles", {"model_kwargs": 5}, "model_kwargs must be dict"),
     ("nori", {"bad": object()}, "JSON"),
   ],
@@ -115,7 +108,8 @@ def test_backend_kwargs_are_checked_against_the_schema(
   """Keys outside a backend's schema, mistyped values and non-JSON are refused.
 
   A ``bool`` is an ``int`` to ``isinstance``, and is refused where a number
-  is wanted: ``max_depth = true`` in a TOML config is a mistake, not a depth.
+  is wanted: ``context_length = true`` in a TOML config is a mistake, not a
+  length.
   """
   with pytest.raises(InvalidBackendKwargsError, match=match):
     validate_backend_kwargs(name, kwargs)
@@ -124,7 +118,7 @@ def test_backend_kwargs_are_checked_against_the_schema(
 @pytest.mark.parametrize(
   ("name", "kwargs"),
   [
-    ("lightgbm", {"max_depth": 4, "subsample": 0.8, "reg_alpha": 1}),
+    ("timesfm", {"context_length": 64, "history_columns": 2}),
     ("tabpfn-quantiles", {"model_version": "v2.5", "model_kwargs": {}}),
     ("nori", {"anything": [1, 2, 3]}),
   ],
@@ -134,19 +128,34 @@ def test_backend_kwargs_within_the_schema_are_accepted(
 ) -> None:
   """Within the schema a call goes through, so the checks are not too tight.
 
-  An integer passes where a float is wanted, and a backend with no schema
-  takes any JSON-shaped kwarg.
+  A backend with no schema takes any JSON-shaped kwarg.
   """
   validate_backend_kwargs(name, kwargs)
+
+
+def test_a_float_kwarg_takes_an_integer_but_not_a_bool() -> None:
+  """An integer is a float to a schema, and a ``bool`` is not a number.
+
+  ``rate = 1`` in a TOML config means ``1.0``; refusing it would make a config
+  spell every round number with a decimal point. ``rate = true`` is a mistake
+  that ``isinstance(True, int)`` would otherwise let through.
+  """
+  with hermetic_backend("typed-float"):
+    factory = backend_spec("typed-float").factory
+    register_backend("typed-float", factory, kwarg_types={"rate": float})
+    validate_backend_kwargs("typed-float", {"rate": 1})
+    validate_backend_kwargs("typed-float", {"rate": 0.5})
+    with pytest.raises(InvalidBackendKwargsError, match="rate must be float"):
+      validate_backend_kwargs("typed-float", {"rate": True})
 
 
 def test_documented_n_range() -> None:
   """The documented sample-size range is reported where one is declared."""
   assert documented_n_range("tabicl") == (300, 48000)
-  assert documented_n_range("lightgbm") is None
+  assert documented_n_range("nori") is None
 
 
-@pytest.mark.parametrize("name", ["tsicl", "timesfm"])
+@pytest.mark.parametrize("name", ["tsicl", "timesfm", "timestral"])
 def test_sequence_capabilities(name: str) -> None:
   """A time-series model used as a tabular model would read shuffled rows."""
   spec = backend_spec(name)

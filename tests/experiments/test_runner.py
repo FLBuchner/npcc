@@ -662,7 +662,7 @@ def test_the_signature_hashes_shape_settings_only_where_a_grid_has_them(
   e1 = load_grid(Path(__file__).resolve().parents[2] / "configs" / "study.toml")
   assert (
     runner_mod._grid_signature(e1, run)
-    == "d82c7bd74d5fe1bd2bad2d546daa44ca49f226ef5d0bfb0f77785a360514c02e"
+    == "d754d90fae66b63f88d8822055d6eceaf0da22e782335421da04b1367e197170"
   )
 
   base = runner_mod._grid_signature(_shape_grid([0.1, 0.9]), run)
