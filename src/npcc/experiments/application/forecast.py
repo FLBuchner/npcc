@@ -66,12 +66,37 @@ _EPS = 1e-6
 #: margins' ``eps``, so that the CRPS integrates the tails of the read-out.
 _TAIL = np.geomspace(_EPS, 1 / 200, 20, endpoint=False)
 LEVELS = np.concatenate([_TAIL, np.arange(1, 200) / 200, 1.0 - _TAIL[::-1]])
-#: Each modeled variable's margin: its transform and its unit relative to
-#: the model scale, 100 for a percentage modeled as a fraction.
-_RESPONSES: tuple[tuple[Transform, float], ...] = (
-  ("identity", 1.0),
-  ("logit", 100.0),
-  ("identity", 1.0),
+
+
+@dataclass(frozen=True)
+class MarginSpec:
+  """How one modeled variable's margin is built.
+
+  Attributes
+  ----------
+  transform : str
+      The response transform of the margin's regression.
+  scale : float
+      The variable's unit relative to the model scale: 100 for a percentage
+      modeled as a fraction.
+  quantile_table_config : QuantileTableConfig
+      The read-out of the margin's quantile table.
+  eps : float
+      How far inside the unit interval the margin keeps its levels.
+  """
+
+  transform: Transform
+  scale: float
+  quantile_table_config: QuantileTableConfig
+  eps: float
+
+
+#: Each modeled variable's margin, in the order of ``MODELED``. Relative
+#: humidity, bounded by 0 and 100, is modeled on the logit of its fraction.
+MARGINS = (
+  MarginSpec("identity", 1.0, _READ_OUT, _EPS),
+  MarginSpec("logit", 100.0, _READ_OUT, _EPS),
+  MarginSpec("identity", 1.0, _READ_OUT, _EPS),
 )
 #: The number of modeled variables, the width of every array below.
 _D = len(MODELED)
@@ -144,12 +169,13 @@ def fit_margins(series: DailySeries, device: str, timer: StepTimer) -> Margins:
   models = []
   rows = torch.as_tensor(tests).repeat_interleave(len(LEVELS))
   grid = _torch(np.tile(LEVELS, len(tests)), device)
-  for j, (transform, scale) in enumerate(_RESPONSES):
+  for j, spec in enumerate(MARGINS):
+    scale = spec.scale
     margin = create_backend(
       cfg.backend,
-      transform=transform,
-      quantile_table_config=_READ_OUT,
-      eps=_EPS,
+      transform=spec.transform,
+      quantile_table_config=spec.quantile_table_config,
+      eps=spec.eps,
       device=device,
       batch_size=cfg.batch_size,
       backend_kwargs=cfg.backend_kwargs(series.context_length),
@@ -557,11 +583,9 @@ def inverse_margins(
   x = _torch(series.features(), device)
   at = torch.as_tensor(rows).repeat_interleave(m)
   measured = np.empty_like(uniforms, dtype=np.float64)
-  for j, (model, (_, scale)) in enumerate(
-    zip(margins.models, _RESPONSES, strict=True)
-  ):
+  for j, (model, spec) in enumerate(zip(margins.models, MARGINS, strict=True)):
     levels = _torch(uniforms[..., j].reshape(-1), device)
     with forecast_at(at):
       q = model.icdf(levels, x=x[at])
-    measured[..., j] = to_numpy(q).reshape(n, m) * scale
+    measured[..., j] = to_numpy(q).reshape(n, m) * spec.scale
   return np.concatenate([measured, derive(measured, MODELED, DERIVED)], axis=-1)
