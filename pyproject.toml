@@ -68,6 +68,10 @@ tsicl = [
 timesfm = [
   "timesfm>=3.0.2",
 ]
+# Not on PyPI: pinned to the v1.0.0 release commit of the inference package.
+timestral = [
+  "timestral @ git+https://github.com/mistralai/timestral.git@a534bdbd244d64f3d9d743f46c7bf6fc330ed4ff",
+]
 
 [project.scripts]
 npcc-simstudy = "npcc.experiments.cli:main"
@@ -242,6 +246,7 @@ allowed-unresolved-imports = [
   "tabicl",
   "tsicl",
   "timesfm3",
+  "timestral",
   "xgboost",
 ]
 # The same optional backends, for the case where they *are* installed: none
@@ -258,6 +263,7 @@ replace-imports-with-any = [
   "tabicl",
   "tsicl",
   "timesfm3",
+  "timestral",
 ]
 
 [tool.pytest.ini_options]

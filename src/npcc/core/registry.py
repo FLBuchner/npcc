@@ -338,6 +338,19 @@ _register_builtin(
   },
 )
 _register_builtin(
+  "timestral",
+  "npcc.core.backends.timestral:TimestralBackend",
+  extra="timestral",
+  supports_missing_history=True,
+  requires_chronological_history=True,
+  default_batch_size=ONE_STEP_BATCH_SIZE,
+  kwarg_types={
+    "model_path": str,
+    "context_length": int,
+    "history_columns": int,
+  },
+)
+_register_builtin(
   "ngboost",
   "npcc.core.backends.ngboost:NGBoostBackend",
   extra="ngboost",

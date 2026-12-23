@@ -100,6 +100,9 @@ name:
 | `"tabicl"`             | TabICL foundation model                   | `npcc[tabicl]`     |
 | `"tabicl-finetune"`    | TabICL fine-tuned on pinball loss         | `npcc[tabicl]`     |
 | `"nori"`               | Synthefy Nori                             | `npcc[nori]`       |
+| `"timesfm"`            | TimesFM 3 one-step forecaster             | `npcc[timesfm]`    |
+| `"tsicl"`              | TS-ICL v2 one-step forecaster             | `npcc[tsicl]`      |
+| `"timestral"`          | Timestral one-step forecaster             | `npcc[timestral]`  |
 
 `available_backends()` lists them, `documented_n_range(name)` gives a
 backend's supported sample-size range, and `register_backend(name, factory)`
