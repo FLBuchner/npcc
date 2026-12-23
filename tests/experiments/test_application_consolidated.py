@@ -37,10 +37,6 @@ from npcc.experiments.application.derived import (
   RELATIVE_HUMIDITY,
   TEMPERATURE,
 )
-from npcc.experiments.application.joint_scores import (
-  energy_score,
-  variogram_score,
-)
 from npcc.experiments.application.marginal_set import MarginalSet
 from npcc.experiments.application.scores import crps_from_quantiles
 from npcc.experiments.application.store import (
@@ -49,6 +45,7 @@ from npcc.experiments.application.store import (
   read_station_data,
   write_copula,
 )
+from npcc.experiments.scores import energy_score, variogram_score
 from tests.experiments._application import FakeCopulaResult, config_text
 
 _ROOT = Path(__file__).resolve().parents[2]
