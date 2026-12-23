@@ -381,3 +381,35 @@ def test_the_command_writes_its_tables_and_progress_outside_the_inputs(
   assert (out / "check_flags.csv").exists()
   with pytest.raises(SystemExit):
     cli.main(["s1", "--in", str(runs), "--out", str(runs / "summary")])
+
+
+def test_a_mass_corrects_the_divergence_and_needs_its_ess(
+  tmp_path: Path,
+) -> None:
+  """A vine is not normalized, so its divergence is understated by the log
+  of its mass, the size of the chain - vine gaps; the mass-corrected table
+  must remove that. A mass whose importance ratios rest on a few points is
+  no estimate and must not be reported (E12's ESS rule)."""
+  arms = {
+    ("chain", TABPFN): (_const(0.3), _const(0.1)),
+    ("vine", TABPFN): (_const(0.2), _const(0.25)),
+    ("independence", "none"): (_const(0.6), _const(0.4)),
+  }
+  write_cell(tmp_path, arms)
+  tables = simulation.s1_tables(collect([tmp_path]))
+  mass = tables["mass"].set_index(["arm", "member"])
+  assert mass.loc[("vine", "mixture"), "mean"] == pytest.approx(np.exp(-0.25))
+  corrected = tables["table_s1b_mass_corrected"].set_index("metric")
+  assert corrected.loc["copula_kl", "mean"] == pytest.approx(0.0, abs=1e-12)
+  raw = tables["table_s1b"].set_index("metric")
+  assert raw.loc["copula_kl", "mean"] == pytest.approx(-0.15)
+  spiky = _const(0.0, m=64)
+  spiky[0, 0] = 8.0
+  arms[("vine", TABPFN)] = (spiky, spiky)
+  arms[("chain", TABPFN)] = (_const(0.3, m=64), _const(0.1, m=64))
+  arms[("independence", "none")] = (_const(0.6, m=64), _const(0.4, m=64))
+  write_cell(tmp_path, arms)
+  mass = simulation.s1_tables(collect([tmp_path]))["mass"]
+  vine = mass[(mass["arm"] == "vine") & (mass["member"] == "mixture")]
+  assert vine["estimable"].tolist() == [0]
+  assert vine["mean"].isna().all()

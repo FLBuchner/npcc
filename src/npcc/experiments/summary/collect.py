@@ -16,6 +16,7 @@ skipped, and a later collection picks it up.
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,9 +27,11 @@ import pandas as pd
 from npcc.experiments._study import read_table
 
 __all__ = [
+  "MIN_ESS_SHARE",
   "Collected",
   "collect",
   "log_mean_exp",
+  "pointwise_masses",
   "pointwise_pairs",
 ]
 
@@ -237,3 +240,81 @@ def pointwise_pairs(collected: Collected) -> pd.DataFrame:
           }
         )
   return pd.DataFrame(rows)
+
+
+#: A replicate's mass is kept only if the effective sample size of its
+#: importance ratios is at least this share of the test points: the rule of
+#: the November mass study (E12), whose poor fits put mass where the truth
+#: rarely samples, so that a few points carry most of the weight.
+MIN_ESS_SHARE = 0.1
+
+
+def _mass_row(log_ratio: np.ndarray) -> dict[str, float]:
+  """Mass, its test-point error and ESS share from copula log ratios."""
+  top = float(np.max(log_ratio))
+  w = np.exp(log_ratio - top)
+  m = w.shape[0]
+  scale = math.exp(top) if math.isfinite(top) else math.nan
+  return {
+    "mass": float(w.mean() * scale),
+    "mass_se": float(w.std(ddof=1) / math.sqrt(m) * scale),
+    "ess_share": float(w.sum() ** 2 / (m * np.square(w).sum())),
+  }
+
+
+def pointwise_masses(collected: Collected) -> pd.DataFrame:
+  """The total mass of every fitted copula, by importance sampling.
+
+  The test points are draws from the truth, so their true transforms are
+  draws from the true copula, and the mean of ``c_hat / c`` over them --
+  the exponential of the stored copula log ratio, ``log c_hat - log c`` --
+  estimates the integral of ``c_hat``. A vine member is not normalized for
+  ``d >= 3``, and its divergence is understated by the log of its mass; a
+  chain is, and its mass is a control at 1. The mixture's mass is the mean
+  of its members'.
+
+  Parameters
+  ----------
+  collected : Collected
+      The cells, whose folders hold their ``pointwise`` tables.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per cell, arm and member -- ``member`` a number, or
+      ``"mixture"`` for the full mixture --: ``mass``, ``mass_se`` over the
+      test points, ``ess_share``, ``(sum w)^2 / (m sum w^2)`` of the ratios
+      ``w``, and ``estimable``, whether it reaches :data:`MIN_ESS_SHARE`.
+  """
+  rows: list[dict[str, object]] = []
+  for key in collected.sources["cell"]:
+    pointwise = read_table(
+      collected.cell_dir(str(key)) / "pointwise", collected.fmt
+    )
+    if pointwise.empty:
+      continue
+    ordered = pointwise.sort_values(["member", "test_index"])
+    for names, frame in ordered.groupby(
+      ["decomposition", "copula_backend"], sort=True
+    ):
+      k = int(frame["member"].max()) + 1
+      ratios = frame["copula_log_ratio"].to_numpy(dtype=float).reshape(k, -1)
+      members: list[tuple[str, np.ndarray]] = [
+        (str(j), ratios[j]) for j in range(k)
+      ]
+      members.append(("mixture", log_mean_exp(ratios)))
+      for member, ratio in members:
+        rows.append(
+          {
+            "cell": key,
+            "decomposition": str(names[0]),
+            "copula_backend": str(names[1]),
+            "member": member,
+            "k": k,
+            **_mass_row(ratio),
+          }
+        )
+  frame = pd.DataFrame(rows)
+  if not frame.empty:
+    frame["estimable"] = frame["ess_share"] >= MIN_ESS_SHARE
+  return frame

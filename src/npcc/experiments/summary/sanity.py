@@ -1,8 +1,8 @@
 """The experiment plan's sanity checks and stop rules, on the cells there are.
 
 The plan (``paper/jcgs/experiments.md`` in npcc-paper, its section on sanity
-checks and stop rules) fixes five rules; a rule that fires pauses the affected part of a
-study until the experiments session has looked at it:
+checks and stop rules) fixes five rules; a rule that fires pauses the
+affected part of a study until the experiments session has looked at it:
 
 1. **Non-finite.** Any non-finite joint or copula divergence.
 2. **Negative.** Any arm's mean divergence below 0 by more than 2 standard
@@ -41,6 +41,7 @@ from npcc.experiments.summary.simulation import (
   INDEPENDENCE,
   cell_costs,
   full_scores,
+  mass_tables,
 )
 
 __all__ = ["CHECK_AXES", "check_cells", "projected_seconds"]
@@ -143,7 +144,10 @@ def check_cells(
   -------
   dict of str to pandas.DataFrame
       ``check_table``: each arm's joint and copula divergence per cell, with
-      ``units``, ``mean`` and ``se``. ``check_units``: the same per
+      ``units``, ``mean`` and ``se``, and its full mixture's ``mass``,
+      ``mass_se``, ``mass_estimable`` replicates and median
+      ``mass_ess_share`` (see
+      :func:`~npcc.experiments.summary.simulation.mass_tables`). ``check_units``: the same per
       replicate, with its test-point ``se``. ``check_costs``: each
       replicate's ``seconds``, ``projected`` and their ``ratio``, its peak
       GPU and resident memory and its device. ``check_flags``: one row per
@@ -158,6 +162,20 @@ def check_cells(
   arm = [*axes, "arm", "metric"]
   units = scores[["cell", *axes, "rep", "arm", "metric", "value", "se"]]
   table = _over_units(units, arm, "value", "se")
+  masses = mass_tables(collected, scores)
+  if masses:
+    mass = masses["mass"]
+    mass = mass[mass["member"] == "mixture"].rename(
+      columns={
+        "mean": "mass",
+        "se": "mass_se",
+        "estimable": "mass_estimable",
+        "ess_share": "mass_ess_share",
+      }
+    )
+    keys = [c for c in arm if c != "metric" and c in mass.columns]
+    columns = ["mass", "mass_se", "mass_estimable", "mass_ess_share"]
+    table = table.merge(mass[[*keys, *columns]], on=keys, how="left")
 
   # Rule 1: any score of any mixture size or test size, not only the full.
   every = collected.tables["scores"]
