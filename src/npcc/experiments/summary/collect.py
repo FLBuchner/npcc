@@ -114,7 +114,7 @@ class Collected:
     asked = label.isna() | label.isin([*BASE_ARMS, *self.arms])
     if asked.all():
       return frame
-    return frame[asked].reset_index(drop=True)
+    return cast("pd.DataFrame", frame[asked].reset_index(drop=True))
 
   def cell_dir(self, key: str) -> Path:
     """The folder a kept cell was read from.
@@ -279,7 +279,7 @@ def pending_arms(collected: Collected) -> pd.DataFrame:
     for c in ("commit", "uncommitted", "device", "device_name", "finished")
     if c in pending.columns
   ]
-  return pending.drop(columns=drop).reset_index(drop=True)
+  return cast("pd.DataFrame", pending.drop(columns=drop).reset_index(drop=True))
 
 
 def log_mean_exp(values: np.ndarray) -> np.ndarray:

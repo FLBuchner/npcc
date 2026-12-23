@@ -143,7 +143,7 @@ def _no_margin_fit(*args: object, **kwargs: object) -> None:
 def _other_arms(frame: pd.DataFrame, label: str = "vine") -> pd.DataFrame:
   """The rows of every arm but the ICL ``label`` arm; the TLL vine stays."""
   mine = (frame["decomposition"] == label) & (frame["copula_backend"] != "tll")
-  return frame[~mine].reset_index(drop=True)
+  return cast("pd.DataFrame", frame[~mine].reset_index(drop=True))
 
 
 @pytest.mark.usefixtures("noisy")

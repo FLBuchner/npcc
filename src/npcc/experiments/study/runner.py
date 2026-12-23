@@ -1902,7 +1902,9 @@ def _in_arm_order(
   arms = zip(frame["decomposition"], frame["copula_backend"], strict=True)
   rank = [position.get((str(g), str(b)), len(order)) for g, b in arms]
   ordered = frame.assign(_rank=rank).sort_values("_rank", kind="stable")
-  return ordered.drop(columns="_rank").reset_index(drop=True)
+  return cast(
+    "pd.DataFrame", ordered.drop(columns="_rank").reset_index(drop=True)
+  )
 
 
 def _write_whole(frame: pd.DataFrame, base: Path, fmt: str) -> None:
@@ -1923,7 +1925,8 @@ def _arm_records(cell_dir: Path, fmt: str) -> pd.DataFrame:
   if scores.empty:
     return pd.DataFrame(columns=["decomposition", "copula_backend", "status"])
   pairs = scores[["decomposition", "copula_backend"]].drop_duplicates()
-  return pairs.assign(status="done", arm_key=None).reset_index(drop=True)
+  done = pairs.assign(status="done", arm_key=None)
+  return cast("pd.DataFrame", done.reset_index(drop=True))
 
 
 def pending_arms(out: Path, key: str, fmt: str = "parquet") -> list[str]:

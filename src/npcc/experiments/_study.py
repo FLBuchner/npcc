@@ -628,7 +628,10 @@ def code_provenance(
 
   Both are ``None`` unless ``module`` sits at ``src/npcc/experiments`` of a git
   checkout's work tree -- an installed wheel, say, records nothing rather than
-  the commit of whatever repository happens to enclose it.
+  the commit of whatever repository happens to enclose it. A source tree
+  copied out of a checkout, as a cluster job runs, has no history to ask: its
+  commit is the ``NPCC_COMMIT`` environment variable, which the job that
+  copied it sets, and its uncommitted files are unknown.
 
   Parameters
   ----------
@@ -638,9 +641,9 @@ def code_provenance(
   Returns
   -------
   dict
-      ``npcc_commit``, the checkout's ``HEAD``, and ``uncommitted``, the
-      tracked files under ``src``, ``configs`` and ``r_methods`` that differ
-      from it.
+      ``npcc_commit``, the checkout's ``HEAD`` or else ``NPCC_COMMIT``, and
+      ``uncommitted``, the tracked files under ``src``, ``configs`` and
+      ``r_methods`` that differ from it.
   """
   root = module.resolve().parents[3]
 
@@ -659,7 +662,7 @@ def code_provenance(
 
   top = git("rev-parse", "--show-toplevel")
   if top is None or Path(top.strip()).resolve() != root:
-    return {"npcc_commit": None, "uncommitted": None}
+    return {"npcc_commit": os.environ.get("NPCC_COMMIT"), "uncommitted": None}
   # Each porcelain line is two status columns, a space and the path. The
   # first column is a space for a file changed but not staged, so the output
   # is split into lines without stripping it.
