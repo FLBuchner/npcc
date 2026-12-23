@@ -11,6 +11,15 @@ seeds, so the first directory's copy is kept and the others are listed.
 Nothing is written under an input directory, so a directory a running job
 is still filling can be read as it is: a cell without its marker is
 skipped, and a later collection picks it up.
+
+**Arms.** A cell's ``arms`` table says which arms it holds and which are
+pending: skipped when it was computed, to be added later
+(:func:`~npcc.experiments.study.runner.add_arms`). A pending arm has no
+rows in the other tables, so it enters no paired difference, and
+:func:`pending_arms` lists it. An arm fitted with another training than
+the study's is labeled ``<decomposition>-<training>``, such as
+``vine-ranks``; its rows are read only when asked for by that label, so
+no table mixes two trainings of one arm unasked.
 """
 
 from __future__ import annotations
@@ -28,10 +37,12 @@ import pandas as pd
 from npcc.experiments._study import read_table
 
 __all__ = [
+  "BASE_ARMS",
   "MIN_ESS_SHARE",
   "Collected",
   "collect",
   "log_mean_exp",
+  "pending_arms",
   "pointwise_masses",
   "pointwise_pairs",
 ]
@@ -40,7 +51,18 @@ logger = logging.getLogger(__name__)
 
 #: The row tables a simulation study's cell holds
 #: (:data:`~npcc.experiments.study.runner.TABLES`).
-STUDY_TABLES: tuple[str, ...] = ("cells", "pits", "members", "scores", "timing")
+STUDY_TABLES: tuple[str, ...] = (
+  "cells",
+  "pits",
+  "members",
+  "scores",
+  "timing",
+  "arms",
+)
+
+#: The arm labels a study fits with its own settings; any other label in a
+#: ``decomposition`` column is an arm added with another training.
+BASE_ARMS: tuple[str, ...] = ("chain", "vine", "svine", "independence")
 
 
 @dataclass
@@ -60,12 +82,39 @@ class Collected:
       kept.
   fmt : str
       The cells' table format.
+  arms : tuple of str
+      The arms of other trainings than the study's read, by label; every
+      other such arm's rows are left out.
   """
 
   tables: dict[str, pd.DataFrame]
   sources: pd.DataFrame
   duplicates: list[str] = field(default_factory=list)
   fmt: str = "parquet"
+  arms: tuple[str, ...] = ()
+
+  def select(self, frame: pd.DataFrame) -> pd.DataFrame:
+    """The rows of a cell table that belong to the arms read.
+
+    Parameters
+    ----------
+    frame : pandas.DataFrame
+        A table with a ``decomposition`` column, or any other, which is
+        returned as it is.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Without the rows of an arm of another training not in :attr:`arms`;
+        a row of no arm, such as a margin's timing, is kept.
+    """
+    if frame.empty or "decomposition" not in frame.columns:
+      return frame
+    label = frame["decomposition"]
+    asked = label.isna() | label.isin([*BASE_ARMS, *self.arms])
+    if asked.all():
+      return frame
+    return frame[asked].reset_index(drop=True)
 
   def cell_dir(self, key: str) -> Path:
     """The folder a kept cell was read from.
@@ -103,7 +152,9 @@ class Collected:
       for name, frame in self.tables.items()
     }
     sources = self.sources[self.sources["part"] == label]
-    return Collected(tables, sources.reset_index(drop=True), [], self.fmt)
+    return Collected(
+      tables, sources.reset_index(drop=True), [], self.fmt, self.arms
+    )
 
   def labels(self) -> list[str]:
     """The parts' labels, in input order.
@@ -121,6 +172,7 @@ def collect(
   tables: Sequence[str] = STUDY_TABLES,
   fmt: str = "parquet",
   labels: Sequence[str] | None = None,
+  arms: Sequence[str] = (),
 ) -> Collected:
   """Stack the row tables of every finished cell under ``dirs``.
 
@@ -138,6 +190,9 @@ def collect(
       of that part holding it, so the parts of one run split between
       machines share a label, and runs that reuse another's cell keys under
       other settings -- S4's reruns of S1's cells -- each take their own.
+  arms : sequence of str, default=()
+      Arms of other trainings than the study's to read, by label, such as
+      ``vine-ranks``; the rows of every other such arm are left out.
 
   Returns
   -------
@@ -183,8 +238,9 @@ def collect(
       "%d cells found in more than one directory of a part; kept the first",
       len(duplicates),
     )
+  reading = Collected({}, pd.DataFrame(), fmt=fmt, arms=tuple(arms))
   stacked = {
-    name: pd.concat(frames, ignore_index=True).infer_objects()
+    name: reading.select(pd.concat(frames, ignore_index=True).infer_objects())
     if frames
     else pd.DataFrame()
     for name, frames in parts.items()
@@ -196,7 +252,34 @@ def collect(
       "source": [str(p) for p in seen.values()],
     }
   )
-  return Collected(stacked, sources, duplicates, fmt)
+  return Collected(stacked, sources, duplicates, fmt, tuple(arms))
+
+
+def pending_arms(collected: Collected) -> pd.DataFrame:
+  """Every arm a collected cell holds as pending, one row per cell and arm.
+
+  Parameters
+  ----------
+  collected : Collected
+      The finished cells.
+
+  Returns
+  -------
+  pandas.DataFrame
+      The ``arms`` rows whose status is ``pending``: the cell, its axes,
+      ``decomposition`` and ``copula_backend``. Empty when none is, or the
+      cells predate the ``arms`` table.
+  """
+  arms = collected.tables.get("arms", pd.DataFrame())
+  if arms.empty or "status" not in arms.columns:
+    return pd.DataFrame()
+  pending = arms[arms["status"] == "pending"]
+  drop = [
+    c
+    for c in ("commit", "uncommitted", "device", "device_name", "finished")
+    if c in pending.columns
+  ]
+  return pending.drop(columns=drop).reset_index(drop=True)
 
 
 def log_mean_exp(values: np.ndarray) -> np.ndarray:
@@ -269,6 +352,7 @@ def pointwise_pairs(collected: Collected) -> pd.DataFrame:
     pointwise = read_table(
       Path(str(source)) / "cells" / str(key) / "pointwise", collected.fmt
     )
+    pointwise = collected.select(pointwise)
     if pointwise.empty:
       continue
     arms = _arm_ratios(pointwise)
@@ -375,6 +459,7 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
     pointwise = read_table(
       Path(str(source)) / "cells" / str(key) / "pointwise", collected.fmt
     )
+    pointwise = collected.select(pointwise)
     if pointwise.empty:
       continue
     ordered = pointwise.sort_values(["member", "test_index"])

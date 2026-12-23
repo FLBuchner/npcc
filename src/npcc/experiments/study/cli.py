@@ -8,10 +8,20 @@ cell only, so K processes -- one per GPU, each with its own
 ``CUDA_VISIBLE_DEVICES`` or ``--device`` -- can share one output directory;
 the same command without ``--shard`` then collects the tables.
 
-Two flags are this command's own. ``--reps`` computes only some replicates'
-cells, so a study can be split between machines by replicate, and
-``--list-cells`` prints the cells a command would compute, with their
+Four flags are this command's own. ``--reps`` computes only some
+replicates' cells, so a study can be split between machines by replicate,
+and ``--list-cells`` prints the cells a command would compute, with their
 positions for ``--shard``, and computes none.
+
+``--skip-arms vine`` computes each cell without that decomposition's arm and
+records it as pending in the cell's ``arms`` table; the cell is finished
+otherwise, its other arms identical to a run without the flag's.
+``--add-arm vine`` later fits the arm on every finished cell that lacks it,
+on the cell's stored margins (:func:`~npcc.experiments.study.runner.add_arms`),
+and ``--add-arm vine:<training>`` adds a variant beside it, labeled
+``vine-<training>``. A ``--resume`` without ``--skip-arms`` adds every
+pending arm the same way before computing the cells not yet finished.
+Neither flag enters the study's signature.
 """
 
 from __future__ import annotations
@@ -22,8 +32,11 @@ import logging
 from typing import TYPE_CHECKING
 
 from npcc.experiments._study import start, study_parser, write_tables
-from npcc.experiments.study.config import load_study
+from npcc.experiments.study.config import DECOMPOSITIONS, load_study
 from npcc.experiments.study.runner import (
+  add_arms,
+  parse_arm,
+  pending_arms,
   resolve_cells,
   run_study,
   summarize_study,
@@ -31,6 +44,7 @@ from npcc.experiments.study.runner import (
 
 if TYPE_CHECKING:
   from npcc.experiments.study.config import StudyConfig
+  from npcc.experiments.study.runner import ArmSpec
 
 logger = logging.getLogger("npcc.experiments")
 
@@ -53,6 +67,26 @@ def _reps(text: str) -> tuple[int, ...]:
   return tuple(sorted(reps))
 
 
+def _skip(text: str) -> tuple[str, ...]:
+  """Parse ``--skip-arms``: decompositions, comma-separated."""
+  names = tuple(part.strip() for part in text.split(","))
+  unknown = [n for n in names if n not in DECOMPOSITIONS]
+  if unknown:
+    raise argparse.ArgumentTypeError(
+      f"skip-arms must name decompositions among {list(DECOMPOSITIONS)}; "
+      f"got {unknown}"
+    )
+  return names
+
+
+def _arm(text: str) -> ArmSpec:
+  """Parse ``--add-arm``: a decomposition, optionally ``:<training>``."""
+  try:
+    return parse_arm(text)
+  except ValueError as error:
+    raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def list_cells(config: StudyConfig, args: argparse.Namespace) -> list[str]:
   """The lines ``--list-cells`` prints: the cells a command would compute.
 
@@ -71,7 +105,9 @@ def list_cells(config: StudyConfig, args: argparse.Namespace) -> list[str]:
       cell's position among the cells ``--reps`` keeps, which with that
       count ``K`` makes ``--reps ... --shard position/K`` compute that cell
       alone; its replicate; its key, the directory under ``out/cells``; and
-      ``done`` or ``pending``, from that directory's ``DONE`` marker.
+      ``done`` or ``pending``, from that directory's ``DONE`` marker, or
+      ``partial:<arms>`` for a finished cell whose arms, comma-separated,
+      are pending.
   """
   cells = resolve_cells(config, args.base_seed, reps=args.reps)
   lines: list[str] = []
@@ -80,6 +116,9 @@ def list_cells(config: StudyConfig, args: argparse.Namespace) -> list[str]:
       continue
     done = (args.out / "cells" / cell.key / "DONE").exists()
     status = "done" if done else "pending"
+    waiting = pending_arms(args.out, cell.key, args.fmt) if done else []
+    if waiting:
+      status = "partial:" + ",".join(waiting)
     lines.append(f"{position}\t{cell.rep}\t{cell.key}\t{status}")
   return lines
 
@@ -123,6 +162,32 @@ def main(argv: list[str] | None = None) -> int:
       "done or pending in --out. Computes and writes nothing."
     ),
   )
+  parser.add_argument(
+    "--skip-arms",
+    type=_skip,
+    default=(),
+    metavar="DECOMPOSITIONS",
+    help=(
+      "Fit no arm of these decompositions, such as vine or vine,svine, in "
+      "the cells computed now, and record them as pending in each cell. "
+      "With --resume, pending arms of these decompositions stay pending; "
+      "a --resume without this flag adds them first. Every other arm is "
+      "computed as without the flag."
+    ),
+  )
+  parser.add_argument(
+    "--add-arm",
+    type=_arm,
+    action="append",
+    default=[],
+    metavar="ARM",
+    help=(
+      "Add this arm, such as vine or vine:<training>, to every finished "
+      "cell that lacks it, and every arm a cell holds as pending, on the "
+      "cell's stored margins; computes no other cell. Repeat for several. "
+      "Run again with --resume and without this flag to write the tables."
+    ),
+  )
   args = parser.parse_args(argv)
   config = load_study(args.config)
   if args.list_cells:
@@ -130,7 +195,19 @@ def main(argv: list[str] | None = None) -> int:
       print(line)
     return 0
   run = start(args)
-  tables, wall = run_study(config, run, resume=args.resume, reps=args.reps)
+  if args.add_arm:
+    added = add_arms(
+      config, run, args.add_arm, skip=args.skip_arms, reps=args.reps
+    )
+    logger.info(
+      "Added %d arms; run again with --resume and without --add-arm to "
+      "write the tables",
+      added,
+    )
+    return 0
+  tables, wall = run_study(
+    config, run, resume=args.resume, reps=args.reps, skip=args.skip_arms
+  )
   if run.shard is not None or args.reps is not None:
     logger.info(
       "Computed this part's cells; run again without --shard or --reps to "
@@ -148,6 +225,7 @@ def main(argv: list[str] | None = None) -> int:
       "workers": run.workers,
       "base_seed": run.base_seed,
       "format": run.fmt,
+      "skip_arms": list(args.skip_arms),
     },
     "wall_seconds": wall,
   }

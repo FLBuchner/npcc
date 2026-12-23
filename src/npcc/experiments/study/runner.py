@@ -63,8 +63,11 @@ import hashlib
 import json
 import logging
 import math
-from collections.abc import Callable, Collection
+import os
+from collections.abc import Callable, Collection, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -89,11 +92,14 @@ from npcc.core import (
   select_structure,
   weighted_random_structure,
 )
+from npcc.core._crossfit import fold_assignment
 from npcc.core._placement import resolve_device
 from npcc.experiments._study import (
   Rows,
   RunConfig,
+  code_provenance,
   derive_seed,
+  guard_manifest,
   read_table,
   release_gpu,
   sorted_frame,
@@ -110,6 +116,7 @@ from npcc.experiments.dgps import (
 )
 from npcc.experiments.study._timing import StepTimer
 from npcc.experiments.study.config import (
+  DECOMPOSITIONS,
   TLL,
   Cell,
   StudyConfig,
@@ -118,12 +125,15 @@ from npcc.experiments.study.config import (
 
 __all__ = [
   "CELL_TABLES",
+  "COPULA_DATA",
   "DGPS",
   "INDEPENDENCE",
   "NO_BACKEND",
   "SERIES_KINDS",
   "TABLES",
+  "TRAININGS",
   "Arm",
+  "ArmSpec",
   "DrawDgp",
   "DrawSeries",
   "FittedCell",
@@ -132,6 +142,7 @@ __all__ = [
   "TestDesign",
   "TestPoints",
   "Truths",
+  "add_arms",
   "cell_seeds",
   "check_dgps",
   "compute_cell",
@@ -141,8 +152,11 @@ __all__ = [
   "fit_cell",
   "member_seed",
   "paired_summary",
+  "parse_arm",
+  "pending_arms",
   "prefix_summary",
   "read_cell_tables",
+  "read_copula_data",
   "regression_kwargs",
   "resolve_cells",
   "run_study",
@@ -161,8 +175,18 @@ logger = logging.getLogger(__name__)
 #: - ``members``: one row per mixture member, its order or structure;
 #: - ``scores``: one row per arm, mixture size, metric and test size, the
 #:   mean over the test points and its standard error;
-#: - ``timing``: one row per timed step.
-TABLES: tuple[str, ...] = ("cells", "pits", "members", "scores", "timing")
+#: - ``timing``: one row per timed step;
+#: - ``arms``: one row per arm, its status -- ``done``, or ``pending`` for an
+#:   arm a run skipped (``skip`` of :func:`run_study`) -- and the code,
+#:   device and time it was fitted with; see :func:`add_arms`.
+TABLES: tuple[str, ...] = (
+  "cells",
+  "pits",
+  "members",
+  "scores",
+  "timing",
+  "arms",
+)
 
 #: The tables kept in each cell's directory, one row per test point:
 #:
@@ -178,6 +202,17 @@ CELL_TABLES: tuple[str, ...] = ("points", "pointwise")
 #: The decomposition and copula backend of the independence copula's arm.
 INDEPENDENCE = "independence"
 NO_BACKEND = "none"
+
+#: The file in each cell's directory holding what an arm is fitted and scored
+#: on, so that one can be added to the cell later without refitting its
+#: margins; see :func:`read_copula_data`.
+COPULA_DATA = "copula_data.npz"
+
+#: The vine trainings an arm may be added with besides the study's own, by
+#: name: each the settings of :func:`copula_controls` it overrides. An arm of
+#: decomposition ``g`` fitted with training ``t`` is labeled ``g-t`` in every
+#: table, beside the arm ``g`` fitted with the study's settings.
+TRAININGS: dict[str, dict[str, object]] = {}
 
 #: Clamp of the true transforms the copulas are evaluated at, as
 #: :meth:`~npcc.core.RosenblattDist.fitted_copula_data` clamps its own.
@@ -511,6 +546,8 @@ class Arm:
       The mixture's members, in draw order; empty for the other arms.
   vine : pyvinecopulib.Vinecop, or None
       The fitted TLL vine, for that arm alone.
+  spec : ArmSpec, or None
+      What a mixture arm was fitted as; ``None`` for the other arms.
   """
 
   decomposition: str
@@ -519,6 +556,7 @@ class Arm:
   true_pit_logs: torch.Tensor
   members: list[Member] = field(default_factory=list)
   vine: pv.Vinecop | None = None
+  spec: ArmSpec | None = None
 
 
 @dataclass
@@ -558,6 +596,14 @@ class FittedCell:
       In a forecasting cell, the test steps' rows of the series; ``u`` holds
       every row, and only the rows before the first test step choose the
       vine structures.
+  rng_state : dict of str to torch.Tensor, default={}
+      The global random state the margins left: ``cpu`` and, on a GPU,
+      ``cuda``. Every mixture arm starts from it; see :func:`add_arms`.
+  margin_folds : torch.Tensor, shape (n, d), or None, default=None
+      The fold each training row's transform was read out of, per variable;
+      ``-1`` where it was read in sample or ahead.
+  pending : list of ArmSpec, default=[]
+      The arms this run skipped, to be added later by :func:`add_arms`.
   """
 
   cell: Cell
@@ -574,6 +620,9 @@ class FittedCell:
   margin_logs: torch.Tensor
   arms: list[Arm] = field(default_factory=list)
   test_rows: torch.Tensor | None = None
+  rng_state: dict[str, torch.Tensor] = field(default_factory=dict)
+  margin_folds: torch.Tensor | None = None
+  pending: list[ArmSpec] = field(default_factory=list)
 
   @property
   def u_train(self) -> torch.Tensor:
@@ -685,6 +734,128 @@ def member_seed(
   drawn = "vine" if decomposition == "svine" else decomposition
   axes = (cell.dgp.key, cell.d, cell.rep, drawn)
   return _seed(base_seed, config, "members", *axes)
+
+
+@dataclass(frozen=True)
+class ArmSpec:
+  """A mixture arm a run fits, skips, or adds to a finished cell.
+
+  Attributes
+  ----------
+  decomposition : str
+      ``"chain"``, ``"vine"`` or ``"svine"``; what its members are, and
+      what :func:`member_seed` draws them from.
+  training : str, or None, default=None
+      A key of :data:`TRAININGS`, or ``None`` for the study's own settings.
+  """
+
+  decomposition: str
+  training: str | None = None
+
+  def __post_init__(self) -> None:
+    if self.decomposition not in DECOMPOSITIONS:
+      raise ValueError(
+        f"an arm's decomposition must be one of {list(DECOMPOSITIONS)}; got "
+        f"{self.decomposition!r}"
+      )
+    if self.training is not None and self.training not in TRAININGS:
+      raise ValueError(
+        f"an arm's training must be one of {sorted(TRAININGS)}; got "
+        f"{self.training!r}. Register it in "
+        "npcc.experiments.study.runner.TRAININGS first."
+      )
+    if self.training is not None and not (
+      self.training.isalnum() and self.training.islower()
+    ):
+      raise ValueError(
+        "an arm's training must be a lowercase alphanumeric name, which "
+        f"keeps its label readable as decomposition-training; got "
+        f"{self.training!r}"
+      )
+    if self.training == TLL:
+      raise ValueError(
+        f"an arm's training must not be named {TLL!r}: the summaries name "
+        "the TLL reference vine vine-tll"
+      )
+
+  @classmethod
+  def from_label(cls, label: str) -> ArmSpec:
+    """The arm a table's ``decomposition`` label names.
+
+    Parameters
+    ----------
+    label : str
+        ``"vine"``, or ``"vine-<training>"`` for a variant.
+
+    Returns
+    -------
+    ArmSpec
+        The arm.
+    """
+    decomposition, _, training = label.partition("-")
+    return cls(decomposition, training or None)
+
+  @property
+  def label(self) -> str:
+    """The arm's name in every table's ``decomposition`` column.
+
+    Returns
+    -------
+    str
+        :attr:`decomposition`, then ``-`` and :attr:`training` for a variant.
+    """
+    if self.training is None:
+      return self.decomposition
+    return f"{self.decomposition}-{self.training}"
+
+  @property
+  def settings(self) -> dict[str, object]:
+    """The controls this arm's training overrides.
+
+    Returns
+    -------
+    dict of str to object
+        Empty for the study's own training.
+    """
+    return {} if self.training is None else dict(TRAININGS[self.training])
+
+  @property
+  def key(self) -> str:
+    """A hash of what the arm is fitted as: its decomposition and settings.
+
+    It is recorded with every arm in the ``arms`` table and is not part of
+    the study's signature, so a variant added beside a study's arms changes
+    nothing the study's cells are keyed by.
+
+    Returns
+    -------
+    str
+        Sixteen hex digits.
+    """
+    payload = {
+      "decomposition": self.decomposition,
+      "training": self.training,
+      "settings": self.settings,
+    }
+    record = json.dumps(payload, sort_keys=True, default=str)
+    return hashlib.sha256(record.encode()).hexdigest()[:16]
+
+
+def parse_arm(text: str) -> ArmSpec:
+  """Read an arm from the command line: ``vine`` or ``vine:<training>``.
+
+  Parameters
+  ----------
+  text : str
+      A decomposition, optionally followed by ``:`` and a training.
+
+  Returns
+  -------
+  ArmSpec
+      The arm.
+  """
+  decomposition, _, training = text.partition(":")
+  return ArmSpec(decomposition, training or None)
 
 
 def copula_controls(
@@ -902,15 +1073,16 @@ def _draw_structures(
 def _fit_members(
   fitted: FittedCell,
   config: StudyConfig,
-  decomposition: str,
+  spec: ArmSpec,
   backend: str,
   seed: int,
 ) -> Arm:
-  """Draw, fit and evaluate one decomposition's members on one backend."""
+  """Draw, fit and evaluate one arm's members on one backend."""
   cell, timer, device = fitted.cell, fitted.timer, fitted.device
   d = cell.d
+  decomposition = spec.label
   members: list[Member] = []
-  if decomposition == "chain":
+  if spec.decomposition == "chain":
     with timer.step(
       "structure", decomposition=decomposition, copula_backend=backend
     ):
@@ -921,14 +1093,16 @@ def _fit_members(
     structures = _draw_structures(
       fitted.u_train, config.k_max, seed, timer, backend, decomposition
     )
-    context = SimplifiedContext() if decomposition == "svine" else None
+    context = SimplifiedContext() if spec.decomposition == "svine" else None
     members.extend(
       RosenblattVinecop(None, structure, device=device, context=context)
       for structure in structures
     )
     # Two directions for each of the d (d - 1) / 2 pairs.
     regressions = d * (d - 1)
-  controls = copula_controls(config, cell, backend, device)
+  controls = replace(
+    copula_controls(config, cell, backend, device), **spec.settings
+  )
   x = fitted.on_device(fitted.x)
   for j, member in enumerate(members):
     with timer.step(
@@ -976,6 +1150,7 @@ def _fit_members(
     torch.stack(logs),
     torch.stack(at_truth),
     members=members,
+    spec=spec,
   )
 
 
@@ -1020,8 +1195,15 @@ def fit_cell(
   base_seed: int,
   device: str | torch.device | None,
   truths: Truths = DGPS,
+  skip: Collection[str] = (),
 ) -> FittedCell:
   """Draw a cell's data, fit its margins once and every arm on them.
+
+  Each mixture arm -- one decomposition on every copula backend -- starts
+  from the global random state the margins left, kept in
+  :attr:`FittedCell.rng_state`, and leaves it as it found it. No arm's
+  numbers then depend on which others were fitted before it, so an arm
+  skipped here and added by :func:`add_arms` is the arm a full run fits.
 
   Parameters
   ----------
@@ -1035,6 +1217,9 @@ def fit_cell(
       The device; ``None`` picks CUDA where there is one.
   truths : Truths, optional
       The DGP factory and test design, :data:`DGPS` by default.
+  skip : collection of str, default=()
+      Decompositions not to fit; those the cell has are listed in
+      :attr:`FittedCell.pending`.
 
   Returns
   -------
@@ -1047,45 +1232,123 @@ def fit_cell(
   torch.manual_seed(seeds["torch"])
   if cell.setting == "forecasting":
     fitted = _fit_series(cell, config, seeds, timer, dev, truths)
-    _fit_arms(fitted, config, base_seed)
-    return fitted
+  else:
+    truth, x, y = _iid_sample(cell, seeds, timer, truths)
+    test = _test_design(truth, config, seeds["test"], timer, truths.test_points)
+    covariates = x if truth.p > 0 else None
+    parts = _icl_margins(config, cell, timer, dev, (covariates, y), test)
+    fitted = FittedCell(
+      cell=cell,
+      seeds=seeds,
+      timer=timer,
+      device=dev,
+      truth=truth,
+      x=x,
+      y=y,
+      test=test,
+      margins=parts.margins,
+      u=parts.u,
+      u_test=parts.u_test,
+      margin_logs=parts.margin_logs,
+      margin_folds=_margin_folds(parts.margins, cell.n),
+    )
+  fitted.rng_state = _rng_state(dev)
+  _fit_arms(fitted, config, base_seed, skip)
+  return fitted
+
+
+def _iid_sample(
+  cell: Cell, seeds: dict[str, int], timer: StepTimer, truths: Truths
+) -> tuple[ConditionalDGP, torch.Tensor, torch.Tensor]:
+  """Draw a cell's truth and training sample, from CPU generators."""
   with timer.step("data"):
     truth = cast("ConditionalDGP", draw_truth(cell, seeds["truth"], truths))
     _check_truth(truth, cell.setting, cell.dgp.label, cell.d)
     generator = torch.Generator().manual_seed(seeds["train"])
     x = truth.sample_x(cell.n, generator)
     y = truth.sample(x, generator)
-  test = _test_design(truth, config, seeds["test"], timer, truths.test_points)
-  covariates = x if truth.p > 0 else None
-  parts = _icl_margins(config, cell, timer, dev, (covariates, y), test)
-  fitted = FittedCell(
-    cell=cell,
-    seeds=seeds,
-    timer=timer,
-    device=dev,
-    truth=truth,
-    x=x,
-    y=y,
-    test=test,
-    margins=parts.margins,
-    u=parts.u,
-    u_test=parts.u_test,
-    margin_logs=parts.margin_logs,
-  )
-  _fit_arms(fitted, config, base_seed)
-  return fitted
+  return truth, x, y
 
 
-def _fit_arms(fitted: FittedCell, config: StudyConfig, base_seed: int) -> None:
-  """Fit every arm of a cell on its copula-scale data, in place."""
+def _margin_folds(margins: Sequence[Any], n: int) -> torch.Tensor:
+  """The fold each margin read each training row's transform out of.
+
+  The partition is the one the margin's cross-fitting draws, from the rows
+  it was fitted on -- its covariates, any auxiliary feature, and its
+  response -- and the fold count it holds; ``-1`` where it reads in sample.
+  """
+  columns: list[torch.Tensor] = []
+  for margin in margins:
+    rows = getattr(margin, "_fit_rows", None)
+    folds = int(getattr(margin, "pit_folds", 1))
+    if rows is None or folds == 1:
+      columns.append(torch.full((n,), -1, dtype=torch.long))
+      continue
+    x, y = rows[0], rows[1]
+    columns.append(
+      fold_assignment(torch.cat([x, y.unsqueeze(1)], dim=1), folds)
+    )
+  return torch.stack(columns, dim=1)
+
+
+def _rng_state(device: torch.device) -> dict[str, torch.Tensor]:
+  """The global random state now: the CPU's and, on a GPU, the device's."""
+  state = {"cpu": torch.get_rng_state()}
+  if device.type == "cuda":
+    state["cuda"] = torch.cuda.get_rng_state(device)
+  return state
+
+
+@contextmanager
+def _post_margin_rng(fitted: FittedCell) -> Iterator[None]:
+  """Run a block from the cell's stored random state, then restore the last.
+
+  The CUDA state is restored only on a GPU, and only when one was stored: a
+  cell fitted on the CPU and extended on a GPU draws nothing from it that
+  the CPU run did.
+  """
+  cuda = fitted.device.type == "cuda"
+  with torch.random.fork_rng(devices=[fitted.device] if cuda else []):
+    torch.set_rng_state(fitted.rng_state["cpu"])
+    stored = fitted.rng_state.get("cuda")
+    if cuda and stored is not None and stored.numel():
+      torch.cuda.set_rng_state(stored, fitted.device)
+    yield
+
+
+def _fit_arm(
+  fitted: FittedCell, config: StudyConfig, base_seed: int, spec: ArmSpec
+) -> list[Arm]:
+  """Fit one arm on every copula backend, from the stored random state."""
+  cell = fitted.cell
+  seed = member_seed(cell, config, base_seed, spec.decomposition)
+  arms: list[Arm] = []
+  with _post_margin_rng(fitted):
+    for backend in config.copula_backends_for(cell.backend):
+      arms.append(_fit_members(fitted, config, spec, backend, seed))
+      release_gpu()
+  return arms
+
+
+def _fit_arms(
+  fitted: FittedCell,
+  config: StudyConfig,
+  base_seed: int,
+  skip: Collection[str] = (),
+) -> None:
+  """Fit every arm of a cell on its copula-scale data, in place.
+
+  The TLL vine and the independence copula draw nothing from the global
+  random state and read nothing a mixture arm leaves, so they are fitted
+  whichever mixture arms are skipped.
+  """
   cell = fitted.cell
   for decomposition in config.decompositions_at(cell.d):
-    seed = member_seed(cell, config, base_seed, decomposition)
-    for backend in config.copula_backends_for(cell.backend):
-      fitted.arms.append(
-        _fit_members(fitted, config, decomposition, backend, seed)
-      )
-      release_gpu()
+    spec = ArmSpec(decomposition)
+    if decomposition in skip:
+      fitted.pending.append(spec)
+      continue
+    fitted.arms.extend(_fit_arm(fitted, config, base_seed, spec))
   if cell.setting == "unconditional" and TLL in config.references:
     fitted.arms.append(_fit_tll(fitted, config.eps))
   if config.independence:
@@ -1107,29 +1370,7 @@ def _fit_series(
   every step's transform and log density, read off the forecast issued from
   the steps before it -- is timed with its fit, as it is what the fit costs.
   """
-  spec = config.forecasting
-  if spec is None:
-    raise ValueError("a forecasting cell needs the study's forecasting table")
-  with timer.step("data"):
-    truth = cast("SeriesTruth", draw_truth(cell, seeds["truth"], truths))
-    _check_series(truth, cell.dgp.label, cell.d)
-    generator = torch.Generator().manual_seed(seeds["series"])
-    y, known = truth.simulate(cell.n + spec.test_steps, generator)
-  rows = torch.arange(cell.n, cell.n + spec.test_steps)
-  # Past-only columns follow the known ones, which is where a forecaster
-  # expects them.
-  x = known if spec.history == "pit" else torch.cat([known, y], dim=1)
-  with timer.step("truth_eval"):
-    law = truth.one_step_law(y, known)
-    u_true = law.margin_cdf(y).clamp(_TRIM, 1.0 - _TRIM)
-    test = TestDesign(
-      x=x[rows],
-      y=y[rows],
-      true_logpdf=law.logpdf(y)[rows],
-      u_true=u_true[rows],
-      true_copula_logpdf=law.copula_logpdf(u_true)[rows],
-      true_margin_logpdf=law.margin_logpdf(y)[rows],
-    )
+  truth, y, x, rows, test = _series_design(cell, config, seeds, timer, truths)
   y_dev, x_dev = y.to(device), x.to(device)
   margins = [
     create_backend(
@@ -1174,6 +1415,44 @@ def _fit_series(
     margin_logs=logs.detach().cpu(),
     test_rows=rows,
   )
+
+
+def _series_design(
+  cell: Cell,
+  config: StudyConfig,
+  seeds: dict[str, int],
+  timer: StepTimer,
+  truths: Truths,
+) -> tuple[SeriesTruth, torch.Tensor, torch.Tensor, torch.Tensor, TestDesign]:
+  """Simulate a forecasting cell's series and its truth at the test steps.
+
+  Returns the truth, the series ``y``, the covariates every regression
+  conditions on, the test steps' rows and the test design.
+  """
+  spec = config.forecasting
+  if spec is None:
+    raise ValueError("a forecasting cell needs the study's forecasting table")
+  with timer.step("data"):
+    truth = cast("SeriesTruth", draw_truth(cell, seeds["truth"], truths))
+    _check_series(truth, cell.dgp.label, cell.d)
+    generator = torch.Generator().manual_seed(seeds["series"])
+    y, known = truth.simulate(cell.n + spec.test_steps, generator)
+  rows = torch.arange(cell.n, cell.n + spec.test_steps)
+  # Past-only columns follow the known ones, which is where a forecaster
+  # expects them.
+  x = known if spec.history == "pit" else torch.cat([known, y], dim=1)
+  with timer.step("truth_eval"):
+    law = truth.one_step_law(y, known)
+    u_true = law.margin_cdf(y).clamp(_TRIM, 1.0 - _TRIM)
+    test = TestDesign(
+      x=x[rows],
+      y=y[rows],
+      true_logpdf=law.logpdf(y)[rows],
+      u_true=u_true[rows],
+      true_copula_logpdf=law.copula_logpdf(u_true)[rows],
+      true_margin_logpdf=law.margin_logpdf(y)[rows],
+    )
+  return truth, y, x, rows, test
 
 
 def _margin_icdf(
@@ -1408,8 +1687,116 @@ def score_cell(
     }
     for j in range(cell.d)
   ]
-  tables = [cells, pits, _member_rows(fitted), scores, fitted.timer.rows]
+  arms = _arm_rows(fitted, config, added=False)
+  tables = [cells, pits, _member_rows(fitted), scores, fitted.timer.rows, arms]
   return tables, [_points(fitted), _pointwise(fitted)]
+
+
+def _arm_rows(fitted: FittedCell, config: StudyConfig, *, added: bool) -> Rows:
+  """The ``arms`` rows: every arm fitted, then every arm pending."""
+  provenance = code_provenance()
+  finished = datetime.now().astimezone().isoformat(timespec="seconds")
+  labels = {**fitted.cell.axes()}
+  rows: Rows = [
+    {
+      **labels,
+      "decomposition": arm.decomposition,
+      "copula_backend": arm.copula_backend,
+      "training": None if arm.spec is None else arm.spec.training,
+      "arm_key": None if arm.spec is None else arm.spec.key,
+      "status": "done",
+      "added": added,
+      "commit": provenance["npcc_commit"],
+      "uncommitted": json.dumps(provenance["uncommitted"]),
+      "device": str(fitted.device),
+      "device_name": fitted.timer.device_name,
+      "finished": finished,
+    }
+    for arm in fitted.arms
+  ]
+  rows.extend(
+    {
+      **labels,
+      "decomposition": spec.label,
+      "copula_backend": backend,
+      "training": spec.training,
+      "arm_key": spec.key,
+      "status": "pending",
+      "added": False,
+      "commit": None,
+      "uncommitted": None,
+      "device": None,
+      "device_name": None,
+      "finished": None,
+    }
+    for spec in fitted.pending
+    for backend in config.copula_backends_for(fitted.cell.backend)
+  )
+  return rows
+
+
+def _copula_data(fitted: FittedCell) -> dict[str, np.ndarray]:
+  """What :func:`add_arms` reads back of a cell; see :func:`read_copula_data`."""
+  n, d = int(fitted.u.shape[0]), fitted.cell.d
+  folds = fitted.margin_folds
+  if folds is None:
+    folds = torch.full((n, d), -1, dtype=torch.long)
+  provenance = code_provenance()
+  rows = fitted.test_rows
+  return {
+    "u": fitted.u.detach().cpu().numpy(),
+    "x": fitted.x.detach().cpu().numpy(),
+    "u_test": fitted.u_test.detach().cpu().numpy(),
+    "margin_logs": fitted.margin_logs.numpy(),
+    "margin_folds": folds.cpu().numpy(),
+    "test_rows": np.zeros(0, np.int64) if rows is None else rows.numpy(),
+    "rng_cpu": fitted.rng_state["cpu"].numpy(),
+    "rng_cuda": fitted.rng_state.get(
+      "cuda", torch.zeros(0, dtype=torch.uint8)
+    ).numpy(),
+    "commit": np.array(provenance["npcc_commit"] or ""),
+    "device": np.array(str(fitted.device)),
+  }
+
+
+def read_copula_data(cell_dir: Path) -> dict[str, np.ndarray] | None:
+  """Read what a cell's arms were fitted and scored on, as it was written.
+
+  Parameters
+  ----------
+  cell_dir : pathlib.Path
+      The cell's directory, ``out/cells/<key>``.
+
+  Returns
+  -------
+  dict of str to numpy.ndarray, or None
+      ``None`` for a cell written before the file existed. Otherwise
+      ``u``, ``(n, d)``, the margins' out-of-fold transforms of the
+      training rows exactly as every arm received them -- in a forecasting
+      cell, of the whole series, warm-up rows missing; ``x``, the
+      covariates the arms condition on, a column-less array
+      unconditionally; ``u_test`` and ``margin_logs``, ``(n_test, d)``,
+      the margins' transforms and log densities at the test points;
+      ``margin_folds``, ``(n, d)``, each training row's fold per margin,
+      ``-1`` where read in sample or ahead; ``test_rows``, the test steps'
+      rows of a series, empty otherwise; ``rng_cpu`` and ``rng_cuda``, the
+      global random state every mixture arm starts from, the latter empty
+      off a GPU; and ``commit`` and ``device``, what the margins were
+      fitted with.
+  """
+  path = cell_dir / COPULA_DATA
+  if not path.exists():
+    return None
+  with np.load(path, allow_pickle=False) as stored:
+    return {name: stored[name] for name in stored.files}
+
+
+def _write_copula_data(cell_dir: Path, fitted: FittedCell) -> None:
+  """Write :data:`COPULA_DATA`, whole or not at all."""
+  partial = cell_dir / f".{COPULA_DATA}.partial"
+  with partial.open("wb") as f:
+    np.savez(f, **_copula_data(fitted))
+  os.replace(partial, cell_dir / COPULA_DATA)
 
 
 def compute_cell(
@@ -1421,6 +1808,7 @@ def compute_cell(
   cell_dir: Path | None = None,
   fmt: str = "parquet",
   truths: Truths = DGPS,
+  skip: Collection[str] = (),
 ) -> list[Rows]:
   """Fit and score one cell: what the sweep runs for each.
 
@@ -1442,6 +1830,8 @@ def compute_cell(
       ``"parquet"`` or ``"csv"``.
   truths : Truths, optional
       The DGP factory and test design.
+  skip : collection of str, default=()
+      Decompositions not to fit, left pending in the ``arms`` table.
 
   Returns
   -------
@@ -1449,11 +1839,12 @@ def compute_cell(
       One list of rows per entry of :data:`TABLES`, in order.
   """
   fitted = fit_cell(
-    cell, config, base_seed=base_seed, device=device, truths=truths
+    cell, config, base_seed=base_seed, device=device, truths=truths, skip=skip
   )
   tables, cell_tables = score_cell(fitted, config, base_seed=base_seed)
   if cell_dir is not None:
     cell_dir.mkdir(parents=True, exist_ok=True)
+    _write_copula_data(cell_dir, fitted)
     for name, frame in zip(CELL_TABLES, cell_tables, strict=True):
       write_table(frame, cell_dir / name, fmt)
   del fitted
@@ -1484,6 +1875,302 @@ def read_cell_tables(
   return {name: read_table(root / name, fmt) for name in CELL_TABLES}
 
 
+def _arm_order(config: StudyConfig, cell: Cell) -> list[tuple[str, str]]:
+  """The study's arms of a cell, as (decomposition, copula backend), in the
+  order a run without skips fits them."""
+  backends = config.copula_backends_for(cell.backend)
+  order = [(g, b) for g in config.decompositions_at(cell.d) for b in backends]
+  if cell.setting == "unconditional" and TLL in config.references:
+    order.append(("vine", TLL))
+  if config.independence:
+    order.append((INDEPENDENCE, NO_BACKEND))
+  return order
+
+
+def _in_arm_order(
+  frame: pd.DataFrame, order: list[tuple[str, str]]
+) -> pd.DataFrame:
+  """A cell's rows, arm by arm in ``order``; any other arm after, as found.
+
+  The sort is stable, so the rows within an arm keep their order, and a cell
+  whose arm was added later holds its rows where a run without skips puts
+  them.
+  """
+  if frame.empty:
+    return frame
+  position = {arm: i for i, arm in enumerate(order)}
+  arms = zip(frame["decomposition"], frame["copula_backend"], strict=True)
+  rank = [position.get((str(g), str(b)), len(order)) for g, b in arms]
+  ordered = frame.assign(_rank=rank).sort_values("_rank", kind="stable")
+  return ordered.drop(columns="_rank").reset_index(drop=True)
+
+
+def _write_whole(frame: pd.DataFrame, base: Path, fmt: str) -> None:
+  """Write a table through a temporary file, so it is never half written."""
+  suffix = ".parquet" if fmt == "parquet" else ".csv"
+  partial = base.with_name(f".{base.name}.partial")
+  write_table(frame, partial, fmt)
+  os.replace(partial.with_suffix(suffix), base.with_suffix(suffix))
+
+
+def _arm_records(cell_dir: Path, fmt: str) -> pd.DataFrame:
+  """A finished cell's ``arms`` table; one built from its ``scores`` for a
+  cell written before that table existed, every arm in it done."""
+  arms = read_table(cell_dir / "arms", fmt)
+  if not arms.empty:
+    return arms
+  scores = read_table(cell_dir / "scores", fmt)
+  if scores.empty:
+    return pd.DataFrame(columns=["decomposition", "copula_backend", "status"])
+  pairs = scores[["decomposition", "copula_backend"]].drop_duplicates()
+  return pairs.assign(status="done", arm_key=None).reset_index(drop=True)
+
+
+def pending_arms(out: Path, key: str, fmt: str = "parquet") -> list[str]:
+  """The arms a finished cell holds as pending, by label.
+
+  Parameters
+  ----------
+  out : pathlib.Path
+      The run's output directory.
+  key : str
+      The cell's key.
+  fmt : str, default="parquet"
+      The run's table format.
+
+  Returns
+  -------
+  list of str
+      Each pending arm's label once, in table order; empty for a cell every
+      arm of which is fitted, or one not finished.
+  """
+  cell_dir = out / "cells" / key
+  if not (cell_dir / "DONE").exists():
+    return []
+  arms = _arm_records(cell_dir, fmt)
+  pending = arms.loc[arms["status"] == "pending", "decomposition"]
+  return list(dict.fromkeys(str(g) for g in pending))
+
+
+def _refit_inputs(
+  cell: Cell,
+  config: StudyConfig,
+  base_seed: int,
+  device: torch.device,
+  truths: Truths,
+  data: dict[str, np.ndarray],
+) -> FittedCell:
+  """A finished cell as its arms saw it, its margins read back, not refitted.
+
+  The truth, the training covariates and the test design are drawn again
+  from the cell's seeds, on CPU generators; the transforms, the margins'
+  log densities and the random state are those stored.
+  """
+  seeds = cell_seeds(cell, config, base_seed)
+  timer = StepTimer(device, cell.axes())
+  rows: torch.Tensor | None = None
+  truth: ConditionalDGP | SeriesTruth
+  if cell.setting == "forecasting":
+    truth, y, x, rows, test = _series_design(cell, config, seeds, timer, truths)
+  else:
+    truth, x, y = _iid_sample(cell, seeds, timer, truths)
+    test = _test_design(truth, config, seeds["test"], timer, truths.test_points)
+  if not torch.equal(x, torch.from_numpy(data["x"])):
+    raise ValueError(
+      f"cell {cell.key} must draw again the covariates its arms were fitted "
+      "on to add an arm; the stored ones differ. The truth or its sampler "
+      "changed since the cell was computed: compute the cell afresh."
+    )
+  state = {"cpu": torch.from_numpy(data["rng_cpu"])}
+  if data["rng_cuda"].size:
+    state["cuda"] = torch.from_numpy(data["rng_cuda"])
+  return FittedCell(
+    cell=cell,
+    seeds=seeds,
+    timer=StepTimer(device, cell.axes()),
+    device=device,
+    truth=truth,
+    x=x,
+    y=y,
+    test=test,
+    margins=[],
+    u=torch.from_numpy(data["u"]).to(device),
+    u_test=torch.from_numpy(data["u_test"]).to(device),
+    margin_logs=torch.from_numpy(data["margin_logs"]),
+    test_rows=rows,
+    rng_state=state,
+  )
+
+
+def _add_arm(
+  fitted: FittedCell,
+  config: StudyConfig,
+  base_seed: int,
+  spec: ArmSpec,
+  cell_dir: Path,
+  fmt: str,
+) -> None:
+  """Fit one arm on a finished cell and write its rows into the cell's tables.
+
+  An earlier attempt's rows of the arm are replaced, and the ``arms`` table
+  is written last, so an interruption leaves the arm pending and the next
+  attempt starts it again.
+  """
+  fitted.timer = StepTimer(fitted.device, fitted.cell.axes())
+  fitted.arms = _fit_arm(fitted, config, base_seed, spec)
+  fitted.pending = []
+  with fitted.timer.step("score", decomposition=spec.label):
+    scores = _score_rows(fitted, config)
+  new = {
+    "members": pd.DataFrame(_member_rows(fitted)),
+    "scores": pd.DataFrame(scores),
+    "timing": pd.DataFrame(fitted.timer.rows),
+    "pointwise": _pointwise(fitted),
+    "arms": pd.DataFrame(_arm_rows(fitted, config, added=True)),
+  }
+  backends = set(config.copula_backends_for(fitted.cell.backend))
+  order = _arm_order(config, fitted.cell)
+  for name, rows in new.items():
+    base = cell_dir / name
+    old = (
+      read_table(base, fmt) if name != "arms" else _arm_records(cell_dir, fmt)
+    )
+    if not old.empty:
+      # A step of the arm on no one backend, its scoring, has none.
+      on = old["copula_backend"].isin(backends) | old["copula_backend"].isna()
+      old = old[~((old["decomposition"] == spec.label) & on)]
+    frame = pd.concat([old, rows], ignore_index=True)
+    if name != "timing":
+      frame = _in_arm_order(frame, order)
+    _write_whole(frame, base, fmt)
+
+
+def add_arms(
+  config: StudyConfig,
+  run: RunConfig,
+  arms: Sequence[ArmSpec] = (),
+  *,
+  skip: Collection[str] = (),
+  truths: Truths = DGPS,
+  reps: Collection[int] | None = None,
+) -> int:
+  """Fit arms on finished cells, on their stored margins, and add their rows.
+
+  A cell is finished once its ``DONE`` marker is written. Each of
+  ``arms`` is added to every finished cell that lacks it, and every arm a
+  cell holds as pending is added unless ``skip`` names its decomposition.
+  An arm already fitted with the same settings -- the same
+  :attr:`ArmSpec.key` -- is left alone, so a finished arm is never fitted
+  twice and an interrupted call is resumed by calling it again.
+
+  An arm is fitted as :func:`fit_cell` fits it: on the transforms, the
+  covariates and the random state stored with the cell
+  (:func:`read_copula_data`), with the members :func:`member_seed` draws
+  for its decomposition, so an arm skipped and added later is the arm a run
+  without skips fits, and two trainings of one arm differ in their
+  training alone. The truth and the test design are drawn again from the
+  cell's seeds. Its rows go into the cell's ``members``, ``scores``,
+  ``timing``, ``pointwise`` and ``arms`` tables; the last records the
+  code, device and time it was fitted with. Nothing is timed for the
+  sampling of :attr:`StudyConfig.sample_draws`, which needs the margins.
+
+  Parameters
+  ----------
+  config : StudyConfig
+      The study the cells were computed under; its signature must match the
+      output directory's.
+  run : RunConfig
+      The output directory, format, device, base seed and shard; the cells
+      a shard owns are those :func:`run_study` gives it.
+  arms : sequence of ArmSpec, default=()
+      The arms to add wherever a finished cell lacks them.
+  skip : collection of str, default=()
+      Decompositions whose pending arms are left pending.
+  truths : Truths, optional
+      The DGP factory and test design.
+  reps : collection of int, or None, default=None
+      Only these replicates' cells; ``None`` for all.
+
+  Returns
+  -------
+  int
+      The number of arms added, over cells.
+
+  Raises
+  ------
+  ValueError
+      If a cell holds an arm of the same label fitted with other settings,
+      or no longer draws the covariates its arms were fitted on.
+  """
+  if run.device is None and config.device is not None:
+    run = replace(run, device=config.device)
+  guard_manifest(
+    run.out, config.signature(run.base_seed), study=config.name, resume=True
+  )
+  device = resolve_device(run.device)
+  cells = resolve_cells(config, run.base_seed, truths, reps=reps)
+  if run.shard is not None:
+    index, count = run.shard
+    cells = [c for position, c in enumerate(cells) if position % count == index]
+  added = 0
+  for cell in cells:
+    cell_dir = run.out / "cells" / cell.key
+    if not (cell_dir / "DONE").exists():
+      continue
+    records = _arm_records(cell_dir, run.fmt)
+    wanted = list(arms)
+    pending = records.loc[records["status"] == "pending", "decomposition"]
+    for label in dict.fromkeys(str(g) for g in pending):
+      spec = ArmSpec.from_label(label)
+      if spec.decomposition not in skip and spec not in wanted:
+        wanted.append(spec)
+    todo = [s for s in wanted if not _holds(records, s, cell.key)]
+    if not todo:
+      continue
+    data = read_copula_data(cell_dir)
+    if data is None:
+      logger.warning(
+        "cell %s holds no %s, written before arms could be added; it keeps "
+        "the arms it has, without %s",
+        cell.key,
+        COPULA_DATA,
+        [s.label for s in todo],
+      )
+      continue
+    fitted = _refit_inputs(cell, config, run.base_seed, device, truths, data)
+    for spec in todo:
+      _add_arm(fitted, config, run.base_seed, spec, cell_dir, run.fmt)
+      records = _arm_records(cell_dir, run.fmt)
+      added += 1
+      logger.info("arm %s added to cell %s", spec.label, cell.key)
+    del fitted
+    release_gpu()
+  return added
+
+
+def _holds(records: pd.DataFrame, spec: ArmSpec, key: str) -> bool:
+  """Whether a cell's ``arms`` table holds ``spec`` fitted.
+
+  Raises
+  ------
+  ValueError
+      If it holds an arm of that label fitted with other settings.
+  """
+  mine = records[
+    (records["decomposition"] == spec.label) & (records["status"] == "done")
+  ]
+  if mine.empty:
+    return False
+  keys = {k for k in mine["arm_key"] if isinstance(k, str)}
+  if keys and keys != {spec.key}:
+    raise ValueError(
+      f"arm {spec.label!r} of cell {key} must be fitted with the settings it "
+      f"is named for; it was fitted with others (key {sorted(keys)}, now "
+      f"{spec.key}). Name the new training differently."
+    )
+  return True
+
+
 def run_study(
   config: StudyConfig,
   run: RunConfig,
@@ -1491,6 +2178,7 @@ def run_study(
   resume: bool = False,
   truths: Truths = DGPS,
   reps: Collection[int] | None = None,
+  skip: Collection[str] = (),
 ) -> tuple[dict[str, pd.DataFrame], float]:
   """Sweep every cell of a study, checkpointing each as it finishes.
 
@@ -1508,6 +2196,12 @@ def run_study(
   reps : collection of int, or None, default=None
       Compute only these replicates' cells; ``None`` computes them all. A
       shard, ``run.shard``, is then taken of these cells alone.
+  skip : collection of str, default=()
+      Decompositions not to fit in the cells computed now, recorded as
+      pending in each cell's ``arms`` table. Not part of the signature.
+      On a resume, the arms a finished cell holds as pending are added
+      first (:func:`add_arms`), except those ``skip`` names; a finished
+      cell is otherwise read back, never computed again.
 
   Returns
   -------
@@ -1519,6 +2213,8 @@ def run_study(
   check_dgps(config, truths)
   if run.device is None and config.device is not None:
     run = replace(run, device=config.device)
+  if resume and (run.out / "manifest.json").exists():
+    add_arms(config, run, skip=skip, truths=truths, reps=reps)
   cells_root = run.out / "cells"
   frames, wall = sweep(
     resolve_cells(config, run.base_seed, truths, reps=reps),
@@ -1530,6 +2226,7 @@ def run_study(
       cell_dir=cells_root / cell.key,
       fmt=run.fmt,
       truths=truths,
+      skip=skip,
     ),
     tables=TABLES,
     run=run,
@@ -1602,8 +2299,47 @@ def _present(frame: pd.DataFrame, columns: tuple[str, ...]) -> list[str]:
 _REPLICATE: tuple[str, ...] = ("setting", "dgp", "d", "n", "rep")
 
 
-def paired_summary(scores: pd.DataFrame, config: StudyConfig) -> pd.DataFrame:
+def pending_summary(arms: pd.DataFrame) -> pd.DataFrame:
+  """The arms pending in some cells: how many replicates wait for each.
+
+  Parameters
+  ----------
+  arms : pandas.DataFrame
+      The ``arms`` table.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per comparison (setting, DGP, ``d``, ``n``) and arm pending in
+      at least one cell: ``pending``, its replicates waiting, and ``cells``,
+      their keys; empty when no arm is pending.
+  """
+  if arms.empty or "status" not in arms.columns:
+    return pd.DataFrame()
+  pending = arms[arms["status"] == "pending"]
+  if pending.empty:
+    return pd.DataFrame()
+  keys = [c for c in _PAIR if c in pending.columns and c != "rep"]
+  keys += _present(pending, _ARM[:-1])
+  return cast(
+    "pd.DataFrame",
+    pending.groupby(keys, as_index=False, dropna=False).agg(
+      pending=("cell", "size"), cells=("cell", lambda c: " ".join(sorted(c)))
+    ),
+  )
+
+
+def paired_summary(
+  scores: pd.DataFrame,
+  config: StudyConfig,
+  *,
+  arms: pd.DataFrame | None = None,
+) -> pd.DataFrame:
   """Each arm's mean score and its paired difference from the reference.
+
+  A replicate whose reference arm is pending (``arms``) has no difference:
+  it is counted in ``ref_pending`` and enters neither ``diff_mean`` nor its
+  error, rather than being read as missing or as a zero difference.
 
   Parameters
   ----------
@@ -1611,6 +2347,8 @@ def paired_summary(scores: pd.DataFrame, config: StudyConfig) -> pd.DataFrame:
       The ``scores`` table.
   config : StudyConfig
       The study, whose reference arm is compared with.
+  arms : pandas.DataFrame, or None, optional
+      The ``arms`` table; ``None`` for none pending.
 
   Returns
   -------
@@ -1619,10 +2357,42 @@ def paired_summary(scores: pd.DataFrame, config: StudyConfig) -> pd.DataFrame:
       and arm: ``reps``, ``mean`` and ``se`` over replicates, and
       ``diff_mean`` and ``diff_se``, the mean and standard error of the
       arm's score less the reference's in the same replicate; ``nan``
-      without a reference.
+      without a reference. With ``arms``, ``ref_pending``: the replicates
+      whose reference arm is pending.
   """
   if scores.empty:
     return pd.DataFrame()
+  summary = _paired(scores, config)
+  reference = config.resolved_reference()
+  pending = pd.DataFrame() if arms is None else arms
+  if "status" in pending.columns:
+    pending = pending[pending["status"] == "pending"]
+  if reference is None or pending.empty:
+    if arms is not None:
+      summary["ref_pending"] = 0
+    return summary
+  waiting = pending[
+    (pending["backend"] == reference.backend)
+    & (pending["pit_folds"] == reference.pit_folds)
+    & (pending["decomposition"] == reference.decomposition)
+    & (pending["copula_backend"] == reference.copula_backend)
+  ]
+  if reference.context_length is not None and "context_length" in waiting:
+    waiting = waiting[
+      (waiting["context_length"] == reference.context_length)
+      & (waiting["native_levels"] == reference.native_levels)
+    ]
+  group = [c for c in _REPLICATE if c != "rep"]
+  counts = (
+    waiting.groupby(group, dropna=False)["rep"].nunique().rename("ref_pending")
+  )
+  summary = summary.merge(counts.reset_index(), on=group, how="left")
+  summary["ref_pending"] = summary["ref_pending"].fillna(0).astype(int)
+  return summary
+
+
+def _paired(scores: pd.DataFrame, config: StudyConfig) -> pd.DataFrame:
+  """:func:`paired_summary` without the pending count."""
   group = [c for c in _PAIR if c != "rep"]
   keys = [*group, *_present(scores, _ARM)]
   arms = cast(
@@ -1793,13 +2563,20 @@ def summarize_study(
   Returns
   -------
   dict of str to pandas.DataFrame
-      ``scores_summary``, from :func:`paired_summary`;
+      ``scores_summary``, from :func:`paired_summary`; ``pending_arms``,
+      from :func:`pending_summary`, where any cell holds an arm pending;
       ``timing_summary``, each step's seconds per cell -- summed over its
       members and variables -- summarized over replicates per arm; and,
       with test prefixes and ``out``, ``prefix_summary``, from
       :func:`prefix_summary`.
   """
-  summaries = {"scores_summary": paired_summary(tables["scores"], config)}
+  arms = tables.get("arms", pd.DataFrame())
+  summaries = {
+    "scores_summary": paired_summary(tables["scores"], config, arms=arms)
+  }
+  pending = pending_summary(arms)
+  if not pending.empty:
+    summaries["pending_arms"] = pending
   if out is not None and config.test_prefixes:
     summaries["prefix_summary"] = prefix_summary(
       tables["cells"], config, out, fmt

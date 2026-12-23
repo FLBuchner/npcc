@@ -23,7 +23,12 @@ import pandas as pd
 from npcc.experiments._study import code_provenance
 from npcc.experiments.study.config import load_study
 from npcc.experiments.summary.application import A1_TABLES, a1_tables
-from npcc.experiments.summary.collect import STUDY_TABLES, Collected, collect
+from npcc.experiments.summary.collect import (
+  STUDY_TABLES,
+  Collected,
+  collect,
+  pending_arms,
+)
 from npcc.experiments.summary.sanity import CHECK_AXES, check_cells
 from npcc.experiments.summary.simulation import (
   cell_costs,
@@ -63,7 +68,8 @@ def progress(collected: Collected, configs: Sequence[Path]) -> pd.DataFrame:
   -------
   pandas.DataFrame
       One row per cell of the checks' axes: ``expected`` and ``done``
-      replicates.
+      replicates, and ``partial``, those of the done that hold an arm
+      pending.
   """
   expected = pd.DataFrame(
     [
@@ -81,10 +87,19 @@ def progress(collected: Collected, configs: Sequence[Path]) -> pd.DataFrame:
   cells = collected.tables.get("cells", pd.DataFrame())
   if cells.empty:
     done = pd.Series(0, index=wanted.index, name="done")
+    partial = pd.Series(0, index=wanted.index, name="partial")
   else:
     finished = cells[cells["cell"].isin(collected.sources["cell"])]
     done = finished.groupby(axes, dropna=False).size().rename("done")
-  table = pd.concat([wanted, done], axis=1).fillna(0).astype(int)
+    waiting = pending_arms(collected)
+    held = set() if waiting.empty else set(waiting["cell"])
+    partial = (
+      finished[finished["cell"].isin(held)]
+      .groupby(axes, dropna=False)
+      .size()
+      .rename("partial")
+    )
+  table = pd.concat([wanted, done, partial], axis=1).fillna(0).astype(int)
   return table.reset_index()
 
 
@@ -155,6 +170,18 @@ def main(argv: list[str] | None = None) -> int:
       "seconds column and any of dgp, d, n and backend."
     ),
   )
+  parser.add_argument(
+    "--arm",
+    dest="arms",
+    action="append",
+    default=[],
+    metavar="LABEL",
+    help=(
+      "Read the arm of another training than the study's with this label, "
+      "such as vine-ranks, as an arm of its own; repeat for several. Every "
+      "other such arm is left out."
+    ),
+  )
   parser.add_argument("--format", dest="fmt", default="parquet")
   parser.add_argument(
     "--log-level",
@@ -174,7 +201,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.error("--out must lie outside every --in directory")
   application = args.study == "a1"
   collected = collect(
-    inputs, A1_TABLES if application else STUDY_TABLES, args.fmt, labels
+    inputs,
+    A1_TABLES if application else STUDY_TABLES,
+    args.fmt,
+    labels,
+    arms=args.arms,
   )
   logger.info(
     "%s: %d finished cells from %d directories",
@@ -197,6 +228,14 @@ def main(argv: list[str] | None = None) -> int:
       }
     )
     tables["cells"] = cell_costs(collected)
+    waiting = pending_arms(collected)
+    if not waiting.empty:
+      logger.warning(
+        "%d cells hold arms still pending, listed in pending_arms.csv; "
+        "they enter no difference with those arms",
+        waiting["cell"].nunique(),
+      )
+      tables["pending_arms"] = waiting
     if args.configs:
       tables["progress"] = progress(collected, args.configs)
   args.out.mkdir(parents=True, exist_ok=True)

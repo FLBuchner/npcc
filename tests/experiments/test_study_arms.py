@@ -1,0 +1,598 @@
+"""Skipping an arm of a cell now and adding it later, on the same margins.
+
+Hermetic: the truth is :mod:`tests.experiments._study_dgp`'s Gaussian law,
+and the margins and copulas are fitted by a linear-Gaussian backend that
+draws from the global torch generator on every fit, so an arm that started
+from another random state than a full run's would show in its numbers.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import replace
+from functools import partial
+from pathlib import Path
+from typing import Any, ClassVar, cast
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+
+from npcc.core import RosenblattChaincop, RosenblattVinecop, registry
+from npcc.core.margin import MarginOptions
+from npcc.experiments._study import RunConfig
+from npcc.experiments.dgps import sobol_test_points
+from npcc.experiments.study import cli, runner
+from npcc.experiments.study.config import (
+  DgpSpec,
+  ForecastingSpec,
+  ReferenceArm,
+  StudyConfig,
+)
+from npcc.experiments.summary import cli as summary_cli
+from npcc.experiments.summary.collect import collect, pending_arms
+from npcc.experiments.summary.simulation import s1_tables
+from tests.conftest import ARForecaster, LinearGaussianBackend
+from tests.experiments import _study_dgp
+
+TRUTHS = runner.Truths(
+  draw_dgp=_study_dgp.draw_dgp,
+  test_points=sobol_test_points,
+  draw_series=_study_dgp.draw_series,
+)
+
+#: The tables a full run and a run completed by an added arm must hold
+#: byte for byte; ``timing`` holds seconds and ``arms`` times and devices.
+SAME_TABLES = ("cells", "pits", "members", "scores", "pointwise", "points")
+
+
+class NoisyGaussian(LinearGaussianBackend):
+  """A linear-Gaussian fit whose spread moves with the global generator.
+
+  Each fit draws once from torch's global generator, as a backend that
+  initializes weights or subsamples without a generator of its own does.
+  """
+
+  fits: ClassVar[int] = 0
+
+  def _fit_model(self, x: torch.Tensor, z: torch.Tensor) -> None:
+    super()._fit_model(x, z)
+    NoisyGaussian.fits += 1
+    self._sd = self._sd * (1.0 + 0.01 * float(torch.rand(())))
+
+
+@pytest.fixture
+def noisy() -> Iterator[None]:
+  """Register ``"noisy-gaussian"`` for a test, its fits counted."""
+
+  def factory(**kwargs: object) -> NoisyGaussian:
+    margin = {
+      k: v for k, v in kwargs.items() if k in MarginOptions.__annotations__
+    }
+    return NoisyGaussian(**cast("MarginOptions", margin))
+
+  registry.register_backend("noisy-gaussian", factory)
+  NoisyGaussian.fits = 0
+  try:
+    yield
+  finally:
+    registry._REGISTRY.pop("noisy-gaussian", None)
+
+
+@pytest.fixture
+def training(monkeypatch: pytest.MonkeyPatch) -> str:
+  """Register a vine training, ``folds2``: the copula's two-fold fits."""
+  monkeypatch.setitem(runner.TRAININGS, "folds2", {"pit_folds": 2})
+  return "folds2"
+
+
+def _config(**changes: Any) -> StudyConfig:
+  base = StudyConfig(
+    name="arms",
+    settings=("unconditional", "iid"),
+    dims=(3,),
+    ns=(60,),
+    reps=1,
+    backends=("noisy-gaussian",),
+    dgps=(
+      DgpSpec("gauss", "gauss", unconditional_params={"fixed_x": {"x1": 0.5}}),
+    ),
+    k_max=2,
+    test_points=32,
+    test_prefixes=(16,),
+    references=("tll",),
+    noise_feature_seed=0,
+    device="cpu",
+  )
+  return replace(base, **changes)
+
+
+def _run(
+  config: StudyConfig, out: Path, *, resume: bool = True, **kwargs: Any
+) -> dict[str, pd.DataFrame]:
+  run = RunConfig(out=out, device="cpu", fmt="csv")
+  tables, _ = runner.run_study(
+    config, run, resume=resume, truths=TRUTHS, **kwargs
+  )
+  return tables
+
+
+def _add(config: StudyConfig, out: Path, *arms: runner.ArmSpec) -> int:
+  run = RunConfig(out=out, device="cpu", fmt="csv")
+  return runner.add_arms(config, run, arms, truths=TRUTHS)
+
+
+def _cells(out: Path) -> list[Path]:
+  return sorted(p for p in (out / "cells").iterdir() if p.is_dir())
+
+
+def _assert_same_cells(a: Path, b: Path) -> None:
+  """Every cell of ``a`` and ``b`` holds the same bytes in each table."""
+  assert [p.name for p in _cells(a)] == [p.name for p in _cells(b)]
+  for left, right in zip(_cells(a), _cells(b), strict=True):
+    for name in SAME_TABLES:
+      mine, theirs = left / f"{name}.csv", right / f"{name}.csv"
+      assert mine.read_bytes() == theirs.read_bytes(), (left.name, name)
+
+
+def _no_margin_fit(*args: object, **kwargs: object) -> None:
+  raise AssertionError("an added arm must not fit the margins")
+
+
+def _other_arms(frame: pd.DataFrame, label: str = "vine") -> pd.DataFrame:
+  """The rows of every arm but the ICL ``label`` arm; the TLL vine stays."""
+  mine = (frame["decomposition"] == label) & (frame["copula_backend"] != "tll")
+  return frame[~mine].reset_index(drop=True)
+
+
+@pytest.mark.usefixtures("noisy")
+def test_a_skipped_arm_leaves_every_other_arm_as_a_full_run_fits_it(
+  tmp_path: Path,
+) -> None:
+  """A cell computed without its vine must hold the full run's other arms.
+
+  The chain, the independence copula and the TLL vine are reported from the
+  run that skips the vine and compared with a vine added later. Were the
+  chain's numbers to depend on whether the vine ran -- the order of the fits,
+  the global random state one leaves the next -- the two would no longer pair.
+  """
+  config = _config()
+  joint = _run(config, tmp_path / "joint")
+  skipped = _run(config, tmp_path / "skip", skip=("vine",))
+  for name in ("cells", "pits"):
+    pd.testing.assert_frame_equal(joint[name], skipped[name])
+  for name in ("members", "scores"):
+    pd.testing.assert_frame_equal(
+      _other_arms(joint[name]), _other_arms(skipped[name])
+    )
+  assert "tll" in set(skipped["scores"]["copula_backend"])
+  icl = skipped["scores"][skipped["scores"]["copula_backend"] != "tll"]
+  assert "vine" not in set(icl["decomposition"])
+  for a, b in zip(
+    _cells(tmp_path / "joint"), _cells(tmp_path / "skip"), strict=True
+  ):
+    for name in ("points", "copula_data"):
+      if name == "points":
+        pd.testing.assert_frame_equal(
+          pd.read_csv(a / "points.csv"), pd.read_csv(b / "points.csv")
+        )
+        continue
+      mine, theirs = runner.read_copula_data(a), runner.read_copula_data(b)
+      assert mine is not None and theirs is not None
+      for key in ("u", "x", "u_test", "margin_logs", "rng_cpu"):
+        np.testing.assert_array_equal(mine[key], theirs[key])
+    pointwise = pd.read_csv(a / "pointwise.csv")
+    other = pd.read_csv(b / "pointwise.csv")
+    pd.testing.assert_frame_equal(_other_arms(pointwise), other)
+  arms = skipped["arms"]
+  pending = arms[arms["status"] == "pending"]
+  assert set(pending["decomposition"]) == {"vine"}
+  assert set(pending["copula_backend"]) == {"noisy-gaussian"}
+  assert len(pending) == len(skipped["cells"])
+
+
+@pytest.mark.usefixtures("noisy")
+def test_an_added_arm_is_the_arm_a_full_run_fits(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """A vine added to a finished cell must be the vine a full run reports.
+
+  Its members, scores and pointwise ratios must match the full run's to the
+  byte, with its rows where the full run puts them; anything else would make
+  a cell completed later a different experiment from one computed at once.
+  The margins must not be refitted: on a GPU a refit is not reproducible.
+  """
+  config = _config()
+  _run(config, tmp_path / "joint")
+  _run(config, tmp_path / "skip", skip=("vine",))
+  monkeypatch.setattr(runner, "_icl_margins", _no_margin_fit)
+  assert _add(config, tmp_path / "skip", runner.ArmSpec("vine")) == 2
+  _assert_same_cells(tmp_path / "joint", tmp_path / "skip")
+  for cell in _cells(tmp_path / "skip"):
+    arms = pd.read_csv(cell / "arms.csv")
+    vine = arms[
+      (arms["decomposition"] == "vine") & (arms["copula_backend"] != "tll")
+    ]
+    assert set(vine["status"]) == {"done"}
+    assert vine["added"].all()
+    assert vine["device"].iloc[0] == "cpu"
+    assert isinstance(vine["finished"].iloc[0], str)
+  assert _add(config, tmp_path / "skip", runner.ArmSpec("vine")) == 0
+
+
+@pytest.mark.usefixtures("noisy")
+def test_u_is_stored_as_the_chain_received_it(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """The stored transforms must be, bit for bit, those the chain was fitted on.
+
+  A vine added later is fitted on what is stored; a clamp, a feature
+  transform or a cast on the way to the file would fit it on other data than
+  the chain saw, and the chain less vine would compare two inputs.
+  """
+  seen: list[torch.Tensor] = []
+  fit = RosenblattChaincop.fit
+
+  def spy(
+    self: RosenblattChaincop, data: torch.Tensor, *args: Any, **kw: Any
+  ) -> Any:
+    seen.append(data.detach().clone())
+    return fit(self, data, *args, **kw)
+
+  monkeypatch.setattr(RosenblattChaincop, "fit", spy)
+  config = _config(settings=("iid",), references=())
+  _run(config, tmp_path, skip=("vine",))
+  (cell,) = _cells(tmp_path)
+  stored = runner.read_copula_data(cell)
+  assert stored is not None
+  assert stored["u"].dtype == np.float64
+  for u in seen:
+    np.testing.assert_array_equal(u.numpy(), stored["u"])
+  folds = stored["margin_folds"]
+  assert folds.shape == stored["u"].shape
+  assert set(np.unique(folds)) == set(range(5))
+  assert stored["commit"].dtype.kind == "U"
+
+
+@pytest.mark.usefixtures("noisy")
+def test_a_resume_adds_the_pending_arm_and_recomputes_no_cell(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """A resume without the skip must add the pending vine, not redo the cell.
+
+  Taking the cell for finished would leave its vine out of every table
+  silently; recomputing it would refit the margins, which on a GPU gives
+  other numbers than the chain's, and spend the cell's cost again.
+  """
+  config = _config(settings=("iid",), references=())
+  joint = _run(config, tmp_path / "joint")
+  _run(config, tmp_path / "skip", skip=("vine",))
+  again = _run(config, tmp_path / "skip", skip=("vine",))
+  assert set(again["arms"]["status"]) == {"done", "pending"}
+  monkeypatch.setattr(runner, "_icl_margins", _no_margin_fit)
+  resumed = _run(config, tmp_path / "skip")
+  assert set(resumed["arms"]["status"]) == {"done"}
+  pd.testing.assert_frame_equal(joint["scores"], resumed["scores"])
+  pd.testing.assert_frame_equal(joint["members"], resumed["members"])
+  _assert_same_cells(tmp_path / "joint", tmp_path / "skip")
+  fits = NoisyGaussian.fits
+  _run(config, tmp_path / "skip")
+  assert NoisyGaussian.fits == fits
+
+
+@pytest.mark.usefixtures("noisy")
+def test_an_interrupted_skip_run_and_add_resume_to_the_full_run(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """Either step stopped midway must, run again, leave the full run's cells.
+
+  A skip run stopped inside a cell must compute that cell again; an added
+  arm stopped after some of its tables are written must leave the arm
+  pending, so the next attempt replaces its rows rather than appending a
+  second copy beside them.
+  """
+  config = _config(settings=("iid",), references=(), reps=2)
+  _run(config, tmp_path / "joint")
+  calls = {"n": 0}
+  fit_cell = runner.fit_cell
+
+  def stops(*args: Any, **kwargs: Any) -> runner.FittedCell:
+    calls["n"] += 1
+    if calls["n"] == 2:
+      raise KeyboardInterrupt
+    return fit_cell(*args, **kwargs)
+
+  monkeypatch.setattr(runner, "fit_cell", stops)
+  with pytest.raises(KeyboardInterrupt):
+    _run(config, tmp_path / "skip", skip=("vine",))
+  monkeypatch.setattr(runner, "fit_cell", fit_cell)
+  _run(config, tmp_path / "skip", skip=("vine",))
+
+  write = runner._write_whole
+
+  def stops_before_the_record(
+    frame: pd.DataFrame, base: Path, fmt: str
+  ) -> None:
+    if base.name == "arms":
+      raise KeyboardInterrupt
+    write(frame, base, fmt)
+
+  monkeypatch.setattr(runner, "_write_whole", stops_before_the_record)
+  with pytest.raises(KeyboardInterrupt):
+    _add(config, tmp_path / "skip", runner.ArmSpec("vine"))
+  monkeypatch.setattr(runner, "_write_whole", write)
+  (first,) = [c for c in _cells(tmp_path / "skip") if c.name.endswith("r0")]
+  assert runner.pending_arms(tmp_path / "skip", first.name, "csv") == ["vine"]
+  assert _add(config, tmp_path / "skip", runner.ArmSpec("vine")) == 2
+  _assert_same_cells(tmp_path / "joint", tmp_path / "skip")
+
+
+@pytest.mark.usefixtures("noisy")
+def test_two_trainings_of_a_vine_start_from_one_random_state(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, training: str
+) -> None:
+  """Every vine training of a cell must start from the state the margins left.
+
+  Two trainings compared on one cell pair their backends' randomness only if
+  both start from the same state; a vine started from whatever the last arm
+  left would differ from its sibling by the order they were added in.
+  """
+  starts: list[torch.Tensor] = []
+  fit = RosenblattVinecop.fit
+
+  def spy(self: RosenblattVinecop, *args: Any, **kw: Any) -> Any:
+    starts.append(torch.get_rng_state())
+    return fit(self, *args, **kw)
+
+  config = _config(settings=("iid",), references=())
+  _run(config, tmp_path / "joint")
+  joint_start = len(starts)
+  monkeypatch.setattr(RosenblattVinecop, "fit", spy)
+  _run(config, tmp_path / "skip", skip=("vine",))
+  assert len(starts) == joint_start == 0
+  _add(config, tmp_path / "skip", runner.ArmSpec("vine", training))
+  _add(config, tmp_path / "skip", runner.ArmSpec("vine"))
+  (cell,) = _cells(tmp_path / "skip")
+  stored = runner.read_copula_data(cell)
+  assert stored is not None
+  k = config.k_max
+  variant, own = starts[0], starts[k]
+  assert torch.equal(variant, own)
+  assert torch.equal(own, torch.from_numpy(stored["rng_cpu"]))
+  label = f"vine-{training}"
+  for name in ("members", "scores", "pointwise", "timing", "arms"):
+    frame = pd.read_csv(cell / f"{name}.csv")
+    assert label in set(frame["decomposition"]), name
+  arms = pd.read_csv(cell / "arms.csv")
+  mine = arms[arms["decomposition"] == label]
+  assert set(mine["training"]) == {training}
+  assert mine["arm_key"].iloc[0] == runner.ArmSpec("vine", training).key
+  assert mine["arm_key"].iloc[0] != runner.ArmSpec("vine").key
+  # The study's own vine is the full run's, whatever was added before it.
+  scores = pd.read_csv(cell / "scores.csv")
+  joint = pd.read_csv(_cells(tmp_path / "joint")[0] / "scores.csv")
+  pd.testing.assert_frame_equal(
+    scores[scores["decomposition"] != label].reset_index(drop=True), joint
+  )
+
+
+@pytest.mark.usefixtures("noisy")
+def test_an_arm_retrained_under_its_old_name_is_refused(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, training: str
+) -> None:
+  """A training whose settings changed must not pass for the arm fitted before.
+
+  Its rows would carry the same label as the old arm's, and a table would
+  mix two trainings under one name.
+  """
+  config = _config(settings=("iid",), references=())
+  _run(config, tmp_path, skip=("vine",))
+  _add(config, tmp_path, runner.ArmSpec("vine", training))
+  monkeypatch.setitem(runner.TRAININGS, training, {"pit_folds": 3})
+  with pytest.raises(ValueError, match="Name the new training differently"):
+    _add(config, tmp_path, runner.ArmSpec("vine", training))
+
+
+def test_an_arm_names_a_decomposition_and_a_registered_training(
+  training: str,
+) -> None:
+  """An arm a study cannot fit must be refused when it is named.
+
+  A misspelled decomposition or training would otherwise reach every cell
+  and fail there, or, worse, be added under a label no table expects.
+  """
+  assert runner.parse_arm("vine") == runner.ArmSpec("vine")
+  assert runner.parse_arm(f"vine:{training}").label == f"vine-{training}"
+  assert runner.ArmSpec.from_label(f"vine-{training}").training == training
+  with pytest.raises(ValueError, match="decomposition must be one of"):
+    runner.parse_arm("tree")
+  with pytest.raises(ValueError, match="training must be one of"):
+    runner.parse_arm("vine:ranks")
+
+
+@pytest.mark.usefixtures("noisy")
+def test_the_signature_holds_with_or_without_a_skip(tmp_path: Path) -> None:
+  """A skip is a run-time option: it must not change the study's signature.
+
+  Were it part of the signature, a resume without the skip -- the run that
+  adds the pending arms -- would refuse the checkpoint the skip run wrote.
+  """
+  config = _config(settings=("iid",), references=())
+  _run(config, tmp_path, skip=("vine",))
+  manifest = (tmp_path / "manifest.json").read_text()
+  assert config.signature(317) in manifest
+  _run(config, tmp_path)
+  assert (tmp_path / "manifest.json").read_text() == manifest
+
+
+@pytest.mark.usefixtures("noisy")
+def test_the_summaries_report_a_pending_vine_and_no_difference_with_it(
+  tmp_path: Path, training: str
+) -> None:
+  """A pending vine must be reported pending, never read as missing or zero.
+
+  The chain less vine of a cell without its vine would otherwise read as a
+  zero, or the cell drop out of the comparison unremarked. An arm of another
+  training must stay out of the tables unless asked for by its label.
+  """
+  config = _config(
+    settings=("iid",),
+    references=(),
+    reps=2,
+    reference=ReferenceArm("noisy-gaussian", "vine"),
+  )
+  out = tmp_path / "run"
+  _run(config, out, reps=(0,))
+  _run(config, out, reps=(1,), skip=("vine",))
+  tables = _run(config, out, skip=("vine",))
+  summary = runner.summarize_study(tables, config, out=out, fmt="csv")
+  chain = summary["scores_summary"]
+  chain = chain[chain["decomposition"] == "chain"]
+  assert set(chain["ref_pending"]) == {1}
+  assert set(chain["reps"]) == {2}
+  pending = summary["pending_arms"]
+  assert set(pending["decomposition"]) == {"vine"}
+  assert set(pending["pending"]) == {1}
+
+  collected = collect([out], fmt="csv")
+  waiting = pending_arms(collected)
+  assert list(waiting["rep"]) == [1]
+  s1b = s1_tables(collected)["table_s1b"]
+  assert set(s1b["units"]) == {1}
+
+  written = tmp_path / "summary"
+  assert (
+    summary_cli.main(
+      ["s1", "--in", str(out), "--out", str(written), "--format", "csv"]
+    )
+    == 0
+  )
+  listed = pd.read_csv(written / "pending_arms.csv")
+  assert list(listed["rep"]) == [1]
+
+  run = RunConfig(out=out, device="cpu", fmt="csv")
+  variant = runner.ArmSpec("vine", training)
+  runner.add_arms(config, run, [variant], skip=("vine",), truths=TRUTHS)
+  plain = collect([out], fmt="csv")
+  assert variant.label not in set(plain.tables["scores"]["decomposition"])
+  assert list(pending_arms(plain)["rep"]) == [1]
+  asked = collect([out], fmt="csv", arms=[variant.label])
+  assert variant.label in set(asked.tables["scores"]["decomposition"])
+
+
+@pytest.mark.usefixtures("noisy")
+def test_the_cli_skips_lists_and_adds_an_arm(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+  capsys: pytest.CaptureFixture[str],
+) -> None:
+  """``--skip-arms`` and ``--add-arm`` must reach the runner as documented.
+
+  A flag that parsed but did not reach the runner would compute full cells,
+  or add nothing, and report success either way.
+  """
+  monkeypatch.setattr(
+    cli, "run_study", partial(runner.run_study, truths=TRUTHS)
+  )
+  monkeypatch.setattr(cli, "add_arms", partial(runner.add_arms, truths=TRUTHS))
+  monkeypatch.setattr(
+    cli, "resolve_cells", partial(runner.resolve_cells, truths=TRUTHS)
+  )
+  path = tmp_path / "study.toml"
+  path.write_text(_TOML)
+  out = tmp_path / "out"
+  common = ["--config", str(path), "--out", str(out), "--format", "csv"]
+  assert cli.main([*common, "--skip-arms", "vine"]) == 0
+  assert cli.main([*common, "--list-cells"]) == 0
+  assert capsys.readouterr().out.rstrip().endswith("partial:vine")
+  assert cli.main([*common, "--add-arm", "vine"]) == 0
+  assert cli.main([*common, "--list-cells"]) == 0
+  assert capsys.readouterr().out.rstrip().endswith("\tdone")
+  assert cli.main([*common, "--resume"]) == 0
+  scores = pd.read_csv(out / "scores.csv")
+  assert "vine" in set(scores["decomposition"])
+  with pytest.raises(SystemExit):
+    cli.main([*common, "--skip-arms", "tree"])
+
+
+_TOML = """
+[study]
+name = "arms-cli"
+settings = ["iid"]
+d = [3]
+n = [60]
+reps = 1
+backends = ["noisy-gaussian"]
+k_max = 2
+test_points = 32
+
+[[study.dgp]]
+kind = "gauss"
+label = "gauss"
+
+[run]
+device = "cpu"
+"""
+
+
+class _Forecaster(ARForecaster):
+  """Forecasts ``Normal(0, 1)``, its spread moved by the global generator."""
+
+  phi = 0.0
+  beta = 0.0
+
+  def _forecast_windows(
+    self, targets: torch.Tensor, features: torch.Tensor, queries: torch.Tensor
+  ) -> torch.Tensor:
+    self.sigma = 1.0 + 0.01 * float(torch.rand(()))
+    return super()._forecast_windows(targets, features, queries)
+
+
+@pytest.fixture
+def forecasters(register_ar_forecaster: None) -> Iterator[None]:
+  """Register ``"noisy-forecaster"`` beside ``"ar-forecaster"``."""
+  registry.register_backend(
+    "noisy-forecaster",
+    _Forecaster,
+    supports_missing_history=True,
+    requires_chronological_history=True,
+    default_batch_size=registry.ONE_STEP_BATCH_SIZE,
+  )
+  try:
+    yield
+  finally:
+    registry._REGISTRY.pop("noisy-forecaster", None)
+
+
+@pytest.mark.usefixtures("forecasters")
+def test_a_forecasting_cell_takes_the_same_route(tmp_path: Path) -> None:
+  """A forecasting cell's vine, skipped and added, must be the full run's.
+
+  Its transforms span the whole series, warm-up rows missing, and its test
+  steps are read off the fit's own forecasts; storing only the training
+  part, or reading the test steps from another row, would score another
+  vine than the full run's.
+  """
+  config = StudyConfig(
+    name="arms-s3",
+    settings=("forecasting",),
+    dims=(3,),
+    ns=(60,),
+    reps=1,
+    backends=("ar-forecaster",),
+    copula_backends=("noisy-forecaster",),
+    dgps=(DgpSpec("ar", "ar"),),
+    k_max=2,
+    forecasting=ForecastingSpec(context_lengths=(8,), test_steps=20),
+    device="cpu",
+  )
+  _run(config, tmp_path / "joint")
+  _run(config, tmp_path / "skip", skip=("vine",))
+  (cell,) = _cells(tmp_path / "skip")
+  stored = runner.read_copula_data(cell)
+  assert stored is not None
+  assert np.isnan(stored["u"]).any()
+  assert stored["test_rows"].tolist() == list(range(60, 80))
+  assert _add(config, tmp_path / "skip", runner.ArmSpec("vine")) == 1
+  _assert_same_cells(tmp_path / "joint", tmp_path / "skip")
