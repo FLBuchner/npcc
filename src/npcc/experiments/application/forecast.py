@@ -300,7 +300,9 @@ def fit_mixtures(
   train = data[torch.as_tensor(series.training_rows())]
   # Drawn as S3 draws them: distinct structures, all of them when fewer
   # than k exist, as at d = 3.
-  structures = _draw_structures(train, cfg.k, cfg.base_seed, timer, cfg.backend)
+  structures = _draw_structures(
+    train, cfg.k, cfg.base_seed, timer, cfg.backend, "vine"
+  )
   vines = [RosenblattVinecop(None, s, device=device) for s in structures]
   mixtures = {
     "chain-mixture": RosenblattMixture(
