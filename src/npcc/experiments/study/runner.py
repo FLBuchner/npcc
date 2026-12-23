@@ -35,9 +35,13 @@ by one, so each is timed. The simplified vine, ``"svine"``, draws the vine's
 structures from the vine's seed and differs from it only in what its pairs
 beyond the first tree condition on: the covariates alone
 (:class:`~pyvinecopulib.core.SimplifiedContext`), not the conditioning
-values as well. Every member's log ratio to the truth at every test
-point is kept, and the mixture of the first ``k`` members is scored for
-every ``k`` up to the number drawn: its log ratio is the log-mean-exp of
+values as well. The recalibrated independence copula, ``"recal"``, is one
+member of ``d`` factors, each a chain factor of one copula score on the
+covariates alone
+(:class:`~npcc.experiments.study._recal.RecalibratedIndependence`). Every
+member's log ratio to the truth at every test point is kept, and the
+mixture of the first ``k`` members is scored for every ``k`` up to the
+number drawn: its log ratio is the log-mean-exp of
 theirs, so the whole curve over ``k`` comes from one fit.
 
 **Forecasting.** A forecasting cell's truth is a simulated series
@@ -114,6 +118,7 @@ from npcc.experiments.dgps import (
   draw_series_dgp,
   sobol_test_points,
 )
+from npcc.experiments.study._recal import RecalibratedIndependence
 from npcc.experiments.study._timing import StepTimer
 from npcc.experiments.study.config import (
   DECOMPOSITIONS,
@@ -128,7 +133,11 @@ __all__ = [
   "COPULA_DATA",
   "DGPS",
   "INDEPENDENCE",
+  "MARGIN_REFIT",
+  "MARGIN_SOURCES",
   "NO_BACKEND",
+  "RECAL",
+  "REFIT_TOLERANCE",
   "SERIES_KINDS",
   "TABLES",
   "TRAININGS",
@@ -177,8 +186,9 @@ logger = logging.getLogger(__name__)
 #:   mean over the test points and its standard error;
 #: - ``timing``: one row per timed step;
 #: - ``arms``: one row per arm, its status -- ``done``, or ``pending`` for an
-#:   arm a run skipped (``skip`` of :func:`run_study`) -- and the code,
-#:   device and time it was fitted with; see :func:`add_arms`.
+#:   arm a run skipped (``skip`` of :func:`run_study`) -- the margins it was
+#:   fitted on, and the code, device and time it was fitted with; see
+#:   :func:`add_arms`.
 TABLES: tuple[str, ...] = (
   "cells",
   "pits",
@@ -201,12 +211,27 @@ CELL_TABLES: tuple[str, ...] = ("points", "pointwise")
 
 #: The decomposition and copula backend of the independence copula's arm.
 INDEPENDENCE = "independence"
+#: The recalibrated independence copula's decomposition.
+RECAL = "recal"
 NO_BACKEND = "none"
 
 #: The file in each cell's directory holding what an arm is fitted and scored
 #: on, so that one can be added to the cell later without refitting its
 #: margins; see :func:`read_copula_data`.
 COPULA_DATA = "copula_data.npz"
+
+#: The table an arm added on refitted margins leaves in its cell's directory:
+#: per test point, each margin's stored log density, ``margin_logpdf_<j>``,
+#: beside the refit's, ``refit_margin_logpdf_<j>``; see :func:`add_arms`.
+MARGIN_REFIT = "margin_refit"
+
+#: The largest change in the summed margin KL a refit of a cell's margins
+#: may make for an arm to be added on it.
+REFIT_TOLERANCE = 0.005
+
+#: Where an arm's margins come from, in the ``arms`` table: fitted with the
+#: cell, read back from :data:`COPULA_DATA`, or fitted again.
+MARGIN_SOURCES: tuple[str, ...] = ("fitted", "stored", "refit")
 
 #: The vine trainings an arm may be added with besides the study's own, by
 #: name: each the settings of :func:`copula_controls` it overrides. An arm of
@@ -723,7 +748,8 @@ def member_seed(
   base_seed : int
       The run's base seed.
   decomposition : str
-      ``"chain"``, ``"vine"`` or ``"svine"``.
+      ``"chain"``, ``"vine"``, ``"svine"`` or ``"recal"``; the last draws
+      nothing, so its seed is unused.
 
   Returns
   -------
@@ -743,8 +769,8 @@ class ArmSpec:
   Attributes
   ----------
   decomposition : str
-      ``"chain"``, ``"vine"`` or ``"svine"``; what its members are, and
-      what :func:`member_seed` draws them from.
+      ``"chain"``, ``"vine"``, ``"svine"`` or ``"recal"``; what its
+      members are, and what :func:`member_seed` draws them from.
   training : str, or None, default=None
       A key of :data:`TRAININGS`, or ``None`` for the study's own settings.
   """
@@ -1082,7 +1108,10 @@ def _fit_members(
   d = cell.d
   decomposition = spec.label
   members: list[Member] = []
-  if spec.decomposition == "chain":
+  if spec.decomposition == RECAL:
+    members.append(RecalibratedIndependence(d, device=device))
+    regressions = d
+  elif spec.decomposition == "chain":
     with timer.step(
       "structure", decomposition=decomposition, copula_backend=backend
     ):
@@ -1226,7 +1255,23 @@ def fit_cell(
   FittedCell
       The fitted cell; its timer holds every step so far.
   """
-  dev = resolve_device(device)
+  fitted = _fit_margins(cell, config, base_seed, resolve_device(device), truths)
+  _fit_arms(fitted, config, base_seed, skip)
+  return fitted
+
+
+def _fit_margins(
+  cell: Cell,
+  config: StudyConfig,
+  base_seed: int,
+  dev: torch.device,
+  truths: Truths,
+) -> FittedCell:
+  """Draw a cell's data and fit its margins, from the cell's seeds.
+
+  The cell's random state is the one the margins leave, so an arm fitted
+  from it is the arm a full run fits on these margins.
+  """
   seeds = cell_seeds(cell, config, base_seed)
   timer = StepTimer(dev, cell.axes())
   torch.manual_seed(seeds["torch"])
@@ -1253,7 +1298,6 @@ def fit_cell(
       margin_folds=_margin_folds(parts.margins, cell.n),
     )
   fitted.rng_state = _rng_state(dev)
-  _fit_arms(fitted, config, base_seed, skip)
   return fitted
 
 
@@ -1569,17 +1613,25 @@ def _member_rows(fitted: FittedCell) -> Rows:
       matrix = np.asarray(arm.vine.matrix).tolist()
       described = [(None, json.dumps(matrix))]
     else:
-      described = [
-        (json.dumps(m.order), None)
-        if isinstance(m, RosenblattChaincop)
-        else (None, json.dumps(np.asarray(m.matrix).tolist()))
-        for m in arm.members
-      ]
+      described = [_described(m) for m in arm.members]
     members.extend(
       {**labels, "member": j, "order": order, "structure": structure}
       for j, (order, structure) in enumerate(described)
     )
   return members
+
+
+def _described(member: Member) -> tuple[str | None, str | None]:
+  """A member's order and structure, as JSON; ``None`` where it has none.
+
+  Recalibrated independence is a chain with no order that means anything:
+  its factors condition on no other variable.
+  """
+  if isinstance(member, RecalibratedIndependence):
+    return None, None
+  if isinstance(member, RosenblattChaincop):
+    return json.dumps(member.order), None
+  return None, json.dumps(np.asarray(member.matrix).tolist())
 
 
 def _pointwise(fitted: FittedCell) -> pd.DataFrame:
@@ -1687,13 +1739,18 @@ def score_cell(
     }
     for j in range(cell.d)
   ]
-  arms = _arm_rows(fitted, config, added=False)
+  arms = _arm_rows(fitted, config, margins="fitted")
   tables = [cells, pits, _member_rows(fitted), scores, fitted.timer.rows, arms]
   return tables, [_points(fitted), _pointwise(fitted)]
 
 
-def _arm_rows(fitted: FittedCell, config: StudyConfig, *, added: bool) -> Rows:
-  """The ``arms`` rows: every arm fitted, then every arm pending."""
+def _arm_rows(fitted: FittedCell, config: StudyConfig, *, margins: str) -> Rows:
+  """The ``arms`` rows: every arm fitted, then every arm pending.
+
+  ``margins`` is where the fitted arms' margins come from, among
+  :data:`MARGIN_SOURCES`; an arm is ``added`` unless they were fitted with
+  the cell.
+  """
   provenance = code_provenance()
   finished = datetime.now().astimezone().isoformat(timespec="seconds")
   labels = {**fitted.cell.axes()}
@@ -1706,7 +1763,8 @@ def _arm_rows(fitted: FittedCell, config: StudyConfig, *, added: bool) -> Rows:
       "settings": None if arm.spec is None else json.dumps(arm.spec.settings),
       "arm_key": None if arm.spec is None else arm.spec.key,
       "status": "done",
-      "added": added,
+      "added": margins != "fitted",
+      "margins": margins,
       "commit": provenance["npcc_commit"],
       "uncommitted": json.dumps(provenance["uncommitted"]),
       "device": str(fitted.device),
@@ -1725,6 +1783,7 @@ def _arm_rows(fitted: FittedCell, config: StudyConfig, *, added: bool) -> Rows:
       "arm_key": spec.key,
       "status": "pending",
       "added": False,
+      "margins": None,
       "commit": None,
       "uncommitted": None,
       "device": None,
@@ -2006,6 +2065,63 @@ def _refit_inputs(
   )
 
 
+def _refit_margins(
+  cell: Cell,
+  config: StudyConfig,
+  base_seed: int,
+  device: torch.device,
+  truths: Truths,
+) -> FittedCell:
+  """A finished cell's margins fitted again, for a cell that stored none."""
+  fitted = _fit_margins(cell, config, base_seed, device, truths)
+  # An arm reads the transforms and log densities alone; the margins' models
+  # are released, as a cell read back from storage holds none.
+  fitted.margins = []
+  return fitted
+
+
+def _check_refit(
+  fitted: FittedCell,
+  cell_dir: Path,
+  fmt: str,
+  tolerance: float = REFIT_TOLERANCE,
+) -> None:
+  """Write the stored and refitted margin log densities; refuse a far refit.
+
+  Each margin's KL is the mean of its true less its fitted log density over
+  the test points, so the refit moves the summed margin KL by the mean of
+  the stored less the refitted sum.
+  """
+  d = fitted.cell.d
+  points = read_table(cell_dir / "points", fmt).sort_values("test_index")
+  names = [f"margin_logpdf_{j}" for j in range(d)]
+  stored = points[names].to_numpy(dtype=np.float64)
+  refit = fitted.margin_logs.numpy()
+  if stored.shape != refit.shape:
+    raise ValueError(
+      f"cell {fitted.cell.key} must refit one margin log density per stored "
+      f"one; got {refit.shape} against {stored.shape}. Compute the cell "
+      "afresh."
+    )
+  frame = pd.DataFrame({"test_index": points["test_index"].to_numpy()})
+  for j, name in enumerate(names):
+    frame[name] = stored[:, j]
+    frame[f"refit_{name}"] = refit[:, j]
+  _write_whole(frame, cell_dir / MARGIN_REFIT, fmt)
+  moved = float(np.mean(stored.sum(axis=1) - refit.sum(axis=1)))
+  logger.info(
+    "cell %s: refitted margins move the summed margin KL by %+.5f",
+    fitted.cell.key,
+    moved,
+  )
+  if not abs(moved) <= tolerance:
+    raise ValueError(
+      f"cell {fitted.cell.key} must refit margins whose summed KL is within "
+      f"{tolerance} of the stored; got {moved:+.5f}. Its arms would be "
+      f"compared on other margins: see {MARGIN_REFIT} in the cell's folder."
+    )
+
+
 def _add_arm(
   fitted: FittedCell,
   config: StudyConfig,
@@ -2013,6 +2129,7 @@ def _add_arm(
   spec: ArmSpec,
   cell_dir: Path,
   fmt: str,
+  margins: str,
 ) -> None:
   """Fit one arm on a finished cell and write its rows into the cell's tables.
 
@@ -2030,7 +2147,7 @@ def _add_arm(
     "scores": pd.DataFrame(scores),
     "timing": pd.DataFrame(fitted.timer.rows),
     "pointwise": _pointwise(fitted),
-    "arms": pd.DataFrame(_arm_rows(fitted, config, added=True)),
+    "arms": pd.DataFrame(_arm_rows(fitted, config, margins=margins)),
   }
   backends = set(config.copula_backends_for(fitted.cell.backend))
   order = _arm_order(config, fitted.cell)
@@ -2057,6 +2174,7 @@ def add_arms(
   skip: Collection[str] = (),
   truths: Truths = DGPS,
   reps: Collection[int] | None = None,
+  refit_margins: bool = False,
 ) -> int:
   """Fit arms on finished cells, on their stored margins, and add their rows.
 
@@ -2078,6 +2196,18 @@ def add_arms(
   code, device and time it was fitted with. Nothing is timed for the
   sampling of :attr:`StudyConfig.sample_draws`, which needs the margins.
 
+  **A cell without stored margins.** A cell computed before arms could be
+  added holds no :data:`COPULA_DATA`. Unless ``refit_margins`` is set, a
+  call that would add an arm to one refuses before fitting anything. With
+  it, such a cell's margins are fitted again from its seeds, as
+  :func:`fit_cell` fits them, and the arm is fitted on the refit, from the
+  random state it leaves. On a GPU a refit does not reproduce the margins,
+  so it is checked first: each test point's stored margin log densities and
+  the refit's are written side by side to :data:`MARGIN_REFIT`, and the
+  cell is refused when the summed margin KL moves by more than
+  :data:`REFIT_TOLERANCE`. The ``arms`` table records the arm's margins as
+  ``refit``, and its joint scores are on the refit margins.
+
   Parameters
   ----------
   config : StudyConfig
@@ -2094,6 +2224,9 @@ def add_arms(
       The DGP factory and test design.
   reps : collection of int, or None, default=None
       Only these replicates' cells; ``None`` for all.
+  refit_margins : bool, default=False
+      Fit the margins again for a cell without stored ones, rather than
+      refuse.
 
   Returns
   -------
@@ -2104,7 +2237,9 @@ def add_arms(
   ------
   ValueError
       If a cell holds an arm of the same label fitted with other settings,
-      or no longer draws the covariates its arms were fitted on.
+      no longer draws the covariates its arms were fitted on, holds no
+      stored margins without ``refit_margins``, or refits margins whose
+      summed KL moves by more than :data:`REFIT_TOLERANCE`.
   """
   if run.device is None and config.device is not None:
     run = replace(run, device=config.device)
@@ -2116,7 +2251,7 @@ def add_arms(
   if run.shard is not None:
     index, count = run.shard
     cells = [c for position, c in enumerate(cells) if position % count == index]
-  added = 0
+  jobs: list[tuple[Cell, Path, list[ArmSpec]]] = []
   for cell in cells:
     cell_dir = run.out / "cells" / cell.key
     if not (cell_dir / "DONE").exists():
@@ -2130,24 +2265,33 @@ def add_arms(
         wanted.append(spec)
     backends = config.copula_backends_for(cell.backend)
     todo = [s for s in wanted if not _holds(records, s, cell.key, backends)]
-    if not todo:
-      continue
+    if todo:
+      jobs.append((cell, cell_dir, todo))
+  unstored = [c.key for c, d, _ in jobs if not (d / COPULA_DATA).exists()]
+  if unstored and not refit_margins:
+    raise ValueError(
+      f"add_arms must find {COPULA_DATA} in every cell it adds an arm to; "
+      f"got {len(unstored)} cells without it, computed before arms could be "
+      f"added, such as {unstored[0]}. Pass refit_margins=True "
+      "(--refit-margins) to fit their margins again, or --reps or --shard to "
+      "leave them out."
+    )
+  added = 0
+  for cell, cell_dir, todo in jobs:
     data = read_copula_data(cell_dir)
     if data is None:
-      logger.warning(
-        "cell %s holds no %s, written before arms could be added; it keeps "
-        "the arms it has, without %s",
-        cell.key,
-        COPULA_DATA,
-        [s.label for s in todo],
-      )
-      continue
-    fitted = _refit_inputs(cell, config, run.base_seed, device, truths, data)
+      fitted = _refit_margins(cell, config, run.base_seed, device, truths)
+      _check_refit(fitted, cell_dir, run.fmt)
+      margins = "refit"
+    else:
+      fitted = _refit_inputs(cell, config, run.base_seed, device, truths, data)
+      margins = "stored"
     for spec in todo:
-      _add_arm(fitted, config, run.base_seed, spec, cell_dir, run.fmt)
-      records = _arm_records(cell_dir, run.fmt)
+      _add_arm(fitted, config, run.base_seed, spec, cell_dir, run.fmt, margins)
       added += 1
-      logger.info("arm %s added to cell %s", spec.label, cell.key)
+      logger.info(
+        "arm %s added to cell %s on %s margins", spec.label, cell.key, margins
+      )
     del fitted
     release_gpu()
   return added

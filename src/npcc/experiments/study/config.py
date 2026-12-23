@@ -94,9 +94,11 @@ logger = logging.getLogger(__name__)
 Setting = Literal["unconditional", "iid", "forecasting"]
 #: The decompositions of the conditional copula: the chain rule; the vine,
 #: whose pairs beyond the first tree condition on their conditioning values
-#: and the covariates; and ``"svine"``, the vine under the simplifying
-#: assumption, whose pairs condition on the covariates alone.
-Decomposition = Literal["chain", "vine", "svine"]
+#: and the covariates; ``"svine"``, the vine under the simplifying
+#: assumption, whose pairs condition on the covariates alone; and
+#: ``"recal"``, independence on recalibrated margins, each copula score
+#: regressed on the covariates alone, in one member.
+Decomposition = Literal["chain", "vine", "svine", "recal"]
 #: The scores a cell reports, both means of pointwise log ratios over test
 #: points drawn from the truth: ``kl`` is the joint Kullback--Leibler
 #: divergence from the truth, ``copula_kl`` the copula's alone at the true
@@ -498,7 +500,8 @@ class StudyConfig:
       backend.
   decompositions : tuple of str, default=("chain", "vine")
       The decompositions fitted in every cell, among :data:`DECOMPOSITIONS`;
-      the simplified vine, ``"svine"``, only where a study names it.
+      the simplified vine, ``"svine"``, and the recalibrated independence
+      copula, ``"recal"``, only where a study names them.
   decomposition_max_d : mapping of str to int, default={}
       The largest ``d`` a decomposition is fitted at, by decomposition.
   backend_max_d : mapping of str to int, default={}

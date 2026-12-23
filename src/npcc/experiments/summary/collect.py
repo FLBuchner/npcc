@@ -62,7 +62,13 @@ STUDY_TABLES: tuple[str, ...] = (
 
 #: The arm labels a study fits with its own settings; any other label in a
 #: ``decomposition`` column is an arm added with another training.
-BASE_ARMS: tuple[str, ...] = ("chain", "vine", "svine", "independence")
+BASE_ARMS: tuple[str, ...] = (
+  "chain",
+  "vine",
+  "svine",
+  "recal",
+  "independence",
+)
 
 
 @dataclass

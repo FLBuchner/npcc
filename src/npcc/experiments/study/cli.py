@@ -21,7 +21,9 @@ on the cell's stored margins (:func:`~npcc.experiments.study.runner.add_arms`),
 and ``--add-arm vine:<training>`` adds a variant beside it, labeled
 ``vine-<training>``. A ``--resume`` without ``--skip-arms`` adds every
 pending arm the same way before computing the cells not yet finished.
-Neither flag enters the study's signature.
+A cell computed before arms could be added stored no margins, and
+``--add-arm`` refuses it unless ``--refit-margins`` fits them again. None of
+these flags enters the study's signature.
 """
 
 from __future__ import annotations
@@ -204,7 +206,18 @@ def main(argv: list[str] | None = None) -> int:
       "Run again with --resume and without this flag to write the tables."
     ),
   )
+  parser.add_argument(
+    "--refit-margins",
+    action="store_true",
+    help=(
+      "With --add-arm: fit the margins again for a cell computed before "
+      "arms could be added, which stored none, rather than refuse. The "
+      "refit is checked against the stored margin log densities first."
+    ),
+  )
   args = parser.parse_args(argv)
+  if args.refit_margins and not args.add_arm:
+    parser.error("--refit-margins applies to --add-arm alone")
   config = load_study(args.config)
   if args.list_cells:
     for line in list_cells(config, args):
@@ -213,7 +226,12 @@ def main(argv: list[str] | None = None) -> int:
   run = start(args)
   if args.add_arm:
     added = add_arms(
-      config, run, args.add_arm, skip=args.skip_arms, reps=args.reps
+      config,
+      run,
+      args.add_arm,
+      skip=args.skip_arms,
+      reps=args.reps,
+      refit_margins=args.refit_margins,
     )
     logger.info(
       "Added %d arms; run again with --resume and without --add-arm to "

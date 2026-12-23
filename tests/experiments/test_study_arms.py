@@ -8,6 +8,7 @@ from another random state than a full run's would show in its numbers.
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Iterator
 from dataclasses import replace
 from functools import partial
@@ -649,3 +650,208 @@ def test_a_forecasting_cell_takes_the_same_route(tmp_path: Path) -> None:
   assert stored["test_rows"].tolist() == list(range(60, 80))
   assert _add(config, tmp_path / "skip", runner.ArmSpec("vine")) == 1
   _assert_same_cells(tmp_path / "joint", tmp_path / "skip")
+
+
+@pytest.mark.usefixtures("noisy")
+def test_an_added_recal_arm_is_the_one_a_full_run_fits(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """Recalibrated independence, skipped and added, must be the full run's.
+
+  It is added from the stored transforms to cells computed without it; were
+  it to start from another random state, or its rows to land elsewhere, a
+  cell completed later would hold another arm. Its member has neither an
+  order nor a structure, and the summaries must read it as one of the
+  study's own arms rather than drop it as another training's.
+  """
+  config = _config(
+    settings=("iid",),
+    references=(),
+    noise_feature_seed=None,
+    decompositions=("chain", "vine", "recal"),
+  )
+  _run(config, tmp_path / "joint")
+  _run(config, tmp_path / "skip", skip=("recal",))
+  monkeypatch.setattr(runner, "_icl_margins", _no_margin_fit)
+  assert _add(config, tmp_path / "skip", runner.ArmSpec("recal")) == 1
+  _assert_same_cells(tmp_path / "joint", tmp_path / "skip")
+  (cell,) = _cells(tmp_path / "skip")
+  members = pd.read_csv(cell / "members.csv")
+  recal = members[members["decomposition"] == "recal"]
+  assert len(recal) == 1
+  assert recal[["order", "structure"]].isna().all(axis=None)
+  scores = collect([tmp_path / "skip"], fmt="csv").tables["scores"]
+  assert "recal" in set(scores["decomposition"])
+
+
+@pytest.mark.usefixtures("forecasters")
+def test_recal_is_added_to_cells_computed_with_no_mixture_arm(
+  tmp_path: Path,
+) -> None:
+  """Margins alone, then recalibrated independence, must pair with a full run.
+
+  Recalibrated independence is added to a forecasting study by computing its
+  cells with every mixture arm skipped and adding the new arm after. The
+  margins and the independence copula of such a run must be the full run's,
+  or the new arm would be compared with the others on other margins; the
+  skipped arms must stay pending rather than be fitted by the addition.
+  """
+  config = StudyConfig(
+    name="arms-recal",
+    settings=("forecasting",),
+    dims=(3,),
+    ns=(60,),
+    reps=1,
+    backends=("ar-forecaster",),
+    copula_backends=("noisy-forecaster",),
+    dgps=(DgpSpec("ar", "ar"),),
+    k_max=2,
+    forecasting=ForecastingSpec(context_lengths=(8,), test_steps=20),
+    device="cpu",
+  )
+  skip = ("chain", "vine")
+  joint = _run(config, tmp_path / "joint")
+  _run(config, tmp_path / "skip", skip=skip)
+  run = RunConfig(out=tmp_path / "skip", device="cpu", fmt="csv")
+  added = runner.add_arms(
+    config, run, [runner.ArmSpec("recal")], skip=skip, truths=TRUTHS
+  )
+  assert added == 1
+  (full,) = _cells(tmp_path / "joint")
+  (cell,) = _cells(tmp_path / "skip")
+  for name in ("points", "pits"):
+    pd.testing.assert_frame_equal(
+      pd.read_csv(full / f"{name}.csv"), pd.read_csv(cell / f"{name}.csv")
+    )
+  scores = pd.read_csv(cell / "scores.csv")
+  assert set(scores["decomposition"]) == {"independence", "recal"}
+  assert np.isfinite(scores["kl"]).all()
+  independence = joint["scores"]
+  independence = independence[independence["decomposition"] == "independence"]
+  pd.testing.assert_series_equal(
+    scores.loc[scores["decomposition"] == "independence", "kl"].reset_index(
+      drop=True
+    ),
+    independence["kl"].reset_index(drop=True),
+  )
+  arms = pd.read_csv(cell / "arms.csv")
+  pending = arms[arms["status"] == "pending"]
+  assert set(pending["decomposition"]) == set(skip)
+
+
+def _unstored(config: StudyConfig, tmp_path: Path) -> tuple[Path, Path]:
+  """Two copies of a run whose vine and recal are skipped, one unstored.
+
+  The second has lost its cells' stored margins, as a cell computed before
+  arms could be added never had them.
+  """
+  _run(config, tmp_path / "stored", skip=("vine", "recal"))
+  shutil.copytree(tmp_path / "stored", tmp_path / "unstored")
+  for cell in _cells(tmp_path / "unstored"):
+    (cell / runner.COPULA_DATA).unlink()
+  return tmp_path / "stored", tmp_path / "unstored"
+
+
+def _recal_config() -> StudyConfig:
+  return _config(
+    settings=("iid",),
+    references=(),
+    noise_feature_seed=None,
+    decompositions=("chain", "vine"),
+  )
+
+
+@pytest.mark.usefixtures("noisy")
+def test_an_arm_is_refused_a_cell_without_stored_margins(
+  tmp_path: Path,
+) -> None:
+  """A cell that stored no margins must stop the call, not be passed over.
+
+  Passed over with a log line, it would leave the arm missing from cells a
+  summary then reads as complete; refused, the call says which cell and
+  which flag fits its margins again. Nothing may be written first.
+  """
+  config = _recal_config()
+  _, unstored = _unstored(config, tmp_path)
+  before = pd.read_csv(_cells(unstored)[0] / "arms.csv")
+  with pytest.raises(ValueError, match="refit-margins"):
+    _add(config, unstored, runner.ArmSpec("recal"))
+  after = pd.read_csv(_cells(unstored)[0] / "arms.csv")
+  pd.testing.assert_frame_equal(before, after)
+
+
+@pytest.mark.usefixtures("noisy")
+def test_an_arm_on_refitted_margins_is_the_arm_on_stored_ones(
+  tmp_path: Path,
+) -> None:
+  """Where a refit reproduces the margins, the arm must be the stored one's.
+
+  On the CPU a refit from the cell's seeds is exact, so an arm fitted on it
+  must match, to the byte, the arm fitted on the stored margins: from the
+  same transforms and the same random state. The cell must say its margins
+  were refit, and keep both margins' log densities side by side.
+  """
+  config = _recal_config()
+  stored, unstored = _unstored(config, tmp_path)
+  spec = runner.ArmSpec("recal")
+  for out, refit in ((stored, False), (unstored, True)):
+    run = RunConfig(out=out, device="cpu", fmt="csv")
+    added = runner.add_arms(
+      config, run, [spec], skip=("vine",), truths=TRUTHS, refit_margins=refit
+    )
+    assert added == 1
+  (left,) = _cells(stored)
+  (right,) = _cells(unstored)
+  for name in ("scores", "pointwise", "members"):
+    pd.testing.assert_frame_equal(
+      pd.read_csv(left / f"{name}.csv"), pd.read_csv(right / f"{name}.csv")
+    )
+  arms = pd.read_csv(right / "arms.csv").set_index("decomposition")
+  assert arms.loc["recal", "margins"] == "refit"
+  assert arms.loc["chain", "margins"] == "fitted"
+  assert (
+    pd.read_csv(left / "arms.csv")
+    .set_index("decomposition")
+    .loc["recal", "margins"]
+    == "stored"
+  )
+  refit = pd.read_csv(right / f"{runner.MARGIN_REFIT}.csv")
+  for j in range(config.dims[0]):
+    np.testing.assert_array_equal(
+      refit[f"margin_logpdf_{j}"], refit[f"refit_margin_logpdf_{j}"]
+    )
+
+
+@pytest.mark.usefixtures("noisy")
+def test_a_refit_that_moves_the_margins_is_refused(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """Refitted margins whose KL moved must not carry an arm.
+
+  On a GPU a refit is not the stored fit; past the tolerance the new arm
+  would be compared with the cell's others on other margins. The cell must
+  be refused with the move named, its log densities kept for a look.
+  """
+  config = _recal_config()
+  _, unstored = _unstored(config, tmp_path)
+  fit = runner._fit_margins
+
+  def moved(*args: Any, **kwargs: Any) -> runner.FittedCell:
+    fitted = fit(*args, **kwargs)
+    fitted.margin_logs = fitted.margin_logs - 2 * runner.REFIT_TOLERANCE
+    return fitted
+
+  monkeypatch.setattr(runner, "_fit_margins", moved)
+  run = RunConfig(out=unstored, device="cpu", fmt="csv")
+  with pytest.raises(ValueError, match="summed KL is within"):
+    runner.add_arms(
+      config,
+      run,
+      [runner.ArmSpec("recal")],
+      skip=("vine",),
+      truths=TRUTHS,
+      refit_margins=True,
+    )
+  (cell,) = _cells(unstored)
+  assert "recal" not in set(pd.read_csv(cell / "arms.csv")["decomposition"])
+  assert (cell / f"{runner.MARGIN_REFIT}.csv").exists()

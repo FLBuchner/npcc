@@ -283,7 +283,8 @@ ignore-multiline-regex = "codespell:ignore-begin *\\n.*?codespell:ignore-end *\\
 # content into spurious "typos".
 skip = ".claude/*,*/htmlcov/*,*/results/*,summaries/*,*/summaries/*,*/uv.lock,*/.venv/*,*.codespell-prose.txt,*test_prose.py,*.pdf"
 # Domain vocabulary and author names read as misspellings. `aas` is Kjersti
-# Aas; `nd` and `iff` are mathematical.
-ignore-words-list = "aas,nd,iff,ans,te,strat"
+# Aas; `nd` and `iff` are mathematical; `recal` labels the study's
+# recalibrated-independence arm.
+ignore-words-list = "aas,nd,iff,ans,te,strat,recal"
 # Base64 payloads in notebook outputs are not prose.
 ignore-regex = "[A-Za-z0-9+/]{32,}={0,2}"

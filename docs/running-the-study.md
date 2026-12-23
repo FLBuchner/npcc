@@ -206,6 +206,23 @@ uv run npcc-study --config C --out O --resume
   table. Its settings are hashed into the arm's `arm_key`, not into the
   study's signature. To add only the variant to a cell whose vine is
   pending, pass `--skip-arms vine` as well.
+- **A cell without stored margins.** A cell computed before arms could be
+  added holds no `copula_data.npz`, and `--add-arm` refuses before fitting
+  anything when one would get an arm. `--add-arm ... --refit-margins` fits
+  such a cell's margins again from its seeds and adds the arm on the refit.
+  On a GPU a refit does not reproduce the margins, so it is checked: the
+  cell's `margin_refit` table holds each test point's stored and refitted
+  margin log densities, and the cell is refused when the summed margin KL
+  moves by more than 0.005. The `arms` table's `margins` column says
+  `fitted`, `stored` or `refit`; a refit arm's joint scores are on the
+  refitted margins, so compare it with the other arms on the copula alone.
+- **Recalibrated independence.** `--add-arm recal` adds the arm
+  `recal`: one member of `d` regressions, each of one variable's transform
+  on the covariates alone, with the chain's copula controls. Its log density
+  is the sum of theirs, so it is the independence copula after each margin
+  is recalibrated on the covariates. A study adds it this way without naming
+  it in `decompositions`. To add it to cells computed without the chain and
+  the vine, keep both pending with `--skip-arms chain,vine`.
 - **Summaries.** A pending arm enters no paired difference:
   - `scores_summary` counts, in `ref_pending`, the replicates whose
     reference arm is pending;
