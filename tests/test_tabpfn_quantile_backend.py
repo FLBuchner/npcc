@@ -39,15 +39,18 @@ def fitted_backend(
 ) -> TabPFNQuantileBackend:
   """A TabPFN margin fitted on ten responses, through whichever fake is set.
 
-  Without ``x`` it is unconditional, fitted on the auxiliary feature.
+  Without ``x`` it is fitted on one evenly spaced covariate: TabPFN refuses
+  features that are all constant, and so do the fakes.
   """
   backend = TabPFNQuantileBackend(
-    device="cpu",
-    batch_size=batch_size,
-    model_kwargs=model_kwargs,
-    noise_feature_seed=0,
+    device="cpu", batch_size=batch_size, model_kwargs=model_kwargs
   )
-  backend.fit(torch.full((10,), 0.5, dtype=torch.float64), x=x)
+  backend.fit(
+    torch.full((10,), 0.5, dtype=torch.float64),
+    x=torch.linspace(-1.0, 1.0, 10, dtype=torch.float64).unsqueeze(1)
+    if x is None
+    else x,
+  )
   return backend
 
 
@@ -165,7 +168,9 @@ def test_a_chunk_as_long_as_the_table_is_not_transposed(
   backend = fitted_backend(batch_size=n)
   y = torch.linspace(0.2, 0.8, n, dtype=torch.float64)
 
-  result = backend.pdf(y, x=torch.zeros((n, 1), dtype=torch.float64))
+  # Distinct rows, so the chunk is not collapsed to one before prediction.
+  x = torch.linspace(-1.0, 1.0, n, dtype=torch.float64).unsqueeze(1)
+  result = backend.pdf(y, x=x)
 
   torch.testing.assert_close(result, normal_density_y(y))
 
