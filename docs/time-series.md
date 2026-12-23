@@ -103,13 +103,26 @@ margins, y), controls, x=x_copula)`.
 
 ## Warm-up cost
 
-A warm-up row, $s < L$, has a window of its own length, so each warm-up row is
-one short forward pass of its own. Left-padding the short windows with gap rows
-to a common length would batch them, but it changes a forecaster's answer
-unless the model ignores leading gaps exactly, so the windows are not padded.
+A warm-up row, $s < L$, has a window of its own length, and a window holding
+a gap has a missing pattern of its own, so each such row is one forward pass.
+Padding short windows with leading gap rows would let them share a call, but
+not without changing numbers. Measured on one series ($L = 730$, 986 rows,
+three gap rows, shared A100 vGPU), a padded window alone gives the unpadded
+answer exactly with TS-ICL and TimesFM, and within $2 \times 10^{-5}$ with
+Timestral. Batched with windows of other missing patterns, it moves by
+$2 \times 10^{-6}$ (TS-ICL), $4 \times 10^{-5}$ (Timestral) and $0.23$
+(TimesFM). The windows are therefore not padded.
+
+| backend | `fitted_cdf` | warm-up rows (725 calls) | full windows (256 rows) |
+|---|---|---|---|
+| TS-ICL | 56 s | 33 s | 14 s (55 ms per row) |
+| TimesFM 3 | 239 s | 176 s | 55 s (215 ms per row) |
+| Timestral | 39 s | 24 s | 8.5 s (33 ms per row) |
+
 Start the series $L$ steps or more before the first row you score, and keep
 in mind that each level of a decomposition adds `min_history` rows of
-warm-up.
+warm-up. The full-window rows took 252 calls for 256 rows: a gap anywhere in the
+window gives a row a pattern that no other row shares.
 
 ## Model A2: daily weather forecasts
 
