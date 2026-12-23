@@ -29,6 +29,13 @@ from npcc.experiments.dgps.base import (
 )
 from npcc.experiments.dgps.margins import NOISES, LocationScaleMargins
 from npcc.experiments.dgps.mixture import GaussianMixtureDGP, draw_mixture_dgp
+from npcc.experiments.dgps.timeseries import (
+  TEST_DAYS,
+  TRAIN_DAYS,
+  OneStepLaw,
+  SeasonalRegimeSeries,
+  draw_series_dgp,
+)
 from npcc.experiments.dgps.vine import REGIMES, VineDGP, draw_vine_dgp
 
 #: The kinds :func:`draw_dgp` draws.
@@ -139,14 +146,19 @@ __all__ = [
   "KINDS",
   "NOISES",
   "REGIMES",
+  "TEST_DAYS",
+  "TRAIN_DAYS",
   "ConditionalDGP",
   "CopulaDGP",
   "FixedCovariateDGP",
   "GaussianMixtureDGP",
   "LocationScaleMargins",
+  "OneStepLaw",
+  "SeasonalRegimeSeries",
   "VineDGP",
   "draw_dgp",
   "draw_mixture_dgp",
+  "draw_series_dgp",
   "draw_test_points",
   "draw_vine_dgp",
 ]
