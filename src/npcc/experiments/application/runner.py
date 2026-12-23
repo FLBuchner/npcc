@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -52,6 +53,8 @@ if TYPE_CHECKING:
 
   from npcc.experiments.application.config import ApplicationConfig
   from npcc.experiments.config import RunConfig
+
+logger = logging.getLogger(__name__)
 
 Rows = list[dict[str, object]]
 
@@ -201,6 +204,18 @@ def load_series(cfg: ApplicationConfig, cell: Cell) -> DailySeries:
   return series
 
 
+def _log_steps(cell: Cell, timer: StepTimer, start: int) -> int:
+  """Log the steps timed since row ``start``; the next start."""
+  for row in timer.rows[start:]:
+    label = row["variable"]
+    if label is None:
+      label = row["decomposition"] or ""
+    logger.info(
+      "%s: %s %s, %.1f s", cell.key, row["step"], label, row["seconds"]
+    )
+  return len(timer.rows)
+
+
 def preflight(
   cfg: ApplicationConfig, stations: tuple[int, ...] | None = None
 ) -> list[str]:
@@ -267,7 +282,9 @@ def compute_cell(
     },
   )
   margins = fit_margins(series, device, timer)
+  logged = _log_steps(cell, timer, 0)
   mixtures = fit_mixtures(series, copula_data(margins.pits), device, timer)
+  logged = _log_steps(cell, timer, logged)
   logs, members = copula_logs(mixtures)
   tests = np.flatnonzero(series.test)
   for name, values in logs.items():
@@ -278,6 +295,7 @@ def compute_cell(
       )
   logs["independence"] = np.zeros(len(series.issue))
   uniforms = simulate(series, mixtures, device, timer)
+  logged = _log_steps(cell, timer, logged)
   del mixtures
   observed = series.y[tests]
   scale = np.nanstd(series.y[series.training_rows()], axis=0)
@@ -302,6 +320,7 @@ def compute_cell(
       for name, value in reversed(case.items()):
         frame.insert(0, name, value)
       scores.extend(frame.to_dict("records"))
+  _log_steps(cell, timer, logged)
   cell_dir.mkdir(parents=True, exist_ok=True)
   np.savez(
     cell_dir / "predictions.npz",
