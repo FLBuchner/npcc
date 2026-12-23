@@ -22,8 +22,19 @@ from npcc.experiments.application.derived import (
   derive,
   mixing_ratio,
 )
-from npcc.experiments.application.forecast import ARMS
-from npcc.experiments.application.scores import score_draws
+from npcc.experiments.application.forecast import (
+  ARMS,
+  SAMPLED,
+  common_uniforms,
+  copula_data,
+  fit_margins,
+  fit_mixtures,
+  scored_issues,
+  simulate,
+)
+from npcc.experiments.application.runner import Cell, load_series
+from npcc.experiments.application.scores import DRAW_PAIRED, score_draws
+from npcc.experiments.study._timing import StepTimer
 from npcc.experiments.application.series import (
   DERIVED,
   HUMIDITY_CAP,
@@ -51,9 +62,12 @@ k = 3
 device = "cpu"
 batch_size = 4
 n_draws = 6
+draw_stride = 2
 save_draws = true
 """
 _N_TEST = 3
+#: The test days drawn at: the first and the third.
+_N_SCORED = 2
 
 
 @pytest.fixture(params=[False, True], ids=["pit-history", "past-observations"])
@@ -180,24 +194,23 @@ def test_saturation_is_moved_at_loading(config: Path) -> None:
 
 
 def test_derived_crps_is_the_closed_form() -> None:
-  """The CRPS of Td and w must be the CRPS of their draws.
+  """The CRPS of Td and w must be the fair CRPS of their draws.
 
   At RH = 100 the dew point is the air temperature, so with temperature
   draws at the 1000 quantiles of N(5, 2), the dew point's CRPS is within
   the quantization of N(5, 2)'s closed form,
   ``s (z (2 Phi(z) - 1) + 2 phi(z) - 1 / sqrt(pi))``. With two draws ``a``
-  and ``b`` of the mixing ratio, its CRPS is exactly ``(|a - y| + |b - y|)
-  / 2 - |a - b| / 4``. A CRPS read off half the draws, or off the modeled
-  variables only, would miss both.
+  and ``b`` of the mixing ratio, its fair CRPS is exactly ``(|a - y| +
+  |b - y|) / 2 - |a - b| / 2``. A CRPS read off half the draws, off the
+  modeled variables only, or with each draw paired with itself, would miss
+  one of them.
   """
   m = 1000
   temperature = stats.norm.ppf((np.arange(m) + 0.5) / m, loc=5.0, scale=2.0)
   modeled = np.column_stack([temperature, np.full(m, 100.0), np.full(m, 950.0)])
   draws = np.concatenate([modeled, derive(modeled, MODELED, DERIVED)], -1)
   observed = np.array([[6.0, 90.0, 950.0, 6.0, 6.0]])
-  frame = score_draws(
-    observed, draws[None], np.ones(5), np.zeros(1), np.zeros((1, 3))
-  )
+  frame = score_draws(observed, draws[None], np.ones(5))
   z = (6.0 - 5.0) / 2.0
   closed = 2.0 * (
     z * (2 * stats.norm.cdf(z) - 1)
@@ -213,15 +226,12 @@ def test_derived_crps_is_the_closed_form() -> None:
   a, b = mixing_ratio(pair[:, 0], pair[:, 1], pair[:, 2])
   y = 6.0
   frame = score_draws(
-    np.array([[12.0, 50.0, 920.0, 3.0, y]]),
-    two[None],
-    np.ones(5),
-    np.zeros(1),
-    np.zeros((1, 3)),
+    np.array([[12.0, 50.0, 920.0, 3.0, y]]), two[None], np.ones(5)
   )
   assert frame["crps_water_vapor_mixing_ratio"][0] == pytest.approx(
-    (abs(a - y) + abs(b - y)) / 2 - abs(a - b) / 4, rel=1e-12
+    (abs(a - y) + abs(b - y)) / 2 - abs(a - b) / 2, rel=1e-12
   )
+  assert "crps_air_temperature" not in frame
 
 
 def test_each_context_length_is_its_own_cell(
@@ -240,9 +250,12 @@ def test_each_context_length_is_its_own_cell(
   for length in (6, 8):
     assert max(c[1] for c in calls if c[0] == length) == length
     assert (out / "cells" / f"s000_L{length}" / "DONE").is_file()
-  scores = pd.read_parquet(out / "scores.parquet")
+  scores = pd.read_parquet(out / "log_scores.parquet")
   assert set(scores["context_length"]) == {6, 8}
   assert len(scores) == 2 * _N_TEST * len(ARMS)
+  drawn = pd.read_parquet(out / "draw_scores.parquet")
+  assert len(drawn) == 2 * _N_SCORED * len(SAMPLED)
+  assert set(drawn["issue"]) == set(scores["issue"].sort_values().unique()[::2])
   wide = scores.pivot(
     index=["issue", "arm"], columns="context_length", values="joint_nll"
   )
@@ -252,7 +265,10 @@ def test_each_context_length_is_its_own_cell(
   assert len(margins) == 2 * _N_TEST * len(MODELED)
   paired = pd.read_parquet(out / "summary_paired.parquet")
   assert set(paired["context_length"]) == {6, 8}
-  assert set(paired["reference"]) == set(ARMS) - {"vine-mixture"}
+  log = paired["score"] == "joint_nll"
+  assert set(paired.loc[log, "reference"]) == set(ARMS) - {"vine-mixture"}
+  assert set(paired.loc[~log, "reference"]) == set(SAMPLED) - {"vine-mixture"}
+  assert set(paired.loc[~log, "score"]) == set(DRAW_PAIRED)
   timing = pd.read_parquet(out / "timing.parquet")
   assert {"margin_fit", "copula_fit", "sample", "score"} <= set(timing["step"])
   assert (timing["seconds"] >= 0).all()
@@ -268,11 +284,13 @@ def test_a_run_resumes_only_under_its_signature(
   cell computes must refuse the checkpoint rather than mix two designs.
   """
   out = _run(config, "--context-lengths", "6")
-  first = pd.read_parquet(out / "scores.parquet")
+  first = pd.read_parquet(out / "log_scores.parquet")
   n = len(calls)
   _run(config, "--context-lengths", "6", "--resume")
   assert len(calls) == n
-  pd.testing.assert_frame_equal(pd.read_parquet(out / "scores.parquet"), first)
+  pd.testing.assert_frame_equal(
+    pd.read_parquet(out / "log_scores.parquet"), first
+  )
   _run(config, "--resume")
   assert {c[0] for c in calls[n:]} == {8}
   config.write_text(config.read_text().replace("n_draws = 6", "n_draws = 8"))
@@ -306,9 +324,10 @@ def test_mixtures_draws_and_scores_agree(
     vine = logs["vine"][test]
   with np.load(cell / "draws.npz") as data:
     assert tuple(data["variables"]) == MODELED + DERIVED
-    for arm in ARMS:
+    assert set(data) - {"issue", "variables"} == set(SAMPLED)
+    for arm in SAMPLED:
       draws = data[arm]
-      assert draws.shape == (_N_TEST, 6, 5)
+      assert draws.shape == (_N_SCORED, 6, 5)
       assert np.isfinite(draws).all()
       np.testing.assert_allclose(
         draws[..., 3:],
@@ -316,7 +335,7 @@ def test_mixtures_draws_and_scores_agree(
         atol=1e-4,
         rtol=1e-5,
       )
-  scores = pd.read_parquet(out / "scores.parquet")
+  scores = pd.read_parquet(out / "log_scores.parquet")
   margins = pd.read_parquet(out / "margins.parquet")
   logpdf = margins.groupby("issue")["logpdf"].sum().to_numpy()
   nll = scores.pivot(index="issue", columns="arm", values="joint_nll")
@@ -359,8 +378,58 @@ def test_unverified_values_do_not_move_a_forecast(
     np.load(first / "draws.npz") as old,
     np.load(other / "draws.npz") as new,
   ):
-    for arm in ARMS:
+    for arm in SAMPLED:
       np.testing.assert_array_equal(old[arm][-1, :, :3], new[arm][-1, :, :3])
+
+
+def test_the_arms_draw_from_common_random_numbers(
+  config: Path, calls: list[tuple[int, int, int]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """Every sampled arm must invert the same uniforms, under the same member.
+
+  Arms drawn from independent uniforms differ by the draws' own noise as
+  well as by their copulas, which a paired difference of draw scores then
+  carries in full. With each member's inverse Rosenblatt transform replaced
+  by one that writes its member's index into the first column and passes
+  the rest through, both mixtures' draws must be the same array, its other
+  columns the independence arm's. A day's numbers must depend on the base
+  seed, the station and the day only: not on ``L``, nor on the other days
+  drawn.
+  """
+  del calls
+  cfg = load_config(config)
+  series = load_series(cfg, Cell(0, 8))
+  timer = StepTimer(torch.device("cpu"), {})
+  margins = fit_margins(series, "cpu", timer)
+  mixtures = fit_mixtures(series, copula_data(margins.pits), "cpu", timer)
+  for mixture in mixtures.values():
+    for j, member in enumerate(mixture.members):
+
+      def tagged(
+        w: torch.Tensor, /, *, x: torch.Tensor | None = None, j: int = j
+      ) -> torch.Tensor:
+        del x
+        out = w.clone()
+        out[:, 0] = (j + 0.5) / cfg.k
+        return out
+
+      monkeypatch.setattr(member, "inverse_rosenblatt", tagged)
+  rows = scored_issues(series)
+  assert len(rows) == _N_SCORED
+  draws = simulate(series, mixtures, rows, "cpu", timer)
+  members, levels = common_uniforms(series, rows)
+  np.testing.assert_array_equal(draws["independence"], levels)
+  for name in ("vine-mixture", "chain-mixture"):
+    np.testing.assert_array_equal(draws[name][..., 1:], levels[..., 1:])
+    np.testing.assert_array_equal(
+      draws[name][..., 0], (members + 0.5) / cfg.k
+    )
+  assert len(np.unique(members)) > 1
+
+  other = load_series(cfg, Cell(0, 6))
+  later_members, later_levels = common_uniforms(other, scored_issues(other)[1:])
+  np.testing.assert_array_equal(later_members, members[1:])
+  np.testing.assert_array_equal(later_levels, levels[1:])
 
 
 def test_the_backend_is_one_value(

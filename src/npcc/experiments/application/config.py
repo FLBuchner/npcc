@@ -95,10 +95,14 @@ class ApplicationConfig:
   batch_size : int
       Windows per forecaster call.
   base_seed : int
-      The seed every draw derives from.
+      The seed every draw derives from, with the station and the issue date.
   n_draws : int
-      Scenarios per test issue, for the energy and variogram scores and the
-      CRPS of every variable.
+      Scenarios per scored issue and sampled arm, for the energy and
+      variogram scores and the derived variables' CRPS.
+  draw_stride : int
+      Days between scored issues: the draw scores are read at the first
+      test issue and every ``draw_stride``-th day after it; the log score
+      and the margins' scores at every test issue.
   save_draws : bool
       Whether each cell keeps its scenarios, on every variable's scale.
   """
@@ -117,7 +121,8 @@ class ApplicationConfig:
   device: str = "cpu"
   batch_size: int = ONE_STEP_BATCH_SIZE
   base_seed: int = 317
-  n_draws: int = 1000
+  n_draws: int = 100
+  draw_stride: int = 7
   save_draws: bool = True
 
   def __post_init__(self) -> None:
@@ -144,6 +149,7 @@ class ApplicationConfig:
     for name, lower in (
       ("batch_size", 1),
       ("n_draws", 4),
+      ("draw_stride", 1),
       ("min_history", 2),
       ("reporting_lag_hours", 0),
       ("base_seed", 0),

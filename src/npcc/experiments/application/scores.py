@@ -1,13 +1,15 @@
 """Scores of the weather forecasts on three measured and two derived scales.
 
 Every score is negatively oriented. The joint log score is read on the three
-measured variables, whose joint density the model has; the dew point and the
-mixing ratio, functions of them, enter through the draws: the energy and
-variogram scores over all five variables, each divided by its training
-standard deviation first, and each variable's CRPS
-(:func:`~npcc.experiments.scores.crps_sample`) in its own units. The
-margins are scored on their own too, by the CRPS of their quantile tables
-and their PITs.
+measured variables, whose joint density the model has, at every test issue
+and for every arm. The dew point and the mixing ratio, functions of them,
+enter through the draws, which the sampled arms have at the scored issues
+only: the energy and variogram scores over all five variables, each divided
+by its training standard deviation first, and the derived variables' CRPS
+(:func:`~npcc.experiments.scores.crps_sample`) in their own units. Every
+draw score is a fair estimate. The margins, which every arm shares, are
+scored on their own, by the exact CRPS of their quantile tables
+(:func:`~npcc.experiments.scores.crps_quantiles`) and their PITs.
 """
 
 from __future__ import annotations
@@ -22,7 +24,6 @@ from npcc.experiments.application.series import DERIVED, MODELED
 from npcc.experiments.scores import (
   crps_sample,
   energy_score,
-  joint_nll,
   variogram_score,
 )
 
@@ -30,13 +31,14 @@ from npcc.experiments.scores import (
 VARIABLES = MODELED + DERIVED
 #: The columns of a case: one station's issue at one context length.
 CASE = ["station", "context_length", "issue"]
-#: The scores every other arm is compared with the primary arm on.
-PAIRED = (
-  "joint_nll",
+#: The draw scores every other sampled arm is compared with the primary on,
+#: beside the log score, which every arm is.
+DRAW_PAIRED = (
   "energy",
   "variogram",
   "energy_trhp",
   "variogram_trhp",
+  *(f"crps_{v.removeprefix('obs:')}" for v in DERIVED),
 )
 
 
@@ -56,38 +58,10 @@ def crps_column(variable: str) -> str:
   return "crps_" + variable.removeprefix("obs:")
 
 
-def crps_from_quantiles(
-  y: np.ndarray, quantiles: np.ndarray, levels: np.ndarray
-) -> np.ndarray:
-  """CRPS approximated from quantiles: twice the mean pinball loss.
-
-  Parameters
-  ----------
-  y : numpy.ndarray, shape (n,)
-      Observations.
-  quantiles : numpy.ndarray, shape (n, L)
-      Each case's predictive quantiles at ``levels``.
-  levels : numpy.ndarray, shape (L,)
-      Probability levels in ``(0, 1)``, evenly spread.
-
-  Returns
-  -------
-  numpy.ndarray, shape (n,)
-      ``2 / L * sum_k max(a_k e_k, (a_k - 1) e_k)`` with ``e_k = y - q_k``.
-  """
-  levels = np.asarray(levels, dtype=np.float64)
-  error = np.asarray(y, dtype=np.float64)[:, None] - quantiles
-  return 2.0 * np.mean(np.maximum(levels * error, (levels - 1.0) * error), 1)
-
-
 def score_draws(
-  observed: np.ndarray,
-  draws: np.ndarray,
-  scale: np.ndarray,
-  logcop: np.ndarray,
-  logpdf: np.ndarray,
+  observed: np.ndarray, draws: np.ndarray, scale: np.ndarray
 ) -> pd.DataFrame:
-  """Score one arm at every test issue of a cell.
+  """Score one arm's draws at the scored issues of a cell.
 
   Parameters
   ----------
@@ -97,18 +71,18 @@ def score_draws(
       Each issue's draws, on the observations' scales.
   scale : numpy.ndarray, shape (5,)
       Training standard deviations for the multivariate scores.
-  logcop : numpy.ndarray, shape (n,)
-      The arm's copula log density at each issue's PITs.
-  logpdf : numpy.ndarray, shape (n, 3)
-      The margins' log densities, in the modeled variables' units.
 
   Returns
   -------
   pandas.DataFrame
-      One row per issue: the joint log score, the energy and variogram
-      scores on all five variables and on the measured three (``_trhp``),
-      each variable's CRPS, and the share of draws breaking each physical
-      check.
+      One row per issue: the energy and variogram scores on all five
+      variables and on the measured three (``_trhp``), each derived
+      variable's CRPS, and the share of draws breaking each physical check.
+
+  Raises
+  ------
+  ValueError
+      If the shapes or scales are wrong, or a score is not finite.
   """
   n, _, d = draws.shape
   if observed.shape != (n, len(VARIABLES)) or d != len(VARIABLES):
@@ -123,13 +97,12 @@ def score_draws(
   x, y = draws / scale, observed / scale
   measured = len(MODELED)
   table = {
-    "joint_nll": joint_nll(logcop, logpdf),
     "energy": energy_score(x, y),
     "variogram": variogram_score(x, y),
     "energy_trhp": energy_score(x[..., :measured], y[:, :measured]),
     "variogram_trhp": variogram_score(x[..., :measured], y[:, :measured]),
   }
-  for j, variable in enumerate(VARIABLES):
+  for j, variable in enumerate(VARIABLES[measured:], start=measured):
     table[crps_column(variable)] = crps_sample(draws[..., j], observed[:, j])
   for check, counts in physical_violations(draws, VARIABLES).items():
     table[f"violation_{check}"] = counts / draws.shape[1]
@@ -302,72 +275,22 @@ def date_block_interval(
   return mean, float(low), float(high)
 
 
-def summarize(
-  scores: pd.DataFrame,
-  margins: pd.DataFrame,
-  *,
-  primary: str = "vine-mixture",
-) -> dict[str, pd.DataFrame]:
-  """Score means, paired date intervals and marginal calibration, per ``L``.
-
-  Parameters
-  ----------
-  scores : pandas.DataFrame
-      One row per station, context length, issue and arm, including
-      ``primary``.
-  margins : pandas.DataFrame
-      One row per station, context length, issue and measured variable.
-  primary : str, default="vine-mixture"
-      The arm every other arm is compared with, case by case.
-
-  Returns
-  -------
-  dict of str to pandas.DataFrame
-      ``summary_scores``: each score's mean per context length and arm,
-      every station weighted equally. ``summary_paired``: the primary arm
-      less each other arm, per context length and score, with a date-block
-      interval. ``summary_margins``: each variable's mean CRPS and log score
-      and its PITs' uniformity, per context length.
-
-  Raises
-  ------
-  ValueError
-      If a case is repeated, or the arms or margins do not cover the same
-      cases.
-  """
+def _paired(
+  scores: pd.DataFrame, metrics: tuple[str, ...], primary: str
+) -> list[tuple[object, ...]]:
+  """The primary arm less each other arm, per context length and score."""
   if (
     scores.duplicated([*CASE, "arm"]).any()
-    or margins.duplicated([*CASE, "variable"]).any()
-  ):
-    raise ValueError("Weather summaries must have unique case keys")
-  expected = pd.MultiIndex.from_frame(scores[CASE].drop_duplicates())
-  if (
-    set(margins["variable"]) != set(MODELED)
-    or len(margins) != len(expected) * len(MODELED)
-    or not pd.MultiIndex.from_frame(margins[CASE]).difference(expected).empty
-  ):
-    raise ValueError(
-      "Every scored case must have three matching marginal results"
-    )
-  if (
-    primary not in set(scores["arm"])
+    or primary not in set(scores["arm"])
     or (scores.groupby(CASE).size() != scores["arm"].nunique()).any()
   ):
     raise ValueError(
-      f"The {primary} arm and all references must cover identical cases"
+      f"The {primary} arm and all references must cover identical cases, "
+      f"once each"
     )
-
-  metrics = [
-    c for c in scores if c in PAIRED or c.startswith(("crps_", "violation_"))
-  ]
-  # Every station weighs the same, whatever gaps its issue history has.
-  by_station = scores.groupby(["context_length", "arm", "station"])[
-    metrics
-  ].mean()
-  means = by_station.groupby(level=["context_length", "arm"]).mean()
-  pairs = []
+  pairs: list[tuple[object, ...]] = []
   for length, cell in scores.groupby("context_length"):
-    for metric in PAIRED:
+    for metric in metrics:
       wide = cell.pivot(
         index=["station", "issue"], columns="arm", values=metric
       )
@@ -379,6 +302,73 @@ def summarize(
           diff.to_numpy(),
         )
         pairs.append((length, metric, reference, len(diff), mean, low, high))
+  return pairs
+
+
+def _means(scores: pd.DataFrame, metrics: list[str]) -> pd.DataFrame:
+  """Each score's mean per context length and arm, stations weighed alike."""
+  by_station = scores.groupby(["context_length", "arm", "station"])[
+    metrics
+  ].mean()
+  return by_station.groupby(level=["context_length", "arm"]).mean()
+
+
+def summarize(
+  log_scores: pd.DataFrame,
+  draw_scores: pd.DataFrame,
+  margins: pd.DataFrame,
+  *,
+  primary: str = "vine-mixture",
+) -> dict[str, pd.DataFrame]:
+  """Score means, paired date intervals and marginal calibration, per ``L``.
+
+  Parameters
+  ----------
+  log_scores : pandas.DataFrame
+      One row per station, context length, test issue and arm, including
+      ``primary``, with its ``joint_nll``.
+  draw_scores : pandas.DataFrame
+      One row per station, context length, scored issue and sampled arm,
+      including ``primary``.
+  margins : pandas.DataFrame
+      One row per station, context length, test issue and measured variable.
+  primary : str, default="vine-mixture"
+      The arm every other arm is compared with, case by case.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``summary_scores``: each score's mean per context length and arm,
+      every station weighted equally; the log score over every test issue,
+      the draw scores over the scored ones, missing for an arm not drawn
+      from. ``summary_paired``: the primary arm less each other arm, per
+      context length and score, with a date-block interval.
+      ``summary_margins``: each variable's mean CRPS and log score and its
+      PITs' uniformity, per context length.
+
+  Raises
+  ------
+  ValueError
+      If a case is repeated, or the arms or margins do not cover the same
+      cases.
+  """
+  if margins.duplicated([*CASE, "variable"]).any():
+    raise ValueError("Weather summaries must have unique case keys")
+  expected = pd.MultiIndex.from_frame(log_scores[CASE].drop_duplicates())
+  if (
+    set(margins["variable"]) != set(MODELED)
+    or len(margins) != len(expected) * len(MODELED)
+    or not pd.MultiIndex.from_frame(margins[CASE]).difference(expected).empty
+  ):
+    raise ValueError(
+      "Every scored case must have three matching marginal results"
+    )
+  if not (
+    pd.MultiIndex.from_frame(draw_scores[CASE]).difference(expected).empty
+  ):
+    raise ValueError("Every drawn case must be a test issue")
+  pairs = _paired(log_scores, ("joint_nll",), primary)
+  pairs += _paired(draw_scores, DRAW_PAIRED, primary)
   paired = pd.DataFrame(
     pairs,
     columns=[
@@ -390,6 +380,14 @@ def summarize(
       "low",
       "high",
     ],
+  )
+  drawn = [
+    c
+    for c in draw_scores
+    if c in DRAW_PAIRED or c.startswith(("crps_", "violation_"))
+  ]
+  means = _means(log_scores, ["joint_nll"]).join(
+    _means(draw_scores, drawn), how="left"
   )
   rows = []
   for key, group in margins.groupby(["context_length", "variable"]):

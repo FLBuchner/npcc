@@ -10,8 +10,8 @@ the cells between processes.
 A cell's folder holds, beside its row tables, ``predictions.npz`` (the
 margins' PITs and log densities at every row and the test quantiles),
 ``logs.npz`` (every arm's and every member's copula log density at every
-row) and, with ``save_draws``, ``draws.npz`` (each arm's draws on all five
-scales at every test issue).
+row) and, with ``save_draws``, ``draws.npz`` (each sampled arm's draws on
+all five scales at every scored issue).
 """
 
 from __future__ import annotations
@@ -36,16 +36,19 @@ from npcc.experiments.application.data import (
 )
 from npcc.experiments.application.forecast import (
   ARMS,
+  SAMPLED,
   copula_data,
   copula_logs,
   fit_margins,
   fit_mixtures,
   inverse_margins,
   marginal_rows,
+  scored_issues,
   simulate,
 )
 from npcc.experiments.application.scores import VARIABLES, score_draws
 from npcc.experiments.application.series import DailySeries, daily_series
+from npcc.experiments.scores import joint_nll
 from npcc.experiments.study._timing import StepTimer
 
 if TYPE_CHECKING:
@@ -59,9 +62,10 @@ logger = logging.getLogger(__name__)
 Rows = list[dict[str, object]]
 
 #: The row tables every cell produces, in order.
-TABLES = ("scores", "margins", "members", "timing")
+TABLES = ("log_scores", "draw_scores", "margins", "members", "timing")
 _ORDER = {
-  "scores": ["station", "context_length", "issue", "arm"],
+  "log_scores": ["station", "context_length", "issue", "arm"],
+  "draw_scores": ["station", "context_length", "issue", "arm"],
   "margins": ["station", "context_length", "issue", "variable"],
   "members": ["station", "context_length", "issue", "decomposition", "member"],
 }
@@ -172,7 +176,7 @@ def signature(cfg: ApplicationConfig) -> str:
   echo.pop("model_paths")
   echo.pop("data_dir")
   payload = {
-    "schema": "npcc-application/a1-v1",
+    "schema": "npcc-application/a1-v2",
     "settings": echo,
     "inputs": verify_data(cfg.data_dir)
     if cfg.verify
@@ -294,32 +298,37 @@ def compute_cell(
         "check the warm-up with the preflight stage"
       )
   logs["independence"] = np.zeros(len(series.issue))
-  uniforms = simulate(series, mixtures, device, timer)
+  scored = scored_issues(series)
+  uniforms = simulate(series, mixtures, scored, device, timer)
   logged = _log_steps(cell, timer, logged)
   del mixtures
-  observed = series.y[tests]
   scale = np.nanstd(series.y[series.training_rows()], axis=0)
   case = {
     "station": cell.station,
     "context_length": cell.context_length,
   }
-  scores: Rows = []
+  log_scores: Rows = [
+    {**case, "issue": series.issue[i], "arm": arm, "joint_nll": float(v)}
+    for arm in ARMS
+    for i, v in zip(
+      tests,
+      joint_nll(logs[arm][tests], margins.logpdf[tests]),
+      strict=True,
+    )
+  ]
+  draw_scores: Rows = []
   draws: dict[str, np.ndarray] = {}
+  # The test quantiles are stored by test row; the scored rows are a subset.
+  at = np.searchsorted(tests, scored)
   with timer.step("score"):
-    for arm in ARMS:
-      draws[arm] = inverse_margins(uniforms[arm], margins.quantiles)
-      frame = score_draws(
-        observed,
-        draws[arm],
-        scale,
-        logs[arm][tests],
-        margins.logpdf[tests],
-      )
+    for arm in SAMPLED:
+      draws[arm] = inverse_margins(uniforms[arm], margins.quantiles[at])
+      frame = score_draws(series.y[scored], draws[arm], scale)
       frame.insert(0, "arm", arm)
-      frame.insert(0, "issue", series.issue[tests])
+      frame.insert(0, "issue", series.issue[scored])
       for name, value in reversed(case.items()):
         frame.insert(0, name, value)
-      scores.extend(frame.to_dict("records"))
+      draw_scores.extend(frame.to_dict("records"))
   _log_steps(cell, timer, logged)
   cell_dir.mkdir(parents=True, exist_ok=True)
   np.savez(
@@ -341,7 +350,7 @@ def compute_cell(
     np.savez(
       cell_dir / "draws.npz",
       allow_pickle=False,
-      issue=series.issue[tests],
+      issue=series.issue[scored],
       variables=np.array(VARIABLES),
       **{k: v.astype(np.float32) for k, v in draws.items()},
     )
@@ -358,7 +367,13 @@ def compute_cell(
     for i in tests
   ]
   release_gpu()
-  return [scores, marginal_rows(series, margins), member_rows, timer.rows]
+  return [
+    log_scores,
+    draw_scores,
+    marginal_rows(series, margins),
+    member_rows,
+    timer.rows,
+  ]
 
 
 def run_application(

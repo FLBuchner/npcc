@@ -155,11 +155,24 @@ uv run npcc-application preflight --config "$cfg" --stations 0
 uv run npcc-application run --config "$cfg" --out results/a1 --stations 0
 ```
 
+Every arm has the joint log score at every test issue. Draws are taken
+only for the two mixtures and the independence copula, `n_draws = 100` per
+issue, at the first test day and every `draw_stride = 7`-th day after it (52
+days of 2021), under common random numbers: for a given station, day and
+draw, every arm inverts the same uniforms, and both mixtures the same
+member, seeded from `(base_seed, station, day)`. The draw scores are fair
+estimates, unbiased for the forecast's score whatever the number of draws.
+The margins, which every arm shares, are scored at every test issue without
+draws: the PIT, the log density, and the CRPS of the quantile table,
+integrated exactly on the table's read-out.
+
 `run` takes `--resume` and `--shard I/K` like `npcc-study`. Each cell keeps its
 arrays under `cells/<key>/` (`predictions.npz`, `logs.npz`, `draws.npz`). The
-tables are `scores` (joint log score, energy and variogram scores, each
-variable's CRPS from the draws, physical violations), `margins` (PIT, log
-density and quantile CRPS), `members` (each mixture member's copula log
-density) and `timing`, with the summaries `summary_scores`, `summary_paired`
-(the vine mixture minus each other arm, with date-block intervals),
-`summary_margins` and `summary_timing`, all per $L$.
+tables are `log_scores` (every arm's joint log score at every test issue),
+`draw_scores` (the energy and variogram scores, the dew point's and mixing
+ratio's CRPS and the physical violations of each sampled arm at each scored
+issue), `margins` (PIT, log density and quantile CRPS), `members` (each
+mixture member's copula log density) and `timing`, with the summaries
+`summary_scores`, `summary_paired` (the vine mixture minus each other arm,
+with date-block intervals), `summary_margins` and `summary_timing`, all per
+$L$.

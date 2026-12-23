@@ -188,7 +188,9 @@ def main(argv: list[str] | None = None) -> int:
   write_tables(tables, run.out, run.fmt)
   write_tables(
     {
-      **summarize(tables["scores"], tables["margins"]),
+      **summarize(
+        tables["log_scores"], tables["draw_scores"], tables["margins"]
+      ),
       "summary_timing": summarize_timing(tables["timing"]),
     },
     run.out,

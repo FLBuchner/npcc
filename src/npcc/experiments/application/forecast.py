@@ -6,7 +6,7 @@ factor, every pair direction -- and every value at a fitted row is
 prequential: read off the forecast issued from the rows before it, on the
 verification clock. So a single fit of the whole series yields the test
 period's log densities (:meth:`~npcc.RosenblattMixture.fitted_logpdf`), and
-draws at every test issue come from the same forecasts under
+draws at a test issue come from the same forecasts under
 :func:`~npcc.forecast_at`.
 
 The copula arms share the margins. The chain-rule and vine mixtures hold
@@ -15,6 +15,13 @@ order and the vine on the structure Dissmann's algorithm selects, are arms of
 their own, and the independence copula is the reference. Structures are
 selected on the training rows verified before the first test issue, so
 nothing is chosen with the test period in view.
+
+Every arm has a log score at every test issue. Draws, which cost a cascade
+of forecasts each, are taken for the two mixtures and the reference only,
+at every ``draw_stride``-th test day, under common random numbers: for a
+given station, day and draw, every arm inverts the same uniforms and both
+mixtures the same member, so a paired difference of draw scores carries
+little of the draws' own noise.
 """
 
 from __future__ import annotations
@@ -37,8 +44,8 @@ from npcc import (
   weighted_random_structure,
 )
 from npcc.experiments.application.derived import derive
-from npcc.experiments.application.scores import crps_from_quantiles
 from npcc.experiments.application.series import DERIVED, MODELED
+from npcc.experiments.scores import crps_quantiles
 
 if TYPE_CHECKING:
   from npcc.core.controls import Transform
@@ -60,13 +67,10 @@ _EPS = 1e-6
 _D = len(MODELED)
 #: The copula arms, the vine mixture first: it is the paired reference.
 ARMS = ("vine-mixture", "vine", "chain-mixture", "chain", "independence")
-#: Each fitted arm's decomposition and mixture size, ``None`` for ``k``.
-_ARM_LABELS: dict[str, tuple[str, int | None]] = {
-  "vine-mixture": ("vine", None),
-  "vine": ("vine", 1),
-  "chain-mixture": ("chain", None),
-  "chain": ("chain", 1),
-}
+#: The arms drawn from; the single members have their log score only.
+SAMPLED = ("vine-mixture", "chain-mixture", "independence")
+#: How far inside the unit interval a common uniform is kept.
+_LEVEL_EPS = 1e-10
 
 
 def _torch(values: np.ndarray, device: str) -> torch.Tensor:
@@ -175,7 +179,7 @@ def marginal_rows(
   tests = np.flatnonzero(series.test)
   rows: list[dict[str, object]] = []
   for j, name in enumerate(MODELED):
-    crps = crps_from_quantiles(
+    crps = crps_quantiles(
       series.y[tests, j], margins.quantiles[..., j], LEVELS
     )
     for k, i in enumerate(tests):
@@ -321,19 +325,99 @@ def copula_logs(
   return logs, members
 
 
+def scored_issues(series: DailySeries) -> np.ndarray:
+  """The test rows the draw scores are read at.
+
+  The first test issue's day and every ``draw_stride``-th day after it, by
+  the calendar, so a missing day does not shift the days after it and every
+  context length scores the same days.
+
+  Parameters
+  ----------
+  series : DailySeries
+      The station.
+
+  Returns
+  -------
+  numpy.ndarray of int
+      Row indices into ``series``, increasing.
+  """
+  tests = np.flatnonzero(series.test)
+  day = series.issue[tests].astype("datetime64[D]").astype(np.int64)
+  return tests[(day - day[0]) % series.cfg.draw_stride == 0]
+
+
+def common_uniforms(
+  series: DailySeries, rows: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+  """The random numbers every arm draws from at the given issues.
+
+  A day's numbers come from a generator seeded with the base seed, the
+  station and the issue's day, so they are the same for every arm and
+  every context length, and do not depend on which other days are drawn.
+
+  Parameters
+  ----------
+  series : DailySeries
+      The station.
+  rows : numpy.ndarray of int
+      The issues' rows.
+
+  Returns
+  -------
+  members : numpy.ndarray of int, shape (n, n_draws)
+      Each draw's mixture member, uniform on ``0, ..., k - 1``.
+  levels : numpy.ndarray, shape (n, n_draws, 3)
+      Each draw's independent uniforms, the input of an inverse Rosenblatt
+      transform, kept ``1e-10`` inside the unit interval.
+  """
+  cfg = series.cfg
+  m = cfg.n_draws
+  members = np.empty((len(rows), m), dtype=np.int64)
+  levels = np.empty((len(rows), m, _D))
+  days = series.issue[rows].astype("datetime64[D]").astype(np.int64)
+  for i, day in enumerate(days):
+    rng = np.random.default_rng([cfg.base_seed, series.station, int(day)])
+    members[i] = rng.integers(cfg.k, size=m)
+    levels[i] = rng.random((m, _D))
+  return members, np.clip(levels, _LEVEL_EPS, 1.0 - _LEVEL_EPS)
+
+
+def _invert(
+  mixture: RosenblattMixture,
+  members: np.ndarray,
+  levels: np.ndarray,
+  rows: torch.Tensor,
+  x: torch.Tensor,
+) -> np.ndarray:
+  """Each point's inverse Rosenblatt transform under its own member."""
+  out = np.empty_like(levels)
+  for j, member in enumerate(mixture.members):
+    pick = np.flatnonzero(members == j)
+    if not len(pick):
+      continue
+    # Each point forecasts its own issue's row.
+    at = rows[torch.as_tensor(pick)]
+    with forecast_at(at):
+      u = member.inverse_rosenblatt(_torch(levels[pick], x.device), x=x[at])
+    out[pick] = to_numpy(u)
+  return out
+
+
 @torch.inference_mode()
 def simulate(
   series: DailySeries,
   mixtures: dict[str, RosenblattMixture],
+  rows: np.ndarray,
   device: str,
   timer: StepTimer,
 ) -> dict[str, np.ndarray]:
-  """Draw ``n_draws`` copula scenarios at every test issue, for every arm.
+  """Draw ``n_draws`` copula scenarios at the given issues, per sampled arm.
 
-  Each fitted arm draws inside :func:`~npcc.forecast_at`, so a test issue's
-  draws come from its own one-step forecast. The draws depend on the station
-  and the base seed only, so both context lengths of a station share the
-  independence arm's draws and every arm's seeds.
+  The arms share their random numbers (:func:`common_uniforms`): the
+  independence arm's draws are the uniforms themselves, and each mixture's
+  draw is its chosen member's inverse Rosenblatt transform of them, read
+  inside :func:`~npcc.forecast_at` from its issue's own one-step forecasts.
 
   Parameters
   ----------
@@ -341,42 +425,44 @@ def simulate(
       The station.
   mixtures : dict
       The fitted mixtures, from :func:`fit_mixtures`.
+  rows : numpy.ndarray of int
+      The issues' rows, from :func:`scored_issues`.
   device : str
       The device of every forecaster.
   timer : StepTimer
-      Receives one sampling step per fitted arm.
+      Receives one sampling step per mixture.
 
   Returns
   -------
   dict
-      Uniform draws of shape ``(n_test, n_draws, 3)`` per arm.
+      Uniform draws of shape ``(len(rows), n_draws, 3)`` per arm of
+      :data:`SAMPLED`.
+
+  Raises
+  ------
+  ValueError
+      If a mixture draws outside the unit cube.
   """
   cfg = series.cfg
-  tests = np.flatnonzero(series.test)
   m = cfg.n_draws
   x = _torch(series.features(), device)
-  seed = [cfg.base_seed, series.station]
-  rng = np.random.default_rng(seed)
-  out = {"independence": rng.uniform(1e-12, 1 - 1e-12, (len(tests), m, _D))}
-  fitted = {
-    **mixtures,
-    "chain": mixtures["chain-mixture"].members[0],
-    "vine": mixtures["vine-mixture"].members[0],
-  }
+  members, levels = common_uniforms(series, rows)
+  out = {"independence": levels}
   # A block of issues per call keeps the cascade's tables bounded.
   block = max(1, 4096 // m)
-  for name, copula in fitted.items():
-    draws = np.empty((len(tests), m, _D))
-    decomposition, k = _ARM_LABELS[name]
-    with timer.step("sample", decomposition=decomposition, k=k or cfg.k):
-      for start in range(0, len(tests), block):
-        issues = tests[start : start + block]
-        rows = torch.as_tensor(issues).repeat_interleave(m)
-        with forecast_at(rows):
-          sample = copula.sample(len(rows), x=x[rows], seeds=[*seed, start])
-        draws[start : start + len(issues)] = to_numpy(sample).reshape(
-          len(issues), m, _D
-        )
+  for name in SAMPLED[:-1]:
+    draws = np.empty_like(levels)
+    with timer.step("sample", decomposition=name.removesuffix("-mixture")):
+      for start in range(0, len(rows), block):
+        span = slice(start, start + block)
+        at = torch.as_tensor(rows[span]).repeat_interleave(m)
+        draws[span] = _invert(
+          mixtures[name],
+          members[span].reshape(-1),
+          levels[span].reshape(-1, _D),
+          at,
+          x,
+        ).reshape(-1, m, _D)
     if not ((draws >= 0) & (draws <= 1)).all():
       raise ValueError(f"The {name} arm must draw in the unit cube")
     out[name] = draws
