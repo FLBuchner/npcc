@@ -725,14 +725,12 @@ def test_recal_is_added_to_cells_computed_with_no_mixture_arm(
     )
   scores = pd.read_csv(cell / "scores.csv")
   assert set(scores["decomposition"]) == {"independence", "recal"}
-  assert np.isfinite(scores["kl"]).all()
-  independence = joint["scores"]
-  independence = independence[independence["decomposition"] == "independence"]
-  pd.testing.assert_series_equal(
-    scores.loc[scores["decomposition"] == "independence", "kl"].reset_index(
-      drop=True
-    ),
-    independence["kl"].reset_index(drop=True),
+  assert np.isfinite(scores["value"]).all()
+  full_scores = joint["scores"]
+  mine = scores[scores["decomposition"] == "independence"]
+  theirs = full_scores[full_scores["decomposition"] == "independence"]
+  np.testing.assert_array_equal(
+    mine["value"].to_numpy(), theirs["value"].to_numpy()
   )
   arms = pd.read_csv(cell / "arms.csv")
   pending = arms[arms["status"] == "pending"]
