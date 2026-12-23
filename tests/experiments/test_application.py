@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -26,6 +27,7 @@ from npcc.experiments.application.forecast import (
   ARMS,
   SAMPLED,
   common_uniforms,
+  copula_controls,
   copula_data,
   fit_margins,
   fit_mixtures,
@@ -41,12 +43,13 @@ from npcc.experiments.application.series import (
   cap_humidity,
   daily_series,
 )
+from npcc.experiments.study import runner as study_runner
 from npcc.experiments.study._timing import StepTimer
+from npcc.experiments.study.config import load_study
 from tests.conftest import ARForecaster, normal_quantiles
 
 if TYPE_CHECKING:
   from collections.abc import Iterator
-  from pathlib import Path
 
 _CONFIG = """[application]
 backend = "ar-forecaster"
@@ -56,6 +59,7 @@ verify = false
 train = [2020-12-15, 2020-12-31]
 test = [2021-01-01, 2021-01-03]
 context_lengths = [6, 8]
+feature_transform = "identity"
 min_history = 3
 past_observations = {past}
 k = 3
@@ -430,6 +434,44 @@ def test_the_arms_draw_from_common_random_numbers(
   later_members, later_levels = common_uniforms(other, scored_issues(other)[1:])
   np.testing.assert_array_equal(later_members, members[1:])
   np.testing.assert_array_equal(later_levels, levels[1:])
+
+
+@pytest.mark.parametrize("feature_transform", ["identity", "probit"])
+def test_the_copula_controls_are_the_studys(feature_transform: str) -> None:
+  """A1's copulas must be fitted as S3's forecasting cells fit theirs.
+
+  The paper reads both with one design: the probit response, one feature
+  transform, the default read-out of every quantile table and the same
+  ``eps``. Two copies of those settings drift apart one edit at a time; the
+  shipped configurations, given the same feature transform, must build the
+  same controls, and the transform the study does not offer is refused.
+  """
+  root = Path(__file__).parents[2] / "configs"
+  study = replace(
+    load_study(root / "study_s3_d3.toml"), feature_transform=feature_transform
+  )
+  cell = next(c for c in study.cells() if c.setting == "forecasting")
+  s3 = study_runner.copula_controls(
+    study, cell, cell.backend, torch.device("cpu")
+  )
+  cfg = replace(
+    load_config(root / "application_a1.toml"),
+    feature_transform=feature_transform,
+  )
+  a1 = copula_controls(cfg, cell.context_length, "cpu")
+  for name in (
+    "transform",
+    "feature_transform",
+    "quantile_table_config",
+    "eps",
+    "sinkhorn_iters",
+  ):
+    assert getattr(a1, name) == getattr(s3, name), name
+  assert (
+    a1.backend_kwargs["context_length"] == s3.backend_kwargs["context_length"]
+  )
+  with pytest.raises(ValueError, match="feature_transform"):
+    replace(cfg, feature_transform="logit")
 
 
 def test_the_backend_is_one_value(

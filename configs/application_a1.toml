@@ -19,6 +19,9 @@ train = [2017-01-01, 2020-12-31]
 test = [2021-01-01, 2021-12-31]
 # L: one cell per station and context length.
 context_lengths = [365, 730]
+# The scale the copula regressions read their conditioning scores on,
+# "identity" or "probit", chosen with the simulation study's.
+feature_transform = "identity"
 min_history = 64
 # Z beyond each regression's own past and the known predictors: true adds
 # the three measured variables' past values as past-only covariates.

@@ -49,10 +49,13 @@ from npcc.experiments.scores import crps_quantiles
 
 if TYPE_CHECKING:
   from npcc.core.controls import Transform
+  from npcc.experiments.application.config import ApplicationConfig
   from npcc.experiments.application.series import DailySeries
   from npcc.experiments.study._timing import StepTimer
 
-_GRID = QuantileTableConfig(smoothing=0, min_slope=0.01)
+#: Every regression's read-out of its quantile table: the default, which the
+#: simulation study reads every table with too.
+_READ_OUT = QuantileTableConfig()
 #: The levels of every test issue's marginal quantile table.
 LEVELS = np.arange(1, 200) / 200
 #: Each modeled variable's margin: its transform and its unit relative to
@@ -133,7 +136,7 @@ def fit_margins(series: DailySeries, device: str, timer: StepTimer) -> Margins:
     margin = create_backend(
       cfg.backend,
       transform=transform,
-      quantile_table_config=_GRID,
+      quantile_table_config=_READ_OUT,
       eps=_EPS,
       device=device,
       batch_size=cfg.batch_size,
@@ -196,31 +199,38 @@ def marginal_rows(
 
 
 def copula_controls(
-  series: DailySeries, device: str
+  cfg: ApplicationConfig, context_length: int, device: str
 ) -> FitControlsRosenblattBicop:
   """The settings every chain factor and pair direction is built from.
 
+  They are the simulation study's copula controls in its forecasting cells:
+  the probit response, the configured feature transform, the default
+  read-out of every quantile table and the same ``eps``.
+
   Parameters
   ----------
-  series : DailySeries
-      The station, whose configuration names the backend and its windows.
+  cfg : ApplicationConfig
+      The settings, which name the backend and the feature transform.
+  context_length : int
+      ``L``, every forecaster's window.
   device : str
       The device of every forecaster.
 
   Returns
   -------
   FitControlsRosenblattBicop
-      One-step forecasters on the logit of the conditioning scores, without
-      a Sinkhorn projection, which a prequential density cannot carry.
+      One-step forecasters, without a Sinkhorn projection, which a
+      prequential density cannot carry.
   """
-  cfg = series.cfg
   return FitControlsRosenblattBicop(
     backend=cfg.backend,
-    backend_kwargs=cfg.backend_kwargs(series.context_length),
+    backend_kwargs=cfg.backend_kwargs(context_length),
+    transform="probit",
+    feature_transform=cfg.feature_transform,
+    eps=_EPS,
     device=device,
     batch_size=cfg.batch_size,
-    feature_transform="logit",
-    quantile_table_config=_GRID,
+    quantile_table_config=_READ_OUT,
     sinkhorn_iters=None,
   )
 
@@ -267,7 +277,7 @@ def fit_mixtures(
       computed.
   """
   cfg = series.cfg
-  controls = copula_controls(series, device)
+  controls = copula_controls(cfg, series.context_length, device)
   data = _torch(u, device)
   x = _torch(series.features(), device)
   train = data[torch.as_tensor(series.training_rows())]

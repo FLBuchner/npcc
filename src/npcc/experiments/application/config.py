@@ -2,7 +2,8 @@
 
 One ``[application]`` table names the data and the cases that enter, the one
 backend every regression uses and its checkpoint, the context lengths ``L``
-swept as an axis, and the Monte Carlo settings. Every regression -- the three
+swept as an axis, the copulas' feature transform, and the Monte Carlo
+settings. Every regression -- the three
 margins, every chain factor, every pair direction -- is a one-step
 forecaster of that backend, so the backend must require chronological
 history; switching it is one value, or ``--backend`` on the command line.
@@ -14,13 +15,17 @@ import datetime as dt
 import tomllib
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from npcc.core.registry import ONE_STEP_BATCH_SIZE, backend_spec
 from npcc.experiments.application.data import CaseSelection
 
 if TYPE_CHECKING:
   from collections.abc import Mapping
+
+#: The feature transforms a copula regression may read its conditioning
+#: scores on, as the simulation study's forecasting setting allows them.
+FEATURE_TRANSFORMS = ("identity", "probit")
 
 
 def _date(value: object, name: str) -> dt.date:
@@ -71,6 +76,9 @@ class ApplicationConfig:
       before the test period is warm-up and history; nothing is refitted.
   context_lengths : tuple of int
       The context lengths ``L`` of every forecaster, one cell each.
+  feature_transform : {"identity", "probit"}
+      The scale every chain factor and pair direction reads its conditioning
+      scores on; a required setting, chosen with the simulation study's.
   backend : str
       The registered one-step forecaster of every regression.
   model_paths : mapping of str to pathlib.Path
@@ -110,6 +118,7 @@ class ApplicationConfig:
   data_dir: Path
   selection: CaseSelection
   context_lengths: tuple[int, ...]
+  feature_transform: Literal["identity", "probit"]
   backend: str = "tsicl"
   model_paths: Mapping[str, Path] = field(default_factory=dict)
   stations: tuple[int, ...] | None = None
@@ -158,6 +167,12 @@ class ApplicationConfig:
       value = getattr(self, name)
       if type(value) is not int or value < lower:
         raise ValueError(f"{name} must be an integer >= {lower}; got {value}")
+    if self.feature_transform not in FEATURE_TRANSFORMS:
+      raise ValueError(
+        f"feature_transform must be one of {FEATURE_TRANSFORMS}, as the "
+        f"simulation study's forecasting cells allow; got "
+        f"{self.feature_transform!r}"
+      )
     for name in ("verify", "save_draws", "past_observations"):
       if type(getattr(self, name)) is not bool:
         raise ValueError(f"{name} must be a boolean")
