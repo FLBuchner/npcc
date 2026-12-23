@@ -10,6 +10,9 @@ n = [500, 2000]
 reps = 10
 backends = ["tabpfn-quantiles", "tabicl", "nori"]
 references = ["tll"]
+# The seed of the auxiliary N(0, 1) feature each ICL margin is fitted on: a
+# tabular learner drops a constant feature and cannot be fitted on none.
+noise_feature_seed = 0
 
 [[study.dgps]]
 label = "mixture"

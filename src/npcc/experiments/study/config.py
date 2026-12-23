@@ -513,6 +513,12 @@ class StudyConfig:
       The name every seed is derived from; ``None`` for :attr:`name`. A
       study that reruns another's cells under other settings names that
       study here, so the two face the same truths and samples.
+  noise_feature_seed : int, or None, default=None
+      Seed of the auxiliary ``N(0, 1)`` feature every unconditional margin
+      is fitted on, as :class:`~npcc.core.ConditionalMargin` describes;
+      required by a study with the unconditional setting and ICL backends,
+      since a tabular learner drops a constant feature and cannot be fitted
+      on none, and refused by any other. Conditional cells never read it.
   device : str, or None, default=None
       The torch device; ``None`` picks CUDA where there is one. Not part of
       the signature: a cell computes the same on any device, up to rounding.
@@ -546,6 +552,7 @@ class StudyConfig:
   )
   forecasting: ForecastingSpec | None = None
   seed_name: str | None = None
+  noise_feature_seed: int | None = None
   device: str | None = None
 
   def __post_init__(self) -> None:
@@ -610,6 +617,7 @@ class StudyConfig:
         f"study.seed_name must be a non-empty name without '/'; got "
         f"{self.seed_name!r}"
       )
+    self._check_noise_feature_seed()
     self._check_forecasting()
     if self.reference is not None:
       self._check_reference(self.reference)
@@ -654,6 +662,33 @@ class StudyConfig:
       )
     for name, kwargs in self.backend_kwargs.items():
       validate_backend_kwargs(name, kwargs)
+
+  def _check_noise_feature_seed(self) -> None:
+    """Refuse an unconditional study whose ICL margins could not be fitted."""
+    seed = self.noise_feature_seed
+    if seed is not None and (type(seed) is not int or seed < 0):
+      raise ValueError(
+        f"study.noise_feature_seed must be a nonnegative integer; got {seed!r}"
+      )
+    tabular = sorted(
+      name for name in self.backends if "unconditional" in _serves(name)
+    )
+    if "unconditional" not in self.settings or not tabular:
+      if seed is not None:
+        raise ValueError(
+          f"study.noise_feature_seed must be left out of a study without "
+          f"unconditional ICL margins; got {seed}, and no unconditional "
+          f"cell of {list(self.settings)} reads it"
+        )
+      return
+    if seed is None:
+      raise ValueError(
+        f"study.noise_feature_seed must be set in an unconditional study "
+        f"with the backends {tabular}; got None. A tabular learner drops a "
+        "constant feature and cannot be fitted on none, so each "
+        "unconditional margin is fitted on an auxiliary N(0, 1) feature "
+        "drawn from this seed: set it, for instance noise_feature_seed = 0"
+      )
 
   @property
   def seed_root(self) -> str:
@@ -910,7 +945,6 @@ class StudyConfig:
     payload: dict[str, Any] = {
       "study": "npcc-study/1",
       "name": self.name,
-      "seed_name": self.seed_root,
       "base_seed": base_seed,
       "test_points": self.test_points,
       "test_prefixes": sorted(self.test_prefixes),
@@ -934,6 +968,12 @@ class StudyConfig:
         }
       ),
     }
+    # Each enters only when set, so a study that leaves both out keeps the
+    # signature its checkpoints were written under.
+    if self.seed_root != self.name:
+      payload["seed_name"] = self.seed_root
+    if self.noise_feature_seed is not None:
+      payload["noise_feature_seed"] = self.noise_feature_seed
     return _digest(payload)
 
   def _forecasting_echo(self) -> dict[str, object] | None:
@@ -987,6 +1027,7 @@ class StudyConfig:
       ],
       "forecasting": self._forecasting_echo(),
       "seed_name": self.seed_root,
+      "noise_feature_seed": self.noise_feature_seed,
       "device": self.device,
     }
 
@@ -1028,6 +1069,7 @@ _SCALAR_KEYS: tuple[str, ...] = (
   "eps",
   "batch_size",
   "seed_name",
+  "noise_feature_seed",
 )
 _TABLE_KEYS: tuple[str, ...] = (
   "dgps",

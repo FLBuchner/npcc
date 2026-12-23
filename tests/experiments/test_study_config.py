@@ -26,6 +26,7 @@ d = [3, 5]
 n = [100]
 reps = 2
 backends = ["normal-quantile"]
+noise_feature_seed = 0
 {extra}
 
 [[study.dgps]]
@@ -172,6 +173,7 @@ def test_a_forecasting_study_crosses_its_own_axes(
     ("", 'native_levels = ["native", "native"]', "native_levels"),
     ("", 'native_levels = ["timesfm"]', "presets"),
     ("", "quantile_levels = 21", "unknown"),
+    ("noise_feature_seed = 0", "", "noise_feature_seed"),
   ],
   ids=[
     "folds",
@@ -181,6 +183,7 @@ def test_a_forecasting_study_crosses_its_own_axes(
     "repeated",
     "no-preset",
     "unknown",
+    "feature-seed",
   ],
 )
 def test_a_forecasting_key_the_runner_cannot_honor_is_refused(
@@ -193,7 +196,8 @@ def test_a_forecasting_key_the_runner_cannot_honor_is_refused(
   """A forecasting key the runner would ignore or override must fail at load.
 
   A context length in the backend settings would be overwritten by the
-  axis, and a fold count would not be honored by a forecaster.
+  axis, a fold count would not be honored by a forecaster, and a feature
+  seed would be refused by every forecaster at its first fit.
   """
   with pytest.raises(ValueError, match=match):
     load_study(_forecasting(tmp_path, extra, table))
@@ -305,6 +309,7 @@ def test_the_tll_reference_runs_in_unconditional_cells_of_its_own(
     dgps=(DgpSpec("a", "A"),),
     pit_folds=(1, 5),
     references=("tll",),
+    noise_feature_seed=0,
   )
   tll: list[Cell] = [c for c in config.cells() if c.backend == "tll"]
   assert len(tll) == 3

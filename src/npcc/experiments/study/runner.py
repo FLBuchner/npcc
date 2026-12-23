@@ -691,6 +691,9 @@ def _icl_margins(
       batch_size=config.batch_size,
       backend_kwargs=dict(config.backend_kwargs.get(cell.backend, {})),
       pit_folds=cell.pit_folds,
+      noise_feature_seed=(
+        config.noise_feature_seed if cell.setting == "unconditional" else None
+      ),
     )
     for _ in range(cell.d)
   ]
