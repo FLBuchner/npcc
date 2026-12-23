@@ -55,7 +55,6 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from copy import copy
-from dataclasses import fields
 from typing import NamedTuple, Self
 
 import torch
@@ -71,7 +70,7 @@ from npcc.core._interp import interp
 from npcc.core._placement import TensorPlacement
 from npcc.core._transform import TRANSFORMS
 from npcc.core._trim import check_open_unit, spread_gaps
-from npcc.core.controls import FitControlsRosenblattBicop
+from npcc.core.controls import FitControlsRosenblattBicop, bicop_controls
 from npcc.core.margin import ConditionalMargin, QuantileTableConfig
 from npcc.core.registry import create_backend
 
@@ -124,76 +123,6 @@ def _reject_discrete(var_types: Sequence[str] | None) -> None:
     "density rather than an atom's probability, so put a Bicop or a "
     "TorchTllBicop on a discrete edge."
   )
-
-
-def _bicop_controls(
-  controls: ControlsLike | None,
-) -> FitControlsRosenblattBicop:
-  """Coerce a ``ControlsLike`` into this estimator's own controls.
-
-  What a consumer is handed is the ``ControlsLike`` contract -- an object with
-  a ``to_dict`` -- so :meth:`RosenblattBicop.fit` may not declare less than
-  that, and this is where it narrows. A
-  :class:`~npcc.core.controls.FitControlsRosenblattVinecop` passes straight
-  through, a vine's controls being valid pair controls.
-
-  Anything else is read through ``to_dict`` and rebuilt, so a foreign controls
-  object carrying exactly these settings works. One carrying a setting this
-  estimator can neither honor nor delegate is **refused** rather than dropped,
-  which is what ``ControlsLike`` asks of a consumer.
-
-  Parameters
-  ----------
-  controls : ControlsLike, or None
-      The caller's fit configuration, or ``None`` for the defaults.
-
-  Returns
-  -------
-  FitControlsRosenblattBicop
-      Controls this estimator can read field by field.
-
-  Raises
-  ------
-  TypeError
-      If ``controls`` is an array -- the argument-order mistake -- or carries
-      no ``to_dict``.
-  ValueError
-      If it carries a setting this estimator cannot honor.
-  """
-  if controls is None:
-    return FitControlsRosenblattBicop()
-
-  if isinstance(controls, FitControlsRosenblattBicop):
-    return controls
-
-  if hasattr(controls, "shape"):
-    raise TypeError(
-      "RosenblattBicop received an array where `controls` goes. The order is "
-      "(observations, controls) with everything else keyword-only, so "
-      "covariates are passed as `x=`: fit(u, controls, x=covariates)."
-    )
-
-  to_dict = getattr(controls, "to_dict", None)
-  if to_dict is None:
-    raise TypeError(
-      "controls must be a FitControlsRosenblattBicop, or a ControlsLike -- an "
-      f"object with `to_dict`; got {type(controls).__name__}."
-    )
-
-  settings = dict(to_dict())
-  unknown = sorted(
-    set(settings) - {f.name for f in fields(FitControlsRosenblattBicop)}
-  )
-
-  if unknown:
-    plural = "them" if len(unknown) > 1 else "it"
-    raise ValueError(
-      f"RosenblattBicop cannot honor {', '.join(unknown)} from "
-      f"{type(controls).__name__}, and will not drop {plural} silently; pass "
-      "a FitControlsRosenblattBicop instead."
-    )
-
-  return FitControlsRosenblattBicop(**settings)
 
 
 def _sinkhorn_project(
@@ -293,7 +222,7 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
   supports_covariates: bool = True
 
   def __init__(self, controls: ControlsLike | None = None) -> None:
-    self._apply_controls(_bicop_controls(controls))
+    self._apply_controls(bicop_controls(controls))
 
   def _apply_controls(
     self,
@@ -522,7 +451,7 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
     _reject_discrete(var_types)
 
     if controls is not None:
-      self._apply_controls(_bicop_controls(controls))
+      self._apply_controls(bicop_controls(controls))
 
     # `_apply_controls` may just have changed `eps`, which `_prep_args` reads.
     # A row missing either score is a gap for both directions.

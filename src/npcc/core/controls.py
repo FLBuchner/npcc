@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
+from typing import TYPE_CHECKING
 
 import torch
 
@@ -11,6 +12,9 @@ from npcc.core._crossfit import PIT_FOLDS, check_pit_folds
 from npcc.core._transform import TRANSFORMS, Transform
 from npcc.core.margin import QuantileTableConfig
 from npcc.core.registry import validate_backend_kwargs
+
+if TYPE_CHECKING:
+  from pyvinecopulib.core import ControlsLike
 
 
 @dataclass
@@ -169,3 +173,73 @@ class FitControlsRosenblattVinecop(FitControlsRosenblattBicop):
   it is given, which :func:`~npcc.core.vinecop.select_structure` and
   :func:`~npcc.core.vinecop.weighted_random_structure` choose outside it.
   """
+
+
+def bicop_controls(
+  controls: ControlsLike | None,
+) -> FitControlsRosenblattBicop:
+  """Coerce a ``ControlsLike`` into this estimator's own controls.
+
+  What a consumer is handed is the ``ControlsLike`` contract -- an object with
+  a ``to_dict`` -- so :meth:`~npcc.core.bicop.RosenblattBicop.fit` may not declare less than
+  that, and this is where it narrows. A
+  :class:`~npcc.core.controls.FitControlsRosenblattVinecop` passes straight
+  through, a vine's controls being valid pair controls.
+
+  Anything else is read through ``to_dict`` and rebuilt, so a foreign controls
+  object carrying exactly these settings works. One carrying a setting this
+  estimator can neither honor nor delegate is **refused** rather than dropped,
+  which is what ``ControlsLike`` asks of a consumer.
+
+  Parameters
+  ----------
+  controls : ControlsLike, or None
+      The caller's fit configuration, or ``None`` for the defaults.
+
+  Returns
+  -------
+  FitControlsRosenblattBicop
+      Controls this estimator can read field by field.
+
+  Raises
+  ------
+  TypeError
+      If ``controls`` is an array -- the argument-order mistake -- or carries
+      no ``to_dict``.
+  ValueError
+      If it carries a setting this estimator cannot honor.
+  """
+  if controls is None:
+    return FitControlsRosenblattBicop()
+
+  if isinstance(controls, FitControlsRosenblattBicop):
+    return controls
+
+  if hasattr(controls, "shape"):
+    raise TypeError(
+      "RosenblattBicop received an array where `controls` goes. The order is "
+      "(observations, controls) with everything else keyword-only, so "
+      "covariates are passed as `x=`: fit(u, controls, x=covariates)."
+    )
+
+  to_dict = getattr(controls, "to_dict", None)
+  if to_dict is None:
+    raise TypeError(
+      "controls must be a FitControlsRosenblattBicop, or a ControlsLike -- an "
+      f"object with `to_dict`; got {type(controls).__name__}."
+    )
+
+  settings = dict(to_dict())
+  unknown = sorted(
+    set(settings) - {f.name for f in fields(FitControlsRosenblattBicop)}
+  )
+
+  if unknown:
+    plural = "them" if len(unknown) > 1 else "it"
+    raise ValueError(
+      f"RosenblattBicop cannot honor {', '.join(unknown)} from "
+      f"{type(controls).__name__}, and will not drop {plural} silently; pass "
+      "a FitControlsRosenblattBicop instead."
+    )
+
+  return FitControlsRosenblattBicop(**settings)

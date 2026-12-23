@@ -24,7 +24,11 @@ from npcc.core.errors import (
   UnknownBackendError,
 )
 from npcc.core.margin import ConditionalMargin, QuantileTableConfig
-from npcc.core.mixture import RosenblattMixture, mixture_log_density
+from npcc.core.mixture import (
+  MixtureMember,
+  RosenblattMixture,
+  mixture_log_density,
+)
 from npcc.core.registry import (
   BackendSpec,
   available_backends,
@@ -48,6 +52,7 @@ __all__ = [
   "FitControlsRosenblattVinecop",
   "InvalidBackendKwargsError",
   "MissingBackendDependencyError",
+  "MixtureMember",
   "NpccError",
   "QuantileTableConfig",
   "RosenblattBicop",

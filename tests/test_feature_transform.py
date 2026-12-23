@@ -229,7 +229,7 @@ def test_foreign_controls_carrying_the_setting_are_honored(
 ) -> None:
   """A ``ControlsLike`` from elsewhere must not lose the setting on the way.
 
-  ``_bicop_controls`` rebuilds such controls from ``to_dict``; a key it did
+  ``bicop_controls`` rebuilds such controls from ``to_dict``; a key it did
   not know would be refused, and one it dropped would fit on ``u``.
   """
   del spy_backend

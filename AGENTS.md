@@ -142,7 +142,7 @@ Inherited from pyvinecopulib, and not to be diverged from:
   whatever the object cannot infer.** `fit`, `select` and `from_data` take
   `(data, controls)` positionally; `var_types`, `x`, `weights` and the
   callbacks are keyword-only. A covariate matrix passed positionally binds to
-  `controls`, which is why `_bicop_controls` refuses an array in that slot
+  `controls`, which is why `bicop_controls` refuses an array in that slot
   with a message naming the order.
 - **`fit` returns `self`; `from_data` constructs.** `RosenblattBicop()` must
   stay constructible with no arguments — `BicopBase.from_data` is

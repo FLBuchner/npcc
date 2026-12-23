@@ -52,8 +52,7 @@ from pyvinecopulib.core.extend import prepare_covariates
 from npcc.core._placement import TensorPlacement
 from npcc.core._transform import TRANSFORMS
 from npcc.core._trim import check_open_unit, spread_gaps
-from npcc.core.bicop import _bicop_controls
-from npcc.core.controls import FitControlsRosenblattBicop
+from npcc.core.controls import FitControlsRosenblattBicop, bicop_controls
 from npcc.core.margin import ConditionalMargin, QuantileTableConfig
 from npcc.core.registry import create_backend
 
@@ -122,7 +121,7 @@ def _chain_controls(
       "them silently: its factors' backends take none. Drop `weights` from "
       "the controls."
     )
-  narrowed = _bicop_controls(controls)
+  narrowed = bicop_controls(controls)
   if narrowed.sinkhorn_iters is not None:
     raise ValueError(
       "RosenblattChaincop must be fitted with sinkhorn_iters=None; got "
