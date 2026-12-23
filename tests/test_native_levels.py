@@ -393,7 +393,7 @@ def test_a_subset_reaches_every_margin_factor_and_pair_direction(
 
 
 def _kl_to_the_normal(
-  levels: tuple[float, ...], mean: float, scale: float
+  levels: tuple[float, ...] | None, mean: float, scale: float
 ) -> float:
   """KL divergence from ``Normal(mean, scale)`` to its table on ``levels``.
 
