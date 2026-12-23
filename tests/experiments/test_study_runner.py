@@ -404,7 +404,7 @@ def test_a_resumed_run_skips_the_finished_cells(
   Recomputing would spend the run's whole cost again after an interruption,
   and a cell computed twice could disagree with its first rows.
   """
-  config = _config(settings=("iid",), references=())
+  config = _config(settings=("iid",), noise_feature_seed=None, references=())
   first = _run(config, tmp_path)
   fits = len(backends)
   second = _run(config, tmp_path)
@@ -425,7 +425,9 @@ def test_shards_compute_the_study_between_them(
   A shard that skipped a cell, or computed one under other seeds, would
   leave a hole or a different number in the collected study.
   """
-  config = _config(settings=("iid",), references=(), reps=2)
+  config = _config(
+    settings=("iid",), noise_feature_seed=None, references=(), reps=2
+  )
   whole = _run(config, tmp_path / "whole")
   _run(config, tmp_path / "sharded", shard=(0, 2))
   _run(config, tmp_path / "sharded", shard=(1, 2))
@@ -447,6 +449,7 @@ def test_the_paired_summary_differences_against_the_reference(
 
   config = _config(
     settings=("iid",),
+    noise_feature_seed=None,
     references=(),
     reps=2,
     copula_backends=(),
@@ -474,7 +477,7 @@ def test_the_prefix_summary_pairs_arms_point_by_point(
   ratios; pairing other points, or other members, would report a stability
   the scores do not have.
   """
-  config = _config(settings=("iid",), references=())
+  config = _config(settings=("iid",), noise_feature_seed=None, references=())
   tables = _run(config, tmp_path)
   summary = runner.prefix_summary(tables["cells"], config, tmp_path, "csv")
   scores = tables["scores"]
