@@ -101,11 +101,8 @@ def _arm(frame: pd.DataFrame) -> pd.Series:
     frame["copula_backend"] == frame["backend"]
   )
   suffix = "-" + frame["copula_backend"].astype(str)
-  return (
-    frame["decomposition"]
-    .astype(str)
-    .where(own, frame["decomposition"].astype(str) + suffix)
-  )
+  name = frame["decomposition"].astype(str)
+  return pd.Series(name.where(own, name + suffix), index=frame.index)
 
 
 def full_scores(scores: pd.DataFrame) -> pd.DataFrame:
@@ -163,7 +160,7 @@ def describe(
     ),
   )
   out["se"] = out["sd"] / np.sqrt(out["units"])
-  return cast("pd.DataFrame", out.drop(columns="sd"))
+  return out.drop(columns="sd")
 
 
 def against(
@@ -192,7 +189,7 @@ def against(
     empty = frame.assign(
       reference=pd.Series(dtype=float), diff=pd.Series(dtype=float)
     )
-    return cast("pd.DataFrame", empty)
+    return empty
   keys = _present(frame, on)
   mask = pd.Series(True, index=frame.index)
   for column, wanted in reference.items():
@@ -201,7 +198,7 @@ def against(
   ref = frame.loc[mask, [*keys, "value"]].rename(columns={"value": "reference"})
   paired = frame.merge(ref, on=keys, how="inner")
   paired["diff"] = paired["value"] - paired["reference"]
-  return cast("pd.DataFrame", paired)
+  return paired
 
 
 def pool(
@@ -240,7 +237,7 @@ def pool(
   )
   out = describe(per_unit, keys)
   cells = per_unit.groupby(keys, as_index=False, dropna=False)["cells"].sum()
-  return cast("pd.DataFrame", out.merge(cells, on=keys, how="left"))
+  return out.merge(cells, on=keys, how="left")
 
 
 def _pairing(*extra: str) -> list[str]:
@@ -254,7 +251,7 @@ def _gain(scores: pd.DataFrame) -> pd.DataFrame:
   paired = against(scores, {"decomposition": INDEPENDENCE}, fixed)
   paired = paired[paired["decomposition"] != INDEPENDENCE].copy()
   paired["gain"] = -paired["diff"]
-  return cast("pd.DataFrame", paired)
+  return paired
 
 
 def _chain_minus_vine(scores: pd.DataFrame) -> pd.DataFrame:
@@ -405,9 +402,7 @@ def mass_tables(
   table.loc[shy, ["mean", "se", "mean_cv", "se_cv"]] = math.nan
   mixture = units[units["member"] == "mixture"]
   out = {
-    "mass_units": cast(
-      "pd.DataFrame", units.drop(columns=["ok_mass", "ok_mass_cv"])
-    ),
+    "mass_units": units.drop(columns=["ok_mass", "ok_mass_cv"]),
     "mass": table,
   }
   for name, column in (
@@ -438,7 +433,7 @@ def _reported(
   out["units"] = out["units"].fillna(0).astype(int)
   shy = out["units"] < MIN_REPORTED_SHARE * out["all_units"]
   out.loc[shy, ["mean", "se"]] = math.nan
-  return cast("pd.DataFrame", out)
+  return out
 
 
 def _chain_vine_versions(
@@ -525,7 +520,7 @@ def _per_dgp_and_all(
   """Pool per DGP over ``n``, then over DGPs and ``n`` as ``dgp = "all"``."""
   per_dgp = pool(frame, ("dgp", *by), value)
   pooled = pool(frame, by, value).assign(dgp="all")
-  return cast("pd.DataFrame", pd.concat([per_dgp, pooled], ignore_index=True))
+  return pd.concat([per_dgp, pooled], ignore_index=True)
 
 
 def _mass_outputs(

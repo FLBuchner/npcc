@@ -17,7 +17,6 @@ import logging
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import cast
 
 import pandas as pd
 
@@ -76,7 +75,9 @@ def progress(collected: Collected, configs: Sequence[Path]) -> pd.DataFrame:
   if expected.empty:
     return expected
   axes = [c for c in CHECK_AXES if c in expected.columns]
-  wanted = expected.groupby(axes, dropna=False).size().rename("expected")
+  wanted = pd.Series(
+    expected.groupby(axes, dropna=False).size(), name="expected"
+  )
   cells = collected.tables.get("cells", pd.DataFrame())
   if cells.empty:
     done = pd.Series(0, index=wanted.index, name="done")
@@ -84,7 +85,7 @@ def progress(collected: Collected, configs: Sequence[Path]) -> pd.DataFrame:
     finished = cells[cells["cell"].isin(collected.sources["cell"])]
     done = finished.groupby(axes, dropna=False).size().rename("done")
   table = pd.concat([wanted, done], axis=1).fillna(0).astype(int)
-  return cast("pd.DataFrame", table.reset_index())
+  return table.reset_index()
 
 
 def _labeled(text: str) -> tuple[str, Path]:

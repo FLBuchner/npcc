@@ -79,7 +79,7 @@ def _over_units(
   )
   one = out["units"] < 2
   out["se"] = np.where(one, out["unit_se"], out["sd"] / np.sqrt(out["units"]))
-  return cast("pd.DataFrame", out.drop(columns=["sd", "unit_se"]))
+  return out.drop(columns=["sd", "unit_se"])
 
 
 def _matches(wanted: object, value: object) -> bool:

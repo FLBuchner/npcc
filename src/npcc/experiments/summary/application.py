@@ -151,9 +151,8 @@ def _margin_rows(margins: pd.DataFrame) -> pd.DataFrame:
   """Per ``L`` and variable: CRPS and log score over stations, PIT bins."""
   rows: list[dict[str, object]] = []
   edges = np.linspace(0.0, 1.0, 11)
-  for (length, variable), group in margins.groupby(
-    ["context_length", "variable"]
-  ):
+  for key, group in margins.groupby(["context_length", "variable"]):
+    length, variable = cast("tuple[int, str]", key)
     station = group.groupby("station")[["crps", "logpdf"]].mean()
     counts, _ = np.histogram(group["pit"].to_numpy(dtype=float), bins=edges)
     rows.append(
