@@ -27,6 +27,13 @@ is in git history: `git show bb9b686:scripts/paper/README.md`.
    `--in LABEL=DIR`: a cell found under two directories of one label is the
    same cell and is read once, while runs that reuse another's keys under
    other settings (S4's reruns of S1's cells) take labels of their own.
+   The stop rules are in `check_*.csv`. Rule 5 projects a cell's wall time
+   from the other cells on its device with its backend and d, by a line in
+   n, and falls back to `--projections` when the device has fewer than two;
+   `check_costs.csv` names the source. Cells whose wall time is not theirs
+   are listed with the reason in `TIMING_EXCLUSIONS`
+   (`npcc.experiments.summary.sanity`): their scores stand, their time is
+   neither checked nor a reference.
 3. **Commit** `summaries/<study>/` from the npcc commit that wrote it. Its
    `manifest.json` names the inputs, the configs, the number of cells and
    that commit (`npcc_commit`, with any uncommitted files); rerunning the

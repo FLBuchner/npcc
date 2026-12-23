@@ -43,6 +43,7 @@ def write_cell(
   *,
   done: bool = True,
   seconds: float = 10.0,
+  device: str = "fake",
   pit_sd: float = 0.289,
   points: Mapping[str, np.ndarray] | None = None,
   **changes: object,
@@ -60,6 +61,8 @@ def write_cell(
       Whether to write the ``DONE`` marker.
   seconds : float, default=10.0
       The cell's wall time, split over two timing rows.
+  device : str, default="fake"
+      The device every timing row ran on.
   pit_sd : float, default=0.289
       The spread of every variable's training transforms.
   points : mapping of str to numpy.ndarray, optional
@@ -134,7 +137,7 @@ def write_cell(
           "decomposition": None,
           "regressions": 1,
           "seconds": seconds / 2,
-          "device_name": "fake",
+          "device_name": device,
           "gpu_peak_alloc_mb": 100.0 * (i + 1),
           "rss_mb": 50.0,
         }

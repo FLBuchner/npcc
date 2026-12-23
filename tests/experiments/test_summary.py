@@ -301,8 +301,60 @@ def test_a_cell_over_twice_its_projection_fires(tmp_path: Path) -> None:
   )
   checks = sanity.check_cells(collect([tmp_path]), projections)
   assert checks["check_flags"]["rule"].tolist() == [5]
-  assert checks["check_costs"]["ratio"].iloc[0] == pytest.approx(2.5)
-  assert checks["check_costs"]["gpu_peak_mb"].iloc[0] == pytest.approx(200.0)
+  costs = checks["check_costs"].iloc[0]
+  assert costs["ratio"] == pytest.approx(2.5)
+  assert costs["gpu_peak_mb"] == pytest.approx(200.0)
+  assert costs["projection"].startswith("projections file")
+
+
+def test_a_cell_is_projected_from_its_own_device(tmp_path: Path) -> None:
+  """On a small GPU test evaluation dominates and time barely moves with
+  ``n``; a projection scaled by ``n`` from another device fires rule 5 on a
+  cell that ran as fast as its neighbors. A device with too few cells falls
+  back to the projections file, and says so."""
+  for n, seconds in ((500, 530.0), (1000, 566.0), (2000, 600.0)):
+    write_cell(
+      tmp_path, _arms(0.3, 0.2, 0.6), seconds=seconds, device="small", n=n
+    )
+  write_cell(
+    tmp_path, _arms(0.3, 0.2, 0.6), seconds=900.0, device="big", n=1500
+  )
+  projections = pd.DataFrame(
+    {"n": [500, 1000, 1500, 2000], "seconds": [261.0, 522.0, 300.0, 1044.0]}
+  )
+  checks = sanity.check_cells(collect([tmp_path]), projections)
+  costs = checks["check_costs"].set_index("n")
+  assert costs.loc[500, "projected"] == pytest.approx(566.0 - 34.0 * 0.5)
+  assert costs.loc[500, "projection"] == "2 cells on small"
+  assert costs.loc[1500, "projection"].startswith("projections file")
+  flags = checks["check_flags"]
+  assert flags["rule"].tolist() == [5]
+  assert "n1500" in flags["where"].iloc[0]
+
+
+def test_an_excluded_wall_time_is_no_reference_and_no_flag(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """A cell that shared its machine with other work keeps its scores but
+  not its time: as a reference it would move its neighbors' projections,
+  and checked it would fire rule 5 for a reason outside the study."""
+  slow = write_cell(
+    tmp_path, _arms(0.3, 0.2, 0.6), seconds=5000.0, device="small", n=2000
+  )
+  for n in (500, 1000, 1500):
+    write_cell(
+      tmp_path, _arms(0.3, 0.2, 0.6), seconds=500.0, device="small", n=n
+    )
+  monkeypatch.setattr(
+    sanity, "TIMING_EXCLUSIONS", ((slow, "small", "shared machine"),)
+  )
+  checks = sanity.check_cells(collect([tmp_path]))
+  costs = checks["check_costs"].set_index("n")
+  assert costs.loc[2000, "timing_excluded"] == "shared machine"
+  assert np.isnan(costs.loc[2000, "projected"])
+  assert costs.loc[500, "projected"] == pytest.approx(500.0)
+  assert costs.loc[500, "projection"] == "2 cells on small"
+  assert checks["check_flags"].empty
 
 
 def test_the_forecasting_tables_pair_against_timesfm_at_730(

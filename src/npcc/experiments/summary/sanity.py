@@ -17,6 +17,14 @@ affected part of a study until the experiments session has looked at it:
    memory leaves no finished folder, so it shows here only as missing; its
    job's log says why.
 
+**Projected time.** Wall time depends on the device far more than on ``n``
+-- on a small GPU test evaluation dominates -- so a cell is projected from
+the other finished cells on its own device with its backend and ``d``, by a
+line in ``n`` (their mean when they share one ``n``). With fewer than
+:data:`MIN_DEVICE_CELLS` of them, it falls back to the projections file,
+and ``check_costs`` says so. A cell in :data:`TIMING_EXCLUSIONS` is neither
+a reference nor checked: its scores stand, its wall time does not.
+
 **Standard errors.** A cell here is one DGP, ``d``, ``n`` and margin backend
 -- one forecasting cell also one ``L`` and set of native levels. With two or
 more replicates its standard error is over replicates, of the paired
@@ -44,7 +52,30 @@ from npcc.experiments.summary.simulation import (
   mass_tables,
 )
 
-__all__ = ["CHECK_AXES", "check_cells", "projected_seconds"]
+__all__ = [
+  "CHECK_AXES",
+  "MIN_DEVICE_CELLS",
+  "TIMING_EXCLUSIONS",
+  "check_cells",
+  "projected_seconds",
+]
+
+#: The fewest other cells on one device, with the same backend and ``d``,
+#: that project a cell's time; with fewer, the projections file does.
+MIN_DEVICE_CELLS = 2
+
+#: Cells whose wall time is not theirs, by key and device, with the reason.
+#: Their scores are kept; their time is neither checked nor a reference.
+TIMING_EXCLUSIONS: tuple[tuple[str, str, str], ...] = (
+  (
+    "iid__mixture-4db11428.77cb9a00__d5__n2000__nori__pf5__r0",
+    "GRID A100D-20C",
+    (
+      "vm2 shared with CPU checks of the experiments session from about "
+      "22:00 to 22:06 on 2026-12-23, over the end of this cell"
+    ),
+  ),
+)
 
 #: The axes of a cell of the checks: everything but the replicate.
 CHECK_AXES: tuple[str, ...] = (
@@ -97,34 +128,103 @@ def _matches(wanted: object, value: object) -> bool:
     return False
 
 
-def projected_seconds(
-  costs: pd.DataFrame, projections: pd.DataFrame | None
-) -> pd.Series:
-  """Each cell's projected wall time, from the most specific projection.
+def _file_projection(
+  cell: pd.Series, projections: pd.DataFrame | None
+) -> float:
+  """The first row of the projections file that matches ``cell``."""
+  if projections is None or projections.empty:
+    return math.nan
+  keys = _present(projections, ("dgp", "d", "n", "backend"))
+  for _, row in projections.iterrows():
+    if all(_matches(row[k], cell[k]) for k in keys):
+      return float(row["seconds"])
+  return math.nan
+
+
+def _device_projection(cell: pd.Series, references: pd.DataFrame) -> float:
+  """A line in ``n`` through the reference cells, at the cell's ``n``."""
+  n = references["n"].astype(float).to_numpy()
+  seconds = references["seconds"].astype(float).to_numpy()
+  if np.unique(n).size < 2:
+    return float(seconds.mean())
+  slope, intercept = np.polyfit(n, seconds, 1)
+  fitted = float(intercept + slope * float(cell["n"]))
+  return fitted if fitted > 0 else float(seconds.mean())
+
+
+def timing_exclusion(costs: pd.DataFrame) -> pd.Series:
+  """The reason each cell's wall time is excluded, ``None`` where it is not.
 
   Parameters
   ----------
   costs : pandas.DataFrame
       :func:`~npcc.experiments.summary.simulation.cell_costs`.
-  projections : pandas.DataFrame, or None
-      Rows of ``seconds`` keyed by any of the columns ``dgp``, ``d``,
-      ``n`` and ``backend``; a missing or empty key matches every value. A
-      cell takes the first row that matches it.
 
   Returns
   -------
   pandas.Series
-      Seconds, aligned with ``costs``; ``nan`` without a projection.
+      Aligned with ``costs``; see :data:`TIMING_EXCLUSIONS`.
   """
-  out = pd.Series(math.nan, index=costs.index, dtype=float)
-  if projections is None or projections.empty or costs.empty:
+  reasons = {(key, device): why for key, device, why in TIMING_EXCLUSIONS}
+  return pd.Series(
+    [
+      reasons.get((str(key), str(device)))
+      for key, device in zip(costs["cell"], costs["device_name"], strict=True)
+    ],
+    index=costs.index,
+    dtype=object,
+  )
+
+
+def projected_seconds(
+  costs: pd.DataFrame, projections: pd.DataFrame | None
+) -> pd.DataFrame:
+  """Each cell's projected wall time, and where the projection comes from.
+
+  Parameters
+  ----------
+  costs : pandas.DataFrame
+      :func:`~npcc.experiments.summary.simulation.cell_costs`, with
+      ``timing_excluded`` from :func:`timing_exclusion`.
+  projections : pandas.DataFrame, or None
+      The fallback: rows of ``seconds`` keyed by any of the columns
+      ``dgp``, ``d``, ``n`` and ``backend``; a missing or empty key matches
+      every value. A cell takes the first row that matches it.
+
+  Returns
+  -------
+  pandas.DataFrame
+      Aligned with ``costs``: ``projected`` seconds, ``nan`` without a
+      projection or for an excluded cell, and ``projection``, its source.
+  """
+  out = pd.DataFrame(
+    {"projected": math.nan, "projection": ""}, index=costs.index
+  )
+  if costs.empty:
     return out
-  keys = _present(projections, ("dgp", "d", "n", "backend"))
+  excluded = costs["timing_excluded"].notna()
   for i, cell in costs.iterrows():
-    for _, row in projections.iterrows():
-      if all(_matches(row[k], cell[k]) for k in keys):
-        out[i] = float(row["seconds"])
-        break
+    if excluded[i]:
+      out.loc[i, "projection"] = "excluded: " + str(cell["timing_excluded"])
+      continue
+    references = costs[
+      ~excluded
+      & (costs.index != i)
+      & (costs["device_name"] == cell["device_name"])
+      & (costs["backend"] == cell["backend"])
+      & (costs["d"] == cell["d"])
+    ]
+    if len(references) >= MIN_DEVICE_CELLS:
+      out.loc[i, "projected"] = _device_projection(cell, references)
+      out.loc[i, "projection"] = (
+        f"{len(references)} cells on {cell['device_name']}"
+      )
+      continue
+    out.loc[i, "projected"] = _file_projection(cell, projections)
+    out.loc[i, "projection"] = (
+      f"projections file: {len(references)} other cells on "
+      f"{cell['device_name']}, fewer than {MIN_DEVICE_CELLS}"
+    )
   return out
 
 
@@ -153,7 +253,9 @@ def check_cells(
       :func:`~npcc.experiments.summary.simulation.mass_tables`).
       ``check_units``: the same per replicate, with its test-point ``se``.
       ``check_costs``: each replicate's ``seconds``, ``projected`` and
-      their ``ratio``, its peak GPU and resident memory and its device.
+      their ``ratio``, the ``projection``'s source, ``timing_excluded``,
+      the reason its time is set aside if it is, its peak GPU and resident
+      memory and its device.
       ``check_flags``: one row per rule that fired, with ``rule``,
       ``where`` and ``detail``; empty when none did.
   """
@@ -236,7 +338,8 @@ def check_cells(
 
   costs = cell_costs(collected)
   if not costs.empty:
-    costs["projected"] = projected_seconds(costs, projections)
+    costs["timing_excluded"] = timing_exclusion(costs)
+    costs = costs.join(projected_seconds(costs, projections))
     costs["ratio"] = costs["seconds"] / costs["projected"]
     for _, row in costs[costs["ratio"] > 2.0].iterrows():
       flags.append(
@@ -244,7 +347,7 @@ def check_cells(
           "rule": 5,
           "where": str(row["cell"]),
           "detail": f"{row['seconds']:.0f} s against {row['projected']:.0f} s "
-          f"projected on {row['device_name']}",
+          f"projected on {row['device_name']} ({row['projection']})",
         }
       )
   return {
