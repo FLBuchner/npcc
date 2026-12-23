@@ -11,13 +11,11 @@ with, in the forecasting setting, the context length ``L`` and the native
 levels read out in place of ``pit_folds``.
 
 Within a cell the margins are fitted once and every copula estimator -- each
-decomposition, each copula backend, each mixture member, and the
-independence copula -- is fitted on the same copula-scale data. The TLL
-reference of the unconditional setting has margins of its own, kernel
-density estimates, so it runs in cells of its own, under the backend name
-``"tll"``. A key the TOML leaves out takes the dataclass default, so each
-default is written once, on the field; a key the loader does not know is
-refused rather than ignored.
+decomposition, each copula backend, each mixture member, the independence
+copula and, in an unconditional cell, each reference -- is fitted on the
+same copula-scale data. A key the TOML leaves out takes the dataclass
+default, so each default is written once, on the field; a key the loader
+does not know is refused rather than ignored.
 
 **Backends and settings.** A backend is a plain axis. A tabular backend
 serves the unconditional and i.i.d. settings, a backend requiring
@@ -95,7 +93,8 @@ Decomposition = Literal["chain", "vine"]
 #: divergence from the truth, ``copula_kl`` the copula's alone at the true
 #: probability integral transforms.
 Metric = Literal["kl", "copula_kl"]
-#: Non-ICL estimators fitted beside the ICL ones; unconditional only.
+#: Non-ICL copula estimators fitted beside the ICL ones, on the same
+#: margins; unconditional only.
 Reference = Literal["tll"]
 #: What a forecasting cell's regressions read of the past besides the
 #: known covariates: their own response's probability integral transforms
@@ -108,15 +107,13 @@ METRICS: tuple[Metric, ...] = get_args(Metric)
 REFERENCES: tuple[Reference, ...] = get_args(Reference)
 HISTORIES: tuple[History, ...] = get_args(History)
 
-#: The backend name of the TLL reference's cells: kernel-density margins
-#: and a TLL vine from pyvinecopulib.
+#: The copula backend of the TLL reference arm: a vine of pyvinecopulib's
+#: nonparametric pair copulas, on the cell's own margins.
 TLL = "tll"
 
 
 def _serves(backend: str) -> tuple[Setting, ...]:
   """The settings a registered backend serves, by its declared history."""
-  if backend == TLL:
-    return ("unconditional",)
   if backend_spec(backend).requires_chronological_history:
     return ("forecasting",)
   return ("unconditional", "iid")
@@ -311,12 +308,12 @@ class ReferenceArm:
   Attributes
   ----------
   backend : str
-      The margins' backend, or ``"tll"``.
+      The margins' backend.
   decomposition : str
       ``"chain"``, ``"vine"`` or ``"independence"``.
   copula_backend : str, or None, default=None
-      The copula's backend; ``None`` for the margins' own, or ``"none"`` for
-      the independence copula.
+      The copula's backend; ``None`` for the margins' own, ``"none"`` for
+      the independence copula, or ``"tll"`` for the TLL reference's vine.
   k : int, or None, default=None
       The mixture size; ``None`` for the study's ``k_max``. Where a mixture
       holds fewer members, its largest is the reference.
@@ -354,11 +351,11 @@ class Cell:
   n : int
       The training sample size.
   backend : str
-      The margins' backend, or ``"tll"`` for the TLL reference.
+      The margins' backend.
   pit_folds : int
       Cross-fitting folds of every pseudo-observation; 1 reads them in
-      sample, as the TLL reference's kernel-density margins do. A
-      forecasting cell reads them prequentially and keeps the default.
+      sample. A forecasting cell reads them prequentially and keeps the
+      default.
   rep : int
       The replicate, 0-based.
   context_length : int, or None, default=None
@@ -485,8 +482,9 @@ class StudyConfig:
   independence : bool, default=True
       Score the independence copula on each cell's margins.
   references : tuple of str, default=()
-      Non-ICL estimators, a subset of :data:`REFERENCES`, run in
-      unconditional cells of their own.
+      Non-ICL copula estimators, a subset of :data:`REFERENCES`, fitted in
+      every unconditional cell on the transforms its ICL arms are fitted on,
+      so a reference's joint score differs from theirs in the copula alone.
   sample_draws : int, default=0
       Draws timed from each arm's full mixture, at the first test
       covariate rows; 0 skips sampling. Nothing is scored from them.
@@ -644,8 +642,9 @@ class StudyConfig:
       for name in names:
         if name == TLL:
           raise ValueError(
-            f"study.{role} must not name {TLL!r}, the reference's cells; "
-            "add it to study.references instead"
+            f"study.{role} must not name {TLL!r}, which is no registered "
+            "backend; add it to study.references to fit the TLL vine in "
+            "every unconditional cell"
           )
         if not set(_serves(name)) & set(self.settings):
           raise ValueError(
@@ -732,19 +731,28 @@ class StudyConfig:
 
   def _check_reference(self, arm: ReferenceArm) -> None:
     """Refuse a reference arm the study does not run."""
-    backends = (*self.backends, *((TLL,) if self.references else ()))
     decompositions = (
       *self.decompositions,
       *(("independence",) if self.independence else ()),
     )
-    if arm.backend not in backends or (
+    if arm.backend not in self.backends or (
       arm.decomposition not in decompositions
-      and not (arm.backend == TLL and arm.decomposition == "vine")
     ):
       raise ValueError(
         f"study.reference must name an arm the study runs: a backend among "
-        f"{list(backends)} and a decomposition among {list(decompositions)}; "
-        f"got {arm}"
+        f"{list(self.backends)} and a decomposition among "
+        f"{list(decompositions)}; got {arm}"
+      )
+    if arm.copula_backend == TLL and (
+      TLL not in self.references
+      or arm.decomposition != "vine"
+      or "unconditional" not in _serves(arm.backend)
+    ):
+      raise ValueError(
+        f"study.reference must name the copula backend {TLL!r} only as a "
+        "vine on an unconditional backend's margins, with 'tll' among "
+        f"study.references; got {arm} and references "
+        f"{list(self.references)}"
       )
     if arm.k is not None and not 1 <= arm.k <= self.k_max:
       raise ValueError(
@@ -832,8 +840,7 @@ class StudyConfig:
     -------
     list of Cell
         The product of the axes, keeping each backend only in the settings
-        it serves; then, for each reference, its unconditional cells, with
-        in-sample transforms.
+        it serves.
     """
     out: list[Cell] = []
     if self.forecasting is not None:
@@ -849,11 +856,6 @@ class StudyConfig:
               out.extend(
                 Cell(setting, dgp, d, n, backend, folds, rep)
                 for folds in self.pit_folds
-                for rep in range(self.reps)
-              )
-            if setting == "unconditional" and TLL in self.references:
-              out.extend(
-                Cell(setting, dgp, d, n, TLL, 1, rep)
                 for rep in range(self.reps)
               )
     return out
@@ -895,13 +897,10 @@ class StudyConfig:
     copula = arm.copula_backend
     if arm.decomposition == "independence":
       copula = "none"
-    elif arm.backend == TLL:
-      copula = TLL
     elif copula is None:
       copula = arm.backend
-    k = (
-      1 if arm.decomposition == "independence" or arm.backend == TLL else arm.k
-    )
+    # Neither the independence copula nor the TLL vine is a mixture.
+    k = 1 if copula in ("none", TLL) else arm.k
     spec = self.forecasting
     length, levels = arm.context_length, arm.native_levels
     if spec is not None:
@@ -913,13 +912,7 @@ class StudyConfig:
       decomposition=arm.decomposition,
       copula_backend=copula,
       k=self.k_max if k is None else k,
-      pit_folds=(
-        1
-        if arm.backend == TLL
-        else self.pit_folds[0]
-        if arm.pit_folds is None
-        else arm.pit_folds
-      ),
+      pit_folds=self.pit_folds[0] if arm.pit_folds is None else arm.pit_folds,
       context_length=length,
       native_levels=levels,
     )

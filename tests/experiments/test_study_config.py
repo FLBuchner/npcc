@@ -9,8 +9,8 @@ import pytest
 
 from npcc.core import UnknownBackendError
 from npcc.experiments.study.config import (
-  Cell,
   DgpSpec,
+  ReferenceArm,
   StudyConfig,
   load_study,
   native_table_config,
@@ -291,15 +291,17 @@ def test_a_decomposition_stops_at_its_largest_d(
   assert config.decompositions_at(50) == ("chain",)
 
 
-def test_the_tll_reference_runs_in_unconditional_cells_of_its_own(
+def test_the_tll_reference_is_an_arm_not_a_cell(
   register_hermetic_backends: None,
 ) -> None:
-  """The TLL reference must get one cell per replicate, unconditional only.
+  """The TLL reference must add no cell, only an arm to each backend's.
 
-  It has margins of its own, so a TLL cell per margin backend would fit the
-  same estimator several times, and an i.i.d. one has no covariates to use.
+  A cell of its own would fit margins of its own, so its joint score would
+  differ from the ICL arms' in the margins as well as the copula. As a
+  summaries' reference it is one vine, not a mixture, and it is refused in a
+  study that does not fit it.
   """
-  config = StudyConfig(
+  base = StudyConfig(
     name="tll",
     settings=("unconditional", "iid"),
     dims=(5,),
@@ -308,13 +310,17 @@ def test_the_tll_reference_runs_in_unconditional_cells_of_its_own(
     backends=("normal-quantile",),
     dgps=(DgpSpec("a", "A"),),
     pit_folds=(1, 5),
-    references=("tll",),
     noise_feature_seed=0,
   )
-  tll: list[Cell] = [c for c in config.cells() if c.backend == "tll"]
-  assert len(tll) == 3
-  assert {c.setting for c in tll} == {"unconditional"}
-  assert {c.pit_folds for c in tll} == {1}
+  with_tll = replace(base, references=("tll",))
+  assert with_tll.cells() == base.cells()
+  arm = ReferenceArm("normal-quantile", "vine", copula_backend="tll")
+  resolved = replace(with_tll, reference=arm).resolved_reference()
+  assert resolved == ReferenceArm(
+    "normal-quantile", "vine", copula_backend="tll", k=1, pit_folds=1
+  )
+  with pytest.raises(ValueError, match="copula backend 'tll'"):
+    replace(base, reference=arm)
 
 
 @pytest.mark.parametrize(
@@ -348,12 +354,19 @@ def test_the_s3_configs_pair_their_cells() -> None:
 
   The d = 3 run is resumed by the full one only if its cells and signature
   are S3's; S3b pairs with S3's 99-level arm only if it draws S3's series.
+  Both S3 configs compare every arm with one reference, TimesFM's vine at
+  the longer window, or their summaries would disagree.
   """
   root = _ROOT / "configs"
   s3 = load_study(root / "study_s3.toml")
   d3 = load_study(root / "study_s3_d3.toml")
   assert d3.signature(0) == s3.signature(0)
   assert {c.key for c in d3.cells()} <= {c.key for c in s3.cells()}
+  for config in (s3, d3):
+    reference = config.resolved_reference()
+    assert reference is not None
+    assert (reference.backend, reference.decomposition) == ("timesfm", "vine")
+    assert reference.context_length == 730
   s3b = load_study(root / "study_s3b.toml")
   assert s3b.seed_root == s3.seed_root == "s3"
   assert {c.dgp.key for c in s3b.cells()} == {c.dgp.key for c in s3.cells()}

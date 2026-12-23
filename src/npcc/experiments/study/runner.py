@@ -6,10 +6,12 @@ points, fits the margins once, computes their out-of-fold probability
 integral transforms once
 (:meth:`~npcc.core.RosenblattDist.fitted_copula_data`), and fits every
 copula estimator -- an *arm* -- on that one tensor: the members of each
-decomposition's mixture on each copula backend, and the independence copula.
-:func:`score_cell` scores the arms on the test points, through the margins
-already fitted, and turns the cell into rows. A TLL reference cell does the
-same with kernel-density margins and a TLL vine from pyvinecopulib.
+decomposition's mixture on each copula backend, the independence copula and,
+in an unconditional cell of a study with the TLL reference, a vine of
+pyvinecopulib's TLL pair copulas. :func:`score_cell` scores the arms on the
+test points, through the margins already fitted, and turns the cell into
+rows. Every arm shares the margins, so two arms' joint scores differ in
+their copulas alone.
 
 **Truths.** A cell's truth is drawn by ``draw_dgp`` of
 :mod:`npcc.experiments.dgps`, a ``ConditionalDGP`` with an exact joint
@@ -66,7 +68,6 @@ import pandas as pd
 import pyvinecopulib as pv
 import torch
 from pyvinecopulib import RVineStructure
-from pyvinecopulib.core import Kde1d
 
 from npcc.core import (
   FitControlsRosenblattVinecop,
@@ -390,7 +391,8 @@ class Arm:
   decomposition : str
       ``"chain"``, ``"vine"`` or ``"independence"``.
   copula_backend : str
-      The registered backend of its regressions, ``"tll"``, or ``"none"``.
+      The registered backend of its regressions, ``"tll"`` for the TLL
+      vine, or ``"none"`` for the independence copula.
   member_logs : torch.Tensor, shape (k, n_test)
       Each member's copula log-density at the margins' transforms of the
       test points, on the CPU.
@@ -433,8 +435,7 @@ class FittedCell:
   test : TestDesign
       The test points; in a forecasting cell, the test steps.
   margins : list
-      The margins, fitted once: ``ConditionalMargin`` objects, or
-      ``pyvinecopulib.Kde1d`` ones in a TLL cell.
+      The margins, fitted once: ``ConditionalMargin`` objects.
   u : torch.Tensor, shape (n, d)
       Their out-of-fold transforms of the training rows, the data every
       copula is fitted on.
@@ -713,37 +714,6 @@ def _icl_margins(
   return _Margins(margins, u, u_test, logs.detach().cpu())
 
 
-def _kde_margins(
-  cell: Cell, timer: StepTimer, y_cpu: torch.Tensor, test: TestDesign
-) -> _Margins:
-  """Fit a TLL cell's kernel-density margins, with in-sample transforms."""
-  y = y_cpu.numpy()
-  y_test = test.y.numpy()
-  margins: list[Any] = []
-  for j in range(cell.d):
-    with timer.step("margin_fit", variable=j):
-      kde = Kde1d()
-      kde.fit(y[:, j])
-    margins.append(kde)
-  with timer.step("copula_data"):
-    u = np.column_stack(
-      [np.asarray(m.cdf(y[:, j])) for j, m in enumerate(margins)]
-    )
-  with timer.step("margin_eval"):
-    logs = np.column_stack(
-      [np.log(np.asarray(m.pdf(y_test[:, j]))) for j, m in enumerate(margins)]
-    )
-    u_test = np.column_stack(
-      [np.asarray(m.cdf(y_test[:, j])) for j, m in enumerate(margins)]
-    )
-  return _Margins(
-    margins,
-    torch.from_numpy(np.clip(u, _TRIM, 1.0 - _TRIM)),
-    torch.from_numpy(np.clip(u_test, _TRIM, 1.0 - _TRIM)),
-    torch.from_numpy(logs),
-  )
-
-
 #: Random structures drawn per member wanted, as
 #: :class:`~npcc.core.RosenblattMixture` draws them.
 _DRAWS_PER_MEMBER = 20
@@ -888,15 +858,24 @@ def _fit_members(
 
 
 def _fit_tll(fitted: FittedCell) -> Arm:
-  """Fit the TLL vine on the cell's copula-scale data."""
+  """Fit the TLL vine on the cell's copula-scale data, on the CPU.
+
+  Its structure is Dissmann's and every pair copula pyvinecopulib's TLL,
+  fitted on the out-of-fold transforms the ICL arms are fitted on, so the
+  arm differs from them in the copula alone. Every argument it is evaluated
+  at is already clamped inside ``(0, 1)``: the transforms by
+  :class:`~npcc.core.RosenblattDist`, the true ones by the test design.
+  """
   timer = fitted.timer
   controls = pv.FitControlsVinecop(
     family_set=[pv.BicopFamily.tll], num_threads=1
   )
+  u = fitted.u_train.detach().cpu().numpy()
+  u_test = fitted.u_test.detach().cpu().numpy()
   with timer.step("copula_fit", decomposition="vine", copula_backend=TLL):
-    vine = pv.Vinecop.from_data(fitted.u.numpy(), controls=controls)
+    vine = pv.Vinecop.from_data(u, controls=controls)
   with timer.step("copula_eval", decomposition="vine", copula_backend=TLL):
-    logs = np.log(np.asarray(vine.pdf(fitted.u_test.numpy())))
+    logs = np.log(np.asarray(vine.pdf(u_test)))
   with timer.step("copula_eval_true", decomposition="vine", copula_backend=TLL):
     at_truth = np.log(np.asarray(vine.pdf(fitted.test.u_true.numpy())))
   return Arm(
@@ -956,11 +935,8 @@ def fit_cell(
     x = truth.sample_x(cell.n, generator)
     y = truth.sample(x, generator)
   test = _test_design(truth, config, seeds["test"], timer, truths.test_points)
-  if cell.backend == TLL:
-    parts = _kde_margins(cell, timer, y, test)
-  else:
-    covariates = x if truth.p > 0 else None
-    parts = _icl_margins(config, cell, timer, dev, (covariates, y), test)
+  covariates = x if truth.p > 0 else None
+  parts = _icl_margins(config, cell, timer, dev, (covariates, y), test)
   fitted = FittedCell(
     cell=cell,
     seeds=seeds,
@@ -982,16 +958,15 @@ def fit_cell(
 def _fit_arms(fitted: FittedCell, config: StudyConfig, base_seed: int) -> None:
   """Fit every arm of a cell on its copula-scale data, in place."""
   cell = fitted.cell
-  if cell.backend == TLL:
+  for decomposition in config.decompositions_at(cell.d):
+    seed = member_seed(cell, config, base_seed, decomposition)
+    for backend in config.copula_backends_for(cell.backend):
+      fitted.arms.append(
+        _fit_members(fitted, config, decomposition, backend, seed)
+      )
+      release_gpu()
+  if cell.setting == "unconditional" and TLL in config.references:
     fitted.arms.append(_fit_tll(fitted))
-  else:
-    for decomposition in config.decompositions_at(cell.d):
-      seed = member_seed(cell, config, base_seed, decomposition)
-      for backend in config.copula_backends_for(cell.backend):
-        fitted.arms.append(
-          _fit_members(fitted, config, decomposition, backend, seed)
-        )
-        release_gpu()
   if config.independence:
     zeros = torch.zeros(1, fitted.test.y.shape[0], dtype=torch.float64)
     fitted.arms.append(Arm(INDEPENDENCE, NO_BACKEND, zeros, zeros.clone()))
@@ -1088,12 +1063,6 @@ def _margin_icdf(
   fitted: FittedCell, u: torch.Tensor, x: torch.Tensor | None
 ) -> torch.Tensor:
   """Copula-scale draws mapped through the cell's margins, on the CPU."""
-  if fitted.cell.backend == TLL:
-    u_np = u.numpy()
-    cols = [
-      np.asarray(m.icdf(u_np[:, j])) for j, m in enumerate(fitted.margins)
-    ]
-    return torch.from_numpy(np.column_stack(cols))
   u = u.to(fitted.device)
   cols_t = [m.icdf(u[:, j], x=x) for j, m in enumerate(fitted.margins)]
   return torch.stack(cols_t, dim=1).detach().cpu()
