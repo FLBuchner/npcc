@@ -5,7 +5,10 @@ A study is declared in a TOML file with a ``[study]`` table and an optional
 configuration: the axes are lists, swept as a product, and a cell is one
 point of the product,
 
-    setting x DGP x d x n x margin backend x pit_folds x replicate.
+    setting x DGP x d x n x margin backend x pit_folds x replicate,
+
+with, in the forecasting setting, the context length ``L`` and the native
+levels read out in place of ``pit_folds``.
 
 Within a cell the margins are fitted once and every copula estimator -- each
 decomposition, each copula backend, each mixture member, and the
@@ -23,9 +26,15 @@ the two agree, so one list may name both kinds; a backend that serves none
 of the configured settings is refused.
 
 **Seeds.** A cell's truth, training sample and test sample depend on the
-study's name, the DGP, ``d`` and the replicate alone, so every ``n``, arm
-and backend of a replicate faces the same truth and test points, and their
-differences are paired.
+study's ``seed_name`` -- its name unless set --, the DGP, ``d`` and the
+replicate alone, so every ``n``, arm and backend of a replicate faces the
+same truth and test points, and their differences are paired. Two studies
+with one ``seed_name`` pair the same way.
+
+**Forecasting.** A forecasting cell's truth is a simulated series, whose
+first ``n`` steps are the training part and whose last ``test_steps`` are
+scored one step ahead. It runs in a study of its own: the DGPs of a study
+serve all its settings, and a series truth serves no other.
 
 **Resume.** A cell's key names its axes, and its DGP's parameters through a
 short hash, so growing an axis keeps every finished cell. The signature
@@ -39,12 +48,15 @@ import json
 import logging
 import tomllib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from dataclasses import fields as dataclass_fields
+from itertools import pairwise
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal, cast, get_args
 
-from npcc.core import Transform
+from npcc.core import QuantileTableConfig, Transform
+from npcc.core._crossfit import PIT_FOLDS
 from npcc.core.registry import (
   backend_spec,
   documented_n_range,
@@ -53,7 +65,9 @@ from npcc.core.registry import (
 
 __all__ = [
   "DECOMPOSITIONS",
+  "HISTORIES",
   "METRICS",
+  "NATIVE_LEVEL_PRESETS",
   "REFERENCES",
   "SETTINGS",
   "TLL",
@@ -61,13 +75,14 @@ __all__ = [
   "Decomposition",
   "DgpSpec",
   "ForecastingSpec",
+  "History",
   "Metric",
   "Reference",
   "ReferenceArm",
   "Setting",
   "StudyConfig",
+  "levels_label",
   "load_study",
-  "refuse_forecasting",
 ]
 
 logger = logging.getLogger(__name__)
@@ -84,32 +99,20 @@ Decomposition = Literal["chain", "vine"]
 Metric = Literal["kl", "copula_kl"]
 #: Non-ICL estimators fitted beside the ICL ones; unconditional only.
 Reference = Literal["tll"]
+#: What a forecasting cell's regressions read of the past besides the
+#: known covariates: their own response's probability integral transforms
+#: alone, or those and the series on its original scale.
+History = Literal["pit", "pit+original"]
 
 SETTINGS: tuple[Setting, ...] = get_args(Setting)
 DECOMPOSITIONS: tuple[Decomposition, ...] = get_args(Decomposition)
 METRICS: tuple[Metric, ...] = get_args(Metric)
 REFERENCES: tuple[Reference, ...] = get_args(Reference)
+HISTORIES: tuple[History, ...] = get_args(History)
 
 #: The backend name of the TLL reference's cells: kernel-density margins
 #: and a TLL vine from pyvinecopulib.
 TLL = "tll"
-
-
-def refuse_forecasting() -> None:
-  """Refuse the forecasting setting, which this runner does not run yet.
-
-  Raises
-  ------
-  NotImplementedError
-      Always.
-  """
-  raise NotImplementedError(
-    "The forecasting setting is not implemented in the study runner yet: it "
-    "waits on the core forecasting path of the ts-decompositions work "
-    "(prequential pseudo-observations for both decompositions and "
-    "RosenblattDist.fitted_logpdf) and on the series DGP. Drop "
-    "'forecasting' from study.settings until then."
-  )
 
 
 def _serves(backend: str) -> tuple[Setting, ...]:
@@ -206,44 +209,128 @@ class DgpSpec:
     return hash(self.key)
 
 
+#: Named native-level read-outs: every native level, Timestral's 21 and
+#: TimesFM's nine, the last two on TS-ICL's grid of 99.
+NATIVE_LEVEL_PRESETS: Mapping[str, tuple[float, ...] | None] = MappingProxyType(
+  {
+    "native": None,
+    "timestral21": (0.01, *(i / 20 for i in range(1, 20)), 0.99),
+    "timesfm9": tuple(i / 10 for i in range(1, 10)),
+  }
+)
+
+
+def levels_label(levels: tuple[float, ...] | None) -> str:
+  """The name a native-level subset goes by in cell keys and result rows.
+
+  Parameters
+  ----------
+  levels : tuple of float, or None
+      The levels kept, or ``None`` for every native level.
+
+  Returns
+  -------
+  str
+      The name of the preset of :data:`NATIVE_LEVEL_PRESETS` it is, else
+      ``"q"`` and the number of levels kept, such as ``"q5"``.
+  """
+  for name, preset in NATIVE_LEVEL_PRESETS.items():
+    if preset == levels:
+      return name
+  return f"q{len(cast('tuple[float, ...]', levels))}"
+
+
+def _supports_native_levels() -> bool:
+  """Whether the core read-out can keep a subset of a backend's levels."""
+  return "native_levels" in {
+    f.name for f in dataclass_fields(QuantileTableConfig)
+  }
+
+
+def native_table_config(
+  levels: tuple[float, ...] | None,
+) -> QuantileTableConfig:
+  """The quantile-table configuration of every regression of a cell.
+
+  Parameters
+  ----------
+  levels : tuple of float, or None
+      The native levels to keep; ``None`` keeps them all.
+
+  Returns
+  -------
+  QuantileTableConfig
+      The default configuration, keeping ``levels`` of the native grid.
+  """
+  if levels is None:
+    return QuantileTableConfig()
+  # Through `replace`, which takes the field by name, so this module reads
+  # the same whether or not the core read-out has the field yet; the spec
+  # refuses a subset where it does not.
+  return replace(QuantileTableConfig(), native_levels=levels)
+
+
 @dataclass(frozen=True)
 class ForecastingSpec:
-  """The forecasting setting's own settings, validated but not yet run.
+  """The forecasting setting's own settings.
 
   Attributes
   ----------
   context_lengths : tuple of int
       The forecasters' context windows ``L``, in steps; an axis.
   test_steps : int
-      The number of one-step-ahead test steps after the training series.
-  history : {"pit"}, default="pit"
-      What a copula regression reads of the past: the probability integral
-      transforms alone.
-  quantile_levels : int, or None, default=None
-      A subset of the backend's native levels to read out from; refused
-      until the core read-out supports one.
+      The number of steps scored one step ahead, after the ``n`` training
+      steps of the series.
+  history : {"pit", "pit+original"}, default="pit"
+      What every regression reads of the past besides the known covariates:
+      its own response's probability integral transforms alone, or also the
+      ``d`` series on their original scale, as past-only covariates.
+  native_levels : tuple of (tuple of float, or None), default=(None,)
+      The subsets of the backends' native quantile levels every regression
+      is read out at -- margins, chain factors and pair directions alike --
+      ``None`` for all of them; an axis. Each is named by
+      :func:`levels_label`, and two must not share a name.
   """
 
   context_lengths: tuple[int, ...]
   test_steps: int
-  history: Literal["pit"] = "pit"
-  quantile_levels: int | None = None
+  history: History = "pit"
+  native_levels: tuple[tuple[float, ...] | None, ...] = (None,)
 
   def __post_init__(self) -> None:
     _distinct("forecasting.context_lengths", self.context_lengths)
     for value in self.context_lengths:
-      _positive("forecasting.context_lengths", value)
+      _positive("forecasting.context_lengths", value, 2)
     _positive("forecasting.test_steps", self.test_steps)
-    if self.history != "pit":
+    if self.history not in HISTORIES:
       raise ValueError(
-        f"study.forecasting.history must be 'pit', the only past a copula "
-        f"regression reads; got {self.history!r}"
+        f"study.forecasting.history must be one of {list(HISTORIES)}; got "
+        f"{self.history!r}"
       )
-    if self.quantile_levels is not None:
-      raise NotImplementedError(
-        "study.forecasting.quantile_levels must be left out: a read-out from "
-        "a subset of a backend's native levels is not in core yet."
-      )
+    levels = tuple(
+      None if subset is None else tuple(float(v) for v in subset)
+      for subset in self.native_levels
+    )
+    object.__setattr__(self, "native_levels", levels)
+    _distinct("forecasting.native_levels", [levels_label(v) for v in levels])
+    for subset in levels:
+      if subset is None:
+        continue
+      if (
+        len(subset) < 2
+        or not all(0.0 < v < 1.0 for v in subset)
+        or any(b <= a for a, b in pairwise(subset))
+      ):
+        raise ValueError(
+          "study.forecasting.native_levels must hold presets or at least two "
+          f"levels strictly increasing inside (0, 1); got {list(subset)}"
+        )
+      if not _supports_native_levels():
+        raise NotImplementedError(
+          "study.forecasting.native_levels must be 'native' with this version "
+          "of npcc: QuantileTableConfig has no native_levels field, so a "
+          "subset of the native levels cannot be read out."
+        )
 
 
 @dataclass(frozen=True)
@@ -264,6 +351,12 @@ class ReferenceArm:
       holds fewer members, its largest is the reference.
   pit_folds : int, or None, default=None
       ``None`` for the first entry of the study's ``pit_folds``.
+  context_length : int, or None, default=None
+      The forecasters' context length; ``None`` for the first entry of
+      ``forecasting.context_lengths``. Forecasting only.
+  native_levels : str, or None, default=None
+      The native levels read out, by :func:`levels_label`; ``None`` for the
+      first entry of ``forecasting.native_levels``. Forecasting only.
   """
 
   backend: str
@@ -271,6 +364,8 @@ class ReferenceArm:
   copula_backend: str | None = None
   k: int | None = None
   pit_folds: int | None = None
+  context_length: int | None = None
+  native_levels: str | None = None
 
 
 @dataclass(frozen=True)
@@ -291,9 +386,14 @@ class Cell:
       The margins' backend, or ``"tll"`` for the TLL reference.
   pit_folds : int
       Cross-fitting folds of every pseudo-observation; 1 reads them in
-      sample, as the TLL reference's kernel-density margins do.
+      sample, as the TLL reference's kernel-density margins do. A
+      forecasting cell reads them prequentially and keeps the default.
   rep : int
       The replicate, 0-based.
+  context_length : int, or None, default=None
+      The forecasters' context length ``L``; forecasting only.
+  native_levels : tuple of float, or None, default=None
+      The native levels every regression is read out at, ``None`` for all.
   """
 
   setting: Setting
@@ -303,14 +403,21 @@ class Cell:
   backend: str
   pit_folds: int
   rep: int
+  context_length: int | None = None
+  native_levels: tuple[float, ...] | None = None
 
   @property
   def key(self) -> str:
     """The cell's shard directory name, unique within its study."""
-    return (
-      f"{self.setting}__{self.dgp.key}__d{self.d}__n{self.n}__"
-      f"{self.backend}__pf{self.pit_folds}__r{self.rep}"
+    head = (
+      f"{self.setting}__{self.dgp.key}__d{self.d}__n{self.n}__{self.backend}"
     )
+    if self.setting == "forecasting":
+      return (
+        f"{head}__L{self.context_length}__"
+        f"{levels_label(self.native_levels)}__r{self.rep}"
+      )
+    return f"{head}__pf{self.pit_folds}__r{self.rep}"
 
   def axes(self) -> dict[str, object]:
     """The cell's axes, as the columns every result row carries.
@@ -319,9 +426,10 @@ class Cell:
     -------
     dict
         ``cell``, ``setting``, ``dgp``, ``d``, ``n``, ``backend``,
-        ``pit_folds`` and ``rep``.
+        ``pit_folds``, in a forecasting cell ``context_length`` and
+        ``native_levels`` (by :func:`levels_label`), and ``rep``.
     """
-    return {
+    axes: dict[str, object] = {
       "cell": self.key,
       "setting": self.setting,
       "dgp": self.dgp.label,
@@ -329,8 +437,12 @@ class Cell:
       "n": self.n,
       "backend": self.backend,
       "pit_folds": self.pit_folds,
-      "rep": self.rep,
     }
+    if self.setting == "forecasting":
+      axes["context_length"] = self.context_length
+      axes["native_levels"] = levels_label(self.native_levels)
+    axes["rep"] = self.rep
+    return axes
 
 
 def _subset(name: str, values: Sequence[str], allowed: Sequence[str]) -> None:
@@ -424,7 +536,12 @@ class StudyConfig:
   backend_kwargs : mapping, default={}
       Backend settings, by backend name.
   forecasting : ForecastingSpec, or None, default=None
-      The forecasting setting's settings; required with that setting.
+      The forecasting setting's settings; required with that setting, and
+      refused without it.
+  seed_name : str, or None, default=None
+      The name every seed is derived from; ``None`` for :attr:`name`. A
+      study that reruns another's cells under other settings names that
+      study here, so the two face the same truths and samples.
   device : str, or None, default=None
       The torch device; ``None`` picks CUDA where there is one. Not part of
       the signature: a cell computes the same on any device, up to rounding.
@@ -457,6 +574,7 @@ class StudyConfig:
     default_factory=dict
   )
   forecasting: ForecastingSpec | None = None
+  seed_name: str | None = None
   device: str | None = None
 
   def __post_init__(self) -> None:
@@ -514,11 +632,14 @@ class StudyConfig:
       _positive("batch_size", self.batch_size)
     self._check_backends()
     _distinct("dgps", [g.label for g in self.dgps])
-    if "forecasting" in self.settings and self.forecasting is None:
+    if self.seed_name is not None and (
+      not self.seed_name or "/" in self.seed_name
+    ):
       raise ValueError(
-        "the forecasting setting needs a [study.forecasting] table with "
-        "context_lengths and test_steps"
+        f"study.seed_name must be a non-empty name without '/'; got "
+        f"{self.seed_name!r}"
       )
+    self._check_forecasting()
     if self.reference is not None:
       self._check_reference(self.reference)
     frozen = {
@@ -563,6 +684,46 @@ class StudyConfig:
     for name, kwargs in self.backend_kwargs.items():
       validate_backend_kwargs(name, kwargs)
 
+  @property
+  def seed_root(self) -> str:
+    """The name every seed is derived from: :attr:`seed_name` or the name."""
+    return self.name if self.seed_name is None else self.seed_name
+
+  def _check_forecasting(self) -> None:
+    """Refuse a forecasting study that mixes settings or misplaces a key."""
+    if "forecasting" not in self.settings:
+      if self.forecasting is not None:
+        raise ValueError(
+          "study.forecasting must be left out without the forecasting "
+          f"setting; the study runs {list(self.settings)}"
+        )
+      return
+    if self.forecasting is None:
+      raise ValueError(
+        "the forecasting setting needs a [study.forecasting] table with "
+        "context_lengths and test_steps"
+      )
+    if len(self.settings) > 1:
+      raise ValueError(
+        f"study.settings must be ['forecasting'] alone in a forecasting "
+        f"study; got {list(self.settings)}. Its DGPs are series, which no "
+        "other setting draws: run the others from a study of their own."
+      )
+    if self.pit_folds != (PIT_FOLDS,):
+      raise ValueError(
+        f"study.pit_folds must be left at [{PIT_FOLDS}] in a forecasting "
+        f"study; got {list(self.pit_folds)}. A forecaster reads every "
+        "pseudo-observation prequentially, never cross-fitted."
+      )
+    for name, kwargs in self.backend_kwargs.items():
+      set_here = sorted({"context_length", "history_columns"} & set(kwargs))
+      if set_here:
+        raise ValueError(
+          f"study.backend_kwargs.{name} must not set {set_here}: the "
+          "context length is the forecasting.context_lengths axis and the "
+          "past-only columns follow forecasting.history"
+        )
+
   def _check_reference(self, arm: ReferenceArm) -> None:
     """Refuse a reference arm the study does not run."""
     backends = (*self.backends, *((TLL,) if self.references else ()))
@@ -587,6 +748,28 @@ class StudyConfig:
       raise ValueError(
         f"study.reference.pit_folds must be one of {list(self.pit_folds)}; "
         f"got {arm.pit_folds}"
+      )
+    spec = self.forecasting
+    if spec is None:
+      if arm.context_length is not None or arm.native_levels is not None:
+        raise ValueError(
+          "study.reference.context_length and native_levels must be left "
+          f"out without the forecasting setting; got {arm}"
+        )
+      return
+    if (
+      arm.context_length is not None
+      and arm.context_length not in spec.context_lengths
+    ):
+      raise ValueError(
+        f"study.reference.context_length must be one of "
+        f"{list(spec.context_lengths)}; got {arm.context_length}"
+      )
+    labels = [levels_label(v) for v in spec.native_levels]
+    if arm.native_levels is not None and arm.native_levels not in labels:
+      raise ValueError(
+        f"study.reference.native_levels must be one of {labels}; got "
+        f"{arm.native_levels!r}"
       )
 
   def decompositions_at(self, d: int) -> tuple[Decomposition, ...]:
@@ -647,6 +830,8 @@ class StudyConfig:
         in-sample transforms.
     """
     out: list[Cell] = []
+    if self.forecasting is not None:
+      return self._forecasting_cells(self.forecasting)
     for setting in self.settings:
       for dgp in self.dgps:
         for d in self.dims:
@@ -666,6 +851,29 @@ class StudyConfig:
                 for rep in range(self.reps)
               )
     return out
+
+  def _forecasting_cells(self, spec: ForecastingSpec) -> list[Cell]:
+    """The forecasting study's cells, the product of its axes."""
+    return [
+      Cell(
+        "forecasting",
+        dgp,
+        d,
+        n,
+        backend,
+        PIT_FOLDS,
+        rep,
+        context_length=length,
+        native_levels=levels,
+      )
+      for dgp in self.dgps
+      for d in self.dims
+      for n in self.ns
+      for backend in self.backends
+      for length in spec.context_lengths
+      for levels in spec.native_levels
+      for rep in range(self.reps)
+    ]
 
   def resolved_reference(self) -> ReferenceArm | None:
     """The reference arm with every default filled in.
@@ -688,6 +896,12 @@ class StudyConfig:
     k = (
       1 if arm.decomposition == "independence" or arm.backend == TLL else arm.k
     )
+    spec = self.forecasting
+    length, levels = arm.context_length, arm.native_levels
+    if spec is not None:
+      length = spec.context_lengths[0] if length is None else length
+      if levels is None:
+        levels = levels_label(spec.native_levels[0])
     return ReferenceArm(
       backend=arm.backend,
       decomposition=arm.decomposition,
@@ -700,6 +914,8 @@ class StudyConfig:
         if arm.pit_folds is None
         else arm.pit_folds
       ),
+      context_length=length,
+      native_levels=levels,
     )
 
   def signature(self, base_seed: int) -> str:
@@ -723,6 +939,7 @@ class StudyConfig:
     payload: dict[str, Any] = {
       "study": "npcc-study/1",
       "name": self.name,
+      "seed_name": self.seed_root,
       "base_seed": base_seed,
       "test_points": self.test_points,
       "test_prefixes": sorted(self.test_prefixes),
@@ -737,7 +954,14 @@ class StudyConfig:
       "feature_transform": self.feature_transform,
       "eps": self.eps,
       "backend_kwargs": {k: dict(v) for k, v in self.backend_kwargs.items()},
-      "forecasting": self._forecasting_echo(),
+      "forecasting": (
+        None
+        if self.forecasting is None
+        else {
+          "test_steps": self.forecasting.test_steps,
+          "history": self.forecasting.history,
+        }
+      ),
     }
     return _digest(payload)
 
@@ -748,6 +972,9 @@ class StudyConfig:
       "context_lengths": list(self.forecasting.context_lengths),
       "test_steps": self.forecasting.test_steps,
       "history": self.forecasting.history,
+      "native_levels": [
+        None if v is None else list(v) for v in self.forecasting.native_levels
+      ],
     }
 
   def echo(self) -> dict[str, object]:
@@ -788,6 +1015,7 @@ class StudyConfig:
         for g in self.dgps
       ],
       "forecasting": self._forecasting_echo(),
+      "seed_name": self.seed_root,
       "device": self.device,
     }
 
@@ -828,6 +1056,7 @@ _SCALAR_KEYS: tuple[str, ...] = (
   "feature_transform",
   "eps",
   "batch_size",
+  "seed_name",
 )
 _TABLE_KEYS: tuple[str, ...] = (
   "dgps",
@@ -889,14 +1118,25 @@ def _parse_dgp(entry: object) -> DgpSpec:
 def _parse_forecasting(value: object) -> ForecastingSpec:
   """The ``[study.forecasting]`` table."""
   table = _table(value, "study.forecasting")
-  known = ("context_lengths", "test_steps", "history", "quantile_levels")
+  known = ("context_lengths", "test_steps", "history", "native_levels")
   _refuse_unknown("study.forecasting", table, known)
+  levels: list[tuple[float, ...] | None] = []
+  for entry in table.get("native_levels", ["native"]):
+    if isinstance(entry, str) and entry in NATIVE_LEVEL_PRESETS:
+      levels.append(NATIVE_LEVEL_PRESETS[entry])
+    elif isinstance(entry, list):
+      levels.append(tuple(cast("list[float]", entry)))
+    else:
+      raise ValueError(
+        "study.forecasting.native_levels must hold presets among "
+        f"{list(NATIVE_LEVEL_PRESETS)} or lists of levels; got {entry!r}"
+      )
   try:
     return ForecastingSpec(
       context_lengths=tuple(table["context_lengths"]),
       test_steps=table["test_steps"],
       history=table.get("history", "pit"),
-      quantile_levels=table.get("quantile_levels"),
+      native_levels=tuple(levels),
     )
   except KeyError as exc:
     raise ValueError(f"study.forecasting is missing the key {exc}") from exc
@@ -905,7 +1145,15 @@ def _parse_forecasting(value: object) -> ForecastingSpec:
 def _parse_reference(value: object) -> ReferenceArm:
   """The ``[study.reference]`` table."""
   table = _table(value, "study.reference")
-  known = ("backend", "decomposition", "copula_backend", "k", "pit_folds")
+  known = (
+    "backend",
+    "decomposition",
+    "copula_backend",
+    "k",
+    "pit_folds",
+    "context_length",
+    "native_levels",
+  )
   _refuse_unknown("study.reference", table, known)
   try:
     return ReferenceArm(**{k: table[k] for k in known if k in table})
@@ -938,7 +1186,8 @@ def load_study(path: str | Path) -> StudyConfig:
   UnknownBackendError
       If a backend is not registered.
   NotImplementedError
-      If the study runs the forecasting setting, which is validated first.
+      If the study reads out a subset of the native levels, which this
+      version's quantile tables cannot.
   """
   with Path(path).open("rb") as fh:
     data = tomllib.load(fh)
@@ -973,7 +1222,4 @@ def load_study(path: str | Path) -> StudyConfig:
   if "reference" in study:
     fields["reference"] = _parse_reference(study["reference"])
   fields["device"] = run.get("device")
-  config = StudyConfig(**fields)
-  if "forecasting" in config.settings:
-    refuse_forecasting()
-  return config
+  return StudyConfig(**fields)

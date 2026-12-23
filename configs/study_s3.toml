@@ -1,0 +1,42 @@
+# S3, the forecasting study: the seasonal, regime-switching series of
+# npcc.experiments.dgps (kind "seasonal"), four training years and one test
+# year, every regression a one-step forecaster. Chain and vine, each the
+# K = 5 equal-weight mixture, and the independence copula, all on one set of
+# margins per cell. At d = 3 there are only three vines, and the vine mixture
+# holds those three. Each cell is fitted once on the whole series and scored
+# prequentially on the test year; the vine structures are chosen on the
+# training years alone. Z is the PIT history with the known covariates (the
+# day's forecast and its phase); history = "pit+original" would add the
+# series' own past as past-only covariates.
+#
+# study_s3_d3.toml is this grid at d = 3, under the same name: run it first
+# into the same output directory, and this config resumes on its cells.
+# Point each model_path at its checkpoint.
+
+[study]
+name = "s3"
+settings = ["forecasting"]
+d = [3, 5]
+n = [1460]
+reps = 10
+backends = ["timestral", "tsicl", "timesfm"]
+feature_transform = "logit"
+
+[study.forecasting]
+context_lengths = [365, 730]
+test_steps = 365
+history = "pit"
+
+[study.backend_kwargs]
+timestral = { model_path = "~/.cache/npcc/timestral-209m" }
+tsicl = { model_path = "~/.cache/npcc/tsicl-v2.ckpt" }
+timesfm = { model_path = "~/.cache/npcc/timesfm-3.0-pytorch" }
+
+[[study.dgps]]
+label = "seasonal"
+kind = "seasonal"
+
+[study.reference]
+backend = "tsicl"
+decomposition = "vine"
+context_length = 730

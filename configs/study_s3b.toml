@@ -1,0 +1,34 @@
+# S3b: TS-ICL read out at coarser native grids, refitted. Every regression --
+# each margin, chain factor and pair direction -- keeps 21 of TS-ICL's 99
+# levels (Timestral's) or 9 (TimesFM's), on S3's d = 3, L = 730 cells. Its
+# seeds are S3's (seed_name), so each cell faces the truth, series and
+# mixture members of its S3 counterpart, and the 99-level arm is the S3 run
+# itself: pair the two through the cells' dgp, d, n and rep.
+
+[study]
+name = "s3b"
+seed_name = "s3"
+settings = ["forecasting"]
+d = [3]
+n = [1460]
+reps = 10
+backends = ["tsicl"]
+feature_transform = "logit"
+
+[study.forecasting]
+context_lengths = [730]
+test_steps = 365
+history = "pit"
+native_levels = ["timestral21", "timesfm9"]
+
+[study.backend_kwargs]
+tsicl = { model_path = "~/.cache/npcc/tsicl-v2.ckpt" }
+
+[[study.dgps]]
+label = "seasonal"
+kind = "seasonal"
+
+[study.reference]
+backend = "tsicl"
+decomposition = "vine"
+native_levels = "timestral21"

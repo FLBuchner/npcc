@@ -4,6 +4,11 @@ It satisfies the runner's ``ConditionalDGP`` protocol: ``Y | x`` is normal
 with every pair at correlation ``rho(x1) = rho + 0.3 (x1 - 1/2)`` and every
 mean at ``x2 - 1/2``. With ``fixed_x`` it draws no covariates and is the
 law at that covariate value, a covariate left out sitting at ``1/2``.
+
+:class:`ARSeriesTruth` is the forecasting counterpart: independent Gaussian
+AR(1) series sharing one known covariate, the law
+:class:`~tests.conftest.ARForecaster` forecasts, so a study fitted with it
+is correctly specified at every level.
 """
 
 from __future__ import annotations
@@ -119,3 +124,67 @@ def draw_dgp(
   if fixed_x is not None:
     fixed = (fixed_x.get("x1", 0.5), fixed_x.get("x2", 0.5))
   return GaussianTruth(d, rho + shift, fixed)
+
+
+class ARSeriesLaw:
+  """The one-step laws of :class:`ARSeriesTruth`: normal, independent."""
+
+  def __init__(self, mean: torch.Tensor, sd: float) -> None:
+    self.mean = mean
+    self.sd = sd
+
+  def margin_cdf(self, y: torch.Tensor) -> torch.Tensor:
+    return _std_normal_cdf((y - self.mean) / self.sd)
+
+  def logpdf(self, y: torch.Tensor) -> torch.Tensor:
+    z = (y - self.mean) / self.sd
+    return (-0.5 * (z.square() + _LOG_2PI) - math.log(self.sd)).sum(dim=1)
+
+  def copula_logpdf(self, u: torch.Tensor) -> torch.Tensor:
+    return torch.zeros(u.shape[0], dtype=u.dtype)
+
+
+class ARSeriesTruth:
+  """``y_{t,j} = phi y_{t-1,j} + beta x_t + sigma e_{t,j}``, ``y_{-1} = 0``.
+
+  The noises are independent across ``j``, so the copula of every one-step
+  law is the independence copula. ``x_t`` is standard normal and known one
+  step ahead.
+  """
+
+  def __init__(self, d: int, phi: float, beta: float, sigma: float) -> None:
+    self.d = d
+    self.p = 1
+    self.phi, self.beta, self.sigma = phi, beta, sigma
+
+  def simulate(
+    self, n_days: int, generator: torch.Generator
+  ) -> tuple[torch.Tensor, torch.Tensor]:
+    x = torch.randn(n_days, 1, generator=generator, dtype=torch.float64)
+    e = torch.randn(n_days, self.d, generator=generator, dtype=torch.float64)
+    y = torch.empty(n_days, self.d, dtype=torch.float64)
+    prev = torch.zeros(self.d, dtype=torch.float64)
+    for t in range(n_days):
+      prev = self.phi * prev + self.beta * x[t, 0] + self.sigma * e[t]
+      y[t] = prev
+    return y, x
+
+  def one_step_law(self, y: torch.Tensor, x: torch.Tensor) -> ARSeriesLaw:
+    previous = torch.cat([torch.zeros(1, self.d, dtype=y.dtype), y[:-1]])
+    return ARSeriesLaw(self.phi * previous + self.beta * x[:, :1], self.sigma)
+
+
+def draw_series(
+  kind: str,
+  d: int,
+  *,
+  seed: int,
+  phi: float = 0.6,
+  beta: float = 0.5,
+  sigma: float = 1.0,
+) -> ARSeriesTruth:
+  """Draw the AR truth; ``seed`` is unused, as the law has no draw."""
+  del seed
+  if kind != "ar":
+    raise ValueError(f"kind must be 'ar'; got {kind!r}")
+  return ARSeriesTruth(d, phi, beta, sigma)

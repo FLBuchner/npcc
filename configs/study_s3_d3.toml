@@ -1,0 +1,31 @@
+# The d = 3 part of S3 (study_s3.toml), run first. It keeps S3's name, so
+# its cells are S3's own, under the same seeds and signature: run the full
+# config into the same output directory afterwards and it resumes on them.
+
+[study]
+name = "s3"
+settings = ["forecasting"]
+d = [3]
+n = [1460]
+reps = 10
+backends = ["timestral", "tsicl", "timesfm"]
+feature_transform = "logit"
+
+[study.forecasting]
+context_lengths = [365, 730]
+test_steps = 365
+history = "pit"
+
+[study.backend_kwargs]
+timestral = { model_path = "~/.cache/npcc/timestral-209m" }
+tsicl = { model_path = "~/.cache/npcc/tsicl-v2.ckpt" }
+timesfm = { model_path = "~/.cache/npcc/timesfm-3.0-pytorch" }
+
+[[study.dgps]]
+label = "seasonal"
+kind = "seasonal"
+
+[study.reference]
+backend = "tsicl"
+decomposition = "vine"
+context_length = 730

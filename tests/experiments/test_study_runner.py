@@ -341,14 +341,6 @@ def test_an_unconditional_truth_with_covariates_is_refused(
     runner.check_dgps(config, TRUTHS)
 
 
-def test_a_forecasting_cell_is_refused(backends: list[int]) -> None:
-  """Forecasting waits on the core forecasting path, and must say so."""
-  config = _config()
-  cell = replace(_cell(config), setting="forecasting")
-  with pytest.raises(NotImplementedError, match="forecasting setting"):
-    _fit(config, cell)
-
-
 def _run(
   config: StudyConfig, out: Path, **changes: Any
 ) -> dict[str, pd.DataFrame]:
