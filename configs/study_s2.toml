@@ -1,0 +1,31 @@
+# S2, the unconditional check: S1's DGPs at x = (1/2, ..., 1/2) -- a
+# covariate fixed_x leaves out sits at 1/2 -- the ICL estimators on
+# unconditional margins, and the TLL vine on kernel-density margins.
+
+[study]
+name = "s2"
+settings = ["unconditional"]
+d = [5]
+n = [500, 2000]
+reps = 10
+backends = ["tabpfn-quantiles", "tabicl", "nori"]
+references = ["tll"]
+
+[[study.dgps]]
+label = "mixture"
+kind = "mixture"
+unconditional_params = { fixed_x = {} }
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+unconditional_params = { fixed_x = {} }
+
+[[study.dgps]]
+label = "nsvine"
+kind = "nsvine"
+unconditional_params = { fixed_x = {} }
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "vine"
