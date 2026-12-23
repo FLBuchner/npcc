@@ -16,6 +16,9 @@ n = [500, 2000]
 reps = 10
 backends = ["tabpfn-quantiles", "nori"]
 references = ["tll"]
+# As in study_s2.toml: S1's test design.
+test_points = 8192
+test_prefixes = [2048, 4096]
 # As in study_s2.toml: the seed of the auxiliary N(0, 1) feature each ICL
 # margin is fitted on.
 noise_feature_seed = 0

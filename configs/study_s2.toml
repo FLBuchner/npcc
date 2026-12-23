@@ -12,6 +12,10 @@ n = [500, 2000]
 reps = 10
 backends = ["tabpfn-quantiles", "tabicl", "nori"]
 references = ["tll"]
+# The test design is S1's: 2^13 Sobol points, with the nested first 2^11 and
+# 2^12 also scored.
+test_points = 8192
+test_prefixes = [2048, 4096]
 # The seed of the auxiliary N(0, 1) feature each ICL margin is fitted on: a
 # tabular learner drops a constant feature and cannot be fitted on none.
 noise_feature_seed = 0
