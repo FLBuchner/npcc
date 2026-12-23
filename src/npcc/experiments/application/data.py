@@ -41,8 +41,6 @@ import xarray as xr
 
 from npcc.experiments.application import derived
 
-#: The day-of-year terms: the ``time`` scope, and part of the ``emos`` one.
-TIME_FEATURES: tuple[str, ...] = ("time:sin_dayofyear", "time:cos_dayofyear")
 #: Covariates no model sees: the lead is constant within a station's cases,
 #: and so is the hour of day at a fixed initialization and lead.
 EXCLUDED_FEATURES: tuple[str, ...] = (
@@ -50,8 +48,6 @@ EXCLUDED_FEATURES: tuple[str, ...] = (
   "time:sin_hourofday",
   "time:cos_hourofday",
 )
-#: The covariate scopes :func:`feature_columns` knows.
-SCOPES: tuple[str, ...] = ("all", "emos", "time")
 #: The responses :func:`write_synthetic` writes, in the order ``y.nc`` sorts.
 SYNTHETIC_VARIABLES: tuple[str, ...] = (
   "obs:air_temperature",
@@ -328,7 +324,7 @@ class StationData:
   station : int
       The station id.
   feature_names : tuple of str
-      The ``p`` covariates of the ``all`` scope, sorted.
+      The ``p`` covariates of :func:`feature_columns`, sorted.
   variables : tuple of str
       The ``d`` responses, sorted.
   x_train, x_test : numpy.ndarray, shape (n_train, p) and (n_test, p)
@@ -374,55 +370,30 @@ class StationData:
     return self.variables.index(variable)
 
 
-def feature_columns(
-  names: Sequence[str], scope: str, variable: str | None = None
-) -> list[int]:
-  """The columns of ``names`` a scope selects.
+def feature_columns(names: Sequence[str]) -> list[int]:
+  """The columns of ``names`` every regression reads.
 
   Parameters
   ----------
   names : sequence of str
       Covariate names, as in :attr:`StationData.feature_names`.
-  scope : str
-      ``"all"``: every ``coe:`` and ``time:`` covariate but
-      :data:`EXCLUDED_FEATURES`. ``"emos"``: the response's own ensemble mean,
-      ``coe:<name>_ensavg``, then :data:`TIME_FEATURES`. ``"time"``:
-      :data:`TIME_FEATURES` alone.
-  variable : str, optional
-      The response, as ``obs:<name>``; required by the ``emos`` scope.
 
   Returns
   -------
   list of int
-      Indices into ``names``, in the scope's order.
+      Every ``coe:`` and ``time:`` covariate but :data:`EXCLUDED_FEATURES`,
+      in the order of ``names``.
   """
-  names = list(names)
-  match scope:
-    case "all":
-      selected = [
-        n
-        for n in names
-        if n.startswith(("coe:", "time:")) and n not in EXCLUDED_FEATURES
-      ]
-    case "time":
-      selected = list(TIME_FEATURES)
-    case "emos":
-      if variable is None:
-        raise ValueError(
-          "variable must name the response for the 'emos' scope, whose "
-          "covariate is that response's ensemble mean; got None"
-        )
-      ensemble = "coe:" + variable.removeprefix("obs:") + "_ensavg"
-      selected = [ensemble, *TIME_FEATURES]
-    case _:
-      raise ValueError(f"scope must be one of {list(SCOPES)}; got {scope!r}")
-  missing = [n for n in selected if n not in names]
-  if not selected or missing:
+  selected = [
+    i
+    for i, n in enumerate(names)
+    if n.startswith(("coe:", "time:")) and n not in EXCLUDED_FEATURES
+  ]
+  if not selected:
     raise ValueError(
-      f"covariates must include the {scope!r} scope's {selected or 'any'}; "
-      f"missing {missing}"
+      f"covariates must include a coe: or time: column; got {list(names)}"
     )
-  return [names.index(n) for n in selected]
+  return selected
 
 
 def station_ids(directory: Path) -> tuple[int, ...]:
@@ -513,7 +484,8 @@ def load_station(
   Returns
   -------
   StationData
-      The covariates of the ``all`` scope and every ``obs:`` response.
+      The covariates of :func:`feature_columns` and every ``obs:``
+      response.
 
   Raises
   ------
@@ -540,7 +512,7 @@ def load_station(
       & (hour == np.timedelta64(selection.init_hour, "h"))
     )
     all_names = sorted(str(n) for n in x.data_vars)
-    names = [all_names[i] for i in feature_columns(all_names, "all")]
+    names = [all_names[i] for i in feature_columns(all_names)]
     variables = sorted(str(n) for n in y.data_vars if str(n).startswith("obs:"))
     if not variables:
       raise ValueError(

@@ -1,0 +1,390 @@
+"""The weather application (A1) through its command, on a hermetic forecaster."""
+
+from __future__ import annotations
+
+import datetime as dt
+import math
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+import xarray as xr
+from scipy import stats
+
+from npcc.core import registry
+from npcc.experiments.application import cli
+from npcc.experiments.application.config import load_config
+from npcc.experiments.application.data import load_station, write_synthetic
+from npcc.experiments.application.derived import (
+  derive,
+  mixing_ratio,
+)
+from npcc.experiments.application.forecast import ARMS
+from npcc.experiments.application.scores import score_draws
+from npcc.experiments.application.series import (
+  DERIVED,
+  HUMIDITY_CAP,
+  MODELED,
+  cap_humidity,
+  daily_series,
+)
+from tests.conftest import ARForecaster, normal_quantiles
+
+if TYPE_CHECKING:
+  from collections.abc import Iterator
+  from pathlib import Path
+
+_CONFIG = """[application]
+backend = "ar-forecaster"
+data_dir = "{root}"
+stations = [0]
+verify = false
+train = [2020-12-15, 2020-12-31]
+test = [2021-01-01, 2021-01-03]
+context_lengths = [6, 8]
+min_history = 3
+past_observations = {past}
+k = 3
+device = "cpu"
+batch_size = 4
+n_draws = 6
+save_draws = true
+"""
+_N_TEST = 3
+
+
+@pytest.fixture(params=[False, True], ids=["pit-history", "past-observations"])
+def config(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
+  """One station across the year boundary, under either choice of ``Z``."""
+  write_synthetic(
+    tmp_path,
+    n_stations=1,
+    start=dt.date(2020, 12, 15),
+    end=dt.date(2021, 1, 3),
+    measured=True,
+  )
+  path = tmp_path / "application.toml"
+  past = "true" if request.param else "false"
+  path.write_text(_CONFIG.format(root=tmp_path, past=past))
+  return path
+
+
+class _WeatherAR(ARForecaster):
+  """:class:`ARForecaster` on each window's deviations from its own mean.
+
+  Weather variables sit far from zero -- pressure near 950 hPa -- where an
+  AR(1) toward zero would put every observation in a tail and give it no
+  density. Centered on the window's mean and scaled by its spread, the
+  forecast stays an AR(1) in the deviations, read from the last observed
+  slot as the parent reads it, and it reads the query, so a value read from
+  the wrong rows changes it.
+  """
+
+  def _forecast_windows(
+    self, targets: torch.Tensor, features: torch.Tensor, queries: torch.Tensor
+  ) -> torch.Tensor:
+    del features
+    t = targets.double()
+    last = int(t.isfinite().any(0).nonzero().max())
+    lag = t.shape[1] - last
+    center = t.nanmean(1)
+    spread = (t - center[:, None]).square().nanmean(1).sqrt().clamp_min(0.1)
+    mean = (
+      center
+      + self.phi**lag * (t[:, last] - center)
+      + 0.1 * queries[:, 0].double().tanh()
+    )
+    levels = normal_quantiles(self._native_levels(queries))
+    q = mean[:, None] + spread[:, None] * levels
+    return self._quantile_rows(q, queries, levels_first=False)
+
+
+@pytest.fixture
+def calls(
+  monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[list[tuple[int, int, int]]]:
+  """Register :class:`_WeatherAR` as ``"ar-forecaster"``; record its calls.
+
+  Each call's ``(context_length, window, history_columns)`` is kept. Every
+  window must fit the forecaster's context length, hold ``min_history``
+  observed rows and end in its pending row, and every query's past-only
+  placeholders must be zero.
+  """
+  seen: list[tuple[int, int, int]] = []
+  forecast = _WeatherAR._forecast_windows
+
+  def record(
+    self: _WeatherAR,
+    targets: torch.Tensor,
+    features: torch.Tensor,
+    queries: torch.Tensor,
+  ) -> torch.Tensor:
+    valid = targets.isfinite()
+    assert targets.shape[1] <= self.context_length
+    assert (valid.sum(1) >= self.min_history).all()
+    assert not valid[:, -1].any()
+    if self.history_columns:
+      assert torch.count_nonzero(queries[:, -self.history_columns :]) == 0
+    seen.append((self.context_length, targets.shape[1], self.history_columns))
+    return forecast(self, targets, features, queries)
+
+  monkeypatch.setattr(_WeatherAR, "_forecast_windows", record)
+  registry.register_backend(
+    "ar-forecaster",
+    _WeatherAR,
+    supports_missing_history=True,
+    requires_chronological_history=True,
+    default_batch_size=registry.ONE_STEP_BATCH_SIZE,
+  )
+  try:
+    yield seen
+  finally:
+    registry._REGISTRY.pop("ar-forecaster", None)
+
+
+def _run(config: Path, *extra: str, folder: str = "run") -> Path:
+  out = config.parent / folder
+  argv = ["run", "--config", str(config), "--out", str(out), *extra]
+  assert cli.main(argv) == 0
+  return out
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+def test_saturation_is_moved_at_loading(config: Path) -> None:
+  """A humidity of exactly 100 % has no density on the logit scale.
+
+  The series every regression and score reads must hold
+  :data:`HUMIDITY_CAP` where the data holds 100, and nothing else may move:
+  a backend left to meet the bound would fail or clamp it its own way.
+  """
+  cfg = load_config(config)
+  station = load_station(cfg.data_dir, 0, cfg.selection, sha256=None)
+  raw = np.concatenate([station.y_train, station.y_test])[
+    :, station.column(MODELED[1])
+  ]
+  assert (raw == 100.0).any()
+  series = daily_series(station, cfg, 6)
+  humidity = series.y[:, 1][series.observed]
+  assert humidity.max() == HUMIDITY_CAP
+  assert (humidity == HUMIDITY_CAP).sum() == (raw == 100.0).sum()
+  np.testing.assert_array_equal(
+    np.sort(humidity[humidity < HUMIDITY_CAP]), np.sort(raw[raw < 100.0])
+  )
+  with pytest.raises(ValueError, match=r"\(0, 100\]"):
+    cap_humidity(np.array([50.0, 100.5]), 0)
+  with pytest.raises(ValueError, match=r"\(0, 100\]"):
+    cap_humidity(np.array([0.0, np.nan]), 0)
+
+
+def test_derived_crps_is_the_closed_form() -> None:
+  """The CRPS of Td and w must be the CRPS of their draws.
+
+  At RH = 100 the dew point is the air temperature, so with temperature
+  draws at the 1000 quantiles of N(5, 2), the dew point's CRPS is within
+  the quantization of N(5, 2)'s closed form,
+  ``s (z (2 Phi(z) - 1) + 2 phi(z) - 1 / sqrt(pi))``. With two draws ``a``
+  and ``b`` of the mixing ratio, its CRPS is exactly ``(|a - y| + |b - y|)
+  / 2 - |a - b| / 4``. A CRPS read off half the draws, or off the modeled
+  variables only, would miss both.
+  """
+  m = 1000
+  temperature = stats.norm.ppf((np.arange(m) + 0.5) / m, loc=5.0, scale=2.0)
+  modeled = np.column_stack([temperature, np.full(m, 100.0), np.full(m, 950.0)])
+  draws = np.concatenate([modeled, derive(modeled, MODELED, DERIVED)], -1)
+  observed = np.array([[6.0, 90.0, 950.0, 6.0, 6.0]])
+  frame = score_draws(
+    observed, draws[None], np.ones(5), np.zeros(1), np.zeros((1, 3))
+  )
+  z = (6.0 - 5.0) / 2.0
+  closed = 2.0 * (
+    z * (2 * stats.norm.cdf(z) - 1)
+    + 2 * stats.norm.pdf(z)
+    - 1 / math.sqrt(math.pi)
+  )
+  assert frame["crps_dew_point_temperature"][0] == pytest.approx(
+    closed, abs=2e-3
+  )
+
+  pair = np.array([[10.0, 40.0, 900.0], [15.0, 70.0, 950.0]])
+  two = np.concatenate([pair, derive(pair, MODELED, DERIVED)], -1)
+  a, b = mixing_ratio(pair[:, 0], pair[:, 1], pair[:, 2])
+  y = 6.0
+  frame = score_draws(
+    np.array([[12.0, 50.0, 920.0, 3.0, y]]),
+    two[None],
+    np.ones(5),
+    np.zeros(1),
+    np.zeros((1, 3)),
+  )
+  assert frame["crps_water_vapor_mixing_ratio"][0] == pytest.approx(
+    (abs(a - y) + abs(b - y)) / 2 - abs(a - b) / 4, rel=1e-12
+  )
+
+
+def test_each_context_length_is_its_own_cell(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """``L`` is an axis: each value fits every regression at its own window.
+
+  Each cell's forecasters must read windows up to its own ``L`` and no
+  longer, and every table must carry both lengths over the same issues; a
+  cell that reused the other's margins would agree with it.
+  """
+  cfg = load_config(config)
+  out = _run(config)
+  history = 3 if cfg.past_observations else 0
+  assert {c[2] for c in calls} == {history}
+  for length in (6, 8):
+    assert max(c[1] for c in calls if c[0] == length) == length
+    assert (out / "cells" / f"s000_L{length}" / "DONE").is_file()
+  scores = pd.read_parquet(out / "scores.parquet")
+  assert set(scores["context_length"]) == {6, 8}
+  assert len(scores) == 2 * _N_TEST * len(ARMS)
+  wide = scores.pivot(
+    index=["issue", "arm"], columns="context_length", values="joint_nll"
+  )
+  assert np.isfinite(wide.to_numpy()).all()
+  assert not np.allclose(wide[6], wide[8])
+  margins = pd.read_parquet(out / "margins.parquet")
+  assert len(margins) == 2 * _N_TEST * len(MODELED)
+  paired = pd.read_parquet(out / "summary_paired.parquet")
+  assert set(paired["context_length"]) == {6, 8}
+  assert set(paired["reference"]) == set(ARMS) - {"vine-mixture"}
+  timing = pd.read_parquet(out / "timing.parquet")
+  assert {"margin_fit", "copula_fit", "sample", "score"} <= set(timing["step"])
+  assert (timing["seconds"] >= 0).all()
+
+
+def test_a_run_resumes_only_under_its_signature(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """A resumed run must reuse finished cells and refuse changed settings.
+
+  Rerunning with ``--resume`` must fit nothing and give the same tables; a
+  new context length must run its cell alone; and a change to anything a
+  cell computes must refuse the checkpoint rather than mix two designs.
+  """
+  out = _run(config, "--context-lengths", "6")
+  first = pd.read_parquet(out / "scores.parquet")
+  n = len(calls)
+  _run(config, "--context-lengths", "6", "--resume")
+  assert len(calls) == n
+  pd.testing.assert_frame_equal(pd.read_parquet(out / "scores.parquet"), first)
+  _run(config, "--resume")
+  assert {c[0] for c in calls[n:]} == {8}
+  config.write_text(config.read_text().replace("n_draws = 6", "n_draws = 8"))
+  with pytest.raises(ValueError, match="signature"):
+    _run(config, "--resume")
+
+
+def test_mixtures_draws_and_scores_agree(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """Every arm must be scored on the same cases from consistent arrays.
+
+  A mixture's log density must be the log mean of its members', its first
+  member must be the single arm, the draws must keep the derived variables
+  consistent with the measured ones, and the log score must add the margins
+  to the copula.
+  """
+  del calls
+  out = _run(config, "--context-lengths", "8")
+  cell = out / "cells" / "s000_L8"
+  with np.load(cell / "logs.npz") as logs:
+    test = np.isin(logs["issue"], logs["issue"][-_N_TEST:])
+    for name in ("chain", "vine"):
+      members = logs[f"{name}-mixture_members"]
+      assert members.shape[0] == 3
+      np.testing.assert_allclose(
+        logs[f"{name}-mixture"][test],
+        np.logaddexp.reduce(members[:, test], axis=0) - np.log(3),
+      )
+      np.testing.assert_array_equal(logs[name], members[0])
+    vine = logs["vine"][test]
+  with np.load(cell / "draws.npz") as data:
+    assert tuple(data["variables"]) == MODELED + DERIVED
+    for arm in ARMS:
+      draws = data[arm]
+      assert draws.shape == (_N_TEST, 6, 5)
+      assert np.isfinite(draws).all()
+      np.testing.assert_allclose(
+        draws[..., 3:],
+        derive(draws[..., :3], MODELED, DERIVED),
+        atol=1e-4,
+        rtol=1e-5,
+      )
+  scores = pd.read_parquet(out / "scores.parquet")
+  margins = pd.read_parquet(out / "margins.parquet")
+  logpdf = margins.groupby("issue")["logpdf"].sum().to_numpy()
+  nll = scores.pivot(index="issue", columns="arm", values="joint_nll")
+  np.testing.assert_allclose(nll["independence"], -logpdf)
+  np.testing.assert_allclose(nll["vine"], -logpdf - vine)
+  members = pd.read_parquet(out / "members.parquet")
+  assert len(members) == 2 * 3 * _N_TEST
+
+
+def test_unverified_values_do_not_move_a_forecast(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """Neither today's truth nor a pending verification may move today's forecast.
+
+  The observations of the last two issues are changed. The last issue's
+  marginal quantiles and draws were issued before either was verified, so
+  they must not move; its PITs must, being read at its own observation.
+  """
+  del calls
+  first = _run(config, "--context-lengths", "8") / "cells" / "s000_L8"
+  path = config.parent / "y.nc"
+  with xr.open_dataset(path, engine="h5netcdf") as reader:
+    y = reader.load()
+  mask = (
+    y["forecast_reference_time"].values >= np.datetime64("2021-01-02")
+  ) & (y["t"].values == 24)
+  y[MODELED[0]].values[mask] += 2.0
+  y.to_netcdf(path, engine="h5netcdf")
+  other = _run(config, "--context-lengths", "8", folder="again")
+  other = other / "cells" / "s000_L8"
+  with (
+    np.load(first / "predictions.npz") as prev,
+    np.load(other / "predictions.npz") as changed,
+  ):
+    assert (prev["pits"][-2:, 0] != changed["pits"][-2:, 0]).all()
+    np.testing.assert_array_equal(
+      prev["quantiles"][-1], changed["quantiles"][-1]
+    )
+  with (
+    np.load(first / "draws.npz") as old,
+    np.load(other / "draws.npz") as new,
+  ):
+    for arm in ARMS:
+      np.testing.assert_array_equal(old[arm][-1, :, :3], new[arm][-1, :, :3])
+
+
+def test_the_backend_is_one_value(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """``--backend`` must replace the backend of every regression, and only one.
+
+  A tabular backend reads exchangeable cases, not a series, so it must be
+  refused before anything is fitted.
+  """
+  cfg = load_config(config)
+  assert cfg.with_backend("tsicl").backend == "tsicl"
+  with pytest.raises(ValueError, match="one-step forecaster"):
+    replace(cfg, backend="tabpfn-quantiles")
+  with pytest.raises(ValueError, match="one-step forecaster"):
+    cli.main(["preflight", "--config", str(config), "--backend", "tabicl"])
+  assert not calls
+
+
+def test_a_short_warmup_is_refused_before_fitting(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """Enough observations for a margin may still leave the second tree empty."""
+  config.write_text(config.read_text().replace("2020-12-15", "2020-12-22"))
+  with pytest.raises(ValueError, match="second-tree PITs"):
+    cli.main(["preflight", "--config", str(config)])
+  assert not calls
