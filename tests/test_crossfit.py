@@ -107,6 +107,9 @@ def test_the_folds_are_a_seeded_near_equal_partition() -> None:
   counts = torch.bincount(folds, minlength=4)
   assert int(counts.max() - counts.min()) <= 1
   assert not torch.equal(folds, torch.arange(23) % 4)
+  # Without duplicates, row i is group i: reordering the columns' values
+  # does not move a row to another fold.
+  assert torch.equal(folds, fold_assignment(rows.flip(1), 4))
 
 
 def test_identical_rows_share_a_fold() -> None:
@@ -304,7 +307,8 @@ def test_transforms_read_under_inference_mode_are_not_kept() -> None:
   outside = margin.fitted_cdf()
   assert not outside.is_inference()
   outside.add_(0.0)
-  torch.testing.assert_close(outside, inside.clone(), rtol=0, atol=0)
+  # Recomputed, which repeats the folds' fits up to the solver's rounding.
+  torch.testing.assert_close(outside, inside.clone(), rtol=0, atol=1e-12)
 
 
 def test_a_refit_recomputes_and_an_unfitted_margin_refuses() -> None:

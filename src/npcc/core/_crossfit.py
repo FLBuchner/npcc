@@ -51,10 +51,12 @@ def fold_assignment(rows: torch.Tensor, k: int) -> torch.Tensor:
 
   Rows that are equal in every column form a group, and the folds are drawn
   over groups: a row whose exact duplicate sat in another fold would be
-  predicted by a model with its own response in the context. A permutation
-  drawn from a CPU generator seeded with :data:`PIT_FOLD_SEED` deals the
-  groups to the folds in turn, so the number of groups per fold differs by at
-  most one, and the partition depends on the rows' values and ``k`` alone.
+  predicted by a model with its own response in the context. Groups are
+  numbered by their first row, and a permutation drawn from a CPU generator
+  seeded with :data:`PIT_FOLD_SEED` deals them to the folds in turn, so the
+  number of groups per fold differs by at most one, and the partition
+  depends on the rows' values and ``k`` alone. Without duplicates, each row
+  is its own group, numbered by its position.
 
   With fewer groups than ``k``, there is one fold per group.
 
@@ -71,10 +73,16 @@ def fold_assignment(rows: torch.Tensor, k: int) -> torch.Tensor:
       The fold of each row, as integers in ``0, ..., min(k, g) - 1`` for
       ``g`` groups, on the CPU.
   """
-  _, group = torch.unique(rows.cpu(), dim=0, return_inverse=True)
-  n_groups = int(group.max()) + 1 if group.numel() else 0
+  n = rows.shape[0]
+  _, sorted_group = torch.unique(rows.cpu(), dim=0, return_inverse=True)
+  n_groups = int(sorted_group.max()) + 1 if n else 0
+  first = torch.full((n_groups,), n, dtype=torch.long).scatter_reduce(
+    0, sorted_group, torch.arange(n), reduce="amin"
+  )
+  rank = torch.empty(n_groups, dtype=torch.long)
+  rank[first.argsort()] = torch.arange(n_groups)
   generator = torch.Generator().manual_seed(PIT_FOLD_SEED)
   perm = torch.randperm(n_groups, generator=generator)
   folds = torch.empty(n_groups, dtype=torch.long)
   folds[perm] = torch.arange(n_groups) % max(1, min(k, n_groups))
-  return folds[group]
+  return folds[rank[sorted_group]]
