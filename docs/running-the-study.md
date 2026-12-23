@@ -1,0 +1,181 @@
+# Running the simulation study
+
+`npcc-study` runs the paper's simulation study, from a TOML file in
+`configs/`. Its code is `src/npcc/experiments/study/`. The module docstrings
+of `config.py` (the grid) and `runner.py` (what a cell computes) are the
+reference, and every key this page names is documented on `StudyConfig`.
+
+## Install
+
+```bash
+# One PyTorch flavor (cpu, cu126, cu128, cu130, cu132), the experiment
+# tooling, and TabICL and Nori:
+uv sync --frozen --extra cu128 --extra experiments --extra backends
+# The forecasting configs also need the forecasters (TS-ICL: Python >= 3.12):
+uv sync --frozen --extra cu128 --extra experiments --extra tsicl \
+  --extra timesfm --extra timestral
+```
+
+`--frozen` installs the committed `uv.lock` as it is. TabPFN needs a token,
+as the README's *Setup* says. A missing token fails inside the first fit, not
+at startup. The forecasters each read a local checkpoint, `model_path` in
+`[study.backend_kwargs]` ([backends.md](backends.md)).
+
+The study's tests are hermetic: a linear-Gaussian fake stands in for every
+backend, and the CLI test writes every table. They need no token and no GPU:
+
+```bash
+uv run pytest tests/experiments/test_study_config.py \
+  tests/experiments/test_study_runner.py \
+  tests/experiments/test_study_forecasting.py
+```
+
+## One config
+
+A study is a `[study]` table, with an optional `[run]` table that holds only
+`device`. The axes are lists, swept as a product, and one point of the
+product is a cell:
+
+    setting x DGP x d x n x margin backend x pit_folds x replicate
+
+A forecasting study sweeps the context length and the native levels in place
+of `pit_folds`. Within a cell, the margins are fitted once. Every copula is
+then fitted on the same out-of-fold transforms:
+
+- each decomposition (`chain`, `vine`), as a mixture of `k_max` members;
+- on each copula backend;
+- and the independence copula.
+
+A key the file leaves out takes the field's default; an unknown key is
+refused. The smallest config is `configs/study_example.toml`:
+
+```toml
+[study]
+name = "example"
+settings = ["iid"]
+d = [3]
+n = [200]
+reps = 1
+backends = ["tabpfn-quantiles"]
+k_max = 2
+test_points = 1024
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+```
+
+| Config | What it is |
+| --- | --- |
+| `study_example.toml` | One tiny i.i.d. cell, every step of the runner. |
+| `study_p0.toml` | The timing pilot: one cell per tabular backend and `d`. It sizes S1 and S5 and picks the test size. |
+| `study_s1.toml` | The conditional i.i.d. study. |
+| `study_s2.toml` | The unconditional check, with the TLL reference. |
+| `study_s3_smoke.toml`, `study_s3_d3.toml`, `study_s3.toml`, `study_s3b.toml` | Forecasting; see below. |
+| `study_s4_k.toml`, `study_s4_pit.toml` | Slices of S1 under S1's seeds: `K` up to 10, and `pit_folds` 1 against 5. |
+| `study_s5.toml` | Cost, one replicate, up to `d = 50`. |
+
+## Launch
+
+```bash
+uv run npcc-study --config configs/study_s1.toml --out results/s1
+# After an interruption, the same command with --resume:
+uv run npcc-study --config configs/study_s1.toml --out results/s1 --resume
+```
+
+Each cell writes its rows to `<out>/cells/<key>/` as it finishes, with a
+`DONE` marker written last. `--resume` reads the finished cells back, but
+first it checks the study's signature against `<out>/manifest.json`. If the
+signatures differ, it refuses: use a fresh `--out` or drop `--resume`.
+
+The signature hashes what changes a cell's results, but not the axes: a
+cell's key names its own axes, so growing an axis resumes on the cells
+already finished. `batch_size`, `device` and the reference arm are left out
+too, so they can change partway through a run. Seeds derive from the
+study's name, or from `seed_name` when it is set. So two studies under one
+name or one `seed_name` face the same truths and samples: S4 takes S1's name,
+and S3b names S3 as its `seed_name`.
+
+The other flags:
+
+- `--workers N` runs `N` cells at once in threads, which share one device.
+- `--shard I/K` computes every `K`-th cell, from the `I`-th, and collects
+  no tables. To use `K` processes (one per GPU, each with its own
+  `CUDA_VISIBLE_DEVICES` or `--device`), run `K` of these with `--resume`.
+  Then run the same command once more without `--shard`, still with
+  `--resume`, to collect the tables.
+- `--device` overrides the config's.
+- `--base-seed` (default 317) is the seed every cell derives its seeds from.
+- `--format csv|parquet` (default parquet) sets the table format.
+- `--gpu-mem-fraction` caps this process's share of VRAM.
+
+The inference chunk is `batch_size` in `[study]`. Left out, it is the
+backend's default, else 400 rows on CPU and 2000 on CUDA. TabPFN refuses more
+than 1000 training rows on a CPU unless `TABPFN_ALLOW_CPU_LARGE_DATASET=1` is
+set.
+
+## Outputs
+
+Under `--out`:
+
+| Path | Contents |
+| --- | --- |
+| `cells.*` | One row per cell: its axes, seeds and DGP. |
+| `pits.*` | One row per cell and variable: the spread of the training transforms the copulas are fitted on. |
+| `members.*` | One row per mixture member: its order or vine structure. |
+| `scores.*` | One row per arm, mixture size `k`, metric (`kl`, `copula_kl`) and test size: the mean over the test points and its standard error. |
+| `timing.*` | One row per timed step, with the device and peak memory. |
+| `scores_summary.*` | Each arm over replicates, and its paired difference from `[study.reference]`. |
+| `timing_summary.*` | Each step's seconds per cell, over replicates. |
+| `prefix_summary.*` | With `test_prefixes`: every two arms' paired differences on the nested test sizes. |
+| `cells/<key>/` | The cell's own rows, its `points` and `pointwise` tables (one row per test point), and `DONE`. |
+| `config.json` | The resolved configuration and the run's options. |
+| `manifest.json` | The resume signature. |
+| `provenance.jsonl` | Per launch: the options, the commit, and the uncommitted files. |
+
+The timed steps are:
+
+- `data`, `test_points` and `truth_eval`;
+- `margin_fit`, `copula_data` and `margin_eval`;
+- `structure`, `copula_fit`, `copula_eval` and `copula_eval_true`;
+- `sample`, with `sample_draws`, and `score`.
+
+So P0's timing table sizes a grid before it runs. A concurrent job on the
+same machine distorts those times.
+
+## Unconditional cells
+
+A tabular learner drops a constant feature and cannot be fitted on none. So
+an unconditional study with ICL backends must set `noise_feature_seed`, the
+seed of the auxiliary `N(0, 1)` feature each margin is fitted on. A study
+without unconditional ICL margins must leave it out. Each DGP fixes its covariate through
+`unconditional_params`, as `study_s2.toml` does with `fixed_x`.
+`references = ["tll"]` adds cells under the backend name `tll`. They use
+kernel-density margins and a TLL vine from pyvinecopulib.
+
+## Forecasting cells
+
+`settings = ["forecasting"]` runs alone, on the series DGP `seasonal`, and
+`pit_folds` stays at its default: every pseudo-observation is prequential. The
+series' first `n` steps train and its last `test_steps` are scored one step
+ahead, from one fit, with no refit per origin. The forecasters serve only
+this setting, and the tabular backends only the other two.
+
+```toml
+[study.forecasting]
+context_lengths = [365, 730]   # an axis, each >= 2
+test_steps = 365
+history = "pit"                # or "pit+original"
+native_levels = ["native"]     # an axis
+```
+
+`history = "pit+original"` adds the series on its original scale as past-only
+covariates. `native_levels` reads every regression from a subset of the
+backend's native quantile levels. The presets are `"native"` (all of them),
+`"timestral21"` and `"timesfm9"`. An explicit list of levels also works, and
+each level must be one of the backend's own.
+
+Run `study_s3_smoke.toml` first; it checks the pipeline in minutes on a GPU.
+`study_s3_d3.toml` is S3's `d = 3` part under S3's name, so `study_s3.toml`
+resumes on its cells in the same `--out`. `study_s3b.toml` reads TS-ICL out
+at the coarser grids, under S3's seeds.

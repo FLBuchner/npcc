@@ -194,8 +194,13 @@ held-out rows against the true density, sample from them, and compare
 `pit_folds`. They run on a CPU in minutes; `make test-notebooks` executes
 them and needs a TabPFN token.
 
-The experiments of the paper's earlier drafts, and their descriptions, are
-at commit `bb9b686`.
+## Experiments
+
+`npcc-study` runs the paper's simulation study from a config in `configs/`
+([docs/running-the-study.md](docs/running-the-study.md)), and
+`npcc-application` runs the weather application. Both need the
+`experiments` extra. The experiments of the paper's earlier drafts, and their
+descriptions, are at commit `bb9b686`.
 
 ## Setup
 
