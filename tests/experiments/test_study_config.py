@@ -15,6 +15,7 @@ from npcc.experiments.study.config import (
   load_study,
   native_table_config,
 )
+from npcc.experiments.study.runner import cell_seeds
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -326,6 +327,7 @@ def test_the_tll_reference_runs_in_unconditional_cells_of_its_own(
       "example",
       "p0",
       "s1",
+      "s1_d20_rep0",
       "s2",
       "s3",
       "s3_d3",
@@ -359,3 +361,26 @@ def test_the_s3_configs_pair_their_cells() -> None:
   assert {c.dgp.key for c in s3b.cells()} == {c.dgp.key for c in s3.cells()}
   labels = {c.key.split("__")[-2] for c in s3b.cells()}
   assert labels == {"timestral21", "timesfm9"}
+
+
+def test_s1_d20_rep0_runs_s1s_own_cells() -> None:
+  """The d = 20 pilot must compute cells S1 itself would, and resume into S1.
+
+  It runs on a GPU of its own ahead of S1, into S1's output directory; a
+  signature that drifted from S1's would make S1's resume refuse the whole
+  directory, and a seed or key that drifted would make S1 recompute the cells
+  or pair them with a different truth.
+  """
+  root = _ROOT / "configs"
+  s1 = load_study(root / "study_s1.toml")
+  pilot = load_study(root / "study_s1_d20_rep0.toml")
+  assert pilot.signature(317) == s1.signature(317)
+  assert [(c.dgp.label, c.d, c.n, c.rep) for c in pilot.cells()] == [
+    ("vine", 20, 1000, 0)
+  ] * 3
+  assert [c.backend for c in pilot.cells()] == list(s1.backends)
+  by_key = {c.key: c for c in s1.cells()}
+  assert {c.key for c in pilot.cells()} <= set(by_key)
+  for cell in pilot.cells():
+    ours = cell_seeds(cell, pilot, 317)
+    assert ours == cell_seeds(by_key[cell.key], s1, 317)

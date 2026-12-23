@@ -1,0 +1,28 @@
+# S1's first repetition at d = 20 (study_s1.toml): the vine DGP, n = 1000,
+# rep 0, one cell per tabular backend. It is P0's d = 20 timing as well, run
+# on a Baobab A100 rather than with P0's other cells.
+#
+# It keeps S1's name, and every setting S1's signature hashes must stay
+# identical to study_s1.toml's, so its cells are S1's own, under the same
+# seeds: run study_s1.toml into the same output directory with --resume
+# afterwards and it skips them. Only the axes differ; reps = 1 is rep 0.
+# tests/experiments/test_study_config.py checks the two signatures agree.
+# Three cells, in backend order: --shard I/3 runs one per process.
+
+[study]
+name = "s1"
+settings = ["iid"]
+d = [20]
+n = [1000]
+reps = 1
+backends = ["tabpfn-quantiles", "tabicl", "nori"]
+test_points = 16384
+test_prefixes = [2048, 4096, 8192]
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "vine"
