@@ -185,7 +185,6 @@ resumes on its cells in the same `--out`. Both compare every arm with
 TimesFM's vine at `L = 730`. `study_s3b.toml` reads TS-ICL out at the coarser
 grids, under S3's seeds.
 
-A cell's key hashes the DGP's parameters as the config writes them, not the
-DGP's defaults. If those defaults change, as S3's dependence did, cells from
-before the change keep their keys: run into a fresh `--out` and never resume
-onto them.
+A cell's key also carries a digest of the truth it draws, so a resumed run
+never reads back a cell drawn before a DGP default changed, as S3's
+dependence did. It computes that cell afresh, under a new key.

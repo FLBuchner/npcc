@@ -34,8 +34,9 @@ first ``n`` steps are the training part and whose last ``test_steps`` are
 scored one step ahead. It runs in a study of its own: the DGPs of a study
 serve all its settings, and a series truth serves no other.
 
-**Resume.** A cell's key names its axes, and its DGP's parameters through a
-short hash, so growing an axis keeps every finished cell. The signature
+**Resume.** A cell's key names its axes, its DGP's parameters through a
+short hash and, in a run, the truth they draw through another, so growing an
+axis keeps every finished cell and a changed DGP default keeps none. The signature
 :meth:`StudyConfig.signature` hashes only what changes what a cell computes.
 """
 
@@ -362,6 +363,9 @@ class Cell:
       The forecasters' context length ``L``; forecasting only.
   native_levels : tuple of float, or None, default=None
       The native levels every regression is read out at, ``None`` for all.
+  truth : str, or None, default=None
+      A digest of the truth the cell draws, as the runner resolves it; see
+      :attr:`key`. ``None`` in :meth:`StudyConfig.cells`, which draws none.
   """
 
   setting: Setting
@@ -373,13 +377,20 @@ class Cell:
   rep: int
   context_length: int | None = None
   native_levels: tuple[float, ...] | None = None
+  truth: str | None = None
 
   @property
   def key(self) -> str:
-    """The cell's shard directory name, unique within its study."""
-    head = (
-      f"{self.setting}__{self.dgp.key}__d{self.d}__n{self.n}__{self.backend}"
-    )
+    """The cell's shard directory name, unique within its study.
+
+    The DGP's part is its label and the hash of its configured parameters
+    and, once :attr:`truth` is set, the digest of the truth those resolve
+    to. A DGP default that changes leaves the configured parameters alone
+    but not the truth, so a resumed run computes the cell afresh rather
+    than reading the old truth's.
+    """
+    dgp = self.dgp.key if self.truth is None else f"{self.dgp.key}.{self.truth}"
+    head = f"{self.setting}__{dgp}__d{self.d}__n{self.n}__{self.backend}"
     if self.setting == "forecasting":
       return (
         f"{head}__L{self.context_length}__"

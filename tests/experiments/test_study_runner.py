@@ -437,6 +437,33 @@ def test_a_resumed_run_skips_the_finished_cells(
   assert decompositions == {"chain", "vine", "independence"}
 
 
+def test_a_changed_dgp_default_is_not_resumed(
+  backends: list[int], tmp_path: Path
+) -> None:
+  """A resume must not read back a cell drawn from another truth.
+
+  A config that leaves a DGP parameter at its default keeps the same
+  configured parameters when that default changes, as S3's dependence
+  did. Keyed by those alone, the resumed run would report the old truth's
+  scores under the new one; keyed by the truth drawn, it computes afresh.
+  """
+  config = _config(settings=("iid",), noise_feature_seed=None, references=())
+  first = _run(config, tmp_path)
+  fits = len(backends)
+  changed = runner.Truths(
+    draw_dgp=partial(_study_dgp.draw_dgp, rho=0.7),
+    test_points=sobol_test_points,
+  )
+  run = RunConfig(out=tmp_path, device="cpu", fmt="csv")
+  second, _ = runner.run_study(config, run, resume=True, truths=changed)
+  assert len(backends) == 2 * fits
+  assert set(first["cells"]["cell"]).isdisjoint(second["cells"]["cell"])
+  assert not np.allclose(first["scores"]["value"], second["scores"]["value"])
+  assert set(second["cells"]["cell"]) == {
+    c.key for c in runner.resolve_cells(config, 317, changed)
+  }
+
+
 def test_shards_compute_the_study_between_them(
   backends: list[int], tmp_path: Path
 ) -> None:

@@ -55,6 +55,7 @@ one row per test point, stay in each cell's directory and are read back by
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -131,15 +132,18 @@ __all__ = [
   "compute_cell",
   "copula_controls",
   "draw_series",
+  "draw_truth",
   "fit_cell",
   "member_seed",
   "paired_summary",
   "prefix_summary",
   "read_cell_tables",
   "regression_kwargs",
+  "resolve_cells",
   "run_study",
   "score_cell",
   "summarize_study",
+  "truth_digest",
 ]
 
 logger = logging.getLogger(__name__)
@@ -225,6 +229,10 @@ class SeriesTruth(Protocol):
 
   def one_step_law(self, y: torch.Tensor, x: torch.Tensor) -> SeriesLaw:
     """The law of every step of ``y`` given the steps before it."""
+    ...
+
+  def to_dict(self) -> dict[str, object]:
+    """A JSON-serializable record of every parameter of the truth."""
     ...
 
 
@@ -321,6 +329,87 @@ def _check_series(series: SeriesTruth, label: str, d: int) -> None:
   """Refuse a series truth of another dimension than its cell's."""
   if series.d != d:
     raise ValueError(f"dgp {label!r} must have d={d}; it drew d={series.d}")
+
+
+def draw_truth(
+  cell: Cell, seed: int, truths: Truths = DGPS
+) -> ConditionalDGP | SeriesTruth:
+  """Draw a cell's truth: a series in a forecasting cell, else a DGP.
+
+  Parameters
+  ----------
+  cell : Cell
+      The cell.
+  seed : int
+      Its truth seed, from :func:`cell_seeds`.
+  truths : Truths, optional
+      The DGP factory and test design.
+
+  Returns
+  -------
+  ConditionalDGP or SeriesTruth
+      The truth.
+  """
+  params = cell.dgp.params_for(cell.setting)
+  if cell.setting == "forecasting":
+    return truths.draw_series(cell.dgp.kind, cell.d, seed=seed, **params)
+  return truths.draw_dgp(cell.dgp.kind, cell.d, seed=seed, **params)
+
+
+def truth_digest(truth: ConditionalDGP | SeriesTruth) -> str:
+  """A short hash of a drawn truth's record, its ``to_dict()``.
+
+  Parameters
+  ----------
+  truth : ConditionalDGP or SeriesTruth
+      The truth.
+
+  Returns
+  -------
+  str
+      Eight hex digits.
+  """
+  record = json.dumps(
+    truth.to_dict(), sort_keys=True, separators=(",", ":"), default=str
+  )
+  return hashlib.sha256(record.encode()).hexdigest()[:8]
+
+
+def resolve_cells(
+  config: StudyConfig, base_seed: int, truths: Truths = DGPS
+) -> list[Cell]:
+  """Every cell of a study, each named by the truth it draws.
+
+  The configured parameters of a DGP say nothing of the defaults they
+  leave out, so a cell keyed by them alone would be read back on a resume
+  after a default changed, with results of the old truth. Each cell's truth
+  is drawn here, once per DGP, ``d``, replicate and setting, and its
+  :func:`truth_digest` enters :attr:`~npcc.experiments.study.config.Cell.key`.
+
+  Parameters
+  ----------
+  config : StudyConfig
+      The study.
+  base_seed : int
+      The run's base seed.
+  truths : Truths, optional
+      The DGP factory and test design.
+
+  Returns
+  -------
+  list of Cell
+      :meth:`~npcc.experiments.study.config.StudyConfig.cells`, in order,
+      each with its ``truth`` set.
+  """
+  digests: dict[tuple[str, str, int, int], str] = {}
+  cells: list[Cell] = []
+  for cell in config.cells():
+    seed = cell_seeds(cell, config, base_seed)["truth"]
+    which = (cell.setting, cell.dgp.key, cell.d, seed)
+    if which not in digests:
+      digests[which] = truth_digest(draw_truth(cell, seed, truths))
+    cells.append(replace(cell, truth=digests[which]))
+  return cells
 
 
 def check_dgps(config: StudyConfig, truths: Truths = DGPS) -> None:
@@ -528,17 +617,20 @@ def cell_seeds(
       are one simulated path, drawn from one seed.
   """
   axes = (cell.dgp.key, cell.d, cell.rep)
+  # The truth's digest names the cell, not its randomness: seeds come from
+  # the axes alone.
+  key = replace(cell, truth=None).key
   if cell.setting == "forecasting":
     return {
       "truth": _seed(base_seed, config, "truth", *axes),
       "series": _seed(base_seed, config, "series", *axes),
-      "torch": _seed(base_seed, config, "torch", cell.key),
+      "torch": _seed(base_seed, config, "torch", key),
     }
   return {
     "truth": _seed(base_seed, config, "truth", *axes),
     "train": _seed(base_seed, config, "train", *axes),
     "test": _seed(base_seed, config, "test", *axes),
-    "torch": _seed(base_seed, config, "torch", cell.key),
+    "torch": _seed(base_seed, config, "torch", key),
   }
 
 
@@ -928,12 +1020,7 @@ def fit_cell(
     _fit_arms(fitted, config, base_seed)
     return fitted
   with timer.step("data"):
-    truth = truths.draw_dgp(
-      cell.dgp.kind,
-      cell.d,
-      seed=seeds["truth"],
-      **cell.dgp.params_for(cell.setting),
-    )
+    truth = cast("ConditionalDGP", draw_truth(cell, seeds["truth"], truths))
     _check_truth(truth, cell.setting, cell.dgp.label, cell.d)
     generator = torch.Generator().manual_seed(seeds["train"])
     x = truth.sample_x(cell.n, generator)
@@ -994,12 +1081,7 @@ def _fit_series(
   if spec is None:
     raise ValueError("a forecasting cell needs the study's forecasting table")
   with timer.step("data"):
-    truth = truths.draw_series(
-      cell.dgp.kind,
-      cell.d,
-      seed=seeds["truth"],
-      **cell.dgp.params_for(cell.setting),
-    )
+    truth = cast("SeriesTruth", draw_truth(cell, seeds["truth"], truths))
     _check_series(truth, cell.dgp.label, cell.d)
     generator = torch.Generator().manual_seed(seeds["series"])
     y, known = truth.simulate(cell.n + spec.test_steps, generator)
@@ -1398,7 +1480,7 @@ def run_study(
     run = replace(run, device=config.device)
   cells_root = run.out / "cells"
   frames, wall = sweep(
-    config.cells(),
+    resolve_cells(config, run.base_seed, truths),
     lambda cell: compute_cell(
       cell,
       config,
