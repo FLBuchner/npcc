@@ -125,6 +125,16 @@ def test_one_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert loads == [path]
     with pytest.raises(ValueError, match="placeholders"):
       margin.icdf(p, x=query + 1)
+    with pytest.raises(TypeError, match="context_length"):
+      create_backend(
+        "tsicl",
+        transform="identity",
+        quantile_table_config=QuantileTableConfig(),
+        eps=1e-6,
+        device="cpu",
+        batch_size=None,
+        backend_kwargs={"model_path": str(path)},
+      )
     with pytest.raises(ValueError, match="two finite"):
       margin.fit(y[-2:], x=x[-2:])
     with pytest.raises(ValueError, match="observed"):
@@ -145,7 +155,11 @@ def test_checkpoint_pair() -> None:
   cov = torch.randn((32, 3), generator=gen)
   controls = FitControlsRosenblattBicop(
     backend="tsicl",
-    backend_kwargs={"model_path": path, "history_columns": 2},
+    backend_kwargs={
+      "model_path": path,
+      "context_length": 64,
+      "history_columns": 2,
+    },
     feature_transform="logit",
     batch_size=2,
   )
@@ -172,7 +186,11 @@ def test_checkpoint_windows(backend: str) -> None:
     eps=1e-6,
     batch_size=2,
     quantile_table_config=QuantileTableConfig(smoothing=0),
-    backend_kwargs={"model_path": path, "history_columns": 1},
+    backend_kwargs={
+      "model_path": path,
+      "context_length": 64,
+      "history_columns": 1,
+    },
   )
   assert isinstance(margin, OneStepMargin)
   gen = torch.Generator().manual_seed(7)

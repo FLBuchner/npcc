@@ -536,3 +536,59 @@ def test_native_smoothing_cache() -> None:
   dq, dp = torch.autograd.grad(direct.sum(), (q, grid))
   torch.testing.assert_close(dq, gradient)
   assert dp.isfinite().all() and dp.abs().sum() > 0
+
+
+@pytest.mark.parametrize("scale", [0.5, 1.0, 3.0])
+def test_nine_native_levels_read_a_normal(scale: float) -> None:
+  """TimesFM's nine levels, 0.1 to 0.9, must read as a proper Normal law.
+
+  The read-out is one method for every backend, so the coarsest native grid
+  gets no tuning of its own: the default smoothing and floors apply. Inside
+  the levels the table must be the Normal itself, since its quantiles are
+  linear in normal scores; beyond them, 10% of mass on each side goes to an
+  exponential tail, which must keep the density positive, the distribution
+  proper and invertible, and the loss to the true law small. The true law
+  here is also the one-step law of a Gaussian AR(1), so this is the read-out
+  every prequential PIT of such a forecaster goes through.
+  """
+  levels = torch.arange(1, 10, dtype=torch.float64) / 10
+  mean = 0.7
+  cfg = QuantileTableConfig()
+  table = QuantileTable(
+    (mean + scale * torch.special.ndtri(levels)).unsqueeze(0),
+    limit=cfg.normal_limit,
+    levels=levels,
+    transform=resolve_transform("identity"),
+    eps=1e-6,
+    smoothing=cfg.smoothing,
+    min_slope=cfg.min_slope,
+  )
+  inner = mean + scale * torch.linspace(-1.28, 1.28, 41, dtype=torch.float64)
+  exact = torch.special.ndtr((inner - mean) / scale)
+  torch.testing.assert_close(table.cdf(inner.unsqueeze(0)).squeeze(0), exact)
+
+  y = mean + scale * torch.linspace(-40, 40, 400_001, dtype=torch.float64)
+  pdf = table.pdf(y.unsqueeze(0)).squeeze(0)
+  assert bool((pdf > 0).all()) and bool(pdf.isfinite().all())
+  assert float(torch.trapezoid(pdf, y)) == pytest.approx(1.0, abs=1e-6)
+  log_truth = -0.5 * ((y - mean) / scale) ** 2 - math.log(
+    scale * math.sqrt(2 * math.pi)
+  )
+  # Kullback-Leibler divergence from the Normal; about 0.0055 nats.
+  kl = torch.trapezoid(log_truth.exp() * (log_truth - pdf.log()), y)
+  assert 0.0 < float(kl) < 0.01
+
+  probe = mean + scale * torch.linspace(-5, 5, 101, dtype=torch.float64)
+  p = table.cdf(probe.unsqueeze(0))
+  assert bool((p.diff() > 0).all())
+  torch.testing.assert_close(table.icdf(p).squeeze(0), probe)
+  h = 1e-5 * scale
+  slope = (
+    table.cdf((probe + h).unsqueeze(0)) - table.cdf((probe - h).unsqueeze(0))
+  ) / (2 * h)
+  torch.testing.assert_close(
+    slope.squeeze(0),
+    table.pdf(probe.unsqueeze(0)).squeeze(0),
+    rtol=1e-4,
+    atol=1e-8,
+  )

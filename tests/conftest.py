@@ -208,7 +208,8 @@ class ARForecaster(OneStepMargin):
   with ``q`` the query's first feature, on TS-ICL's 99 native levels. The
   last observed slot is read across the whole batch, the way TS-ICL's
   ``nan_fill="batch"`` drops slots, so a batch mixing missing patterns would
-  change its answers. Every call's window shape is kept in :attr:`calls`.
+  change its answers. Every call's window shape is kept in :attr:`calls`, and its windows and
+  queries in :attr:`windows`.
   """
 
   phi = 0.6
@@ -218,7 +219,7 @@ class ARForecaster(OneStepMargin):
   def __init__(
     self,
     *,
-    context_length: int = 8,
+    context_length: int,
     history_columns: int = 0,
     **margin: Unpack[MarginOptions],
   ) -> None:
@@ -229,6 +230,7 @@ class ARForecaster(OneStepMargin):
       **margin,
     )
     self.calls: list[tuple[int, int]] = []
+    self.windows: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = []
 
   def _native_levels(self, x: torch.Tensor) -> torch.Tensor:
     self._check_grid()
@@ -238,6 +240,7 @@ class ARForecaster(OneStepMargin):
     self, targets: torch.Tensor, features: torch.Tensor, queries: torch.Tensor
   ) -> torch.Tensor:
     self.calls.append((targets.shape[0], targets.shape[1]))
+    self.windows.append((targets.clone(), features.clone(), queries.clone()))
     last = int(targets.isfinite().any(0).nonzero().max())
     lag = targets.shape[1] - last
     mean = self.phi**lag * targets[:, last].double() + self.beta * queries[:, 0]

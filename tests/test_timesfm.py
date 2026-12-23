@@ -203,7 +203,11 @@ def test_checkpoint_pair() -> None:
   cov = torch.randn((64, 3), generator=gen)
   controls = FitControlsRosenblattBicop(
     backend="timesfm",
-    backend_kwargs={"model_path": path, "history_columns": 2},
+    backend_kwargs={
+      "model_path": path,
+      "context_length": 64,
+      "history_columns": 2,
+    },
     feature_transform="logit",
     batch_size=2,
   )

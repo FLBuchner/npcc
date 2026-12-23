@@ -15,7 +15,7 @@ PHI, BETA = ARForecaster.phi, ARForecaster.beta
 
 
 def _forecaster(
-  *, context_length: int = 8, batch_size: int = 16
+  *, context_length: int = 8, batch_size: int = 16, history_columns: int = 1
 ) -> ARForecaster:
   margin = create_backend(
     "ar-forecaster",
@@ -24,7 +24,10 @@ def _forecaster(
     eps=1e-6,
     device="cpu",
     batch_size=batch_size,
-    backend_kwargs={"context_length": context_length, "history_columns": 1},
+    backend_kwargs={
+      "context_length": context_length,
+      "history_columns": history_columns,
+    },
   )
   assert isinstance(margin, ARForecaster)
   return margin
@@ -48,16 +51,25 @@ def _with_gaps(y: torch.Tensor, x: torch.Tensor, rows: list[int]) -> None:
   x[rows] = math.nan
 
 
-def _refit(y: torch.Tensor, x: torch.Tensor, s: int) -> float:
+def _refit(
+  y: torch.Tensor,
+  x: torch.Tensor,
+  s: int,
+  history_columns: int = 1,
+  context_length: int = 8,
+) -> float:
   """Row ``s``'s PIT from a forecaster fitted on the rows before it alone."""
-  margin = _forecaster().fit(y[:s], x=x[:s])
+  margin = _forecaster(
+    history_columns=history_columns, context_length=context_length
+  ).fit(y[:s], x=x[:s])
   query = x[s : s + 1].clone()
-  query[:, -1] = 0
+  if history_columns:
+    query[:, -1] = 0
   return float(margin.cdf(y[s : s + 1], x=query))
 
 
 @pytest.mark.usefixtures("register_ar_forecaster")
-def test_matches_refit_on_each_prefix() -> None:
+def test_no_look_ahead_matches_refit_on_each_prefix() -> None:
   """A row's PIT must not read its own response or any later row.
 
   The reference refits on the rows before ``s`` and evaluates ``y_s`` at
@@ -75,7 +87,7 @@ def test_matches_refit_on_each_prefix() -> None:
 
 
 @pytest.mark.usefixtures("register_ar_forecaster")
-def test_later_rows_do_not_move_earlier_pits() -> None:
+def test_no_look_ahead_later_rows_do_not_move_earlier_pits() -> None:
   """Editing row ``s`` and after must leave every earlier PIT unchanged."""
   y, x = _series(30)
   before = _forecaster().fit(y, x=x).fitted_cdf()
@@ -166,6 +178,79 @@ def test_cached_pits_follow_the_fit() -> None:
   assert not torch.isclose(
     shifted[2:], margin.fit(y, x=x).fitted_cdf()[2:]
   ).any()
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+@pytest.mark.parametrize("history_columns", [0, 1])
+def test_past_only_columns_stay_in_the_past(history_columns: int) -> None:
+  """A past-only series must reach the windows and never the query.
+
+  Z holds either the response history alone or, beside it, the history of
+  another series known only after the fact: a trailing past-only column. Each
+  window must carry that column's values at the rows before ``s``, and row
+  ``s``'s query a zero placeholder in its place; a known covariate must reach
+  the query as it is.
+  """
+  y, x = _series(30)
+  _with_gaps(y, x, [11])
+  if not history_columns:
+    x = x[:, :1]
+  margin = _forecaster(history_columns=history_columns).fit(y, x=x)
+  pits = margin.fitted_cdf()
+  assert sorted(pits.isnan().nonzero().flatten().tolist()) == [0, 1, 11]
+  rows = [s for s in range(30) if pits[s].isfinite()]
+  windows = [
+    (features[i], queries[i])
+    for _, features, queries in margin.windows
+    for i in range(len(queries))
+  ]
+  assert len(windows) == len(rows)
+  by_query = {float(q[0]): (f, q) for f, q in windows}
+  for s in rows:
+    features, query = by_query[float(x[s, 0])]
+    length = min(s, 8)
+    torch.testing.assert_close(
+      features, x[s - length : s].float(), equal_nan=True
+    )
+    torch.testing.assert_close(query[0], x[s, 0])
+    if history_columns:
+      assert float(query[-1]) == 0.0
+    assert float(pits[s]) == pytest.approx(
+      _refit(y, x, s, history_columns), abs=1e-12
+    )
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+def test_two_year_daily_window() -> None:
+  """A window of 730 daily steps must be used whole, not cut short.
+
+  The rows past the warm-up must each see exactly 730 past rows, and the
+  warm-up rows every row before them.
+  """
+  y, x = _series(760)
+  margin = _forecaster(context_length=730, batch_size=64).fit(y, x=x)
+  pits = margin.fitted_cdf()
+  assert int(pits.isnan().sum()) == 2
+  assert margin.calls[-1] == (30, 730)
+  assert len(margin.calls) == 728 + 1
+  for s in (5, 400, 729, 730, 759):
+    assert float(pits[s]) == pytest.approx(
+      _refit(y, x, s, context_length=730), abs=1e-12
+    )
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+def test_context_length_has_no_default() -> None:
+  """A forecaster must not fall back on a window length nobody chose."""
+  with pytest.raises(TypeError, match="context_length"):
+    create_backend(
+      "ar-forecaster",
+      transform="identity",
+      quantile_table_config=QuantileTableConfig(),
+      eps=1e-6,
+      device="cpu",
+      batch_size=None,
+    )
 
 
 def test_tabular_backend_refuses_gaps() -> None:

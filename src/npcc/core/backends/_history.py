@@ -30,7 +30,9 @@ line. The subclass implements two members:
 The registry line in :mod:`npcc.core.registry` names the adapter with
 ``supports_missing_history=True``, ``requires_chronological_history=True`` and
 ``default_batch_size=ONE_STEP_BATCH_SIZE``, and accepts the ``model_path``,
-``context_length`` and ``history_columns`` keyword arguments. Weights load once
+``context_length`` and ``history_columns`` keyword arguments. The subclass
+takes ``context_length`` without a default, and its ``_forecast_windows``
+refuses a window longer than the model's own maximum rather than truncate it. Weights load once
 per checkpoint, modification time and device, behind a lock, as in the TimesFM
 and TS-ICL adapters.
 """
@@ -65,8 +67,10 @@ class OneStepMargin(ConditionalMargin):
   ----------
   model_path : str or pathlib.Path
       The local checkpoint.
-  context_length : int, default=256
-      Maximum number of past rows in one forecast's context.
+  context_length : int
+      Maximum number of past rows in one forecast's context. It has no
+      default: the window is a modeling choice, and a model refuses one longer
+      than its own maximum rather than truncate it.
   history_columns : int, default=0
       Trailing features observed only in the past. A query carries zero
       placeholders for them.
@@ -84,7 +88,7 @@ class OneStepMargin(ConditionalMargin):
     self,
     *,
     model_path: str | Path,
-    context_length: int = 256,
+    context_length: int,
     history_columns: int = 0,
     **margin: Unpack[MarginOptions],
   ) -> None:

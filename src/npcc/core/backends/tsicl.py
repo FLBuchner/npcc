@@ -48,8 +48,10 @@ class TSICLBackend(OneStepMargin):
   ----------
   model_path : str or pathlib.Path, optional
       Trusted local v2 checkpoint. Defaults to ~/.cache/npcc/tsicl-v2.ckpt.
-  context_length : int, default=256
-      Maximum number of past rows in one forecast's context.
+  context_length : int
+      Maximum number of past rows in one forecast's context, required. The
+      v2 checkpoint accepts up to its ``max_context_len``, 8192 rows, and a
+      longer window is refused rather than truncated.
   history_columns : int, default=0
       Trailing features observed only in the past. Supply zero placeholders
       for them at prediction. The forecaster sees missing values there.
@@ -61,7 +63,7 @@ class TSICLBackend(OneStepMargin):
     self,
     *,
     model_path: str | Path = "~/.cache/npcc/tsicl-v2.ckpt",
-    context_length: int = 256,
+    context_length: int,
     history_columns: int = 0,
     **margin: Unpack[MarginOptions],
   ) -> None:

@@ -58,8 +58,10 @@ class TimesFMBackend(OneStepMargin):
   model_path : str or pathlib.Path, optional
       Local checkpoint directory with config.json and model.safetensors.
       Defaults to ~/.cache/npcc/timesfm-3.0-pytorch.
-  context_length : int, default=256
-      Maximum number of past rows in one forecast's context.
+  context_length : int
+      Maximum number of past rows in one forecast's context, required.
+      TimesFM 3 accepts up to its ``global_context``, 15360 rows with the
+      published weights, and refuses a longer window rather than truncate it.
   history_columns : int, default=0
       Trailing past-only features. Use zero placeholders for them in queries.
   **margin : MarginOptions
@@ -70,7 +72,7 @@ class TimesFMBackend(OneStepMargin):
     self,
     *,
     model_path: str | Path = "~/.cache/npcc/timesfm-3.0-pytorch",
-    context_length: int = 256,
+    context_length: int,
     history_columns: int = 0,
     **margin: Unpack[MarginOptions],
   ) -> None:
