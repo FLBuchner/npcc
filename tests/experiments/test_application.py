@@ -34,7 +34,6 @@ from npcc.experiments.application.forecast import (
 )
 from npcc.experiments.application.runner import Cell, load_series
 from npcc.experiments.application.scores import DRAW_PAIRED, score_draws
-from npcc.experiments.study._timing import StepTimer
 from npcc.experiments.application.series import (
   DERIVED,
   HUMIDITY_CAP,
@@ -42,6 +41,7 @@ from npcc.experiments.application.series import (
   cap_humidity,
   daily_series,
 )
+from npcc.experiments.study._timing import StepTimer
 from tests.conftest import ARForecaster, normal_quantiles
 
 if TYPE_CHECKING:
@@ -383,7 +383,9 @@ def test_unverified_values_do_not_move_a_forecast(
 
 
 def test_the_arms_draw_from_common_random_numbers(
-  config: Path, calls: list[tuple[int, int, int]], monkeypatch: pytest.MonkeyPatch
+  config: Path,
+  calls: list[tuple[int, int, int]],
+  monkeypatch: pytest.MonkeyPatch,
 ) -> None:
   """Every sampled arm must invert the same uniforms, under the same member.
 
@@ -421,9 +423,7 @@ def test_the_arms_draw_from_common_random_numbers(
   np.testing.assert_array_equal(draws["independence"], levels)
   for name in ("vine-mixture", "chain-mixture"):
     np.testing.assert_array_equal(draws[name][..., 1:], levels[..., 1:])
-    np.testing.assert_array_equal(
-      draws[name][..., 0], (members + 0.5) / cfg.k
-    )
+    np.testing.assert_array_equal(draws[name][..., 0], (members + 0.5) / cfg.k)
   assert len(np.unique(members)) > 1
 
   other = load_series(cfg, Cell(0, 6))

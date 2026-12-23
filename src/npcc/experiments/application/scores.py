@@ -310,7 +310,9 @@ def _means(scores: pd.DataFrame, metrics: list[str]) -> pd.DataFrame:
   by_station = scores.groupby(["context_length", "arm", "station"])[
     metrics
   ].mean()
-  return by_station.groupby(level=["context_length", "arm"]).mean()
+  return cast(
+    "pd.DataFrame", by_station.groupby(level=["context_length", "arm"]).mean()
+  )
 
 
 def summarize(

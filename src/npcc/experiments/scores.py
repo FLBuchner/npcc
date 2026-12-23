@@ -196,11 +196,7 @@ def crps_sample(draws: np.ndarray, observed: np.ndarray) -> np.ndarray:
   """
   draws = np.asarray(draws, dtype=np.float64)
   observed = np.asarray(observed, dtype=np.float64)
-  if (
-    draws.ndim != 2
-    or observed.shape != draws.shape[:1]
-    or draws.shape[1] < 2
-  ):
+  if draws.ndim != 2 or observed.shape != draws.shape[:1] or draws.shape[1] < 2:
     raise ValueError(
       f"draws and observed must have shapes (n, m) and (n,) with m >= 2; got "
       f"{draws.shape} and {observed.shape}"

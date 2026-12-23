@@ -73,7 +73,7 @@ SAMPLED = ("vine-mixture", "chain-mixture", "independence")
 _LEVEL_EPS = 1e-10
 
 
-def _torch(values: np.ndarray, device: str) -> torch.Tensor:
+def _torch(values: np.ndarray, device: str | torch.device) -> torch.Tensor:
   return torch.as_tensor(values, dtype=torch.float64, device=device)
 
 
@@ -179,9 +179,7 @@ def marginal_rows(
   tests = np.flatnonzero(series.test)
   rows: list[dict[str, object]] = []
   for j, name in enumerate(MODELED):
-    crps = crps_quantiles(
-      series.y[tests, j], margins.quantiles[..., j], LEVELS
-    )
+    crps = crps_quantiles(series.y[tests, j], margins.quantiles[..., j], LEVELS)
     for k, i in enumerate(tests):
       rows.append(
         {
