@@ -7,6 +7,11 @@ weights, and skip where they cannot be loaded.
 
 from __future__ import annotations
 
+import copy
+import gc
+import threading
+import time
+import weakref
 from pathlib import Path
 
 import numpy as np
@@ -47,25 +52,23 @@ _DEVICES = [
 
 
 @pytest.fixture
-def empty_cache(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Give the test a network cache of its own."""
-  monkeypatch.setattr(adapter, "_NETWORKS", {})
+def empty_table(monkeypatch: pytest.MonkeyPatch) -> None:
+  """Start the table of loaded networks empty, so no test sees another's."""
+  monkeypatch.setattr(adapter, "_networks", weakref.WeakValueDictionary())
 
 
 @pytest.fixture
-def fake_loader(
-  monkeypatch: pytest.MonkeyPatch, empty_cache: None
-) -> list[torch.nn.Module]:
-  """Replace TabICL's checkpoint loader; return what it builds."""
-  built: list[torch.nn.Module] = []
+def loads(monkeypatch: pytest.MonkeyPatch, empty_table: None) -> list[str]:
+  """Replace TabICL's checkpoint loader; return each checkpoint it loads."""
+  loaded: list[str] = []
 
   def load(self: TabICLRegressor) -> None:
     self.model_ = torch.nn.Linear(1, 1)
     self.model_path_ = Path(self.checkpoint_version)
-    built.append(self.model_)
+    loaded.append(self.checkpoint_version)
 
   monkeypatch.setattr(TabICLRegressor, "_load_model", load)
-  return built
+  return loaded
 
 
 def _data(seed: int, n: int = 96) -> tuple[np.ndarray, np.ndarray]:
@@ -75,21 +78,29 @@ def _data(seed: int, n: int = 96) -> tuple[np.ndarray, np.ndarray]:
   return x, y
 
 
+def _fitted(
+  device: str = "cpu", checkpoint: str = _CHECKPOINT
+) -> SharedTabICLRegressor:
+  x, y = _data(0)
+  regressor = SharedTabICLRegressor(
+    n_estimators=1, device=device, checkpoint_version=checkpoint
+  )
+  return regressor.fit(x, y)
+
+
 def test_fits_with_the_same_settings_load_one_network(
-  fake_loader: list[torch.nn.Module],
+  loads: list[str],
 ) -> None:
   """Two fits with the same settings must hold one network between them.
 
   ``TabICLRegressor.fit`` loads a fresh copy of the weights, about 113 MB,
-  and a d = 10 vine fits some 450 regressors; a cache that missed would let
+  and a d = 10 vine fits some 450 regressors; a table that missed would let
   every one keep its own copy again, which is what made such a vine need an
   80 GB card.
   """
-  x, y = _data(0)
-  first = SharedTabICLRegressor(n_estimators=1, device="cpu").fit(x, y)
-  second = SharedTabICLRegressor(n_estimators=1, device="cpu").fit(x, y)
+  first, second = _fitted(), _fitted()
   assert first.model_ is second.model_
-  assert len(fake_loader) == 1
+  assert loads == [_CHECKPOINT]
 
 
 @pytest.mark.parametrize(
@@ -98,30 +109,93 @@ def test_fits_with_the_same_settings_load_one_network(
   ids=["device", "checkpoint"],
 )
 def test_another_device_or_checkpoint_loads_its_own_network(
-  fake_loader: list[torch.nn.Module], device: str, checkpoint: str
+  loads: list[str], device: str, checkpoint: str
 ) -> None:
   """A fit on another device or checkpoint must not reuse a network.
 
-  A cache keyed too coarsely would hand a regressor weights on the wrong
+  A table keyed too coarsely would hand a regressor weights on the wrong
   device, which fails, or another checkpoint's weights, which does not: it
   predicts quietly from a different model.
   """
-  x, y = _data(0)
-  first = SharedTabICLRegressor(n_estimators=1, device="cpu").fit(x, y)
-  second = SharedTabICLRegressor(
-    n_estimators=1, device=device, checkpoint_version=checkpoint
-  ).fit(x, y)
-  assert first.model_ is not second.model_
-  assert len(fake_loader) == 2
-  assert len({id(m.model_) for m in (first, second)}) == 2
+  first, second = _fitted(), _fitted(device, checkpoint)
+  assert len({id(first.model_), id(second.model_)}) == 2
+  assert loads == [_CHECKPOINT, checkpoint]
 
 
-def test_the_backend_fits_a_sharing_regressor(
-  fake_loader: list[torch.nn.Module],
+def test_a_network_no_regressor_holds_is_released(loads: list[str]) -> None:
+  """Once the last regressor holding a network is gone, the network goes too.
+
+  A study drops each fitted model and empties the CUDA cache before the next
+  one; a table that kept every network it loaded would hold each checkpoint's
+  weights on the device for the rest of the process.
+  """
+  regressor = _fitted()
+  del regressor
+  gc.collect()
+  _fitted()
+  assert loads == [_CHECKPOINT, _CHECKPOINT]
+
+
+def test_a_deep_copy_shares_the_network(loads: list[str]) -> None:
+  """A deep copy of a fitted regressor reuses the network, lock and all.
+
+  pyvinecopulib deep-copies a margin that stands at several positions of a
+  vine. Copied the ordinary way, the network's lock raises, and the module
+  would be duplicated, which is the copy this adapter exists to avoid.
+  """
+  original = _fitted()
+  duplicate = copy.deepcopy(original)
+  assert duplicate.model_ is original.model_
+  assert loads == [_CHECKPOINT]
+
+
+def test_passes_through_a_shared_network_take_turns(
+  loads: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+  """Regressors on two threads never run TabICL through one network at once.
+
+  Every pass reconfigures the network's inference managers from its own
+  regressor's settings and then runs; two threads interleaving those steps
+  would run one regressor under the other's settings. A study runs cells on
+  threads when given ``--workers``.
+  """
+  del loads
+  running, most = [0], [0]
+  guard = threading.Lock()
+  fit = TabICLRegressor.fit
+
+  def overlapping(
+    self: TabICLRegressor, X: np.ndarray, y: np.ndarray
+  ) -> TabICLRegressor:
+    with guard:
+      running[0] += 1
+      most[0] = max(most[0], running[0])
+    time.sleep(0.005)
+    with guard:
+      running[0] -= 1
+    return fit(self, X, y)
+
+  monkeypatch.setattr(TabICLRegressor, "fit", overlapping)
+  fitted: list[SharedTabICLRegressor] = []
+
+  def work() -> None:
+    for _ in range(3):
+      fitted.append(_fitted())
+
+  threads = [threading.Thread(target=work) for _ in range(4)]
+  for thread in threads:
+    thread.start()
+  for thread in threads:
+    thread.join()
+
+  assert len(fitted) == 12
+  assert most[0] == 1
+
+
+def test_the_backend_fits_a_sharing_regressor(loads: list[str]) -> None:
   """The backend must build the sharing regressor, not TabICL's own.
 
-  The cache does nothing unless ``TabICLBackend`` constructs the subclass,
+  The table does nothing unless ``TabICLBackend`` constructs the subclass,
   and a revert of that one line would leave every other test here passing.
   """
   x, y = _data(0)
@@ -131,6 +205,7 @@ def test_the_backend_fits_a_sharing_regressor(
   models = [margin.model_ for margin in margins]
   assert all(isinstance(m, SharedTabICLRegressor) for m in models)
   assert len({id(m.model_) for m in models if m is not None}) == 1
+  assert loads == [_CHECKPOINT]
 
 
 def test_sharing_keeps_the_regressor_parameters() -> None:
@@ -161,19 +236,23 @@ def _quantiles(
   except Exception as exc:  # noqa: BLE001 - weight download / runtime issues
     pytest.skip(f"TabICL unavailable at runtime: {exc}")
   test = _data(99, n=40)[0]
-  out = [r.predict(test, output_type="quantiles", alphas=alphas) for r in regressors]
-  # A second pass, after every other regressor has run on the network.
-  again = [
-    r.predict(test, output_type="quantiles", alphas=alphas) for r in regressors
-  ]
-  for first, second in zip(out, again, strict=True):
+
+  def predict() -> list[np.ndarray]:
+    return [
+      np.asarray(r.predict(test, output_type="quantiles", alphas=alphas))
+      for r in regressors
+    ]
+
+  out = predict()
+  # A second round, after every other regressor has run on the network.
+  for first, second in zip(out, predict(), strict=True):
     np.testing.assert_array_equal(first, second)
   return out
 
 
 @pytest.mark.parametrize("device", _DEVICES)
 def test_shared_quantiles_are_bit_identical(
-  empty_cache: None, device: str
+  empty_table: None, device: str
 ) -> None:
   """Quantiles from a shared network must equal those from a private one.
 
@@ -190,7 +269,7 @@ def test_shared_quantiles_are_bit_identical(
 
 @pytest.mark.parametrize("device", _DEVICES)
 def test_inference_settings_do_not_carry_over(
-  empty_cache: None, device: str
+  empty_table: None, device: str
 ) -> None:
   """A regressor's inference settings must not leak to the next one.
 
@@ -204,7 +283,9 @@ def test_inference_settings_do_not_carry_over(
   shared = _quantiles(
     [_make(SharedTabICLRegressor, device, use_amp=a) for a in amp], data
   )
-  private = _quantiles([_make(TabICLRegressor, device, use_amp=a) for a in amp], data)
+  private = _quantiles(
+    [_make(TabICLRegressor, device, use_amp=a) for a in amp], data
+  )
   for got, want in zip(shared, private, strict=True):
     np.testing.assert_array_equal(got, want)
 
@@ -214,8 +295,11 @@ def test_the_arm_key_and_study_signature_are_unchanged() -> None:
 
   S1's TabICL cells are resumed by the study signature and its arms recorded
   by their key; a change to either would orphan every cell already run. The
-  values are the ones the parent commit, ced0c03, computes.
+  values are the ones the parent commit, ced0c03, computes, and the ones the
+  S1 run records.
   """
-  assert ArmSpec("vine").key == "ARM_KEY"
+  assert ArmSpec("vine").key == "0058c9a35922b553"
   config = load_study(_ROOT / "configs" / "study_s1_tabicl.toml")
-  assert config.signature(317) == "SIGNATURE"
+  assert config.signature(317) == (
+    "6b130971bc80d91057f25b11ec49deb6e68d5af8e66aad5afc25c52385a8085a"
+  )
