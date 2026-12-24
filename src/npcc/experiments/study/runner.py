@@ -1395,7 +1395,7 @@ def mixture_arms(config: StudyConfig, cell: Cell) -> list[ArmSpec]:
   ----------
   config : StudyConfig
       The study; its :attr:`~StudyConfig.trainings` name each
-      decomposition's training.
+      decomposition's training at the cell's ``d``.
   cell : Cell
       The cell, whose dimension and margin backend cap the decompositions.
 
@@ -1405,7 +1405,7 @@ def mixture_arms(config: StudyConfig, cell: Cell) -> list[ArmSpec]:
       One arm per decomposition fitted at the cell's ``d``.
   """
   return [
-    ArmSpec(g, config.trainings.get(g))
+    ArmSpec(g, config.training_at(g, cell.d))
     for g in config.decompositions_at(cell.d, cell.backend)
   ]
 
@@ -1423,8 +1423,9 @@ def check_trainings(config: StudyConfig) -> None:
   ValueError
       If a training is not a key of :data:`TRAININGS`.
   """
-  for decomposition, training in config.trainings.items():
-    ArmSpec(decomposition, training)
+  for decomposition in config.trainings:
+    for d in config.dims:
+      ArmSpec(decomposition, config.training_at(decomposition, d))
 
 
 def _fit_arms(

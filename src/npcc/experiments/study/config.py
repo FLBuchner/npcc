@@ -516,13 +516,15 @@ class StudyConfig:
       The largest ``d`` a sample size runs at, by ``n``; a size left out runs
       at every ``d``. It only chooses the cells, so it is not part of the
       signature.
-  trainings : mapping of str to str, default={}
-      The training a decomposition's mixture is fitted with in every cell, by
-      decomposition, named among the runner's ``TRAININGS``; one left out is
-      fitted with its default training. Its arm is labeled
-      ``<decomposition>-<training>``, as an arm added later with that
-      training is, and is fitted in the same process as the cell's other
-      arms.
+  trainings : mapping of str to str or mapping, default={}
+      The training a decomposition's mixture is fitted with, by
+      decomposition, named among the runner's ``TRAININGS``: one name for
+      every cell, or a table by ``d``, such as ``{"default": "folds10",
+      "20": "folds20"}``, whose ``"default"`` serves every ``d`` it does
+      not list. A decomposition or a ``d`` left out is fitted with its
+      default training. The arm is labeled ``<decomposition>-<training>``,
+      as an arm added later with that training is, and is fitted in the
+      same process as the cell's other arms (:meth:`training_at`).
   k_max : int, default=5
       Members of each decomposition's mixture; a chain has at most ``d!``.
       Every member's test log-densities are stored, so the mixture of the
@@ -592,7 +594,7 @@ class StudyConfig:
     default_factory=dict
   )
   n_max_d: Mapping[int, int] = field(default_factory=dict)
-  trainings: Mapping[str, str] = field(default_factory=dict)
+  trainings: Mapping[str, str | Mapping[str, str]] = field(default_factory=dict)
   k_max: int = 5
   independence: bool = True
   references: tuple[Reference, ...] = ()
@@ -694,10 +696,20 @@ class StudyConfig:
       "decomposition_max_d",
       MappingProxyType(dict(self.decomposition_max_d)),
     )
-    for name in ("backend_max_d", "n_max_d", "trainings"):
+    for name in ("backend_max_d", "n_max_d"):
       object.__setattr__(
         self, name, MappingProxyType(dict(getattr(self, name)))
       )
+    object.__setattr__(
+      self,
+      "trainings",
+      MappingProxyType(
+        {
+          g: t if isinstance(t, str) else MappingProxyType(dict(t))
+          for g, t in self.trainings.items()
+        }
+      ),
+    )
     object.__setattr__(
       self,
       "backend_decomposition_max_d",
@@ -722,11 +734,51 @@ class StudyConfig:
         f"{list(self.decompositions)}; got {stray}"
       )
     for decomposition, training in self.trainings.items():
-      if not isinstance(training, str) or not training.isalnum():
+      name = f"study.trainings.{decomposition}"
+      if isinstance(training, str):
+        _training_name(name, training)
+        continue
+      if not isinstance(training, Mapping) or not training:
         raise ValueError(
-          f"study.trainings.{decomposition} must name a training, such as "
-          f"'folds10'; got {training!r}"
+          f"{name} must name a training or give one by d, such as "
+          f"{{ default = 'folds10', 20 = 'folds20' }}; got {training!r}"
         )
+      dims = {str(d) for d in self.dims}
+      stray = sorted(set(training) - dims - {"default"})
+      if stray:
+        raise ValueError(
+          f"{name} must be keyed by 'default' or the study's d "
+          f"{list(self.dims)}; got {stray}"
+        )
+      for d, value in training.items():
+        _training_name(f"{name}.{d}", value)
+
+  def training_at(self, decomposition: str, d: int) -> str | None:
+    """The training a decomposition's mixture is fitted with at ``d``.
+
+    Parameters
+    ----------
+    decomposition : str
+        The decomposition.
+    d : int
+        The number of variables.
+
+    Returns
+    -------
+    str, or None
+        A key of the runner's ``TRAININGS``, or ``None`` for the study's
+        own training.
+    """
+    training = self.trainings.get(decomposition)
+    if training is None or isinstance(training, str):
+      return training
+    return training.get(str(d), training.get("default"))
+
+  def _trainings_echo(self) -> dict[str, str | dict[str, str]]:
+    """:attr:`trainings` as plain dictionaries, for the signature and echo."""
+    return {
+      g: t if isinstance(t, str) else dict(t) for g, t in self.trainings.items()
+    }
 
   def _check_backends(self) -> None:
     """Refuse an unknown backend, one no setting uses, or stray kwargs."""
@@ -1168,7 +1220,7 @@ class StudyConfig:
         k: dict(v) for k, v in self.backend_decomposition_max_d.items()
       }
     if self.trainings:
-      payload["trainings"] = dict(self.trainings)
+      payload["trainings"] = self._trainings_echo()
     return _digest(payload)
 
   def _forecasting_echo(self) -> dict[str, object] | None:
@@ -1211,7 +1263,7 @@ class StudyConfig:
         k: dict(v) for k, v in self.backend_decomposition_max_d.items()
       },
       "n_max_d": {str(n): d for n, d in self.n_max_d.items()},
-      "trainings": dict(self.trainings),
+      "trainings": self._trainings_echo(),
       "k_max": self.k_max,
       "independence": self.independence,
       "references": list(self.references),
@@ -1302,6 +1354,14 @@ def _table(value: object, name: str) -> Mapping[str, Any]:
   if not isinstance(value, Mapping):
     raise TypeError(f"{name} must be a table; got {type(value).__name__}")
   return cast("Mapping[str, Any]", value)
+
+
+def _training_name(name: str, value: object) -> None:
+  """Refuse a training that is not a name, such as ``folds10``."""
+  if not isinstance(value, str) or not value.isalnum():
+    raise ValueError(
+      f"{name} must name a training, such as 'folds10'; got {value!r}"
+    )
 
 
 def _n_keyed(table: Mapping[str, Any], name: str) -> dict[int, int]:
@@ -1458,9 +1518,10 @@ def load_study(path: str | Path) -> StudyConfig:
   fields["n_max_d"] = _n_keyed(
     _table(study.get("n_max_d", {}), "study.n_max_d"), "study.n_max_d"
   )
-  fields["trainings"] = dict(
-    _table(study.get("trainings", {}), "study.trainings")
-  )
+  fields["trainings"] = {
+    g: t if isinstance(t, str) else dict(_table(t, f"study.trainings.{g}"))
+    for g, t in _table(study.get("trainings", {}), "study.trainings").items()
+  }
   if "forecasting" in study:
     fields["forecasting"] = _parse_forecasting(study["forecasting"])
   if "reference" in study:

@@ -471,6 +471,51 @@ def test_a_studys_training_fits_the_arm_an_added_training_would(
     _run(replace(config, trainings={"vine": "folds3"}), tmp_path / "bad")
 
 
+@pytest.mark.usefixtures("noisy")
+def test_a_training_by_d_fits_each_cells_vine_with_its_ds_training(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, training: str
+) -> None:
+  """Each cell's vine must be fitted, and labeled, with its own d's training.
+
+  S5 fits twenty folds at d = 20 and ten below. A cell given the other
+  d's training would time a vine the accuracy studies never scored at that
+  d, and a label that did not follow the training would pair it with the
+  wrong arm in every summary.
+  """
+  monkeypatch.setitem(runner.TRAININGS, "folds3", {"pit_folds": 3})
+  folds: list[tuple[int, int]] = []
+  fit = RosenblattVinecop.fit
+
+  def spy(
+    self: RosenblattVinecop, data: torch.Tensor, controls: Any, **kw: Any
+  ) -> Any:
+    folds.append((data.shape[1], controls.pit_folds))
+    return fit(self, data, controls, **kw)
+
+  monkeypatch.setattr(RosenblattVinecop, "fit", spy)
+  config = _config(
+    settings=("iid",),
+    dims=(3, 4),
+    references=(),
+    noise_feature_seed=None,
+    trainings={"vine": {"default": training, "4": "folds3"}},
+  )
+  tables = _run(config, tmp_path / "out")
+  members = tables["members"].drop_duplicates(["cell", "decomposition"])
+  cells = tables["cells"].set_index("cell")["d"]
+  arms = {
+    (int(cells[cell]), str(g))
+    for cell, g in zip(members["cell"], members["decomposition"], strict=True)
+  }
+  assert arms == {
+    (3, "chain"),
+    (3, "vine-folds2"),
+    (4, "chain"),
+    (4, "vine-folds3"),
+  }
+  assert set(folds) == {(3, 2), (4, 3)}
+
+
 @pytest.mark.parametrize(("name", "folds"), [("folds10", 10), ("folds20", 20)])
 def test_a_fold_training_overrides_the_copula_folds_alone(
   name: str, folds: int

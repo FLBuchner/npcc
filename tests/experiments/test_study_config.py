@@ -412,18 +412,48 @@ def test_a_training_names_a_decomposition_and_enters_the_signature_when_set(
     replace(plain, trainings={"vine": "ten folds"})
 
 
+def test_a_training_by_d_serves_its_d_and_its_default_the_rest(
+  tmp_path: Path, register_hermetic_backends: None
+) -> None:
+  """A training given by ``d`` must reach that ``d`` and no other.
+
+  S5 fits the vine with twenty folds at d = 20 and ten below; a lookup that
+  served the default at d = 20, or twenty folds at d = 5, would time a
+  vine the accuracy studies never scored at that ``d``. A ``d`` key the
+  study does not run is a typo that would silently fall back to the
+  default, so it is refused.
+  """
+  extra = 'trainings = { vine = { default = "folds10", 5 = "folds20" } }'
+  config = load_study(_write(tmp_path, extra))
+  assert config.training_at("vine", 5) == "folds20"
+  assert config.training_at("vine", 3) == "folds10"
+  assert config.training_at("chain", 5) is None
+  plain = load_study(_write(tmp_path, 'trainings = { vine = "folds10" }'))
+  assert config.signature(1) != plain.signature(1)
+  bare = replace(config, trainings={"vine": {"5": "folds20"}})
+  assert bare.training_at("vine", 3) is None
+  with pytest.raises(ValueError, match="keyed by 'default' or the study's d"):
+    replace(config, trainings={"vine": {"20": "folds20"}})
+  with pytest.raises(ValueError, match="must name a training"):
+    replace(config, trainings={"vine": {"default": "ten folds"}})
+  with pytest.raises(ValueError, match="give one by d"):
+    replace(config, trainings={"vine": {}})
+
+
 def test_s5_runs_the_plans_grid() -> None:
   """S5 must time the cells the plan budgets, and those alone.
 
   The plan: TabPFN's chain to d = 50 and vine to d = 20; TabICL's and Nori's
   chain to d = 20 and vine to d = 10; n = 1000 everywhere and n = 500 and
-  2000 at d <= 10; 2^13 test points; the vine with its adopted ten-fold
-  training. A grid wider than that would overrun the GPU-hours accepted
+  2000 at d <= 10; 2^13 test points; the vine with its adopted training,
+  twenty folds at d = 20 and ten below. A grid wider than that would overrun the GPU-hours accepted
   for it, and a narrower one would leave a figure's point unmeasured.
   """
   config = load_study(_ROOT / "configs" / "study_s5.toml")
   assert config.test_points == 2**13
-  assert dict(config.trainings) == {"vine": "folds10"}
+  assert config.training_at("vine", 20) == "folds20"
+  assert config.training_at("vine", 10) == "folds10"
+  assert config.training_at("chain", 20) is None
   chain_max = {"tabpfn-quantiles": 50, "tabicl": 20, "nori": 20}
   vine_max = {"tabpfn-quantiles": 20, "tabicl": 10, "nori": 10}
   expected = {
