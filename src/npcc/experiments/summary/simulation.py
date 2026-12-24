@@ -63,6 +63,7 @@ __all__ = [
   "s1_tables",
   "s2_tables",
   "s3_tables",
+  "s4_replicates",
   "s4_tables",
   "s5_tables",
 ]
@@ -1533,7 +1534,9 @@ def _top(scores: pd.DataFrame) -> pd.DataFrame:
   return cast("pd.DataFrame", top)
 
 
-def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
+def s4_tables(
+  collected: Collected, *, partial_s1: bool = False
+) -> dict[str, pd.DataFrame]:
   """S4, the ablations: Tables S4-a and S4-c, Figure S4-b, from S1's cells.
 
   S4's runs rerun S1's cells under S1's keys and seeds, so each comes as
@@ -1545,14 +1548,28 @@ def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   ``vine-folds10``, an arm of another training, so the collection must ask
   for it (``--arm vine-folds10``).
 
+  Every replicate of an S4 part is paired with S1's cell of the same
+  replicate, so S1 must hold each of them (:func:`s4_replicates`). Where
+  it lacks some, as while S1's cells are still being computed, the
+  summary is refused unless ``partial_s1`` is set; then each table pairs
+  the replicates both hold and ``s4_reps`` names them, per part and
+  backend. Never would a backend's entries silently rest on fewer
+  replicates than the part ran.
+
   Parameters
   ----------
   collected : Collected
       The parts' cells.
+  partial_s1 : bool, default=False
+      Whether to summarize the pairs there are when S1 lacks some of the
+      parts' replicates, instead of refusing.
 
   Returns
   -------
   dict of str to pandas.DataFrame
+      ``s4_reps``: see :func:`s4_replicates`.
+      ``table_s4_recal``: the recalibrated independence copula in S1's
+      cells that hold it, see :func:`_s4_recal`.
       ``table_s4a``: the vine's three trainings at ``k = 1``
       (:data:`S4A_TRAININGS`; "10 folds" for the h-functions alone, the
       margins at 5; "5 folds" for both; in-sample, 1 for both), each less
@@ -1567,7 +1584,8 @@ def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       ``table_s4a_pit_sd``: the spread of each margin's training transforms
       by ``pit_folds`` (uniform: 0.289). ``figure_s4b``: each mixture's
       divergence against its size ``k``, from S1's stored members up to
-      ``k = 5`` and from the ``K = 10`` slice beyond. ``s4b_agreement``:
+      ``k = 5`` and from the ``K = 10`` slice beyond, both over the
+      replicates both hold. ``s4b_agreement``:
       :func:`~npcc.experiments.study.compare.member_agreement` of the
       slice's members against S1's. ``table_s4c``: the vine less the
       simplified vine (non-simplified less simplified), paired, raw and as
@@ -1577,8 +1595,34 @@ def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   labels = collected.labels()
   s1 = collected.part("s1" if "s1" in labels else "")
   parts = {label: collected.part(label) for label in labels}
+  reps = s4_replicates(collected)
+  lacking = reps[reps["s1_lacking_units"] > 0] if not reps.empty else reps
+  if not lacking.empty and not partial_s1:
+    listed = "; ".join(
+      f"{row.part}: {row.backend} {row.dgp} d = {row.d} n = {row.n} "
+      f"reps {row.s1_lacking}"
+      for row in lacking.itertuples(index=False)
+    )
+    raise ValueError(
+      "S4 must pair every replicate of its parts with S1's cell of the same "
+      f"replicate; S1 lacks {int(lacking['s1_lacking_units'].sum())}: "
+      f"{listed}. Summarize once S1 holds them, or pass --allow-partial-s1 "
+      "to pair the replicates both hold, named in s4_reps.csv and the "
+      "manifest"
+    )
+  if not lacking.empty:
+    logger.warning(
+      "S4: S1 lacks %d replicates the parts ran; each table pairs the "
+      "replicates both hold, listed in s4_reps.csv",
+      int(lacking["s1_lacking_units"].sum()),
+    )
   s1_scores = _top(s1.tables.get("scores", pd.DataFrame()))
   out: dict[str, pd.DataFrame] = {}
+  if not reps.empty:
+    out["s4_reps"] = reps
+  recal = _s4_recal(s1)
+  if not recal.empty:
+    out["table_s4_recal"] = recal
 
   out.update(_s4a_tables({**parts, "s1": s1}))
   if "pit" in parts:
@@ -1613,7 +1657,17 @@ def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
     beyond = slice_scores[
       (slice_scores["decomposition"] != INDEPENDENCE) & (slice_scores["k"] > 5)
     ]
-    curve = pd.concat([curve, beyond], ignore_index=True)
+    # One curve over one set of replicates: those S1 and the slice share.
+    unit = _present(beyond, ("dgp", "d", "n", "backend", "rep"))
+    shared = (
+      beyond[unit]
+      .drop_duplicates()
+      .merge(curve[unit].drop_duplicates(), on=unit)
+    )
+    curve = pd.concat(
+      [curve.merge(shared, on=unit), beyond.merge(shared, on=unit)],
+      ignore_index=True,
+    )
     agreement = _member_agreement(s1, parts["k"])
     if not agreement.empty:
       out["s4b_agreement"] = agreement
@@ -1644,6 +1698,154 @@ def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   return out
 
 
+#: What pairs an S4 part's cell with S1's: one replicate of one DGP, ``d``,
+#: ``n`` and margin backend; the part's own ``pit_folds`` may differ.
+_S4_PAIRING: tuple[str, ...] = ("setting", "dgp", "d", "n", "backend", "rep")
+
+
+def _rep_ranges(reps: Collection[int]) -> str:
+  """Replicates as runs, such as ``0-4,7``; empty for none."""
+  ordered = sorted({int(r) for r in reps})
+  runs: list[str] = []
+  start = previous = None
+  for rep in [*ordered, None]:
+    if rep is not None and previous is not None and rep == previous + 1:
+      previous = rep
+      continue
+    if start is not None:
+      runs.append(f"{start}" if start == previous else f"{start}-{previous}")
+    start = previous = rep
+  return ",".join(runs)
+
+
+def s4_replicates(collected: Collected) -> pd.DataFrame:
+  """Which replicates each S4 part ran, and which of them S1 lacks.
+
+  Parameters
+  ----------
+  collected : Collected
+      The parts' cells, S1's among them (the ``s1`` part, or unlabeled).
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per part other than S1's and per DGP, ``d``, ``n`` and
+      backend: ``reps`` and ``units``, the replicates of the part's
+      finished cells, and ``s1_lacking`` and ``s1_lacking_units``, those
+      of them S1 holds no finished cell of (or refused for want of an
+      adopted training), as runs such as ``0-4``. Empty with no part but
+      S1's.
+  """
+  labels = collected.labels()
+  base = "s1" if "s1" in labels else ""
+  columns = [
+    "part",
+    "dgp",
+    "d",
+    "n",
+    "backend",
+    "reps",
+    "units",
+    "s1_lacking",
+    "s1_lacking_units",
+  ]
+  s1_cells = collected.part(base).tables.get("cells", pd.DataFrame())
+  rows: list[dict[str, object]] = []
+  for label in labels:
+    if label in (base, "s1", ""):
+      continue
+    cells = collected.part(label).tables.get("cells", pd.DataFrame())
+    if cells.empty:
+      continue
+    key = _present(cells, _S4_PAIRING)
+    held = (
+      s1_cells[_present(s1_cells, key)].drop_duplicates()
+      if not s1_cells.empty
+      else pd.DataFrame(columns=key)
+    )
+    mine = cells[key].drop_duplicates()
+    paired = mine.merge(held.assign(_held=True), on=key, how="left")
+    paired["_held"] = paired["_held"].eq(True)
+    group = [k for k in key if k not in ("setting", "rep")]
+    for values, frame in paired.groupby(group, sort=True):
+      axes = dict(zip(group, cast("tuple[object, ...]", values), strict=True))
+      missing = frame.loc[~frame["_held"], "rep"]
+      rows.append(
+        {
+          "part": label,
+          **axes,
+          "reps": _rep_ranges(frame["rep"]),
+          "units": len(frame),
+          "s1_lacking": _rep_ranges(missing),
+          "s1_lacking_units": len(missing),
+        }
+      )
+  return pd.DataFrame(rows, columns=columns)
+
+
+#: The quantities of S4's recal table: the arm, then each paired difference
+#: as ``(name, minuend, subtrahend)``.
+_S4_RECAL_PAIRS: tuple[tuple[str, str, str], ...] = (
+  ("recal - independence", "recal", INDEPENDENCE),
+  ("chain - recal", "chain", "recal"),
+  ("vine - recal", "vine", "recal"),
+)
+
+
+def _s4_recal(s1: Collected) -> pd.DataFrame:
+  """The recalibrated independence copula in S1's cells, paired by replicate.
+
+  Its divergence and, paired within a replicate, ``recal - independence``,
+  ``chain - recal`` and ``vine - recal`` (the vine read as the study's, so
+  the adopted ``vine-folds10`` where the summary adopts it), as
+  ``quantity``, by DGP, ``d``, ``n``, backend and metric. A group enters
+  where every one of its cells holds recal, so that recal's entries rest on
+  the replicates the other arms' do; a group where only some do is left
+  out, with a warning.
+  """
+  scores = full_scores(s1.tables.get("scores", pd.DataFrame()))
+  if scores.empty or not scores["arm"].eq("recal").any():
+    return pd.DataFrame()
+  group = _present(scores, ("dgp", "d", "n", "backend", "pit_folds"))
+  cells = scores.groupby(group)["cell"].nunique()
+  holding = (
+    scores[scores["arm"] == "recal"]
+    .groupby(group)["cell"]
+    .nunique()
+    .reindex(cells.index, fill_value=0)
+  )
+  whole = holding.eq(cells)
+  for where, held in holding[~whole & holding.gt(0)].items():
+    logger.warning(
+      "S4: recal is left out of %s = %s; %d of its %d cells hold it",
+      ", ".join(group),
+      where,
+      held,
+      cells[where],
+    )
+  kept = whole[whole].index.to_frame(index=False)
+  frame = scores.merge(kept, on=group)
+  frame = frame[frame["arm"].isin(["recal", INDEPENDENCE, "chain", "vine"])]
+  unit = _present(frame, (*_UNIT, "backend", "pit_folds", "metric"))
+  wide = frame.pivot_table(
+    index=unit, columns="arm", values="value", aggfunc="first"
+  )
+  quantities = {"recal": wide["recal"]}
+  for name, minuend, subtrahend in _S4_RECAL_PAIRS:
+    if {minuend, subtrahend} <= set(wide.columns):
+      quantities[name] = wide[minuend] - wide[subtrahend]
+  long = pd.concat(
+    [
+      values.dropna().rename("value").reset_index().assign(quantity=name)
+      for name, values in quantities.items()
+    ],
+    ignore_index=True,
+  )
+  return describe(
+    long, ("dgp", "d", "n", "backend", "pit_folds", "metric", "quantity")
+  )
+
+
 def _vine_less_svine(scores: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
   """Table S4-c: the vine's divergence less the simplified vine's."""
   if scores.empty:
@@ -1657,9 +1859,12 @@ def _vine_less_svine(scores: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
   return describe(versus[versus["decomposition"] == "vine"], by, "diff")
 
 
-#: The timing steps of a copula fit and of its test evaluation.
+#: The timing steps of a copula fit and of its test evaluation. The paper
+#: reports one evaluation of the test points, the one at the fitted
+#: transforms; ``copula_eval_true``, at the true ones, is a diagnostic only a
+#: simulation can run, and is left out.
 _FIT_STEPS: tuple[str, ...] = ("structure", "copula_fit")
-_EVAL_STEPS: tuple[str, ...] = ("copula_eval", "copula_eval_true")
+_EVAL_STEPS: tuple[str, ...] = ("copula_eval",)
 
 
 def s5_tables(collected: Collected) -> dict[str, pd.DataFrame]:
@@ -1675,7 +1880,8 @@ def s5_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   dict of str to pandas.DataFrame
       ``figure_s5``: per backend, decomposition, ``training``, ``d`` and
       ``n``, the wall time of fitting every member, of evaluating them on
-      the test points, the regressions fitted and the seconds per
+      the test points at the fitted transforms (not again at the true
+      ones), the regressions fitted and the seconds per
       regression, each the mean over units; ``margins`` rows give the
       margins' fit and evaluation. An arm of another training, labeled
       ``<decomposition>-<training>`` in the cells (S5's vine is

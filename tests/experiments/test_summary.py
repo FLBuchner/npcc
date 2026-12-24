@@ -1232,6 +1232,143 @@ def test_s4_runs_pair_with_s1_under_their_own_labels(tmp_path: Path) -> None:
   assert agreement["max_abs_log_ratio"].max() == pytest.approx(0.0)
 
 
+def _s4_rep_dirs(tmp_path: Path) -> tuple[Path, Path, Path]:
+  """S1, simplified-vine and K = 10 runs where S1 lacks Nori's reps 0-1.
+
+  Every run holds TabPFN's reps 0-3 and Nori's 0-3 at d = 10, n = 1000;
+  S1 holds TabPFN's 0-3 and Nori's 2-3 only, as while vm2 still computes
+  them. The vine is 0.2 and the simplified vine 0.25 in every replicate.
+  """
+  s1, svine, k10 = (tmp_path / name for name in ("s1", "sv", "k"))
+  for backend in (TABPFN, "nori"):
+    for rep in range(4):
+      axes = {"backend": backend, "d": 10, "n": 1000, "rep": rep}
+      if backend == TABPFN or rep >= 2:
+        write_cell(
+          s1,
+          {
+            ("chain", backend): (_const(0.3, k=5), _const(0.1, k=5)),
+            ("vine", backend): (_const(0.2, k=5), _const(0.05, k=5)),
+            ("independence", "none"): (_const(0.6), _const(0.4)),
+          },
+          **axes,
+        )
+      write_cell(
+        svine,
+        {("svine", backend): (_const(0.25, k=5), _const(0.08, k=5))},
+        **axes,
+      )
+      write_cell(
+        k10,
+        {("vine", backend): (_const(0.2, k=7), _const(0.05, k=7))},
+        **axes,
+      )
+  return s1, svine, k10
+
+
+def test_s4_refuses_or_names_the_replicates_s1_lacks(
+  tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+  """S4 pairs each part's replicate with S1's cell of the same replicate.
+  While S1 lacks some for one backend, every S4 table of that backend
+  would rest on fewer replicates than another's with nothing to say so. The
+  summary must refuse, naming what S1 lacks; asked to go on, it must pair
+  the replicates both hold and name them, per part and backend, in
+  s4_reps.csv and the manifest."""
+  s1, svine, k10 = _s4_rep_dirs(tmp_path)
+  argv = ["s4", "--in", f"s1={s1}", "--in", f"svine={svine}"]
+  argv += ["--in", f"k={k10}", "--out"]
+  with pytest.raises(SystemExit):
+    cli.main([*argv, str(tmp_path / "refused")])
+  assert "S1 lacks 4" in capsys.readouterr().err
+  assert not (tmp_path / "refused").exists()
+  out = tmp_path / "partial"
+  assert cli.main([*argv, str(out), "--allow-partial-s1"]) == 0
+  reps = pd.read_csv(out / "s4_reps.csv", keep_default_na=False)
+  reps = reps.set_index(["part", "backend"])
+  for part in ("svine", "k"):
+    assert reps.loc[(part, "nori"), "reps"] == "0-3"
+    assert reps.loc[(part, "nori"), "s1_lacking"] == "0-1"
+    assert reps.loc[(part, "nori"), "s1_lacking_units"] == 2
+    assert reps.loc[(part, TABPFN), "s1_lacking"] == ""
+  manifest = json.loads((out / "manifest.json").read_text())
+  assert manifest["allow_partial_s1"] is True
+  assert {row["part"] for row in manifest["s4_reps"]} == {"svine", "k"}
+  s4c = pd.read_csv(out / "table_s4c.csv")
+  units = s4c[s4c["metric"] == "kl"].set_index("backend")["units"]
+  assert units.to_dict() == {"nori": 2, TABPFN: 4}
+
+
+def test_figure_s4b_reads_one_set_of_replicates_across_k(
+  tmp_path: Path,
+) -> None:
+  """Figure S4-b takes k <= 5 from S1's members and k > 5 from the K = 10
+  slice. Where S1 lacks replicates the slice holds, the two halves of one
+  curve would average different replicates; both must read the ones they
+  share."""
+  s1, svine, k10 = _s4_rep_dirs(tmp_path)
+  collected = collect([s1, svine, k10], labels=["s1", "svine", "k"])
+  with pytest.raises(ValueError, match="S1 lacks 4"):
+    simulation.s4_tables(collected)
+  curve = simulation.s4_tables(collected, partial_s1=True)["figure_s4b"]
+  nori = curve[
+    (curve["backend"] == "nori")
+    & (curve["arm"] == "vine")
+    & (curve["metric"] == "kl")
+  ].set_index("k")
+  assert sorted(nori.index) == [1, 2, 3, 4, 5, 6, 7]
+  assert set(nori["units"]) == {2}
+
+
+def test_s4_recal_pairs_s1s_replicates_on_the_adopted_vine(
+  tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+  """S4's recal table sets recalibrated independence beside S1's arms,
+  paired by replicate, with the vine the summary adopts (vine-folds10):
+  read by its own label, the vine would be missing, and unpaired, the
+  errors would carry the spread between replicates. A d where only some
+  cells hold recal is left out, with a warning, so recal never rests on
+  fewer replicates than the arms beside it."""
+  values = {}
+  for rep, level in enumerate((0.5, 0.7, 0.6)):
+    recal, chain, vine, indep = level + np.array([0.0, -0.1, -0.15, 0.2])
+    vine += 0.01 * rep
+    values[rep] = (recal, chain, vine, indep)
+    arms = {
+      ("chain", TABPFN): (_const(chain, k=5), _const(0.1, k=5)),
+      ("vine-folds10", TABPFN): (_const(vine, k=5), _const(0.05, k=5)),
+      ("recal", TABPFN): (_const(recal), _const(0.3)),
+      ("independence", "none"): (_const(indep), _const(0.4)),
+    }
+    write_cell(tmp_path, arms, d=5, n=1000, rep=rep)
+    if rep != 2:
+      write_cell(tmp_path, arms, d=10, n=1000, rep=rep)
+  partial = {
+    ("chain", TABPFN): (_const(0.4, k=5), _const(0.1, k=5)),
+    ("vine-folds10", TABPFN): (_const(0.35, k=5), _const(0.05, k=5)),
+    ("independence", "none"): (_const(0.7), _const(0.4)),
+  }
+  write_cell(tmp_path, partial, d=10, n=1000, rep=2)
+  collected = collect([tmp_path], adopt=[Adopted("vine-folds10")])
+  with caplog.at_level("WARNING"):
+    table = simulation.s4_tables(collected)["table_s4_recal"]
+  assert set(table["d"]) == {5}
+  assert "2 of its 3 cells" in caplog.text
+  rows = table[table["metric"] == "kl"].set_index("quantity")
+  recal, chain, vine, indep = np.array([values[r] for r in range(3)]).T
+  for quantity, diff in (
+    ("recal", recal),
+    ("recal - independence", recal - indep),
+    ("chain - recal", chain - recal),
+    ("vine - recal", vine - recal),
+  ):
+    assert rows.loc[quantity, "units"] == 3
+    assert rows.loc[quantity, "mean"] == pytest.approx(diff.mean())
+    assert rows.loc[quantity, "se"] == pytest.approx(
+      diff.std(ddof=1) / np.sqrt(3)
+    )
+
+
 def test_s4a_pairs_each_comparison_on_the_units_both_trainings_hold(
   tmp_path: Path,
 ) -> None:
@@ -1345,7 +1482,9 @@ def test_s5_reads_an_arm_of_another_training_as_its_decomposition() -> None:
   by that label, Figure S5 would set no vine beside the chain, and a figure
   comparing the two would have to special-case it. The vine must read as
   the vine, its training kept beside it, and its fit and evaluation summed
-  apart from the margins'."""
+  apart from the margins'. The evaluation is the one at the fitted
+  transforms the paper reports; adding the diagnostic one at the true
+  transforms would overstate it."""
   axes = {"dgp": "vine", "d": 5, "n": 1000, "backend": TABPFN, "rep": 0}
   rows = [
     {
@@ -1359,9 +1498,11 @@ def test_s5_reads_an_arm_of_another_training_as_its_decomposition() -> None:
       ("margin_fit", None, 3.0, 5),
       ("copula_fit", "chain", 10.0, 20),
       ("copula_eval", "chain", 4.0, None),
+      ("copula_eval_true", "chain", 2.0, None),
       ("structure", "vine-folds10", 6.0, 10),
       ("copula_fit", "vine-folds10", 30.0, 40),
       ("copula_eval", "vine-folds10", 8.0, None),
+      ("copula_eval_true", "vine-folds10", 5.0, None),
     )
   ]
   timing = pd.DataFrame(rows).assign(cell="c", device_name="A100")
@@ -1376,6 +1517,9 @@ def test_s5_reads_an_arm_of_another_training_as_its_decomposition() -> None:
   assert fit.loc["chain", "training"] == ""
   assert fit.loc["vine", "mean"] == pytest.approx(36.0)
   assert fit.loc["margins", "mean"] == pytest.approx(3.0)
+  evaluation = figure[figure["quantity"] == "eval"].set_index("decomposition")
+  assert evaluation.loc["chain", "mean"] == pytest.approx(4.0)
+  assert evaluation.loc["vine", "mean"] == pytest.approx(8.0)
 
 
 def _adopting_cells(root: Path) -> tuple[str, str]:

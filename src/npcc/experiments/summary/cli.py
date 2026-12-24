@@ -264,6 +264,15 @@ def main(argv: list[str] | None = None) -> int:
       "Restricts progress.csv the same way. Not for a1."
     ),
   )
+  parser.add_argument(
+    "--allow-partial-s1",
+    action="store_true",
+    help=(
+      "s4 only: where S1 lacks replicates an S4 part ran, pair the "
+      "replicates both hold, named in s4_reps.csv and the manifest, "
+      "instead of refusing."
+    ),
+  )
   parser.add_argument("--format", dest="fmt", default="parquet")
   parser.add_argument(
     "--log-level",
@@ -304,7 +313,16 @@ def main(argv: list[str] | None = None) -> int:
     len(collected.sources),
     len(inputs),
   )
-  tables = BUILDERS[args.study](collected)
+  if args.allow_partial_s1 and args.study != "s4":
+    parser.error("--allow-partial-s1 is for s4 alone")
+  try:
+    tables = (
+      s4_tables(collected, partial_s1=args.allow_partial_s1)
+      if args.study == "s4"
+      else BUILDERS[args.study](collected)
+    )
+  except ValueError as error:
+    parser.error(str(error))
   if not application:
     projections = _projections(args.projections)
     checks: dict[str, list[pd.DataFrame]] = {}
@@ -358,6 +376,14 @@ def main(argv: list[str] | None = None) -> int:
       {"label": e.label, "d": e.d, "part": e.part} for e in collected.adopt
     ],
     "refused": collected.refused.to_dict(orient="records"),
+    **(
+      {
+        "allow_partial_s1": args.allow_partial_s1,
+        "s4_reps": tables["s4_reps"].to_dict(orient="records"),
+      }
+      if "s4_reps" in tables
+      else {}
+    ),
     "tables": sorted(tables),
     **code_provenance(),
   }

@@ -364,6 +364,15 @@ npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   --adopt k:vine-folds10 --adopt svine:svine-folds10 --out summaries/s4
 ```
 
+Every S4 part's replicate pairs with S1's cell of the same replicate, so
+the summary refuses while S1 lacks any of them (TabPFN's and Nori's
+replicates 0-4 come from vm2), naming what it lacks. `--allow-partial-s1`
+goes on with the replicates both hold; `s4_reps.csv` and the manifest's
+`s4_reps` give, per part, DGP, d, n and backend, the part's replicates
+(`reps`) and those S1 lacks (`s1_lacking`), so no backend's entries rest
+on fewer replicates without saying so. Run the committed summary without
+it, once S1 is complete.
+
 - **Table S4-a**: three trainings of the vine at k = 1, each complete,
   margins and copula alike. "In-sample" is 1 fold for both (`insample`,
   the `pit` cells' own vine, pit_folds 1); "10 folds" is 10 for the
@@ -383,7 +392,8 @@ npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   `table_s4a_pit_sd.csv`: the spread of each margin's training transforms
   by pit_folds (uniform: 0.289).
 - **Figure S4-b**: `figure_s4b.csv`, KL against the mixture size `k`: k = 1
-  to 5 from S1's stored members, 6 to 10 from the K = 10 slice.
+  to 5 from S1's stored members, 6 to 10 from the K = 10 slice, both over
+  the replicates S1 and the slice share, so one curve averages one set.
   `s4b_agreement.csv` is `npcc.experiments.study.compare.member_agreement`
   of the slice's members 1-5 against S1's, the largest |difference| of the
   stored log ratios per cell and arm.
@@ -392,6 +402,35 @@ npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   `table_s4c_mass_corrected.csv` and `table_s4c_mass_cv_corrected.csv`
   (the simplified-vine run has no chain, so its control-variate entries are
   empty); `mass.csv` gives the simplified vines' masses.
+- **Recalibrated independence in S1** (supplement): `table_s4_recal.csv`,
+  from S1's cells, by DGP, d, n, backend and metric: recal's KL and,
+  paired by replicate, `recal - independence`, `chain - recal` and `vine -
+  recal` (`quantity`), the vine being the adopted `vine-folds10`. A group
+  enters where every one of its cells holds recal; where only some do, it
+  is left out with a warning. Recal was added to S1's TabPFN cells at n =
+  1000, d = 5 and 10, all three DGPs, replicates 0-9 (60 cells), in place,
+  with config `study_s1_tabpfn_nori.toml` and
+
+  ```bash
+  npcc-study --config configs/study_s1_tabpfn_nori.toml --out <S1 dir> \
+    --add-arm recal --skip-arms vine [--refit-margins] --device cuda \
+    --reps <rep> --shard <pos>/36
+  ```
+
+  `--skip-arms vine` leaves the vine pending where a cell holds it so;
+  `--refit-margins` is for a cell that stores no copula data, and stops
+  where the refit moves its summed margin KL by more than 0.005.
+  - Baobab, `$R/s1`, replicates 5-9 (30 cells), one task per cell
+    (`recal-cell.sbatch`, shared-gpu): jobs 15411407-15411434 from dc9199a
+    on the cells' stored margins, each after its cell's own chain-only
+    task; 15411598 and 15411599 from 7a1d7c4 on refit margins (mixture
+    and vine, d = 5, replicate 5, cells finished before the add-arm
+    runner; moves +9.2e-6 and +1.9e-7).
+  - vm2, `~/rx/npcc/results/s1`, replicates 0-4 (30 cells), from 7a1d7c4
+    (`~/recal-vm2.sh`, run per replicate by `~/recal-vm2-watch.sh` once
+    the replicate's six cells are done; each key is appended to
+    `~/recal-vm2.done`). Mixture, d = 5, replicate 0 was refit (move
+    -5.5e-18); the others hold their copula data.
 
 ## The vine's h-function folds: the screen (supplement)
 
@@ -483,7 +522,10 @@ npcc-summary s5 --in $R/s5 --out summaries/s5 \
 - **Figure S5**: `figure_s5.csv`, per backend, decomposition, d and n, the
   seconds of fitting (`fit`) and of the test evaluation (`eval`), the
   regressions fitted and the seconds per regression; `decomposition =
-  margins` rows are the margins'. `device_name` names the GPU. S5 fits the
+  margins` rows are the margins'. `eval` is the one evaluation of the test
+  points the paper reports, at the fitted transforms (`copula_eval`); the
+  cells also time an evaluation at the true transforms
+  (`copula_eval_true`), a simulation's diagnostic, which is left out. `device_name` names the GPU. S5 fits the
   vine with the training adopted at each d, `vine-folds10` at d <= 10 and
   `vine-folds20` at d = 20 in the cells; `--adopt` reads both as
   `decomposition = vine`, `training` naming which.
