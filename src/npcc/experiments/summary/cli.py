@@ -273,6 +273,18 @@ def main(argv: list[str] | None = None) -> int:
       "instead of refusing."
     ),
   )
+  parser.add_argument(
+    "--accept-refit",
+    dest="accept_refits",
+    metavar="KEY",
+    action="append",
+    default=[],
+    help=(
+      "s1 only, repeatable: read the cell KEY's refit-averaged vine although "
+      "it failed its rebuild check; every other such cell is left out of "
+      "both one-direction tables. Each key is recorded in the manifest."
+    ),
+  )
   parser.add_argument("--format", dest="fmt", default="parquet")
   parser.add_argument(
     "--log-level",
@@ -315,12 +327,15 @@ def main(argv: list[str] | None = None) -> int:
   )
   if args.allow_partial_s1 and args.study != "s4":
     parser.error("--allow-partial-s1 is for s4 alone")
+  if args.accept_refits and args.study != "s1":
+    parser.error("--accept-refit is for s1 alone")
   try:
-    tables = (
-      s4_tables(collected, partial_s1=args.allow_partial_s1)
-      if args.study == "s4"
-      else BUILDERS[args.study](collected)
-    )
+    if args.study == "s4":
+      tables = s4_tables(collected, partial_s1=args.allow_partial_s1)
+    elif args.study == "s1":
+      tables = s1_tables(collected, accept_refits=args.accept_refits)
+    else:
+      tables = BUILDERS[args.study](collected)
   except ValueError as error:
     parser.error(str(error))
   if not application:
@@ -376,6 +391,7 @@ def main(argv: list[str] | None = None) -> int:
       {"label": e.label, "d": e.d, "part": e.part} for e in collected.adopt
     ],
     "refused": collected.refused.to_dict(orient="records"),
+    **({"accept_refit": args.accept_refits} if args.study == "s1" else {}),
     **(
       {
         "allow_partial_s1": args.allow_partial_s1,

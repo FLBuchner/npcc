@@ -725,13 +725,19 @@ def _chain_vine_versions(
   return out
 
 
-def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
+def s1_tables(
+  collected: Collected, *, accept_refits: Collection[str] = ()
+) -> dict[str, pd.DataFrame]:
   """S1, the conditional i.i.d. study: Figure S1-a and Tables S1-b and S1-c.
 
   Parameters
   ----------
   collected : Collected
       S1's cells.
+  accept_refits : collection of str, default=()
+      Keys of cells whose refit-averaged vine failed its rebuild check and
+      is read all the same; every other such cell is left out of both
+      one-direction tables.
 
   Returns
   -------
@@ -774,8 +780,9 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       control-variate mass (``version`` ``raw`` or ``cv``), withheld as in
       the mass tables; a cell holding a refit-averaged vine
       (:data:`REFIT_SUFFIX`) is read against it, never against its stored
-      vine, ``rebuilt`` counting those units, and one whose refit failed
-      its rebuild check is left out, with a warning, and counted in
+      vine, ``rebuilt`` counting those units. A cell whose refit failed
+      its rebuild check, unless in ``accept_refits``, is left out of both
+      one-direction tables, with a warning, and counted in each as
       ``refit_failed``.
   """
   scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
@@ -795,9 +802,10 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
     out["table_s1b_mass_corrected"] = versions["corrected"]
     out["table_s1b_mass_cv_corrected"] = versions["corrected_cv"]
   if _onedir(scores["decomposition"]).any():
-    out["table_s1b_onedir"] = _s1b_onedir(scores)
     arms = collected.tables.get("arms", pd.DataFrame())
-    out["table_s1b_onedir_vine"] = _onedir_vine(scores, masses, arms)
+    failed = _failed_refits(arms, accept_refits)
+    out["table_s1b_onedir"] = _s1b_onedir(scores, failed)
+    out["table_s1b_onedir_vine"] = _onedir_vine(scores, masses, failed)
   versus = against(scores, REFERENCES["iid"], _pairing("pit_folds"))
   out["table_s1c"] = _per_dgp_and_all(
     versus, ("d", "backend", "arm", "metric"), "diff"
@@ -838,17 +846,19 @@ _ONEDIR_BY: tuple[str, ...] = (
 )
 
 
-def _s1b_onedir(scores: pd.DataFrame) -> pd.DataFrame:
+def _s1b_onedir(scores: pd.DataFrame, failed: pd.DataFrame) -> pd.DataFrame:
   """Chain less the one-direction vine, shown only on every replicate.
 
-  Both are densities, so neither is corrected for mass. An entry whose
-  replicates are not all of :data:`S1_REPS` keeps its ``units`` and
-  ``reps`` but withholds ``mean`` and ``se``, so a partial entry cannot
-  read as the main comparison.
+  Both are densities, so neither is corrected for mass. A cell in
+  ``failed`` (:func:`_failed_refits`) is left out, its one-direction vine
+  being of the failed rebuild. An entry whose replicates are not all of
+  :data:`S1_REPS` keeps its ``units`` and ``reps`` but withholds ``mean``
+  and ``se``, so a partial entry cannot read as the main comparison.
   """
   keys = _present(scores, _pairing(*_ARM_PAIRING))
   chain = scores[scores["decomposition"] == "chain"]
   onedir = scores[_onedir(scores["decomposition"])]
+  onedir = onedir[~onedir["cell"].isin(set(failed["cell"]))]
   paired = onedir.merge(
     chain[[*keys, "value"]].rename(columns={"value": "chain"}),
     on=keys,
@@ -869,33 +879,74 @@ def _s1b_onedir(scores: pd.DataFrame) -> pd.DataFrame:
   ).reset_index()
   table = table.merge(reps, on=groups, how="left")
   table.loc[~table["complete"].astype(bool), ["mean", "se"]] = math.nan
-  return table
+  return _count_failed(table, scores, failed)
 
 
-def _failed_refits(arms: pd.DataFrame) -> pd.DataFrame:
-  """The refit-averaged vines whose rebuild check failed, by cell."""
+def _count_failed(
+  table: pd.DataFrame, scores: pd.DataFrame, failed: pd.DataFrame
+) -> pd.DataFrame:
+  """``refit_failed``: each entry's cells left out for a failed refit."""
+  onedir = scores[_onedir(scores["decomposition"])]
+  lost = onedir[onedir["cell"].isin(set(failed["cell"]))]
+  table = table.assign(refit_failed=0)
+  if lost.empty:
+    return table
+  entries = _present(lost, _ONEDIR_BY)
+  counts = lost.groupby(entries, dropna=False).size().rename("lost")
+  table = table.merge(counts.reset_index(), on=entries, how="left")
+  table["refit_failed"] = table["lost"].fillna(0).astype(int)
+  return table.drop(columns="lost")
+
+
+def _failed_refits(
+  arms: pd.DataFrame, accepted: Collection[str] = ()
+) -> pd.DataFrame:
+  """The refit-averaged vines whose rebuild check failed, by cell.
+
+  A cell in ``accepted`` is read all the same and is not listed; each
+  failed refit left out is named in a warning, and an accepted key that
+  names no failed refit is warned about as a likely mistake.
+  """
   columns = ["cell", "decomposition", "copula_backend"]
   if arms.empty or "rebuild_check" not in arms.columns:
-    return pd.DataFrame(columns=columns)
-  refit = arms["decomposition"].astype(str).str.endswith(REFIT_SUFFIX)
-  failed = arms[refit & (arms["rebuild_check"] == "fail")]
-  return cast("pd.DataFrame", failed[columns].drop_duplicates())
+    failed = pd.DataFrame(columns=columns)
+  else:
+    refit = arms["decomposition"].astype(str).str.endswith(REFIT_SUFFIX)
+    failed = arms[refit & (arms["rebuild_check"] == "fail")][columns]
+    failed = failed.drop_duplicates()
+  keys = set(failed["cell"].astype(str))
+  stray = sorted(set(accepted) - keys)
+  if stray:
+    logger.warning(
+      "S1: --accept-refit names %d cells with no failed refit: %s",
+      len(stray),
+      ", ".join(stray),
+    )
+  failed = failed[~failed["cell"].astype(str).isin(set(accepted))]
+  if not failed.empty:
+    logger.warning(
+      "S1: %d refit-averaged vines failed their rebuild check; their cells "
+      "are left out of both one-direction tables: %s",
+      len(failed),
+      ", ".join(sorted(failed["cell"].astype(str))),
+    )
+  return cast("pd.DataFrame", failed.reset_index(drop=True))
 
 
 def _onedir_vine(
   scores: pd.DataFrame,
   masses: Mapping[str, pd.DataFrame],
-  arms: pd.DataFrame,
+  failed: pd.DataFrame,
 ) -> pd.DataFrame:
   """The one-direction vine less the averaged vine, raw and CV-corrected.
 
   The averaged vine is the cell's refit-averaged vine where it holds one,
   so a rebuilt cell compares two vines of one rebuild, and the adopted vine
-  otherwise. A refit whose rebuild check failed is left out, its cell
-  then having no pair, never read against the stored vine. Corrected, the
-  averaged vine's divergence is on its density renormalized by its
-  control-variate mass (:func:`mass_tables`), the one-direction vine's as
-  scored.
+  otherwise. A refit in ``failed`` (:func:`_failed_refits`) is left out,
+  its cell then having no pair, never read against the stored vine.
+  Corrected, the averaged vine's divergence is on its density renormalized
+  by its control-variate mass (:func:`mass_tables`), the one-direction
+  vine's as scored.
   """
   cells = scores["cell"].drop_duplicates().to_numpy()
   averaged = pd.Series("vine", index=cells, dtype=object)
@@ -904,14 +955,6 @@ def _onedir_vine(
   ]
   averaged.update(refits.groupby("cell")["decomposition"].first())
   on = ["cell", "decomposition", "copula_backend"]
-  failed = _failed_refits(arms)
-  if not failed.empty:
-    logger.warning(
-      "S1: %d refit-averaged vines failed their rebuild check and are left "
-      "out of the one-direction comparison: %s",
-      len(failed),
-      ", ".join(sorted(failed["cell"].astype(str))),
-    )
   frames = []
   for version, frame in (("raw", scores), ("cv", masses.get("corrected_cv"))):
     if frame is None or frame.empty:
@@ -942,15 +985,7 @@ def _onedir_vine(
     "rebuilt"
   ].sum()
   table = table.merge(rebuilt, on=groups, how="left")
-  onedir = scores[_onedir(scores["decomposition"])]
-  lost = onedir[onedir["cell"].isin(set(failed["cell"]))]
-  table["refit_failed"] = 0
-  if not lost.empty:
-    entries = _present(lost, _ONEDIR_BY)
-    counts = lost.groupby(entries, dropna=False).size().rename("lost")
-    table = table.merge(counts.reset_index(), on=entries, how="left")
-    table["refit_failed"] = table["lost"].fillna(0).astype(int)
-    table = table.drop(columns="lost")
+  table = _count_failed(table, scores, failed)
   return _withhold(table, _ONEDIR_BY)
 
 

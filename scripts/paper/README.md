@@ -173,10 +173,14 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun \
   raw and with the averaged vine CV-corrected (`version`), withheld as in
   the other corrected tables. In a rebuilt cell both sides come from the
   rebuild: the averaged side is `vine-folds10-refit`, never the stored
-  `vine-folds10` (`rebuilt` counts those units). A refit whose
-  `rebuild_check` in the `arms` table is `fail` is left out with a warning
-  and counted in `refit_failed`. The own-sampler mass (`sampler_mass`)
-  enters no table.
+  `vine-folds10` (`rebuilt` counts those units). A cell whose refit has
+  `rebuild_check = fail` in the `arms` table is left out of both tables,
+  with a warning, and counted in each as `refit_failed`; its chain -
+  one-direction entry then falls short of ten replicates and shows no mean.
+  `--accept-refit KEY` (repeatable, never a default) reads the named cell's
+  failed refit all the same, in both tables, and `manifest.json` records
+  each accepted key under `accept_refit`. The own-sampler mass
+  (`sampler_mass`) enters no table.
 
 ## S2, unconditional (supplement)
 

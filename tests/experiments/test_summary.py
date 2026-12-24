@@ -2080,6 +2080,10 @@ def test_onedir_reads_against_the_rebuilds_averaged_vine(
   with caplog.at_level("WARNING"):
     tables = simulation.s1_tables(collected)
   assert "failed their rebuild check" in caplog.text
+  onedir = tables["table_s1b_onedir"]
+  onedir = onedir[onedir["metric"] == "kl"].iloc[0]
+  assert onedir["units"] == 2
+  assert onedir["refit_failed"] == 1
   table = tables["table_s1b_onedir_vine"]
   rows = table[table["metric"] == "kl"].set_index("version")
   raw = rows.loc["raw"]
@@ -2090,3 +2094,103 @@ def test_onedir_reads_against_the_rebuilds_averaged_vine(
   cv = rows.loc["cv"]
   assert cv["units"] == cv["all_units"] == 2
   assert cv["mean"] == pytest.approx(np.mean([0.3 - 0.1, 0.3 - 0.1]))
+
+
+def _rebuilt_reps(root: Path, failing: int) -> str:
+  """Ten replicates at d = 3, each rebuilt; one refit fails its check.
+
+  Returns the failing cell's key.
+  """
+  arms = _onedir_arms(
+    chain=0.5,
+    vine_folds10=9.0,
+    vine_folds10_refit=0.25,
+    vine_folds10_onedir=0.3,
+  )
+  failed = ""
+  for rep in range(10):
+    key = write_cell(root, arms, rep=rep)
+    check = "fail" if rep == failing else "pass"
+    _write_arms(root, key, {REFIT: check, ONEDIR: check})
+    if rep == failing:
+      failed = key
+  return failed
+
+
+def test_a_failed_refit_leaves_chain_less_onedir_incomplete(
+  tmp_path: Path,
+) -> None:
+  """A refit that failed its rebuild check leaves its one-direction vine,
+  read off the same rebuild, in doubt, so the cell must leave chain -
+  onedir too: the entry falls short of ten replicates, its mean stays
+  blank, and ``refit_failed`` says why, rather than a complete-looking mean
+  over nine."""
+  _rebuilt_reps(tmp_path, failing=4)
+  collected = collect(
+    [tmp_path], arms=(ONEDIR, REFIT), adopt=[Adopted("vine-folds10")]
+  )
+  tables = simulation.s1_tables(collected)
+  for name in ("table_s1b_onedir", "table_s1b_onedir_vine"):
+    table = tables[name]
+    row = table[table["metric"] == "kl"].iloc[0]
+    assert row["units"] == 9
+    assert row["refit_failed"] == 1
+  onedir = tables["table_s1b_onedir"]
+  row = onedir[onedir["metric"] == "kl"].iloc[0]
+  assert row["reps"] == "0-3,5-9"
+  assert not bool(row["complete"])
+  assert np.isnan(row["mean"])
+
+
+def test_an_accepted_refit_enters_both_tables_and_the_manifest(
+  tmp_path: Path,
+) -> None:
+  """Reading a failed refit must be a decision on one named cell, never a
+  default, and on record: accepted, the cell enters both one-direction
+  tables and the manifest lists its key; a stray key is no error but must
+  not accept anything else; the option belongs to S1 alone."""
+  runs = tmp_path / "runs"
+  failed = _rebuilt_reps(runs, failing=4)
+  out = tmp_path / "summary"
+  argv = [
+    "s1",
+    "--in",
+    str(runs),
+    "--out",
+    str(out),
+    "--adopt",
+    "vine-folds10",
+    "--arm",
+    ONEDIR,
+    "--arm",
+    REFIT,
+  ]
+  assert cli.main([*argv, "--accept-refit", failed]) == 0
+  onedir = pd.read_csv(out / "table_s1b_onedir.csv")
+  row = onedir[onedir["metric"] == "kl"].iloc[0]
+  assert row["units"] == 10
+  assert bool(row["complete"])
+  assert row["refit_failed"] == 0
+  assert row["mean"] == pytest.approx(0.5 - 0.3)
+  versus = pd.read_csv(out / "table_s1b_onedir_vine.csv")
+  raw = versus[(versus["metric"] == "kl") & (versus["version"] == "raw")]
+  assert raw["units"].tolist() == [10]
+  manifest = json.loads((out / "manifest.json").read_text())
+  assert manifest["accept_refit"] == [failed]
+  other = tmp_path / "other"
+  argv[argv.index(str(out))] = str(other)
+  assert cli.main([*argv, "--accept-refit", "no-such-cell"]) == 0
+  onedir = pd.read_csv(other / "table_s1b_onedir.csv")
+  assert onedir.loc[onedir["metric"] == "kl", "units"].tolist() == [9]
+  with pytest.raises(SystemExit):
+    cli.main(
+      [
+        "s2",
+        "--in",
+        str(runs),
+        "--out",
+        str(tmp_path / "s2"),
+        "--accept-refit",
+        failed,
+      ]
+    )
