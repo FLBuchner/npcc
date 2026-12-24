@@ -35,6 +35,7 @@ import math
 import os
 import sys
 from collections.abc import Iterator
+from functools import partial
 from types import ModuleType
 from typing import TYPE_CHECKING, ClassVar, Unpack, cast
 
@@ -463,14 +464,19 @@ def register_linear_gaussian_backend() -> Iterator[None]:
 
 
 class SkewedShiftBackend(ConditionalMargin):
-  """A fixed law, ``Normal(0.8 + 1.2 w, 0.7^2)`` on the probit scale.
+  """A fixed law, ``Normal(a + b (w - c), 0.7^2)`` on the probit scale.
 
-  ``w`` is the conditioning copula score, the first feature. The law ignores
-  the data, so neither direction is a copula and each disagrees with the
-  other: ``f(v | u)`` shifts ``v`` by ``u`` and ``f(u | v)`` shifts ``u`` by
-  ``v``. Their average then leaves the vine far from normalized, while
-  either direction alone, read in a valid order, integrates to one.
+  ``w`` is the conditioning copula score, the first feature; ``a = 0.8``,
+  ``b = 1.2`` and ``c = 0``. The law ignores the data, so neither direction
+  is a copula and each disagrees with the other: ``f(v | u)`` shifts ``v``
+  by ``u`` and ``f(u | v)`` shifts ``u`` by ``v``. Their average then leaves
+  the vine far from normalized, while either direction alone, read in a
+  valid order, integrates to one.
   """
+
+  intercept: ClassVar[float] = 0.8
+  slope: ClassVar[float] = 1.2
+  centre: ClassVar[float] = 0.0
 
   def _fit_model(self, x: torch.Tensor, z: torch.Tensor) -> None:
     return None
@@ -478,25 +484,46 @@ class SkewedShiftBackend(ConditionalMargin):
   def _predict_quantiles(
     self, x: torch.Tensor, alphas: torch.Tensor
   ) -> torch.Tensor:
-    mean = 0.8 + 1.2 * x[:, :1]
+    mean = self.intercept + self.slope * (x[:, :1] - self.centre)
     return mean + 0.7 * normal_quantiles(alphas)
+
+
+class MildShiftBackend(SkewedShiftBackend):
+  """:class:`SkewedShiftBackend` with ``a = 0.3``, ``b = 1`` and ``c = 0.5``.
+
+  Its directions still disagree, but its orders' densities overlap enough
+  for one to serve as the other's importance proposal.
+  """
+
+  intercept: ClassVar[float] = 0.3
+  slope: ClassVar[float] = 1.0
+  centre: ClassVar[float] = 0.5
+
+
+def _shift_factory(
+  backend: type[SkewedShiftBackend], **kwargs: object
+) -> SkewedShiftBackend:
+  """A registry factory for one of the fixed shift laws."""
+  margin = {
+    k: v for k, v in kwargs.items() if k in MarginOptions.__annotations__
+  }
+  return backend(**cast("MarginOptions", margin))
 
 
 @pytest.fixture
 def register_skewed_shift_backend() -> Iterator[None]:
-  """Register :class:`SkewedShiftBackend` as ``"skewed-shift"``."""
+  """Register :class:`SkewedShiftBackend` and :class:`MildShiftBackend`.
 
-  def factory(**kwargs: object) -> SkewedShiftBackend:
-    margin = {
-      k: v for k, v in kwargs.items() if k in MarginOptions.__annotations__
-    }
-    return SkewedShiftBackend(**cast("MarginOptions", margin))
-
-  registry.register_backend("skewed-shift", factory)
+  As ``"skewed-shift"`` and ``"mild-shift"``.
+  """
+  names = {"skewed-shift": SkewedShiftBackend, "mild-shift": MildShiftBackend}
+  for name, backend in names.items():
+    registry.register_backend(name, partial(_shift_factory, backend))
   try:
     yield
   finally:
-    registry._REGISTRY.pop("skewed-shift", None)
+    for name in names:
+      registry._REGISTRY.pop(name, None)
 
 
 @pytest.fixture

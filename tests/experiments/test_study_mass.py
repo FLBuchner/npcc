@@ -1,8 +1,8 @@
 """The averaged vine's mass, estimated from its own sampler's draws.
 
 Hermetic: the pairs follow a fixed law whose two directions disagree
-(:class:`tests.conftest.SkewedShiftBackend`), so the averaged vine is far
-from normalized, and its mass at ``d = 3`` is known from a grid.
+(:class:`tests.conftest.MildShiftBackend`), so the averaged vine is not
+normalized, and its mass at ``d = 3`` is known from a grid.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from tests.test_vine_directions import fit, gaussian_copula_sample, grid_mass
 def members(register_skewed_shift_backend: None) -> list[RosenblattVinecop]:
   u = gaussian_copula_sample(200, 3, 0.6, seed=1)
   return [
-    fit(u, RVineStructure.from_order(order), backend="skewed-shift")
+    fit(u, RVineStructure.from_order(order), backend="mild-shift")
     for order in ([1, 2, 3], [2, 3, 1])
   ]
 
@@ -48,7 +48,7 @@ def test_the_sampler_estimates_the_mass_a_grid_integrates(
   assert abs(mixture["mass"] - expected) < 4.0 * mixture["mass_se"]
   assert abs(mixture["control"] - 1.0) < 4.0 * mixture["control_se"]
   # The averaged vines are far from normalized, so the test can tell.
-  assert abs(expected - 1.0) > 10.0 * mixture["mass_se"]
+  assert abs(expected - 1.0) > 5.0 * mixture["mass_se"]
   assert 0.0 < mixture["mass_ess_share"] <= 1.0
 
 
