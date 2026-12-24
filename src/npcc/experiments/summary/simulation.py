@@ -778,7 +778,7 @@ def _s3_margins(collected: Collected, native: pd.DataFrame) -> pd.DataFrame:
   """Table S3-b: summed and per-variable margin divergences, PIT spreads."""
   by = ("d", "context_length", "backend")
   summed = describe(_margin_kl(native), by).assign(variable="sum")
-  frames = [summed]
+  frames: list[pd.DataFrame] = [summed]
   cells = collected.tables.get("cells", pd.DataFrame())
   keys = (
     cells.loc[cells["native_levels"] == "native", "cell"]
