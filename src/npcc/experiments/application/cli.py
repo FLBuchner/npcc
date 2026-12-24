@@ -16,7 +16,7 @@ import logging
 import sys
 from pathlib import Path
 
-from npcc.experiments._study import _shard, start, write_tables
+from npcc.experiments._study import _shard, replace_text, start, write_tables
 from npcc.experiments.application.config import load_config
 from npcc.experiments.application.data import fetch_data
 from npcc.experiments.application.runner import (
@@ -206,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     },
     "wall_seconds": wall,
   }
-  (run.out / "config.json").write_text(json.dumps(echo, indent=2))
+  replace_text(run.out / "config.json", json.dumps(echo, indent=2))
   logger.info("Wrote the application's tables to %s", run.out)
   return 0
 

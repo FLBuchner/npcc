@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import subprocess
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -203,8 +204,54 @@ def memory_usage() -> dict[str, float]:
 # ---------------------------------------------------------------------------
 
 
+def replace_file(path: Path, write: Callable[[Path], object]) -> None:
+  """Write ``path`` whole: through a file beside it, renamed into place.
+
+  Array tasks share one output directory, and a reader may open a file at any
+  moment; writing it in place would let that reader see it truncated or half
+  written. ``write`` fills a temporary file of a name no other writer draws,
+  in the same directory so the rename stays on one file system, and
+  :func:`os.replace` swaps it in, so a reader sees the old file or the new
+  one. A failed write leaves the old file and removes the temporary one.
+
+  Parameters
+  ----------
+  path : pathlib.Path
+      The file to write.
+  write : callable
+      Writes the new content to the path it is given.
+  """
+  fd, name = tempfile.mkstemp(
+    dir=path.parent, prefix=f".{path.name}.", suffix=".partial"
+  )
+  os.close(fd)
+  partial = Path(name)
+  try:
+    write(partial)
+    os.replace(partial, path)
+  except BaseException:
+    partial.unlink(missing_ok=True)
+    raise
+
+
+def replace_text(path: Path, text: str) -> None:
+  """Write ``text`` to ``path`` whole, as :func:`replace_file` does.
+
+  Parameters
+  ----------
+  path : pathlib.Path
+      The file to write.
+  text : str
+      Its new content.
+  """
+  replace_file(path, lambda partial: partial.write_text(text))
+
+
 def write_table(df: pd.DataFrame, base: Path, fmt: str) -> None:
   """Write ``df`` to ``base`` with the ``.parquet``/``.csv`` suffix for ``fmt``.
+
+  The table is replaced whole (:func:`replace_file`): adding an arm rewrites
+  a finished cell's tables while a summary may be reading them.
 
   Parameters
   ----------
@@ -216,9 +263,14 @@ def write_table(df: pd.DataFrame, base: Path, fmt: str) -> None:
       ``"parquet"`` or ``"csv"``.
   """
   if fmt == "parquet":
-    df.to_parquet(base.with_suffix(".parquet"), index=False)
+    replace_file(
+      base.with_suffix(".parquet"),
+      lambda path: df.to_parquet(path, index=False),
+    )
   else:
-    df.to_csv(base.with_suffix(".csv"), index=False)
+    replace_file(
+      base.with_suffix(".csv"), lambda path: df.to_csv(path, index=False)
+    )
 
 
 def read_table(base: Path, fmt: str) -> pd.DataFrame:
@@ -311,6 +363,10 @@ def guard_manifest(
 ) -> None:
   """Write the study signature, or on a resume, check it first.
 
+  Array tasks of one run share ``out`` and each calls this on start, so the
+  manifest is replaced whole (:func:`replace_text`): a task never reads it
+  half written. A resume, the common case, only reads it.
+
   Parameters
   ----------
   out : pathlib.Path
@@ -335,7 +391,8 @@ def guard_manifest(
         f"the {study} study's grid signature must match the checkpoint in "
         f"{out} to resume; use a fresh --out or drop --resume"
       )
-  path.write_text(json.dumps({"signature": signature}, indent=2))
+    return
+  replace_text(path, json.dumps({"signature": signature}, indent=2))
 
 
 def sweep(

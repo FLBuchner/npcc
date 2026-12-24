@@ -33,7 +33,12 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
-from npcc.experiments._study import start, study_parser, write_tables
+from npcc.experiments._study import (
+  replace_text,
+  start,
+  study_parser,
+  write_tables,
+)
 from npcc.experiments.study.config import DECOMPOSITIONS, load_study
 from npcc.experiments.study.runner import (
   add_arms,
@@ -263,7 +268,7 @@ def main(argv: list[str] | None = None) -> int:
     },
     "wall_seconds": wall,
   }
-  (run.out / "config.json").write_text(json.dumps(echo, indent=2))
+  replace_text(run.out / "config.json", json.dumps(echo, indent=2))
   logger.info("Wrote the %s study's tables to %s", config.name, run.out)
   return 0
 
