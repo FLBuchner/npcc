@@ -30,6 +30,12 @@ is in git history: `git show bb9b686:scripts/paper/README.md`.
    names the pair: then it is read from `NEW` alone, `OLD`'s other cells
    are still read, and `manifest.json` lists every copy left unread under
    `superseded`. Input order never decides between two copies.
+   `--adopt [PART:][D=]LABEL` reads a training of the vine (or svine) as
+   the vine itself, by d and part, and refuses a cell holding the vine
+   without it (`adoption_refused.csv`). The S1, S2, S4 and S5 commands
+   below are run as written, by `tests/experiments/test_summary_readme.py`,
+   on stub cells holding the arms their prepared jobs leave; change one and
+   that test reads the new one.
    The stop rules are in `check_*.csv`. Rule 5 projects a cell's wall time
    from the other cells on its device with its backend and d, by a line in
    n, and falls back to `--projections` when the device has fewer than two;
@@ -138,11 +144,14 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun \
 
 `$R/s2-8192` holds the cells on the 8192-point test design; the older
 `$R/s2` (4096 points) is superseded as a whole and is never an input. The
-TabICL cells rerun whole under the release's code supersede their copies:
+TabICL cells rerun whole under the release's code supersede their copies.
+The vine is the one on 10 folds (`vine-folds10`), as in S1; the TLL vine
+is S2's reference and is kept as it is:
 
 ```bash
 npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
-  --supersede $R/s2-8192=$R/s2-8192-folds10-rerun --out summaries/s2 \
+  --supersede $R/s2-8192=$R/s2-8192-folds10-rerun --adopt vine-folds10 \
+  --out summaries/s2 \
   --config configs/study_s2_tabicl.toml --config configs/study_s2_tabpfn_nori.toml
 ```
 
@@ -261,14 +270,20 @@ between probit and identity.
 
 S4's four runs rerun S1's cells under S1's keys and seeds (configs
 `study_s4_k.toml`, `study_s4_svine.toml`, `study_s4_pit.toml`,
-`study_s4_pit5.toml`), so each is given its own label beside S1's. Table
-S4-a reads S1's `vine-folds10`, an arm of another training, hence `--arm`:
+`study_s4_pit5.toml`), so each is given its own label beside S1's. The
+10-fold training is adopted part by part: S1's and the K = 10 slice's
+`vine-folds10` read as their vine (Figure S4-b) and the simplified run's
+`svine-folds10` as its svine (Table S4-c), while the in-sample and 5-fold
+parts keep their own vine, so Table S4-a sets its three trainings side by
+side. S1's cells at d = 20 read their 20-fold vine, as in S1, rather than
+being refused for lacking a 10-fold one:
 
 ```bash
 npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   --supersede $R/s1=$R/s1-folds10-rerun --in k=$R/s4-k \
   --in svine=$R/s4-svine --in pit=$R/s4-pit --in pit5=$R/s4-pit5 \
-  --arm vine-folds10 --out summaries/s4
+  --adopt s1:vine-folds10 --adopt s1:20=vine-folds20 \
+  --adopt k:vine-folds10 --adopt svine:svine-folds10 --out summaries/s4
 ```
 
 - **Table S4-a**: three trainings of the vine at k = 1, each complete,
@@ -378,7 +393,7 @@ the chain.
 ## S5, cost (main text, Section 3)
 
 ```bash
-npcc-summary s5 --in <S5 run on gpu053> --out summaries/s5 \
+npcc-summary s5 --in $R/s5 --out summaries/s5 \
   --config configs/study_s5.toml --adopt vine-folds10 --adopt 20=vine-folds20
 ```
 

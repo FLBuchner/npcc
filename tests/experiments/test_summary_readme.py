@@ -1,0 +1,236 @@
+"""The paper README's summary commands, run on the cells the jobs will write.
+
+Each stub folder holds exactly the arms its prepared job leaves (WS-ARM's
+``folds10-prepared/listing.tsv`` and the d = 20 package): the 10-fold or
+20-fold vine added beside a chain-only cell whose own vine stays pending,
+old-source cells superseded by whole reruns, the S4 reruns and S5's full
+run. The commands are read from ``scripts/paper/README.md`` itself, so a
+command that drifts from the jobs fails here rather than on the first read.
+"""
+
+from __future__ import annotations
+
+import json
+import shlex
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from npcc.experiments.summary import cli
+from tests.experiments._study_cells import Ratios, write_cell
+
+ROOT = Path(__file__).resolve().parents[2]
+README = ROOT / "scripts" / "paper" / "README.md"
+TABPFN = "tabpfn-quantiles"
+
+
+def _const(value: float, k: int = 1, m: int = 8) -> np.ndarray:
+  return np.full((k, m), -value)
+
+
+def _command(study: str, runs: Path, out: Path) -> list[str]:
+  """The README's ``npcc-summary STUDY`` command, on ``runs`` and ``out``."""
+  text = README.read_text()
+  for block in text.split("```bash\n")[1:]:
+    code = block.split("```", 1)[0].replace("\\\n", " ")
+    for line in code.splitlines():
+      if line.startswith(f"npcc-summary {study} "):
+        line = line.replace("$R", str(runs))
+        line = line.replace("configs/", f"{ROOT / 'configs'}/")
+        argv = shlex.split(line)[1:]
+        at = argv.index("--out")
+        argv[at + 1] = str(out)
+        return argv
+  raise AssertionError(f"the README has no npcc-summary {study} command")
+
+
+def _arms(
+  *labels: str, value: float = 0.2, k: int = 1, backend: str = TABPFN
+) -> dict[tuple[str, str], Ratios]:
+  """Done arms: each label on ``backend``, beside the independence copula."""
+  out: dict[tuple[str, str], Ratios] = {
+    ("independence", "none"): (_const(0.9), _const(0.6)),
+  }
+  for label in labels:
+    out[(label, backend)] = (_const(value, k), _const(0.1, k))
+  return out
+
+
+def _s1(runs: Path) -> None:
+  """S1 at d = 10 and 20, two replicates, one old-source cell rerun."""
+  for rep in (0, 1):
+    for d, vine in ((10, "vine-folds10"), (20, "vine-folds20")):
+      write_cell(
+        runs / "s1",
+        {**_arms("chain", value=0.5, k=5), **_arms(vine, k=5)},
+        pending=[("vine", TABPFN)],
+        rep=rep,
+        d=d,
+        n=1000,
+      )
+  # Replicate 2 at d = 10: computed by the old source with its own vine,
+  # then rerun whole into the fresh directory.
+  write_cell(
+    runs / "s1",
+    {**_arms("chain", value=0.5, k=5), **_arms("vine", value=9.0, k=5)},
+    rep=2,
+    d=10,
+    n=1000,
+  )
+  write_cell(
+    runs / "s1-folds10-rerun",
+    {**_arms("chain", value=0.5, k=5), **_arms("vine-folds10", k=5)},
+    pending=[("vine", TABPFN)],
+    rep=2,
+    d=10,
+    n=1000,
+  )
+
+
+def test_s1_reads_one_vine_across_d_from_the_readme_command(
+  tmp_path: Path,
+) -> None:
+  """S1's README command must read the 10-fold vine at d = 10 and the
+  20-fold one at d = 20 as one vine, the rerun in place of the old cell;
+  read without it, every S1 table would lack its vine, the cells holding
+  their own vine pending alone."""
+  runs, out = tmp_path / "R", tmp_path / "s1"
+  _s1(runs)
+  assert cli.main(_command("s1", runs, out)) == 0
+  figure = pd.read_csv(out / "figure_s1a.csv")
+  vine = figure[(figure["arm"] == "vine") & (figure["metric"] == "kl")]
+  assert sorted(set(vine["d"])) == [10, 20]
+  assert vine["mean"].to_numpy() == pytest.approx(0.2)
+  assert set(vine.groupby("d")["units"].max()) == {3, 2}
+  trained = vine.groupby("d")["vine_training"].agg(set).to_dict()
+  assert trained == {10: {"folds10"}, 20: {"folds20"}}
+  assert not pd.read_csv(out / "table_s1b.csv").empty
+  assert pd.read_csv(out / "adoption_refused.csv").empty
+
+
+def test_s2_reads_the_ten_fold_vine_and_keeps_the_tll_reference(
+  tmp_path: Path,
+) -> None:
+  """S2's cells hold the 10-fold vine beside the TLL reference, their own
+  vine pending; read without adopting it, Table S2 would have no vine."""
+  runs, out = tmp_path / "R", tmp_path / "s2"
+  for rep in (0, 1):
+    arms = {
+      **_arms("chain", value=0.5),
+      **_arms("vine-folds10"),
+      ("vine", "tll"): (_const(0.3), _const(0.15)),
+    }
+    write_cell(
+      runs / "s2-8192",
+      arms,
+      pending=[("vine", TABPFN)],
+      rep=rep,
+      setting="unconditional",
+    )
+  old = {**_arms("chain", value=0.5), **_arms("vine", value=9.0)}
+  old[("vine", "tll")] = (_const(0.3), _const(0.15))
+  write_cell(runs / "s2-8192", old, rep=2, setting="unconditional")
+  rerun = {**_arms("chain", value=0.5), **_arms("vine-folds10")}
+  rerun[("vine", "tll")] = (_const(0.3), _const(0.15))
+  write_cell(
+    runs / "s2-8192-folds10-rerun",
+    rerun,
+    pending=[("vine", TABPFN)],
+    rep=2,
+    setting="unconditional",
+  )
+  assert cli.main(_command("s2", runs, out)) == 0
+  table = pd.read_csv(out / "table_s2.csv")
+  kl = table[table["metric"] == "kl"].set_index("arm")
+  assert kl.loc["vine", "units"] == 3
+  assert kl.loc["vine", "mean"] == pytest.approx(0.2)
+  assert kl.loc["vine", "diff_mean"] == pytest.approx(-0.1)
+  assert kl.loc["vine-tll", "mean"] == pytest.approx(0.3)
+
+
+def test_s4_reads_each_ablation_with_its_own_training(tmp_path: Path) -> None:
+  """S4 reads S1's and the slice's vine on 10 folds (Figure S4-b), the
+  simplified vine on 10 folds against S1's (Table S4-c), and S4-a's three
+  trainings side by side: adopting the 10-fold vine everywhere would drop
+  the in-sample and 5-fold vines S4-a compares, and adopting it nowhere
+  would leave S4-b and S4-c without a vine."""
+  runs, out = tmp_path / "R", tmp_path / "s4"
+  _s1(runs)
+  for rep in (0, 1, 2):
+    write_cell(
+      runs / "s4-k",
+      {**_arms("chain", value=0.5, k=7), **_arms("vine-folds10", k=7)},
+      pending=[("vine", TABPFN)],
+      rep=rep,
+      d=10,
+      n=1000,
+    )
+    write_cell(
+      runs / "s4-svine",
+      _arms("svine-folds10", value=0.25, k=5),
+      pending=[("svine", TABPFN)],
+      rep=rep,
+      d=10,
+      n=1000,
+    )
+    write_cell(
+      runs / "s4-pit",
+      {**_arms("chain", value=0.7), **_arms("vine", value=0.45)},
+      rep=rep,
+      d=10,
+      n=1000,
+      pit_folds=1,
+    )
+    write_cell(
+      runs / "s4-pit5",
+      {**_arms("chain", value=0.5), **_arms("vine", value=0.3)},
+      rep=rep,
+      d=10,
+      n=1000,
+    )
+  assert cli.main(_command("s4", runs, out)) == 0
+  s4a = pd.read_csv(out / "table_s4a.csv")
+  s4a = s4a[s4a["metric"] == "kl"].set_index("comparison")
+  assert set(s4a["units"]) == {3}
+  assert s4a.loc["insample-folds10", "mean"] == pytest.approx(0.25)
+  assert s4a.loc["insample-folds5", "mean"] == pytest.approx(0.15)
+  assert s4a.loc["folds10-folds5", "mean"] == pytest.approx(-0.1)
+  levels = pd.read_csv(out / "table_s4a_trainings.csv")
+  assert set(levels["training"]) == {"insample", "folds10", "folds5"}
+  curve = pd.read_csv(out / "figure_s4b.csv")
+  vine = curve[(curve["arm"] == "vine") & (curve["metric"] == "kl")]
+  assert sorted(set(vine["k"])) == [1, 2, 3, 4, 5, 6, 7]
+  agreement = pd.read_csv(out / "s4b_agreement.csv")
+  assert "vine" in set(agreement["decomposition"])
+  s4c = pd.read_csv(out / "table_s4c.csv").set_index("metric")
+  assert s4c.loc["kl", "units"] == 3
+  assert s4c.loc["kl", "mean"] == pytest.approx(-0.05)
+  refused = pd.read_csv(out / "adoption_refused.csv")
+  assert refused.empty
+
+
+def test_s5_reads_the_vine_trained_by_d(tmp_path: Path) -> None:
+  """S5's full run fits the vine on 10 folds at d <= 10 and on 20 at
+  d = 20; Figure S5 must set one vine beside the chain at every d, its
+  training named."""
+  runs, out = tmp_path / "R", tmp_path / "s5"
+  for d, vine in ((5, "vine-folds10"), (20, "vine-folds20")):
+    write_cell(
+      runs / "s5",
+      {**_arms("chain", value=0.5), **_arms(vine)},
+      d=d,
+      n=1000,
+      arm_timing=True,
+    )
+  assert cli.main(_command("s5", runs, out)) == 0
+  figure = pd.read_csv(out / "figure_s5.csv", keep_default_na=False)
+  fit = figure[(figure["quantity"] == "fit")]
+  vine = fit[fit["decomposition"] == "vine"].set_index("d")["training"]
+  assert vine.to_dict() == {5: "folds10", 20: "folds20"}
+  manifest = json.loads((out / "manifest.json").read_text())
+  assert [entry["label"] for entry in manifest["adopt"]] == [
+    "vine-folds10",
+    "vine-folds20",
+  ]

@@ -18,6 +18,7 @@ from npcc.experiments.application.scores import score_draws
 from npcc.experiments.study.config import load_study
 from npcc.experiments.summary import application, cli, sanity, simulation
 from npcc.experiments.summary.collect import (
+  Adopted,
   Collected,
   collect,
   pointwise_pairs,
@@ -1020,7 +1021,7 @@ def _adopting_cells(root: Path) -> tuple[str, str]:
   return lacking_five, lacking_twenty
 
 
-ADOPT = {None: "vine-folds10", 20: "vine-folds20"}
+ADOPT = (Adopted("vine-folds10"), Adopted("vine-folds20", d=20))
 
 
 def test_the_vine_is_read_with_the_training_adopted_at_its_d(
@@ -1036,8 +1037,10 @@ def test_the_vine_is_read_with_the_training_adopted_at_its_d(
   must stay."""
   runs = tmp_path / "runs"
   lacking = _adopting_cells(runs)
-  with pytest.raises(ValueError, match="vine-<training>"):
-    collect([runs], adopt={None: "chain-folds10"})
+  with pytest.raises(ValueError, match="<decomposition>-<training>"):
+    collect([runs], adopt=[Adopted("chain-folds10")])
+  with pytest.raises(ValueError, match="one label per decomposition"):
+    collect([runs], adopt=[*ADOPT, Adopted("vine-folds20")])
   collected = collect([runs], adopt=ADOPT)
   refused = collected.refused.set_index("cell")
   assert sorted(refused.index) == sorted(lacking)
@@ -1083,7 +1086,10 @@ def test_the_command_marks_the_adopted_training_by_d(tmp_path: Path) -> None:
   refused = pd.read_csv(out / "adoption_refused.csv")
   assert sorted(refused["cell"]) == sorted(lacking)
   manifest = json.loads((out / "manifest.json").read_text())
-  assert manifest["adopt"] == {"*": "vine-folds10", "20": "vine-folds20"}
+  assert manifest["adopt"] == [
+    {"label": "vine-folds10", "d": None, "part": None},
+    {"label": "vine-folds20", "d": 20, "part": None},
+  ]
   with pytest.raises(SystemExit):
     cli.main([*argv, "--out", str(tmp_path / "x"), "--adopt", "x=vine-a"])
 

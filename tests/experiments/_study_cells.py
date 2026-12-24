@@ -8,7 +8,7 @@ ratios -- one row per mixture member and test point -- and derives its
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -46,6 +46,8 @@ def write_cell(
   device: str = "fake",
   pit_sd: float = 0.289,
   points: Mapping[str, np.ndarray] | None = None,
+  pending: Sequence[tuple[str, str]] = (),
+  arm_timing: bool = False,
   **changes: object,
 ) -> str:
   """Write one finished cell under ``out/cells`` and return its key.
@@ -67,6 +69,11 @@ def write_cell(
       The spread of every variable's training transforms.
   points : mapping of str to numpy.ndarray, optional
       Extra columns of the ``points`` table.
+  pending : sequence of (str, str), default=()
+      ``(decomposition, copula_backend)`` of arms left pending; given, the
+      cell holds an ``arms`` table listing them beside its done arms.
+  arm_timing : bool, default=False
+      Whether to time each arm's fit and evaluation, 10 s each.
   **changes : object
       Axes overriding the defaults.
 
@@ -143,8 +150,38 @@ def write_cell(
         }
         for i, step in enumerate(("margin_fit", "copula_data"))
       ]
+      + [
+        {
+          **row,
+          "step": step,
+          "decomposition": dec,
+          "copula_backend": cb,
+          "regressions": 1,
+          "seconds": 10.0,
+          "device_name": device,
+          "gpu_peak_alloc_mb": 100.0,
+          "rss_mb": 50.0,
+        }
+        for dec, cb in (arms if arm_timing else ())
+        for step in ("copula_fit", "copula_eval")
+      ]
     ),
     "pointwise": pd.concat(pointwise, ignore_index=True),
+    **(
+      {
+        "arms": pd.DataFrame(
+          [
+            {**row, "decomposition": dec, "copula_backend": cb, "status": st}
+            for (dec, cb), st in [
+              *((arm, "done") for arm in arms),
+              *((arm, "pending") for arm in pending),
+            ]
+          ]
+        )
+      }
+      if pending
+      else {}
+    ),
     "points": pd.DataFrame(
       {"cell": key, "test_index": np.arange(m), **(points or {})}
     ),

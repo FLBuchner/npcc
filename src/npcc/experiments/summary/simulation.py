@@ -37,7 +37,11 @@ import pandas as pd
 
 from npcc.experiments._study import read_table
 from npcc.experiments.study.compare import member_agreement
-from npcc.experiments.summary.collect import Collected, pointwise_masses
+from npcc.experiments.summary.collect import (
+  ADOPTABLE,
+  Collected,
+  pointwise_masses,
+)
 
 __all__ = [
   "INDEPENDENCE",
@@ -1018,8 +1022,28 @@ _S4A_MATCH: tuple[str, ...] = (
 )
 
 
+def _reads_as(collected: Collected, label: str, d: int) -> str | None:
+  """The label an arm's rows carry once read, or ``None`` if left out.
+
+  An adopted training reads as its decomposition; where the part and ``d``
+  adopt another training of the same decomposition, the arm is not read.
+  """
+  base = label.partition("-")[0]
+  part = collected.labels()[0] if not collected.sources.empty else None
+  adopted = collected.adopted(base, d, part) if base in ADOPTABLE else None
+  if adopted is None:
+    return label
+  return base if adopted == label else None
+
+
 def _s4a_rows(parts: Mapping[str, Collected]) -> pd.DataFrame:
-  """Each training's ``k = 1`` rows of the vine on its own backend."""
+  """Each training's ``k = 1`` rows of the vine on its own backend.
+
+  Each arm is picked by its label as read: S1's ``vine-folds10`` reads as
+  ``vine`` where S1's part adopts it, and the in-sample and 5-fold parts'
+  own ``vine`` as itself, so S4-a sets the three side by side whatever the
+  collection adopts.
+  """
   frames: list[pd.DataFrame] = []
   for training, (label, arm, folds) in S4A_TRAININGS.items():
     part = parts.get(label)
@@ -1028,8 +1052,9 @@ def _s4a_rows(parts: Mapping[str, Collected]) -> pd.DataFrame:
     scores = _top(part.tables.get("scores", pd.DataFrame()))
     if scores.empty:
       continue
+    read = {d: _reads_as(part, arm, int(d)) for d in scores["d"].unique()}
     picked = scores[
-      (scores["decomposition"] == arm)
+      (scores["decomposition"] == scores["d"].map(read))
       & (scores["copula_backend"] == scores["backend"])
       & (scores["pit_folds"] == folds)
       & (scores["k"] == 1)
@@ -1173,8 +1198,10 @@ def _member_agreement(s1: Collected, rerun: Collected) -> pd.DataFrame:
 
   A key may be finished in more than one of S1's directories, one copy
   superseded by a rerun; each pair of directories is compared on the cells
-  read from both, so a superseded copy never enters.
+  read from both, so a superseded copy never enters. Each arm reads as S1's
+  collection reads it, its adopted training as its decomposition.
   """
+  label = s1.labels()[0] if not s1.sources.empty else None
   kept = s1.sources.merge(rerun.sources, on="cell", suffixes=("_s1", "_k"))
   pairs = kept[["source_s1", "source_k"]].drop_duplicates()
   frames: list[pd.DataFrame] = []
@@ -1187,9 +1214,8 @@ def _member_agreement(s1: Collected, rerun: Collected) -> pd.DataFrame:
     )
     if agreement.empty:
       continue
-    frames.append(
-      cast("pd.DataFrame", agreement[agreement["cell"].isin(cells)])
-    )
+    mine = cast("pd.DataFrame", agreement[agreement["cell"].isin(cells)])
+    frames.append(s1.select(mine, part=label))
   if not frames:
     return pd.DataFrame()
   return pd.concat(frames, ignore_index=True)
@@ -1381,7 +1407,7 @@ def s5_tables(collected: Collected) -> dict[str, pd.DataFrame]:
     # An adopted vine reads as "vine" already; its training is the adopted
     # one at the cell's d.
     adopted = (label[0] == "vine") & (label[2] == "")
-    trained = timing["d"].map(lambda d: collected.vine_training(int(d)))
+    trained = timing["d"].map(lambda d: collected.training_at(int(d)))
     timing["training"] = label[2].where(~adopted, trained)
   keys = [
     "cell",

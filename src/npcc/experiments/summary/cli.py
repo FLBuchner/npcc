@@ -26,6 +26,7 @@ from npcc.experiments.study.config import load_study
 from npcc.experiments.summary.application import A1_TABLES, a1_tables
 from npcc.experiments.summary.collect import (
   STUDY_TABLES,
+  Adopted,
   Collected,
   collect,
   pending_arms,
@@ -130,16 +131,26 @@ def _superseding(text: str) -> tuple[Path, Path]:
   return Path(old).resolve(), Path(new).resolve()
 
 
-def _adopting(text: str) -> tuple[int | None, str]:
-  """Parse ``--adopt [D=]LABEL`` into the ``d`` it covers and the label."""
-  head, sep, label = text.partition("=")
-  if not sep:
-    return None, text
-  if not head.isdigit() or not label:
+def _adopting(text: str) -> Adopted:
+  """Parse ``--adopt [PART:][D=]LABEL`` into the training it adopts."""
+  part, sep, rest = text.rpartition(":")
+  if sep and not part.isidentifier():
     raise argparse.ArgumentTypeError(
-      f"--adopt must read LABEL or D=LABEL, D an integer; got {text!r}"
+      f"--adopt must read [PART:][D=]LABEL, PART a label; got {text!r}"
     )
-  return int(head), label
+  head, sep, label = rest.partition("=")
+  if sep and not head.isdigit():
+    raise argparse.ArgumentTypeError(
+      f"--adopt must read [PART:][D=]LABEL, D an integer; got {text!r}"
+    )
+  try:
+    return Adopted(
+      label if sep else rest,
+      d=int(head) if sep else None,
+      part=part or None,
+    )
+  except ValueError as error:
+    raise argparse.ArgumentTypeError(str(error)) from error
 
 
 def _projections(path: Path | None) -> pd.DataFrame | None:
@@ -147,21 +158,6 @@ def _projections(path: Path | None) -> pd.DataFrame | None:
   if path is None:
     return None
   return pd.read_csv(path, sep="\t" if path.suffix == ".tsv" else ",")
-
-
-def _adoption(
-  parser: argparse.ArgumentParser, pairs: list[tuple[int | None, str]]
-) -> dict[int | None, str]:
-  """The adopted label per ``d``; a ``d`` given twice is a usage error."""
-  adopt: dict[int | None, str] = {}
-  for d, label in pairs:
-    if d in adopt and adopt[d] != label:
-      parser.error(
-        f"--adopt must name one label per d; got {adopt[d]} and {label} "
-        f"for {'every d' if d is None else f'd = {d}'}"
-      )
-    adopt[d] = label
-  return adopt
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -216,14 +212,16 @@ def main(argv: list[str] | None = None) -> int:
     type=_adopting,
     action="append",
     default=[],
-    metavar="[D=]LABEL",
+    metavar="[PART:][D=]LABEL",
     help=(
-      "Read the arm LABEL, vine-<training>, as the vine at d = D, or at "
-      "every d without its own --adopt when D is left out: such as "
-      "--adopt vine-folds10 --adopt 20=vine-folds20. The study's own vine "
-      "and every other adopted label are left out there, and a cell without "
-      "its adopted label is left out and listed in adoption_refused.csv, "
-      "never read with another training."
+      "Read the arm LABEL, <decomposition>-<training> (vine or svine), as "
+      "its decomposition at d = D in part PART; D or PART left out covers "
+      "every d or part without an entry of its own: such as --adopt "
+      "vine-folds10 --adopt 20=vine-folds20, or --adopt s1:vine-folds10. "
+      "The decomposition's other trainings and the study's own are left "
+      "out there (the TLL vine is kept), and a cell holding it without the "
+      "adopted label is left out and listed in adoption_refused.csv, never "
+      "read with another training."
     ),
   )
   parser.add_argument("--out", type=Path, required=True)
@@ -294,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
       labels,
       arms=args.arms,
       supersede=args.supersede,
-      adopt=_adoption(parser, args.adopt),
+      adopt=args.adopt,
     )
   except ValueError as error:
     parser.error(str(error))
@@ -336,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
       if "d" in frame.columns and not frame.empty:
         d = pd.to_numeric(frame["d"], errors="coerce")
         trained = [
-          "" if pd.isna(v) else collected.vine_training(int(v)) for v in d
+          "" if pd.isna(v) else collected.training_at(int(v)) for v in d
         ]
         tables[name] = frame.assign(vine_training=trained)
     tables["adoption_refused"] = collected.refused
@@ -356,10 +354,9 @@ def main(argv: list[str] | None = None) -> int:
       {"old": str(old), "new": str(new)} for old, new in args.supersede
     ],
     "superseded": collected.superseded.to_dict(orient="records"),
-    "adopt": {
-      "*" if d is None else str(d): label
-      for d, label in collected.adopt.items()
-    },
+    "adopt": [
+      {"label": e.label, "d": e.d, "part": e.part} for e in collected.adopt
+    ],
     "refused": collected.refused.to_dict(orient="records"),
     "tables": sorted(tables),
     **code_provenance(),
