@@ -799,7 +799,7 @@ def _s3_margins(collected: Collected, native: pd.DataFrame) -> pd.DataFrame:
       describe(pits, (*by, "variable"), "sd").assign(quantity="pit_sd")
     )
   frames[0] = frames[0].assign(quantity="margin_kl")
-  return cast("pd.DataFrame", pd.concat(frames, ignore_index=True))
+  return pd.concat(frames, ignore_index=True)
 
 
 #: The quantities of the S3 split of a joint divergence, in table order.
@@ -1054,7 +1054,7 @@ def _member_agreement(s1: Collected, rerun: Collected) -> pd.DataFrame:
     )
   if not frames:
     return pd.DataFrame()
-  return cast("pd.DataFrame", pd.concat(frames, ignore_index=True))
+  return pd.concat(frames, ignore_index=True)
 
 
 def _top(scores: pd.DataFrame) -> pd.DataFrame:
