@@ -222,8 +222,11 @@ class Collected:
         adopts the same, ``""`` otherwise.
     """
     parts = [None, *self.labels()] if not self.sources.empty else [None]
-    labels = {self.adopted(decomposition, d, part) for part in parts}
-    labels.discard(None)
+    labels = {
+      label
+      for part in parts
+      if (label := self.adopted(decomposition, d, part)) is not None
+    }
     if len(labels) != 1:
       return ""
     return next(iter(labels)).partition("-")[2]
