@@ -379,6 +379,7 @@ def test_the_tll_reference_is_an_arm_not_a_cell(
       "s3_smoke",
       "s4_k",
       "s4_pit",
+      "s4_pit5",
       "s4_svine",
       "s5",
     )
@@ -492,7 +493,7 @@ def test_s1s_signature_is_unchanged_by_new_code(name: str) -> None:
   assert config.signature(317) == _S1_SIGNATURE
 
 
-@pytest.mark.parametrize("name", ["s4_k", "s4_pit", "s4_svine"])
+@pytest.mark.parametrize("name", ["s4_k", "s4_pit", "s4_pit5", "s4_svine"])
 def test_the_s4_configs_pair_with_s1s_cells(name: str) -> None:
   """Each S4 cell must face S1's truth, sample, test points and structures.
 
@@ -517,6 +518,30 @@ def test_the_s4_configs_pair_with_s1s_cells(name: str) -> None:
       assert member_seed(cell, s4, 317, decomposition) == member_seed(
         twin, s1, 317, drawn
       )
+
+
+def test_s4s_five_fold_cells_are_its_in_sample_cells_bar_nori_at_d10() -> None:
+  """S4's k = 1 out-of-fold cells must be its in-sample cells at five folds.
+
+  The ablation pairs each in-sample cell with the out-of-fold cell of the
+  same truth; a cell the five-fold config lacked, or one it held beyond them,
+  would leave an arm unpaired. Nori at d = 10 is left out of the five-fold
+  arm only, and its keys are S1's own, so its output directory must be its
+  own.
+  """
+  root = _ROOT / "configs"
+  pit = load_study(root / "study_s4_pit.toml")
+  pit5 = load_study(root / "study_s4_pit5.toml")
+  s1 = load_study(root / "study_s1.toml")
+  wanted = {
+    replace(c, pit_folds=5).key
+    for c in pit.cells()
+    if not (c.backend == "nori" and c.d == 10)
+  }
+  assert {c.key for c in pit5.cells()} == wanted
+  assert len(wanted) == 100
+  assert wanted <= {c.key for c in s1.cells()}
+  assert pit5.signature(317) not in (pit.signature(317), s1.signature(317))
 
 
 def test_s1_runs_its_decided_grid_replicate_major() -> None:
