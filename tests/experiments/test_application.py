@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import math
 from dataclasses import replace
 from pathlib import Path
@@ -735,3 +736,106 @@ def test_an_arm_is_added_to_finished_cells_with_stored_pits(
   assert len(calls) > n
   with pytest.raises(ValueError, match=r"manifest\.json"):
     _run(config, "--add-arm", RECAL, folder="elsewhere")
+
+
+def _collect(
+  config: Path, run: Path, *extra: str, folder: str = "selection"
+) -> Path:
+  out = config.parent / folder
+  argv = ["collect", "--config", str(config), "--run", str(run)]
+  assert cli.main([*argv, "--out", str(out), *extra]) == 0
+  return out
+
+
+def _snapshot(folder: Path) -> dict[str, tuple[int, int]]:
+  return {
+    str(p.relative_to(folder)): (p.stat().st_size, p.stat().st_mtime_ns)
+    for p in folder.rglob("*")
+    if p.is_file()
+  }
+
+
+def test_finished_cells_are_collected_into_another_folder(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """A run with one context length done must be summarized without touching it.
+
+  The collect step of ``run`` needs every cell finished and writes into the
+  run folder; a first read of A1 has one ``L`` done while the other still
+  runs. The selection's finished cells must give the tables and the
+  date-block summaries in a folder of their own, the unfinished cell
+  listed and left out, and the run folder must not change by a byte.
+  """
+  del calls
+  run = _run(config, "--context-lengths", "6")
+  before = _snapshot(run)
+  out = _collect(config, run, "--format", "parquet")
+  assert _snapshot(run) == before
+  selection = json.loads((out / "selection.json").read_text())
+  assert selection["cells_read"] == ["s000_L6"]
+  assert selection["cells_unfinished"] == ["s000_L8"]
+  assert selection["recal"] == "absent"
+  assert set(selection["arms"]) == set(ARMS)
+  scores = pd.read_parquet(out / "log_scores.parquet")
+  assert set(scores["context_length"]) == {6}
+  pd.testing.assert_frame_equal(
+    scores, pd.read_parquet(run / "cells" / "s000_L6" / "log_scores.parquet")
+  )
+  paired = pd.read_parquet(out / "summary_paired.parquet")
+  assert set(paired.loc[paired["score"] == "joint_nll", "reference"]) == (
+    set(ARMS) - {"vine-mixture"}
+  )
+  assert not (out / "summary_paired_recal.parquet").exists()
+  with pytest.raises(ValueError, match="outside the run folder"):
+    cli.main(
+      ["collect", "--config", str(config), "--run", str(run)]
+      + ["--out", str(run / "selection")]
+    )
+
+
+def test_a_collected_selection_pairs_with_recal_where_every_cell_holds_it(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """Recal must enter a selection whole or not at all.
+
+  Where every cell read holds it, the gains over it must be paired by case:
+  each ``arm - recal``, and ``recal - independence``, per context length
+  and per station. Where only some cells hold it, a paired summary would
+  cover other cases for recal than for the other arms, so it must be left
+  out of every table, with a warning, and the selection must say so.
+  """
+  del calls
+  run = _run(config)
+  _run(config, "--context-lengths", "6", "--add-arm", RECAL)
+  out = _collect(config, run, "--context-lengths", "6")
+  selection = json.loads((out / "selection.json").read_text())
+  assert selection["recal"] == "included"
+  assert selection["recal_cells"] == 1
+  scores = pd.read_parquet(out / "log_scores.parquet")
+  wide = scores.pivot(index="issue", columns="arm", values="joint_nll")
+  paired = pd.read_parquet(out / "summary_paired_recal.parquet").set_index(
+    ["minuend", "subtrahend"]
+  )
+  assert set(paired.index) == {
+    *((arm, RECAL) for arm in ARMS if arm != "independence"),
+    (RECAL, "independence"),
+  }
+  for (minuend, subtrahend), row in paired.iterrows():
+    diff = wide[minuend] - wide[subtrahend]
+    assert row["mean"] == pytest.approx(diff.mean())
+    assert row["low"] <= row["mean"] <= row["high"]
+    assert row["n_cases"] == _N_TEST
+  station = pd.read_parquet(out / "summary_station_recal.parquet")
+  vine = station[station["minuend"] == "vine-mixture"]
+  assert vine["diff"].to_numpy() == pytest.approx(
+    [(wide["vine-mixture"] - wide[RECAL]).mean()]
+  )
+
+  out = _collect(config, run, folder="both")
+  selection = json.loads((out / "selection.json").read_text())
+  assert selection["recal"] == "left out"
+  assert selection["recal_cells"] == 1
+  scores = pd.read_parquet(out / "log_scores.parquet")
+  assert set(scores["arm"]) == set(ARMS)
+  assert set(scores["context_length"]) == {6, 8}
+  assert not (out / "summary_paired_recal.parquet").exists()

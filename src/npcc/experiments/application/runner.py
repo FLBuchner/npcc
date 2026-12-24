@@ -650,6 +650,132 @@ def add_arms(
   return added
 
 
+def collect_cells(
+  cfg: ApplicationConfig,
+  run_dir: Path,
+  *,
+  stations: tuple[int, ...] | None = None,
+  fmt: str = "parquet",
+) -> tuple[dict[str, pd.DataFrame], dict[str, object]]:
+  """Read the finished cells of a selection, writing nothing in ``run_dir``.
+
+  The selection is every cell of ``stations`` at the configured context
+  lengths, as :func:`application_cells` lists them; its finished cells, those
+  with a ``DONE`` marker, are read and the others left out and listed. The
+  recalibrated independence copula, an arm added later
+  (:func:`add_arms`), enters where every finished cell read holds it; where
+  only some do, its rows are left out of every cell, with a warning, so that
+  every arm read covers the same cases.
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings the run was computed under; its signature must match the
+      run's ``manifest.json``.
+  run_dir : pathlib.Path
+      The run folder.
+  stations : tuple of int, optional
+      The stations; as in :func:`application_cells`.
+  fmt : str, default="parquet"
+      The format of the cells' tables, ``"parquet"`` or ``"csv"``.
+
+  Returns
+  -------
+  tables : dict of str to pandas.DataFrame
+      The finished cells' rows, one table per entry of :data:`TABLES`.
+  selection : dict
+      What was read: the run folder and signature, the cells read and those
+      left out unfinished, the arms of ``log_scores``, and ``recal``, one of
+      ``"included"``, ``"absent"`` or ``"left out"``, with the number of
+      cells read that hold it.
+
+  Raises
+  ------
+  ValueError
+      If ``run_dir`` holds no manifest or one of another signature, or no
+      cell of the selection is finished.
+  """
+  path = run_dir / "manifest.json"
+  if not path.is_file():
+    raise ValueError(
+      f"collect_cells must find the run's manifest.json in {run_dir}; got "
+      "none. Point --run at a run folder."
+    )
+  expected = signature(cfg)
+  if json.loads(path.read_text()).get("signature") != expected:
+    raise ValueError(
+      f"the run in {run_dir} must have been computed under these settings "
+      "to be collected; its manifest holds another signature. Pass the "
+      "configuration and --backend the run used."
+    )
+  cells = application_cells(cfg, stations)
+  done = [c for c in cells if (run_dir / "cells" / c.key / "DONE").exists()]
+  missing = [c.key for c in cells if c not in done]
+  if not done:
+    raise ValueError(
+      f"collect_cells must find a finished cell among the {len(cells)} "
+      f"selected in {run_dir}; got none"
+    )
+  parts: dict[str, list[pd.DataFrame]] = {name: [] for name in TABLES}
+  holding = 0
+  for cell in done:
+    frames = {
+      name: read_table(run_dir / "cells" / cell.key / name, fmt)
+      for name in TABLES
+    }
+    scores = frames["log_scores"]
+    holding += bool(not scores.empty and (scores["arm"] == RECAL).any())
+    for name, frame in frames.items():
+      if not frame.empty:
+        parts[name].append(frame)
+  tables: dict[str, pd.DataFrame] = {}
+  for name, frames in parts.items():
+    frame = (
+      pd.concat(frames, ignore_index=True).infer_objects()
+      if frames
+      else pd.DataFrame()
+    )
+    tables[name] = (
+      sorted_frame(frame, _ORDER[name]) if name in _ORDER else frame
+    )
+  if holding == len(done):
+    recal = "included"
+  elif holding == 0:
+    recal = "absent"
+  else:
+    recal = "left out"
+    logs = tables["log_scores"]
+    tables["log_scores"] = logs[logs["arm"] != RECAL].reset_index(drop=True)
+    logger.warning(
+      "the %s arm is left out: %d of the %d cells read hold it",
+      RECAL,
+      holding,
+      len(done),
+    )
+  arms = [str(a) for a in tables["log_scores"]["arm"].unique()]
+  logger.info(
+    "collected %d of %d selected cells from %s (%d unfinished left out); "
+    "arms %s",
+    len(done),
+    len(cells),
+    run_dir,
+    len(missing),
+    ", ".join(arms),
+  )
+  selection: dict[str, object] = {
+    "run": str(run_dir),
+    "signature": expected,
+    "context_lengths": list(cfg.context_lengths),
+    "cells_selected": len(cells),
+    "cells_read": [c.key for c in done],
+    "cells_unfinished": missing,
+    "arms": arms,
+    "recal": recal,
+    "recal_cells": holding,
+  }
+  return tables, selection
+
+
 def summarize_timing(timing: pd.DataFrame) -> pd.DataFrame:
   """Seconds per step, summed over a cell's variables, across cells.
 

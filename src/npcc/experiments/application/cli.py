@@ -13,6 +13,14 @@ finished cell of ``--out`` that lacks it, from the PITs the cell stored
 other cell; ``--shard`` splits those cells too. The same command with
 ``--resume`` and without ``--add-arm`` then writes the tables, the added arm
 among the others. The flag does not enter the run's signature.
+
+``collect --run RUN --out OUT`` writes the same tables and summaries for the
+finished cells of a selection -- ``--stations`` and ``--context-lengths`` --
+of the run in ``RUN``, before every cell is done, into ``OUT``, writing
+nothing in ``RUN`` (:func:`~npcc.experiments.application.runner.
+collect_cells`). ``OUT/selection.json`` lists the cells and arms read; the
+recalibrated independence copula enters where every cell read holds it and
+is left out, with a warning, where only some do.
 """
 
 from __future__ import annotations
@@ -21,19 +29,33 @@ import argparse
 import json
 import logging
 import sys
+from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
-from npcc.experiments._study import _shard, replace_text, start, write_tables
+from npcc.experiments._study import (
+  _shard,
+  code_provenance,
+  replace_text,
+  start,
+  write_tables,
+)
 from npcc.experiments.application.config import load_config
 from npcc.experiments.application.data import fetch_data
 from npcc.experiments.application.runner import (
   ADDABLE,
   add_arms,
+  collect_cells,
   preflight,
   run_application,
   summarize_timing,
 )
-from npcc.experiments.application.scores import summarize
+from npcc.experiments.application.scores import summarize, summarize_recal
+
+if TYPE_CHECKING:
+  import pandas as pd
+
+  from npcc.experiments.application.config import ApplicationConfig
 
 logger = logging.getLogger("npcc.experiments")
 
@@ -69,7 +91,10 @@ def build_parser() -> argparse.ArgumentParser:
   fetch = stages.add_parser("fetch", help="download and verify the data")
   check = stages.add_parser("preflight", help="check every cell's warm-up")
   run = stages.add_parser("run", help="fit and score every cell")
-  for sub in (fetch, check, run):
+  gather = stages.add_parser(
+    "collect", help="write the tables of a run's finished cells elsewhere"
+  )
+  for sub in (fetch, check, run, gather):
     sub.add_argument(
       "--config", required=True, type=Path, help="The application TOML."
     )
@@ -83,7 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
     action="store_true",
     help="Check the files already in the data folder; download nothing.",
   )
-  for sub in (check, run):
+  for sub in (check, run, gather):
     sub.add_argument(
       "--backend",
       default=None,
@@ -102,6 +127,26 @@ def build_parser() -> argparse.ArgumentParser:
       help="Context lengths L, over the configured ones.",
     )
   run.add_argument("--out", required=True, type=Path, help="The run folder.")
+  gather.add_argument(
+    "--run",
+    dest="run_dir",
+    required=True,
+    type=Path,
+    help="The run folder to read; nothing is written in it.",
+  )
+  gather.add_argument(
+    "--out",
+    required=True,
+    type=Path,
+    help="The folder the tables go to, outside the run folder.",
+  )
+  gather.add_argument(
+    "--format",
+    dest="fmt",
+    default="parquet",
+    choices=["csv", "parquet"],
+    help="The format of the run's tables, which the output keeps.",
+  )
   run.add_argument(
     "--device", default=None, help="The device, over the configuration's."
   )
@@ -196,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
       print(line)
     print("preflight passed")
     return 0
+  if args.stage == "collect":
+    return _collect(args, cfg, stations)
   args.base_seed = cfg.base_seed
   run = start(args)
   if args.add_arm:
@@ -218,16 +265,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     return 0
   write_tables(tables, run.out, run.fmt)
-  write_tables(
-    {
-      **summarize(
-        tables["log_scores"], tables["draw_scores"], tables["margins"]
-      ),
-      "summary_timing": summarize_timing(tables["timing"]),
-    },
-    run.out,
-    run.fmt,
-  )
+  write_tables(_summaries(tables), run.out, run.fmt)
   echo = {
     "application": cfg.echo(),
     "run": {
@@ -240,6 +278,56 @@ def main(argv: list[str] | None = None) -> int:
   }
   replace_text(run.out / "config.json", json.dumps(echo, indent=2))
   logger.info("Wrote the application's tables to %s", run.out)
+  return 0
+
+
+def _summaries(tables: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
+  """The summary tables of collected cells; the recal ones where it is in."""
+  out = {
+    **summarize(tables["log_scores"], tables["draw_scores"], tables["margins"]),
+    "summary_timing": summarize_timing(tables["timing"]),
+  }
+  for name, frame in summarize_recal(tables["log_scores"]).items():
+    if not frame.empty:
+      out[name] = frame
+  return out
+
+
+def _collect(
+  args: argparse.Namespace,
+  cfg: ApplicationConfig,
+  stations: tuple[int, ...] | None,
+) -> int:
+  """Write a selection's finished cells' tables to ``--out``."""
+  logging.basicConfig(
+    level=args.log_level,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+  )
+  run_dir, out = args.run_dir.resolve(), args.out.resolve()
+  if out == run_dir or run_dir in out.parents:
+    raise ValueError(
+      f"--out must lie outside the run folder {run_dir}; got {out}"
+    )
+  tables, selection = collect_cells(
+    cfg, run_dir, stations=stations, fmt=args.fmt
+  )
+  out.mkdir(parents=True, exist_ok=True)
+  write_tables(tables, out, args.fmt)
+  write_tables(_summaries(tables), out, args.fmt)
+  record = {
+    "written": datetime.now().astimezone().isoformat(timespec="seconds"),
+    **selection,
+    "stations": None if stations is None else list(stations),
+    "backend": cfg.backend,
+    **code_provenance(),
+  }
+  replace_text(out / "selection.json", json.dumps(record, indent=2))
+  logger.info(
+    "Wrote the tables of %d cells to %s; the recal arm is %s",
+    len(cast("list[str]", selection["cells_read"])),
+    out,
+    selection["recal"],
+  )
   return 0
 
 

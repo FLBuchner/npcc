@@ -414,3 +414,99 @@ def summarize(
     "summary_paired": paired,
     "summary_margins": pd.DataFrame(rows),
   }
+
+
+#: The recalibrated independence copula, the arm :func:`summarize_recal`
+#: pairs every other with.
+RECAL = "recal"
+
+
+def summarize_recal(log_scores: pd.DataFrame) -> dict[str, pd.DataFrame]:
+  """The log-score gains over the recalibrated independence copula.
+
+  Each difference is paired within a case, station and test issue, as
+  :func:`summarize` pairs the primary arm. Every arm but the independence
+  copula is put first, ``arm - recal``, so that a negative difference is a
+  gain over recal; the independence copula is put second, ``recal -
+  independence``, the gain of recal over it.
+
+  Parameters
+  ----------
+  log_scores : pandas.DataFrame
+      One row per station, context length, test issue and arm, with its
+      ``joint_nll``; :data:`RECAL` among the arms.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``summary_paired_recal``: per context length, ``minuend``,
+      ``subtrahend``, ``n_cases`` and the difference's mean with its
+      date-block interval (:func:`date_block_interval`).
+      ``summary_station_recal``: per station and context length, the same
+      differences averaged over the station's test issues. Both are empty
+      when no case holds :data:`RECAL`.
+
+  Raises
+  ------
+  ValueError
+      If a case is repeated, or the arms do not cover the same cases.
+  """
+  if RECAL not in set(log_scores["arm"]):
+    return {
+      "summary_paired_recal": pd.DataFrame(),
+      "summary_station_recal": pd.DataFrame(),
+    }
+  if (
+    log_scores.duplicated([*CASE, "arm"]).any()
+    or (log_scores.groupby(CASE).size() != log_scores["arm"].nunique()).any()
+  ):
+    raise ValueError(
+      f"The {RECAL} arm and all others must cover identical cases, once each"
+    )
+  wide = log_scores.pivot_table(
+    index=CASE, columns="arm", values="joint_nll", aggfunc="first"
+  )
+  pairs = [
+    (arm, RECAL) if arm != "independence" else (RECAL, arm)
+    for arm in wide.columns
+    if arm != RECAL
+  ]
+  rows: list[dict[str, object]] = []
+  station_parts: list[pd.DataFrame] = []
+  for length, cell in wide.groupby(level="context_length"):
+    stations = cell.index.get_level_values("station").to_numpy()
+    issues = cell.index.get_level_values("issue").to_numpy()
+    for minuend, subtrahend in pairs:
+      diff = (cell[minuend] - cell[subtrahend]).to_numpy()
+      mean, low, high = date_block_interval(stations, issues, diff)
+      rows.append(
+        {
+          "context_length": length,
+          "minuend": minuend,
+          "subtrahend": subtrahend,
+          "n_cases": len(diff),
+          "mean": mean,
+          "low": low,
+          "high": high,
+        }
+      )
+      per_station = (
+        pd.Series(diff, index=pd.Index(stations, name="station"))
+        .groupby(level="station")
+        .mean()
+      )
+      station_parts.append(
+        pd.DataFrame(
+          {
+            "station": per_station.index,
+            "context_length": length,
+            "minuend": minuend,
+            "subtrahend": subtrahend,
+            "diff": per_station.to_numpy(),
+          }
+        )
+      )
+  return {
+    "summary_paired_recal": pd.DataFrame(rows),
+    "summary_station_recal": pd.concat(station_parts, ignore_index=True),
+  }
