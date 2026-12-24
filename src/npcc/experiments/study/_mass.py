@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -31,7 +32,14 @@ import torch
 
 from npcc.core import RosenblattVinecop, mixture_log_density
 
-__all__ = ["importance_row", "sampler_mass", "truth_mass"]
+__all__ = [
+  "SamplerDraws",
+  "importance_row",
+  "mass_rows",
+  "sampler_draws",
+  "sampler_mass",
+  "truth_mass",
+]
 
 
 def importance_row(log_ratio: torch.Tensor) -> dict[str, float]:
@@ -65,14 +73,40 @@ def importance_row(log_ratio: torch.Tensor) -> dict[str, float]:
   }
 
 
-def sampler_mass(
+class SamplerDraws(NamedTuple):
+  """Draws of a mixture's sampler and every member's log densities there.
+
+  Attributes
+  ----------
+  u : torch.Tensor, shape (m, d)
+      The draws, on the CPU.
+  chosen : torch.Tensor, shape (m,)
+      The member each was drawn from.
+  averaged : torch.Tensor, shape (k, m)
+      Each member's averaged log density ``log p_k``.
+  sampled : torch.Tensor, shape (k, m)
+      Each member's one-direction log density ``log q_k``, in its sampler's
+      order.
+  alternate : torch.Tensor, shape (k, m)
+      Each member's one-direction log density ``log r_k``, in the alternate
+      order.
+  """
+
+  u: torch.Tensor
+  chosen: torch.Tensor
+  averaged: torch.Tensor
+  sampled: torch.Tensor
+  alternate: torch.Tensor
+
+
+def sampler_draws(
   members: Sequence[RosenblattVinecop],
   m: int,
   *,
   x: torch.Tensor | None = None,
   seed: int = 0,
-) -> pd.DataFrame:
-  """The averaged vine's mass, from ``m`` draws of its own sampler.
+) -> SamplerDraws:
+  """Draw ``m`` times from the members' mixture and evaluate every member.
 
   Draw ``i`` is made at covariate row ``x[i]``, by a member chosen uniformly
   at random, from that member's sampler.
@@ -90,13 +124,8 @@ def sampler_mass(
 
   Returns
   -------
-  pandas.DataFrame
-      One row per member, ``member`` its position as a string, then one
-      with ``member = "mixture"``. Each holds ``mass``, ``mass_se``,
-      ``log_mass`` and ``mass_ess_share`` of the averaged density's ratio
-      ``p / q``, and ``control``, ``control_se``, ``log_control`` and
-      ``control_ess_share`` of the alternate order's ``r / q``, whose mean
-      is one.
+  SamplerDraws
+      The draws and the three log densities of every member at each.
 
   Raises
   ------
@@ -133,7 +162,35 @@ def sampler_mass(
     alternate.append(
       torch.where(other, u_given_v, v_given_u).sum(dim=0).detach().cpu()
     )
-  p_k, q_k, r_k = (torch.stack(v) for v in (averaged, sampled, alternate))
+  return SamplerDraws(
+    u=draws.detach().cpu(),
+    chosen=chosen,
+    averaged=torch.stack(averaged),
+    sampled=torch.stack(sampled),
+    alternate=torch.stack(alternate),
+  )
+
+
+def mass_rows(drawn: SamplerDraws) -> pd.DataFrame:
+  """Each member's and the mixture's mass and control, from their draws.
+
+  Parameters
+  ----------
+  drawn : SamplerDraws
+      From :func:`sampler_draws`.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per member, ``member`` its position as a string, then one
+      with ``member = "mixture"``. Each holds ``mass``, ``mass_se``,
+      ``log_mass``, ``log_mass_se`` (the delta method's) and
+      ``mass_ess_share`` of the averaged density's ratio ``p / q``, and the
+      same, named ``control``, of the alternate order's ``r / q``, whose
+      mean is one.
+  """
+  p_k, q_k, r_k = drawn.averaged, drawn.sampled, drawn.alternate
+  k, m = int(p_k.shape[0]), int(p_k.shape[1])
   q = mixture_log_density(q_k)
   units: list[tuple[str, torch.Tensor, torch.Tensor]] = [
     (str(j), p_k[j], r_k[j]) for j in range(k)
@@ -141,22 +198,46 @@ def sampler_mass(
   units.append(("mixture", mixture_log_density(p_k), mixture_log_density(r_k)))
   rows_out: list[dict[str, object]] = []
   for member, p, r in units:
-    mass, control = importance_row(p - q), importance_row(r - q)
-    rows_out.append(
-      {
-        "member": member,
-        "draws": m,
-        "mass": mass["mean"],
-        "mass_se": mass["se"],
-        "log_mass": mass["log_mean"],
-        "mass_ess_share": mass["ess_share"],
-        "control": control["mean"],
-        "control_se": control["se"],
-        "log_control": control["log_mean"],
-        "control_ess_share": control["ess_share"],
-      }
-    )
+    row: dict[str, object] = {"member": member, "draws": m}
+    for name, log_ratio in (("mass", p - q), ("control", r - q)):
+      est = importance_row(log_ratio)
+      row[name] = est["mean"]
+      row[f"{name}_se"] = est["se"]
+      row[f"log_{name}"] = est["log_mean"]
+      row[f"log_{name}_se"] = est["se"] / est["mean"]
+      row[f"{name}_ess_share"] = est["ess_share"]
+    rows_out.append(row)
   return pd.DataFrame(rows_out)
+
+
+def sampler_mass(
+  members: Sequence[RosenblattVinecop],
+  m: int,
+  *,
+  x: torch.Tensor | None = None,
+  seed: int = 0,
+) -> pd.DataFrame:
+  """The averaged vine's mass, from ``m`` draws of its own sampler.
+
+  :func:`sampler_draws`, then :func:`mass_rows`.
+
+  Parameters
+  ----------
+  members : sequence of RosenblattVinecop
+      The fitted members of a mixture, or one vine.
+  m : int
+      The number of draws.
+  x : torch.Tensor, shape (m, p), or None, optional
+      One covariate row per draw; ``None`` for an unconditional vine.
+  seed : int, default=0
+      Seeds the members chosen and every draw.
+
+  Returns
+  -------
+  pandas.DataFrame
+      As :func:`mass_rows`.
+  """
+  return mass_rows(sampler_draws(members, m, x=x, seed=seed))
 
 
 def truth_mass(log_ratio: np.ndarray | torch.Tensor) -> dict[str, float]:

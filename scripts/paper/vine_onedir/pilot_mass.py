@@ -14,7 +14,10 @@ whose mean is one). The mass is also estimated under the truth, from the
 same members' averaged density at the true transforms of the same test
 points, as the study's summaries estimate it.
 
-Only the first ``--draws`` test points are evaluated. Nothing is written
+Only the first ``--draws`` test points are evaluated. Beside RESULT.csv,
+RESULT.npz keeps every draw, the member it came from and every member's
+averaged, sampler-order and alternate-order log densities there, and the
+members' averaged log densities and the truth's at the true transforms. Nothing is written
 under DIR, which may be a read-only copy; a cell computed before copula
 data were stored needs ``--refit-margins``, which fits its margins again
 from its seeds.
@@ -32,13 +35,15 @@ from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
+import numpy as np
 import pandas as pd
 import torch
 
 from npcc.core import RosenblattVinecop, mixture_log_density
 from npcc.core._placement import resolve_device
 from npcc.experiments.study import runner
-from npcc.experiments.study._mass import sampler_mass, truth_mass
+from npcc.experiments._study import code_provenance
+from npcc.experiments.study._mass import mass_rows, sampler_draws, truth_mass
 from npcc.experiments.study.config import load_study
 
 
@@ -102,7 +107,8 @@ def main() -> int:
   start = time.perf_counter()
   x = fitted.on_device(fitted.test.x)
   members = cast("list[RosenblattVinecop]", arm.members)
-  frame = sampler_mass(members, m, x=x, seed=args.seed)
+  drawn = sampler_draws(members, m, x=x, seed=args.seed)
+  frame = mass_rows(drawn)
   if device.type == "cuda":
     torch.cuda.synchronize(device)
   sampler_seconds = time.perf_counter() - start
@@ -113,7 +119,13 @@ def main() -> int:
   frame["truth_mass"] = [t["mean"] for t in truths]
   frame["truth_mass_se"] = [t["se"] for t in truths]
   frame["truth_log_mass"] = [t["log_mean"] for t in truths]
+  frame["truth_log_mass_se"] = [t["se"] / t["mean"] for t in truths]
   frame["truth_ess_share"] = [t["ess_share"] for t in truths]
+  frame["truth_ess"] = frame["truth_ess_share"] * m
+  frame["mass_ess"] = frame["mass_ess_share"] * m
+  frame["control_ess"] = frame["control_ess_share"] * m
+  commit = code_provenance()["npcc_commit"]
+  frame["commit"] = commit
   frame.insert(0, "key", cell.key)
   frame.insert(1, "d", cell.d)
   frame.insert(2, "arm", spec.label)
@@ -132,18 +144,38 @@ def main() -> int:
     "ess": mixture["mass_ess_share"] >= 0.10,
     "control": 0.95 <= mixture["control"] <= 1.05,
   }
+  verdicts = {k: "ok" if v else "FAIL" for k, v in checks.items()}
   if cell.d == 5:
-    gap = abs(mixture["log_mass"] - mixture["truth_log_mass"])
-    checks["truth"] = gap <= 0.03
+    # The truth estimate counts only where it is itself estimable.
+    if mixture["truth_ess_share"] < 0.10:
+      verdicts["truth"] = "not countable"
+      checks["truth"] = False
+    else:
+      gap = abs(mixture["log_mass"] - mixture["truth_log_mass"])
+      checks["truth"] = gap <= 0.03
+      verdicts["truth"] = "ok" if checks["truth"] else "FAIL"
   frame["pass"] = all(checks.values())
-  frame["checks"] = ",".join(
-    f"{k}={'ok' if v else 'FAIL'}" for k, v in checks.items()
-  )
+  frame["checks"] = ",".join(f"{k}={v}" for k, v in verdicts.items())
   args.out.parent.mkdir(parents=True, exist_ok=True)
   frame.to_csv(args.out, index=False)
+  # Every draw's log densities, and the truth side's, for recomputation.
+  np.savez(
+    args.out.with_suffix(".npz"),
+    commit=np.array(commit or ""),
+    key=np.array(cell.key),
+    u=drawn.u.numpy(),
+    x=fitted.test.x.numpy(),
+    chosen=drawn.chosen.numpy(),
+    averaged=drawn.averaged.numpy(),
+    sampled=drawn.sampled.numpy(),
+    alternate=drawn.alternate.numpy(),
+    u_true=fitted.test.u_true.numpy(),
+    true_pit_averaged=arm.true_pit_logs.numpy(),
+    true_copula_logpdf=fitted.test.true_copula_logpdf.numpy(),
+  )
   with pd.option_context("display.width", 250, "display.max_columns", 40):
     print(frame.round(4).to_string(index=False))
-  print("PASS" if all(checks.values()) else "FAIL", checks)
+  print("PASS" if all(checks.values()) else "FAIL", verdicts, "commit", commit)
   return 0
 
 
