@@ -221,6 +221,11 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
   # raise rather than reaching the leaves, which all declare `x`.
   supports_covariates: bool = True
 
+  #: Where :meth:`pdf` leaves the two directional densities it averaged, one
+  #: ``(v_given_u, u_given_v)`` entry per call; ``None`` keeps nothing. Only
+  #: a view from :meth:`_recording` sets it.
+  _directions: list[tuple[torch.Tensor, torch.Tensor]] | None = None
+
   def __init__(self, controls: ControlsLike | None = None) -> None:
     self._apply_controls(bicop_controls(controls))
 
@@ -258,6 +263,20 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
     """Return a view sharing the fitted margins in opposite directions."""
     view = copy(self)
     view.v_given_ux_, view.u_given_vx_ = self.u_given_vx_, self.v_given_ux_
+    return view
+
+  def _recording(
+    self, sink: list[tuple[torch.Tensor, torch.Tensor]]
+  ) -> Self:
+    """Return a view sharing the fitted margins that records its directions.
+
+    Each density the view evaluates appends the two directional densities it
+    averaged to ``sink``, read off the backend pass the average needs, so a
+    caller can have both from one evaluation. The view computes everything
+    else exactly as this pair does.
+    """
+    view = copy(self)
+    view._directions = sink
     return view
 
   def _make_distribution(self, batch_size: int | None) -> ConditionalMargin:
@@ -569,6 +588,8 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
 
     with torch.inference_mode():
       v_given_u, u_given_v = self._directional_pdfs(uv, x)
+      if self._directions is not None:
+        self._directions.append((v_given_u, u_given_v))
       unprojected = self._mean_density(v_given_u, u_given_v)
 
       out: dict[int | None, torch.Tensor] = {}

@@ -11,7 +11,8 @@ the covariates and fit nonparametric (TLL) pair copulas to score edges.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, ClassVar, Self, cast
+from copy import copy
+from typing import TYPE_CHECKING, ClassVar, NamedTuple, Self, cast
 
 import numpy as np
 import pyvinecopulib as pv
@@ -100,6 +101,14 @@ def weighted_random_structure(u: torch.Tensor, seed: int) -> RVineStructure:
   # pyvinecopulib's compiled `Vinecop` is untyped here.
   drawn = pv.Vinecop.from_data(data, controls=controls).structure
   return cast("RVineStructure", drawn)
+
+
+class _Edge(NamedTuple):
+  """One edge's variables: its pair arguments' and its conditioning set."""
+
+  first: int
+  second: int
+  given: frozenset[int]
 
 
 class _TrainingPair:
@@ -590,6 +599,198 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
         "RosenblattVinecop must be fitted before it is evaluated; call fit."
       )
     return torch.stack([pair.fitted_logpdf() for pair in pairs]).sum(dim=0)
+
+  def logpdf_by_direction(
+    self,
+    u: np.ndarray | torch.Tensor,
+    /,
+    *,
+    x: torch.Tensor | None = None,
+  ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """The log density, and every edge's two directional log densities.
+
+    Each pair's density is the average of its two Rosenblatt directions (see
+    :meth:`~npcc.core.bicop.RosenblattBicop.pdf_by_direction`), so the vine's
+    product of them is not normalized for ``d >= 3``. A product taking one
+    direction per edge is, when the directions follow a valid order in which
+    the variables can be drawn: :meth:`simulate` and
+    :meth:`inverse_rosenblatt` invert every edge's first argument given its
+    second, so the product of those directions,
+    ``u_given_v.sum(dim=0)``, is the density of the vine's own draws.
+    :meth:`peeling_directions` picks the directions of another order.
+
+    One evaluation gives all three: the cascade is :meth:`logpdf`'s own, each
+    pair recording the two directional densities its average was made of.
+    The first value is therefore exactly what :meth:`logpdf` returns. The
+    directional densities are read before any Sinkhorn projection.
+
+    Parameters
+    ----------
+    u : array, shape (n, d), dtype float
+        Pseudo-observations.
+    x : torch.Tensor, shape (n, p), or None, optional
+        External covariates.
+
+    Returns
+    -------
+    logpdf : torch.Tensor, shape (n,)
+        The vine's log density, as :meth:`logpdf` computes it.
+    v_given_u : torch.Tensor, shape (n_edges, n)
+        Each edge's ``log f(second | first)``: its second pair argument
+        given its first, conditioning set and covariates. The edges run tree
+        by tree, and edge by edge within a tree, as :meth:`peeling_directions`
+        orders them.
+    u_given_v : torch.Tensor, shape (n_edges, n)
+        Each edge's ``log f(first | second)``.
+
+    Raises
+    ------
+    RuntimeError
+        If the vine has not been fitted.
+    """
+    if not any(self.pair_copulas):
+      raise RuntimeError(
+        "RosenblattVinecop must be fitted before it is evaluated; call fit."
+      )
+    sinks: list[list[list[tuple[torch.Tensor, torch.Tensor]]]] = [
+      [[] for _ in row] for row in self.pair_copulas
+    ]
+    view = copy(self)
+    view.pair_copulas = [
+      [pair._recording(sink) for pair, sink in zip(row, row_sinks, strict=True)]
+      for row, row_sinks in zip(self.pair_copulas, sinks, strict=True)
+    ]
+    logpdf = view.logpdf(u, x=x)
+    recorded = [sink for row in sinks for sink in row]
+    if any(len(sink) != 1 for sink in recorded):
+      raise RuntimeError(
+        "RosenblattVinecop.logpdf_by_direction must see one density per "
+        f"edge; got {[len(sink) for sink in recorded]} evaluations."
+      )
+    v_given_u = torch.log(torch.stack([sink[0][0] for sink in recorded]))
+    u_given_v = torch.log(torch.stack([sink[0][1] for sink in recorded]))
+    return logpdf, v_given_u, u_given_v
+
+  def _edges(self) -> list[_Edge]:
+    """Every edge's variables, in :meth:`logpdf_by_direction`'s order."""
+    s = self.structure
+    edges: list[_Edge] = []
+    for tree in range(self.trunc_lvl):
+      for edge in range(self.d - tree - 1):
+        edges.append(
+          _Edge(
+            first=int(self.order[edge]),
+            second=int(s.struct_array(tree, edge)),
+            given=frozenset(int(s.struct_array(t, edge)) for t in range(tree)),
+          )
+        )
+    return edges
+
+  def peeling_directions(
+    self, removal: Sequence[int] | None = None
+  ) -> torch.Tensor:
+    """Which direction each edge's density takes along a removal order.
+
+    A vine's variables can be drawn in several orders. Read backward, an
+    order removes one variable at a time, each a conditioned variable of no
+    remaining edge's conditioning set; the edges it removes with it are those
+    it is conditioned in, and each contributes the density of the removed
+    variable given its partner. Along such an order the product of the
+    chosen directions integrates to one, as a conditional density is
+    integrated out at each step.
+
+    Parameters
+    ----------
+    removal : sequence of int, or None, optional
+        The variables, labeled as in :attr:`order`, in the order they are
+        removed: the reverse of the order they are drawn in. ``None`` is the
+        order of :meth:`simulate`, which removes ``order[0]`` first.
+
+    Returns
+    -------
+    torch.Tensor, shape (n_edges,), dtype bool
+        ``True`` where an edge takes ``u_given_v`` of
+        :meth:`logpdf_by_direction`, its first argument given its second;
+        ``False`` where it takes ``v_given_u``.
+
+    Raises
+    ------
+    ValueError
+        If ``removal`` is not a permutation of the variables, or removes a
+        variable while an edge it does not belong to still conditions on it.
+    """
+    order = [int(v) for v in self.order]
+    removal = order if removal is None else [int(v) for v in removal]
+    if sorted(removal) != sorted(order):
+      raise ValueError(
+        f"removal must be a permutation of the variables {sorted(order)}; "
+        f"got {removal}"
+      )
+    edges = self._edges()
+    reverse = [False] * len(edges)
+    remaining = set(range(len(edges)))
+    for variable in removal:
+      mine = {
+        i for i in remaining if variable in (edges[i].first, edges[i].second)
+      }
+      remaining -= mine
+      blocking = [i for i in remaining if variable in edges[i].given]
+      if blocking:
+        raise ValueError(
+          f"removal must remove a variable no remaining edge conditions on; "
+          f"got {variable} in {removal}, still in the conditioning set of "
+          f"edge {edges[blocking[0]]}"
+        )
+      for i in mine:
+        reverse[i] = edges[i].first == variable
+    return torch.tensor(reverse, dtype=torch.bool)
+
+  def alternate_removal(self) -> list[int]:
+    """The removal order opposite to the sampler's at every step.
+
+    A vine on the variables not yet removed has one edge in its last tree,
+    and either of that edge's conditioned variables can be removed next.
+    :meth:`simulate` removes the one it draws last; this removes the one it
+    draws first, then repeats on the vine that is left. It is a valid order
+    for :meth:`peeling_directions`, and differs from the sampler's wherever
+    the vine has a choice, so the product of its directions is a second
+    normalized density of the same pairs.
+
+    Returns
+    -------
+    list of int
+        The variables in the order they are removed, labeled as in
+        :attr:`order`.
+
+    Raises
+    ------
+    ValueError
+        If the vine is truncated, so that its last tree has no single edge.
+    """
+    if self.trunc_lvl != self.d - 1:
+      raise ValueError(
+        f"alternate_removal must be given an untruncated vine; got "
+        f"trunc_lvl {self.trunc_lvl} on {self.d} variables."
+      )
+    # The sampler draws the variable at position d - 1 of the order first
+    # and removes the one at position 0 first.
+    position = {int(v): k for k, v in enumerate(self.order)}
+    edges = self._edges()
+    remaining = set(range(len(edges)))
+    variables = set(position)
+    removal: list[int] = []
+    while remaining:
+      top = edges[max(remaining, key=lambda i: len(edges[i].given))]
+      variable = max(top.first, top.second, key=position.__getitem__)
+      removal.append(variable)
+      variables.discard(variable)
+      remaining = {
+        i for i in remaining if variable not in (edges[i].first, edges[i].second)
+      }
+    removal.extend(sorted(variables, key=position.__getitem__))
+    # Refuses an order that is not valid, which the rule above never makes.
+    self.peeling_directions(removal)
+    return removal
 
   def get_pair_copula(
     self,
