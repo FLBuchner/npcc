@@ -1985,18 +1985,33 @@ def _write_whole(frame: pd.DataFrame, base: Path, fmt: str) -> None:
   os.replace(partial.with_suffix(suffix), base.with_suffix(suffix))
 
 
+#: The columns of a ``scores`` row that describe the score, not the arm.
+SCORE_COLUMNS: tuple[str, ...] = ("k", "metric", "n_test", "value", "se")
+
+
 def _arm_records(cell_dir: Path, fmt: str) -> pd.DataFrame:
-  """A finished cell's ``arms`` table; one built from its ``scores`` for a
-  cell written before that table existed, every arm in it done."""
+  """A finished cell's ``arms`` table, as the current code writes it.
+
+  A cell written before that table existed gets one built from its
+  ``scores``: one row per arm, with the cell's axes, every arm done and
+  fitted with the cell. A table written before the ``margins`` column
+  existed reads each arm's margins from ``added``: an arm added later was
+  fitted on the stored margins, any other with the cell's own.
+  """
   arms = read_table(cell_dir / "arms", fmt)
-  if not arms.empty:
-    return arms
-  scores = read_table(cell_dir / "scores", fmt)
-  if scores.empty:
-    return pd.DataFrame(columns=["decomposition", "copula_backend", "status"])
-  pairs = scores[["decomposition", "copula_backend"]].drop_duplicates()
-  done = pairs.assign(status="done", arm_key=None)
-  return cast("pd.DataFrame", done.reset_index(drop=True))
+  if arms.empty:
+    scores = read_table(cell_dir / "scores", fmt)
+    if scores.empty:
+      return pd.DataFrame(columns=["decomposition", "copula_backend", "status"])
+    labels = [c for c in scores.columns if c not in SCORE_COLUMNS]
+    arms = scores[labels].drop_duplicates().reset_index(drop=True)
+    arms = arms.assign(status="done", added=False, arm_key=None)
+  if "margins" not in arms.columns:
+    done = arms["status"] == "done"
+    added = arms["added"].eq(True) if "added" in arms else False
+    source = np.where(added, "stored", "fitted")
+    arms = arms.assign(margins=pd.Series(source, index=arms.index).where(done))
+  return cast("pd.DataFrame", arms)
 
 
 def pending_arms(out: Path, key: str, fmt: str = "parquet") -> list[str]:

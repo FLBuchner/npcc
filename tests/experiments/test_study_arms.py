@@ -875,3 +875,39 @@ def test_a_refit_that_moves_the_margins_is_refused(
   (cell,) = _cells(unstored)
   assert "recal" not in set(pd.read_csv(cell / "arms.csv")["decomposition"])
   assert (cell / f"{runner.MARGIN_REFIT}.csv").exists()
+
+
+@pytest.mark.usefixtures("noisy")
+def test_an_arm_added_to_an_older_cell_keeps_its_rows_whole(
+  tmp_path: Path,
+) -> None:
+  """Rows of an older cell must keep the cell's axes and say their margins.
+
+  A cell written before the ``arms`` table existed has its arms read off its
+  ``scores``; read off the labels alone, its rows lose the cell's key and
+  axes once an added arm's rows are written beside them, and no summary can
+  place them. A table written before the ``margins`` column must read its
+  arms as fitted with the cell, or as stored where added, rather than blank.
+  """
+  config = _recal_config()
+  stored, unstored = _unstored(config, tmp_path)
+  (cell,) = _cells(unstored)
+  (cell / "arms.csv").unlink()
+  run = RunConfig(out=unstored, device="cpu", fmt="csv")
+  spec = runner.ArmSpec("recal")
+  runner.add_arms(config, run, [spec], truths=TRUTHS, refit_margins=True)
+  arms = pd.read_csv(cell / "arms.csv").set_index("decomposition")
+  assert arms["cell"].eq(cell.name).all()
+  assert arms["d"].eq(config.dims[0]).all()
+  assert arms.loc["chain", "margins"] == "fitted"
+  assert arms.loc["recal", "margins"] == "refit"
+
+  (older,) = _cells(stored)
+  frame = pd.read_csv(older / "arms.csv").drop(columns="margins")
+  frame.to_csv(older / "arms.csv", index=False)
+  run = RunConfig(out=stored, device="cpu", fmt="csv")
+  runner.add_arms(config, run, [spec], skip=("vine",), truths=TRUTHS)
+  arms = pd.read_csv(older / "arms.csv").set_index("decomposition")
+  assert arms.loc["chain", "margins"] == "fitted"
+  assert arms.loc["recal", "margins"] == "stored"
+  assert pd.isna(arms.loc["vine", "margins"])
