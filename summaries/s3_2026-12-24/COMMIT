@@ -1,0 +1,41 @@
+S3, forecasting, at d = 3 (Baobab, 2026-12-24). S=/srv/beegfs/scratch/users/v/vattert,
+R=$S/npcc-runs. The d = 5 cells ($R/s3-d5-20261224-probit) were still running and
+are not read; they go to a later folder.
+
+Summary code: npcc 0204fe9bda9279af4ef214224a309f66aeb2d7b3 (branch s3-summary, PR
+#118, on icl-framing 37e302e), frozen at $S/npcc-sum-src-0204fe9; venv
+$S/npcc-recal-ts-venv-7a1d7c4 (uv.lock unchanged from 7a1d7c4 to 0204fe9),
+PYTHONPATH=<source>/src, CPU. Slurm job 15414805 (shared-cpu, s3sum.sbatch), from
+the source's root, read-only on both inputs:
+
+  npcc-summary s3 --in $R/s3-d3-20261223-probit \
+    --in $R/s3b-20261223-probit --out <this folder> \
+    --config configs/study_s3.toml --reps 3-12 --format csv
+
+Inputs (manifest.json's signature of each output directory):
+  $R/s3-d3-20261223-probit  60 cells, config $R/s3-d3-20261223-probit.toml
+                            (md5 48c8c2d6223330b6c918f7a146b6a56e), signature
+                            08235324a4006418135fcf432dbc615571728c2cfce5ec6110af411491b2395d
+  $R/s3b-20261223-probit    20 cells, config $R/s3b-20261223-probit.toml
+                            (md5 33fa230e3805f8ebe5af6756bb0bdff1), signature
+                            91600bc7f020d4ca036307694808854dd5f86ce251e0f21160136333f78659fe
+
+Cell sources (runs.tsv: every run, its Slurm job, source, shard and replicates):
+  9d2a68c  3 d = 3 cells, replicate 3 at L = 365, one per backend (src/ identical to 9a72a20)
+  9a72a20  48 d = 3 cells, and all 20 S3b cells
+  622dc5d  the 9 TimesFM cells at L = 730, replicates 4-12
+Recal arm, added in place (--add-arm recal --skip-arms chain,vine --refit-margins):
+  7a1d7c4  job 15412900, the 3 pilot cells
+  ff03b9e  jobs 15413034 (L = 365) and 15413035 (L = 730), the other 57
+  51 cells refit their margins (largest move of the summed margin KL 3.9e-7, stop 0.005);
+  the 9 622dc5d cells used their stored margins. The cells before the add:
+  $R/s3-d3-20261223-probit.pre-recal-20261224-042949.tgz (md5 6c9ee60236a86809275807233684bd1b).
+
+Checks against earlier computations from the same cells:
+  a1_backend.csv equals WS-FT's verdict package ($R/s3-a1-verdict-20261224/final):
+  TimesFM 0.4671; TS-ICL +0.1139 +- 0.0157; Timestral +0.2236 +- 0.0165 (pooled, paired
+  SE over 10 series), and its RTX 3080 minutes per cell.
+  table_s3a_recal_pooled.csv equals WS-SUM's s3_recal_table.py ($R/s3-recal-20261224).
+  table_s3a_backends_pooled.csv (TimesFM less TS-ICL) equals Experiments' values.
+Stop rules: rule 5 fired once (check_flags.csv), TimesFM L = 730 replicate 11 on an
+RTX 3090, 8341 s against 3787 s projected; its scores stand.

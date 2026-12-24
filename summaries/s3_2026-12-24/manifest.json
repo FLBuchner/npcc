@@ -1,0 +1,49 @@
+{
+  "study": "s3",
+  "written": "2026-12-24T09:30:02+01:00",
+  "inputs": [
+    {
+      "label": "",
+      "dir": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit"
+    },
+    {
+      "label": "",
+      "dir": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3b-20261223-probit"
+    }
+  ],
+  "configs": [
+    "configs/study_s3.toml"
+  ],
+  "cells": 80,
+  "supersede": [],
+  "superseded": [],
+  "adopt": [],
+  "refused": [],
+  "tables": [
+    "a1_backend",
+    "cells",
+    "chain_vine",
+    "chain_vine_mass_corrected",
+    "chain_vine_mass_cv_corrected",
+    "check_costs",
+    "check_flags",
+    "check_table",
+    "check_units",
+    "mass",
+    "mass_side",
+    "mass_units",
+    "progress",
+    "table_s3_split",
+    "table_s3_split_units",
+    "table_s3a",
+    "table_s3a_backends",
+    "table_s3a_backends_pooled",
+    "table_s3a_chain_vine",
+    "table_s3a_recal",
+    "table_s3a_recal_pooled",
+    "table_s3b_grid",
+    "table_s3b_margins"
+  ],
+  "npcc_commit": "0204fe9bda9279af4ef214224a309f66aeb2d7b3",
+  "uncommitted": null
+}

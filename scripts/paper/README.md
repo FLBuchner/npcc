@@ -170,17 +170,51 @@ reps 0-2 chose the feature transform and the augmentation (see "S3's feature
 transform" below), so no run, resume or summary reads them. The logit run
 in `$R/s3-d3-20261223` (8 TimesFM cells) is superseded and cited nowhere.
 
-Two sources computed these cells. 9a72a20 computed every d = 3 cell but
-TimesFM's at L = 730, reps 4-12, and all of S3b; 622dc5d computed those
-nine, as a plain `--resume` (the runner with `--skip-arms` and
-`--add-arm`). The nine pair with the others. The add-arm change's
-acceptance tests are i.i.d. and do not reach the forecasting path, so the
-two commits were compared there: `src/npcc/core` is identical, the series
-and truth code only moved from `_fit_series` into `_series_design`, and
-the member seeds and copula settings are unchanged; `--list-cells` gives
-both the same keys and shard positions. The nine store their copula data
-(`copula_data.npz`), so an arm added later fits on their stored margins;
-every other cell needs `--refit-margins` for it.
+Three commits computed the d = 3 cells, all with the config
+`$R/s3-d3-20261223-probit.toml` (`study_s3_d3.toml` with the checkpoint
+paths) and the stored signature `08235324...`; every run is listed, with
+its Slurm job, source, shard and replicates, in
+`summaries/s3_2026-12-24/runs.tsv`:
+
+- 9d2a68c: replicate 3 at L = 365, one cell per backend (jobs 15409907,
+  15409909, 15409910). Its `src/` is identical to 9a72a20's; the later
+  commits only add the pilot's configs.
+- 9a72a20: the other 48 cells but TimesFM's at L = 730, replicates 4-12,
+  and all 20 S3b cells (`$R/s3b-20261223-probit.toml`).
+- 622dc5d: those nine, as a plain `--resume` (the runner with
+  `--skip-arms` and `--add-arm`). The add-arm change's acceptance tests are
+  i.i.d. and do not reach the forecasting path, so the two commits were
+  compared there: `src/npcc/core` is identical, the series and truth code
+  only moved from `_fit_series` into `_series_design`, and the member
+  seeds and copula settings are unchanged; `--list-cells` gives both the
+  same keys and shard positions. The nine store their copula data
+  (`copula_data.npz`), so an arm added later fits on their stored margins;
+  every other cell needs `--refit-margins` for it.
+
+**Recalibrated independence at d = 3** was added to all 60 cells in place,
+one cell per task (`recal-cell.sbatch` on shared-gpu, cards of 24 GB or
+more, nice 100), with the venv `$S/npcc-recal-ts-venv-7a1d7c4` (the lock
+of 9a72a20: torch 2.9.1+cu130, timesfm 3.0.2, tsicl 0.3.1, timestral
+1.0.0):
+
+```bash
+npcc-study --config $R/s3-d3-20261223-probit.toml \
+  --out $R/s3-d3-20261223-probit --add-arm recal --skip-arms chain,vine \
+  --refit-margins --format csv --device cuda --reps <rep> --shard <pos>/6
+```
+
+- 7a1d7c4: job 15412900, the pilot, replicate 3 at L = 365, one cell per
+  backend.
+- ff03b9e: job 15413034 (the other 27 cells at L = 365) and 15413035 (the
+  30 at L = 730). ff03b9e computes the same signature and shard positions
+  as 7a1d7c4, and on a scratch copy of the Timestral pilot cell gives its
+  recal joint KL to 3e-7 (job 15412927).
+
+51 cells refit their margins; each refit moved the summed margin KL by at
+most 3.9e-7, under the runner's 0.005 stop (`margin_refit.csv` in each
+cell). The nine 622dc5d cells used their stored margins. The cells' tables
+before the add are in `$R/s3-d3-20261223-probit.pre-recal-20261224-042949.tgz`
+(md5 6c9ee60236a86809275807233684bd1b).
 
 ```bash
 npcc-summary s3 --in $R/s3-d3-20261223-probit \
@@ -190,6 +224,19 @@ npcc-summary s3 --in $R/s3-d3-20261223-probit \
 
 S3's cells hold CSV tables, which `--format csv` reads; without it the
 summary looks for Parquet and finds no finished cell.
+
+**Committed at d = 3:** `summaries/s3_2026-12-24/`, the command above
+with S3b as the second `--in` and without the d = 5 cells, which were
+still running (they go to a later folder):
+
+```bash
+npcc-summary s3 --in $R/s3-d3-20261223-probit \
+  --in $R/s3b-20261223-probit --out summaries/s3_2026-12-24 \
+  --config configs/study_s3.toml --reps 3-12 --format csv
+```
+
+run read-only on Baobab (`shared-cpu`, job 15414805) from 0204fe9 of
+this PR; its `COMMIT` names the source, the inputs and their signatures.
 
 - **Table S3-a**: `table_s3a.csv` (KL by backend x arm and d x L, with the
   gain over independence, `gain_*`, and the difference from TimesFM's vine
@@ -205,7 +252,12 @@ summary looks for Parquet and finds no finished cell.
   `table_s3a_recal_pooled.csv` is the same with each series averaging its
   two L. A d enters where every one of its cells holds recal; where only
   some do, as while the add runs, that d is left out of both tables with a
-  warning.
+  warning. `table_s3a_backends.csv` gives TimesFM (`reference`) less each
+  other backend (`backend`), paired within a series, for every arm and
+  every gain over recal (`quantity`), by d x L and metric: `kl` is the
+  joint, so a gain over recal there is read at the fitted transforms, and
+  `copula_kl` reads at the true ones; `table_s3a_backends_pooled.csv` is
+  the same with each series averaging its two L.
 - **Table S3-b** (margins by backend): `table_s3b_margins.csv`: the summed
   margin KL for every cell (`variable = sum`), the spread of the training
   transforms per variable (`pit_sd`), and, for cells that store them, the
@@ -223,17 +275,29 @@ summary looks for Parquet and finds no finished cell.
   negative. `copula_kl_true` is not a ranking of forecasts: no forecast
   attains it, since every forecast's copula is evaluated at its own fitted
   transforms.
+- **Errors.** Every table's SE is over the 10 series, the unit. Where a
+  check reads one series alone (`check_units.csv`, and rules 2 and 3 for a
+  cell with one replicate), its error over the test days is Newey-West at
+  lag 7, as the feature-transform pilot's, since successive one-step
+  forecasts are autocorrelated.
 - **Table S3b** (quantile grid): `table_s3b_grid.csv`, each native-level
   subset less TS-ICL's 99 native levels (`native`, from S3's own cells),
   paired.
 - **A1's backend** (supplement): `a1_backend.csv`, the plan's rule at d = 3
-  over reps 3-12: among the backends whose joint KL is within one paired SE
-  of the best, the fastest per forecast row. A unit is one backend, L and
+  over reps 3-12, as amended by Experiments on 2026-12-24: among the
+  backends whose joint KL is within one paired SE of the best, the fastest
+  per whole cell on the RTX 3080, A1's card (the mean over L of each L's
+  mean over the cells run there; per forecast row over every card where a
+  backend has no 3080 cell at some L). A unit is one backend, L and
   series, its joint KL the mean of the chain and vine mixtures at their
   reported K; a series averages its two L, and the SE is that of the paired
-  difference to the best over the 10 series. Per backend: `units`,
-  `kl_mean`, `diff_mean` and `diff_se` against the best, `seconds_per_row`,
-  `within_one_se`, `chosen`, and `verdict`. Until all 60 backend x L x rep
+  difference to the best over the 10 series. Only S3's own cells time a
+  backend, on every native level. Per backend: `units`, `kl_mean`,
+  `diff_mean` and `diff_se` against the best, `seconds_per_row`, `device`,
+  `cells_<L>` and `minutes_per_cell_<L>`, `minutes_per_cell`,
+  `within_one_se`, `chosen`, and `verdict`. A cell's time is its own run's:
+  an arm added later, such as recal, runs on another card and is counted
+  apart (`added_seconds` in `cells.csv`). Until all 60 backend x L x rep
   units are in, `chosen` is empty and `verdict` reads "verdict withheld: n
   of 60 backend x L x rep units".
 

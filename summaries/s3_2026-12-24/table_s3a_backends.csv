@@ -1,0 +1,57 @@
+d,context_length,native_levels,backend,metric,quantity,units,mean,se,reference
+3,365,native,timestral,copula_kl,chain,10,-0.06333760975693822,0.017384485987106114,timesfm
+3,365,native,timestral,copula_kl,chain - recal,10,0.017152005983099773,0.016624214071024844,timesfm
+3,365,native,timestral,copula_kl,independence,10,0.0,0.0,timesfm
+3,365,native,timestral,copula_kl,recal,10,-0.080489615740038,0.013991218163738595,timesfm
+3,365,native,timestral,copula_kl,recal - independence,10,-0.080489615740038,0.013991218163738595,timesfm
+3,365,native,timestral,copula_kl,vine,10,-0.03178599645996438,0.01827276818334769,timesfm
+3,365,native,timestral,copula_kl,vine - recal,10,0.04870361928007362,0.01708351844401733,timesfm
+3,365,native,timestral,kl,chain,10,-0.22901684327279187,0.01667562160524043,timesfm
+3,365,native,timestral,kl,chain - recal,10,-0.0743418539976762,0.012415840405745875,timesfm
+3,365,native,timestral,kl,independence,10,-0.15136631308900547,0.017226966381168298,timesfm
+3,365,native,timestral,kl,recal,10,-0.15467498927511567,0.011103283304756854,timesfm
+3,365,native,timestral,kl,recal - independence,10,-0.0033086761861102045,0.013368585936191042,timesfm
+3,365,native,timestral,kl,vine,10,-0.20735255441499997,0.019264030289489434,timesfm
+3,365,native,timestral,kl,vine - recal,10,-0.05267756513988429,0.01347772098805467,timesfm
+3,365,native,tsicl,copula_kl,chain,10,0.08722653842994274,0.014194057615153298,timesfm
+3,365,native,tsicl,copula_kl,chain - recal,10,0.00024729017016826283,0.011427743127956469,timesfm
+3,365,native,tsicl,copula_kl,independence,10,0.0,0.0,timesfm
+3,365,native,tsicl,copula_kl,recal,10,0.08697924825977446,0.008742310117150882,timesfm
+3,365,native,tsicl,copula_kl,recal - independence,10,0.08697924825977446,0.008742310117150882,timesfm
+3,365,native,tsicl,copula_kl,vine,10,0.10707540167177057,0.016444241286965876,timesfm
+3,365,native,tsicl,copula_kl,vine - recal,10,0.02009615341199611,0.01320047214581704,timesfm
+3,365,native,tsicl,kl,chain,10,-0.07675039945000228,0.017579884417938074,timesfm
+3,365,native,tsicl,kl,chain - recal,10,-0.002688938229010995,0.009692508699574673,timesfm
+3,365,native,tsicl,kl,independence,10,0.05137380510590491,0.02111879659896992,timesfm
+3,365,native,tsicl,kl,recal,10,-0.07406146122099129,0.016954107349630047,timesfm
+3,365,native,tsicl,kl,recal - independence,10,-0.1254352663268962,0.020433388921323722,timesfm
+3,365,native,tsicl,kl,vine,10,-0.09395526816870678,0.01741961087702642,timesfm
+3,365,native,tsicl,kl,vine - recal,10,-0.019893806947715493,0.009412692184626056,timesfm
+3,730,native,timestral,copula_kl,chain,10,-0.2464864256908506,0.02593743148376068,timesfm
+3,730,native,timestral,copula_kl,chain - recal,10,0.23484340708992427,0.03194386594316532,timesfm
+3,730,native,timestral,copula_kl,independence,10,0.0,0.0,timesfm
+3,730,native,timestral,copula_kl,recal,10,-0.48132983278077485,0.02980035002593356,timesfm
+3,730,native,timestral,copula_kl,recal - independence,10,-0.48132983278077485,0.02980035002593356,timesfm
+3,730,native,timestral,copula_kl,vine,10,-0.16708068115601743,0.024338397162901513,timesfm
+3,730,native,timestral,copula_kl,vine - recal,10,0.3142491516247574,0.033271989100832094,timesfm
+3,730,native,timestral,kl,chain,10,-0.27934859511077925,0.01797739863092769,timesfm
+3,730,native,timestral,kl,chain - recal,10,-0.10369378039115187,0.015494339101605943,timesfm
+3,730,native,timestral,kl,independence,10,-0.36336138765996306,0.01666099754028611,timesfm
+3,730,native,timestral,kl,recal,10,-0.1756548147196274,0.013722780324581853,timesfm
+3,730,native,timestral,kl,recal - independence,10,0.1877065729403357,0.021531908604096282,timesfm
+3,730,native,timestral,kl,vine,10,-0.17856425538259518,0.020496491081531978,timesfm
+3,730,native,timestral,kl,vine - recal,10,-0.002909440662967783,0.01640518747679397,timesfm
+3,730,native,tsicl,copula_kl,chain,10,0.0803904571110815,0.01141624720240078,timesfm
+3,730,native,tsicl,copula_kl,chain - recal,10,0.025524991566242956,0.009930023901997733,timesfm
+3,730,native,tsicl,copula_kl,independence,10,0.0,0.0,timesfm
+3,730,native,tsicl,copula_kl,recal,10,0.05486546554483855,0.009631385727257259,timesfm
+3,730,native,tsicl,copula_kl,recal - independence,10,0.05486546554483855,0.009631385727257259,timesfm
+3,730,native,tsicl,copula_kl,vine,10,0.1116224058227665,0.012368930097402015,timesfm
+3,730,native,tsicl,copula_kl,vine - recal,10,0.05675694027792795,0.009039674101876314,timesfm
+3,730,native,tsicl,kl,chain,10,-0.13068264618665754,0.017078892268487023,timesfm
+3,730,native,tsicl,kl,chain - recal,10,-0.010857860308080104,0.009361539849469665,timesfm
+3,730,native,tsicl,kl,independence,10,-0.0030424097688304453,0.01845748727611697,timesfm
+3,730,native,tsicl,kl,recal,10,-0.11982478587857744,0.012397793171363887,timesfm
+3,730,native,tsicl,kl,recal - independence,10,-0.11678237610974698,0.015547050005522301,timesfm
+3,730,native,tsicl,kl,vine,10,-0.15427538339252816,0.015310823773499358,timesfm
+3,730,native,tsicl,kl,vine - recal,10,-0.03445059751395075,0.008168700437649914,timesfm
