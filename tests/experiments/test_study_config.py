@@ -16,7 +16,12 @@ from npcc.experiments.study.config import (
   load_study,
   native_table_config,
 )
-from npcc.experiments.study.runner import cell_seeds, member_seed
+from npcc.experiments.study.runner import (
+  cell_seeds,
+  check_trainings,
+  member_seed,
+  mixture_arms,
+)
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -440,14 +445,54 @@ def test_a_training_by_d_serves_its_d_and_its_default_the_rest(
     replace(config, trainings={"vine": {}})
 
 
+def test_an_output_is_read_off_its_arm_and_refused_where_none_is_read(
+  tmp_path: Path, register_hermetic_backends: None
+) -> None:
+  """A study's output must follow its arm, and only an arm that can give it.
+
+  S5 writes the vine's one-direction density from the evaluation that
+  scores the vine. An output listed apart from its arm would be a second
+  fit; one asked of the chain, or ``refit``, which only a rebuild writes,
+  would fail in the first cell, hours into a run, so both are refused
+  before any. A study with outputs computes other cells, so its signature
+  must differ from the same study's without them.
+  """
+  extra = 'outputs = { vine = ["onedir"] }'
+  config = load_study(_write(tmp_path, extra))
+  assert config.outputs == {"vine": ("onedir",)}
+  check_trainings(config)
+  cell = config.cells()[0]
+  labels = [a.label for a in mixture_arms(config, cell)]
+  assert labels == ["chain", "vine", "vine-onedir"]
+  plain = load_study(_write(tmp_path))
+  assert config.signature(1) != plain.signature(1)
+  with pytest.raises(ValueError, match="keyed by the study's decompositions"):
+    replace(plain, decompositions=("chain",), outputs={"vine": ("onedir",)})
+  with pytest.raises(ValueError, match="must list outputs"):
+    load_study(_write(tmp_path, 'outputs = { vine = "onedir" }'))
+  with pytest.raises(ValueError, match="one output name or more"):
+    replace(plain, outputs={"vine": ()})
+  with pytest.raises(ValueError, match="must not repeat"):
+    replace(plain, outputs={"vine": ("onedir", "onedir")})
+  with pytest.raises(ValueError, match="must not name the refit output"):
+    check_trainings(replace(plain, outputs={"vine": ("refit",)}))
+  with pytest.raises(ValueError, match="output reads a vine"):
+    check_trainings(replace(plain, outputs={"chain": ("onedir",)}))
+  with pytest.raises(ValueError, match="output must be one of"):
+    check_trainings(replace(plain, outputs={"vine": ("twodir",)}))
+
+
 def test_s5_runs_the_plans_grid() -> None:
   """S5 must time the cells the plan budgets, and those alone.
 
   The plan: TabPFN's chain to d = 50 and vine to d = 20; TabICL's and Nori's
   chain to d = 20 and vine to d = 10; n = 1000 everywhere and n = 500 and
   2000 at d <= 10; 2^13 test points; the vine with its adopted training,
-  twenty folds at d = 20 and ten below. A grid wider than that would overrun the GPU-hours accepted
-  for it, and a narrower one would leave a figure's point unmeasured.
+  twenty folds at d = 20 and ten below, and its one-direction density read
+  off the same fit. A grid wider than that would overrun the GPU-hours
+  accepted for it, and a narrower one would leave a figure's point
+  unmeasured; a vine fitted under another label, or its output from a
+  second fit, would time an estimator the accuracy studies never scored.
   """
   config = load_study(_ROOT / "configs" / "study_s5.toml")
   assert config.test_points == 2**13
@@ -469,6 +514,9 @@ def test_s5_runs_the_plans_grid() -> None:
   for cell in cells:
     vine = ("vine",) if cell.d <= vine_max[cell.backend] else ()
     assert config.decompositions_at(cell.d, cell.backend) == ("chain", *vine)
+    trained = "folds20" if cell.d == 20 else "folds10"
+    labels = [f"vine-{trained}", f"vine-{trained}-onedir"] if vine else []
+    assert [a.label for a in mixture_arms(config, cell)] == ["chain", *labels]
 
 
 def test_the_tll_reference_is_an_arm_not_a_cell(

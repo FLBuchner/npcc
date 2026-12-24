@@ -8,7 +8,10 @@
 # cross-fitting folds at d = 20 (vine-folds20) and ten below (vine-folds10).
 # It is fitted in the same process as the chain, after the margins, so both
 # arms are timed with the model already loaded: the margins' first
-# prediction is the one that pays for loading it.
+# prediction is the one that pays for loading it. The vine's one-direction
+# density, vine-folds10-onedir (vine-folds20-onedir at d = 20), is read off
+# the evaluation that scores the vine, so it costs no fit or evaluation of
+# its own.
 
 [study]
 name = "s5"
@@ -22,6 +25,7 @@ backend_max_d = { tabicl = 20, nori = 20 }
 decomposition_max_d = { vine = 20 }
 backend_decomposition_max_d = { tabicl = { vine = 10 }, nori = { vine = 10 } }
 trainings = { vine = { default = "folds10", 20 = "folds20" } }
+outputs = { vine = ["onedir"] }
 test_points = 8192
 
 [[study.dgps]]

@@ -474,6 +474,54 @@ def test_a_studys_training_fits_the_arm_an_added_training_would(
 
 
 @pytest.mark.usefixtures("noisy")
+def test_a_studys_output_is_read_off_the_one_fit_of_its_arm(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, training: str
+) -> None:
+  """A study's output must come from its arm's fit, as an added one does.
+
+  S5 writes the vine's one-direction density in the run that fits the vine.
+  A second fit for it would double the vine's time in the cost study, and
+  an output that differed from one added later with its arm would pair
+  S5's vine with another estimator than S1's. A vine skipped in such a
+  study is pending with its output, and a resume adds both from one fit.
+  """
+  config = _config(
+    trainings={"vine": training}, outputs={"vine": ("onedir",)}
+  )
+  label = f"vine-{training}"
+  fits: list[int] = []
+  fit = RosenblattVinecop.fit
+
+  def spy(self: RosenblattVinecop, *args: Any, **kw: Any) -> Any:
+    fits.append(1)
+    return fit(self, *args, **kw)
+
+  monkeypatch.setattr(RosenblattVinecop, "fit", spy)
+  tables = _run(config, tmp_path / "joint")
+  cells = len(tables["cells"])
+  # k_max members in each cell, each fitted once for the arm and its output.
+  assert len(fits) == cells * config.k_max
+  _run(config, tmp_path / "skip", skip=("vine",))
+  for cell in _cells(tmp_path / "skip"):
+    pending = runner.pending_arms(tmp_path / "skip", cell.name, "csv")
+    assert pending == [label, f"{label}-onedir"]
+  fits.clear()
+  _run(config, tmp_path / "skip")
+  assert len(fits) == cells * config.k_max
+  _assert_same_cells(tmp_path / "joint", tmp_path / "skip")
+  for cell in _cells(tmp_path / "joint"):
+    arms = _rows(cell, "arms", {label, f"{label}-onedir"})
+    assert set(arms["status"]) == {"done"}
+    assert arms["arm_key"].nunique() == 2
+    timing = pd.read_csv(cell / "timing.csv")
+    assert f"{label}-onedir" not in set(timing["decomposition"])
+    vine = _rows(cell, "pointwise", {label})
+    out = _rows(cell, "pointwise", {f"{label}-onedir"})
+    assert len(out) == len(vine)
+    assert not np.allclose(out["copula_log_ratio"], vine["copula_log_ratio"])
+
+
+@pytest.mark.usefixtures("noisy")
 def test_a_training_by_d_fits_each_cells_vine_with_its_ds_training(
   tmp_path: Path, monkeypatch: pytest.MonkeyPatch, training: str
 ) -> None:

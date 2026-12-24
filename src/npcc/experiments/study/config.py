@@ -525,6 +525,13 @@ class StudyConfig:
       default training. The arm is labeled ``<decomposition>-<training>``,
       as an arm added later with that training is, and is fitted in the
       same process as the cell's other arms (:meth:`training_at`).
+  outputs : mapping of str to tuple of str, default={}
+      The outputs each decomposition's arm is also read as, by
+      decomposition, named among the runner's ``OUTPUTS``, such as
+      ``{"vine": ("onedir",)}``. Each is written from the evaluation that
+      scores the arm, labeled ``<arm>-<output>`` as an output added later
+      is, so it refits nothing and the arm's own rows are those a study
+      without it writes.
   k_max : int, default=5
       Members of each decomposition's mixture; a chain has at most ``d!``.
       Every member's test log-densities are stored, so the mixture of the
@@ -595,6 +602,7 @@ class StudyConfig:
   )
   n_max_d: Mapping[int, int] = field(default_factory=dict)
   trainings: Mapping[str, str | Mapping[str, str]] = field(default_factory=dict)
+  outputs: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
   k_max: int = 5
   independence: bool = True
   references: tuple[Reference, ...] = ()
@@ -655,6 +663,7 @@ class StudyConfig:
     for value in self.decomposition_max_d.values():
       _positive("decomposition_max_d", value, 2)
     self._check_trainings()
+    self._check_outputs()
     if self.references:
       _subset("references", self.references, REFERENCES)
       if "unconditional" not in self.settings:
@@ -712,6 +721,11 @@ class StudyConfig:
     )
     object.__setattr__(
       self,
+      "outputs",
+      MappingProxyType({g: tuple(o) for g, o in self.outputs.items()}),
+    )
+    object.__setattr__(
+      self,
       "backend_decomposition_max_d",
       MappingProxyType(
         {
@@ -752,6 +766,38 @@ class StudyConfig:
         )
       for d, value in training.items():
         _training_name(f"{name}.{d}", value)
+
+  def _check_outputs(self) -> None:
+    """Refuse an output for a decomposition the study does not fit.
+
+    Which outputs exist, and which decompositions they read, is the
+    runner's to say, as it holds ``OUTPUTS``; a run refuses an unregistered
+    one before any cell.
+    """
+    stray = sorted(set(self.outputs) - set(self.decompositions))
+    if stray:
+      raise ValueError(
+        f"study.outputs must be keyed by the study's decompositions "
+        f"{list(self.decompositions)}; got {stray}"
+      )
+    for decomposition, names in self.outputs.items():
+      name = f"study.outputs.{decomposition}"
+      if isinstance(names, str) or not isinstance(names, Sequence):
+        raise ValueError(
+          f"{name} must list outputs, such as ['onedir']; got {names!r}"
+        )
+      if not names or not all(isinstance(o, str) and o for o in names):
+        raise ValueError(
+          f"{name} must list one output name or more, such as ['onedir']; "
+          f"got {list(names)!r}"
+        )
+      _distinct(name.removeprefix("study."), tuple(names))
+    if self.outputs and self.forecasting is not None:
+      raise ValueError(
+        "study.outputs must be empty in a forecasting study: an output is "
+        "read at test points, and a forecasting cell scores its series' "
+        f"test steps; got {dict(self.outputs)}"
+      )
 
   def training_at(self, decomposition: str, d: int) -> str | None:
     """The training a decomposition's mixture is fitted with at ``d``.
@@ -1221,6 +1267,8 @@ class StudyConfig:
       }
     if self.trainings:
       payload["trainings"] = self._trainings_echo()
+    if self.outputs:
+      payload["outputs"] = {g: list(o) for g, o in self.outputs.items()}
     return _digest(payload)
 
   def _forecasting_echo(self) -> dict[str, object] | None:
@@ -1264,6 +1312,7 @@ class StudyConfig:
       },
       "n_max_d": {str(n): d for n, d in self.n_max_d.items()},
       "trainings": self._trainings_echo(),
+      "outputs": {g: list(o) for g, o in self.outputs.items()},
       "k_max": self.k_max,
       "independence": self.independence,
       "references": list(self.references),
@@ -1335,6 +1384,7 @@ _TABLE_KEYS: tuple[str, ...] = (
   "backend_decomposition_max_d",
   "n_max_d",
   "trainings",
+  "outputs",
   "reference",
 )
 _REQUIRED: tuple[str, ...] = (
@@ -1522,6 +1572,7 @@ def load_study(path: str | Path) -> StudyConfig:
     g: t if isinstance(t, str) else dict(_table(t, f"study.trainings.{g}"))
     for g, t in _table(study.get("trainings", {}), "study.trainings").items()
   }
+  fields["outputs"] = dict(_table(study.get("outputs", {}), "study.outputs"))
   if "forecasting" in study:
     fields["forecasting"] = _parse_forecasting(study["forecasting"])
   if "reference" in study:

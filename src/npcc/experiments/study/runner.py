@@ -1536,29 +1536,33 @@ def _fit_arm(
 
 
 def mixture_arms(config: StudyConfig, cell: Cell) -> list[ArmSpec]:
-  """The mixture arms a full run fits in a cell, in the order it fits them.
+  """The mixture arms a full run writes in a cell, in the order it fits them.
 
   Parameters
   ----------
   config : StudyConfig
       The study; its :attr:`~StudyConfig.trainings` name each
-      decomposition's training at the cell's ``d``.
+      decomposition's training at the cell's ``d``, and its
+      :attr:`~StudyConfig.outputs` what else each arm is read as.
   cell : Cell
       The cell, whose dimension and margin backend cap the decompositions.
 
   Returns
   -------
   list of ArmSpec
-      One arm per decomposition fitted at the cell's ``d``.
+      One arm per decomposition fitted at the cell's ``d``, each followed by
+      the outputs read off its evaluation (:attr:`ArmSpec.output`).
   """
-  return [
-    ArmSpec(g, config.training_at(g, cell.d))
-    for g in config.decompositions_at(cell.d, cell.backend)
-  ]
+  arms: list[ArmSpec] = []
+  for g in config.decompositions_at(cell.d, cell.backend):
+    arm = ArmSpec(g, config.training_at(g, cell.d))
+    arms.append(arm)
+    arms.extend(replace(arm, output=o) for o in config.outputs.get(g, ()))
+  return arms
 
 
 def check_trainings(config: StudyConfig) -> None:
-  """Refuse a study whose trainings the runner does not register.
+  """Refuse a study whose trainings or outputs the runner does not register.
 
   Parameters
   ----------
@@ -1568,11 +1572,22 @@ def check_trainings(config: StudyConfig) -> None:
   Raises
   ------
   ValueError
-      If a training is not a key of :data:`TRAININGS`.
+      If a training is not a key of :data:`TRAININGS`, an output not a key
+      of :data:`OUTPUTS`, or an output is asked of a decomposition that is
+      not a vine, or is ``refit``, which :func:`add_arms` writes on its own.
   """
   for decomposition in config.trainings:
     for d in config.dims:
       ArmSpec(decomposition, config.training_at(decomposition, d))
+  for decomposition, outputs in config.outputs.items():
+    for output in outputs:
+      if output == "refit":
+        raise ValueError(
+          f"study.outputs.{decomposition} must not name the refit output, "
+          "which add_arms writes beside another output where it rebuilds a "
+          "vine; got ['refit']"
+        )
+      ArmSpec(decomposition, output=output)
 
 
 def _fit_arms(
@@ -1588,11 +1603,16 @@ def _fit_arms(
   whichever mixture arms are skipped.
   """
   cell = fitted.cell
-  for spec in mixture_arms(config, cell):
-    if spec.decomposition in skip:
-      fitted.pending.append(spec)
+  specs = mixture_arms(config, cell)
+  for spec in specs:
+    if spec.output is not None:
       continue
-    fitted.arms.extend(_fit_arm(fitted, config, base_seed, spec))
+    reads = [s for s in specs if s.output is not None and s.fitted == spec]
+    if spec.decomposition in skip:
+      fitted.pending.extend([spec, *reads])
+      continue
+    outputs = [s.output for s in reads if s.output is not None]
+    fitted.arms.extend(_fit_arm(fitted, config, base_seed, spec, outputs))
   if cell.setting == "unconditional" and TLL in config.references:
     fitted.arms.append(_fit_tll(fitted, config.eps))
   if config.independence:

@@ -206,6 +206,16 @@ uv run npcc-study --config C --out O --resume
   table. Its settings are hashed into the arm's `arm_key`, not into the
   study's signature. To add only the variant to a cell whose vine is
   pending, pass `--skip-arms vine` as well.
+- **A study's own training and outputs.** `trainings = { vine = "folds10" }`
+  (or a table by `d`, `{ default = "folds10", 20 = "folds20" }`) fits the
+  vine with that training in the run itself, labeled `vine-folds10`, in
+  place of the study's vine. `outputs = { vine = ["onedir"] }` also writes
+  the vine's one-direction density, `vine-folds10-onedir`, from the
+  evaluation that scores the vine: no second fit, and no timing rows of
+  its own. A vine skipped with `--skip-arms vine` is pending with its
+  outputs, and a resume adds them from one fit, as `--add-arm
+  vine:folds10 --add-arm vine:folds10:onedir` would. Both keys enter the
+  study's signature. `configs/study_s5.toml` uses both.
 - **A cell without stored margins.** A cell computed before arms could be
   added holds no `copula_data.npz`, and `--add-arm` refuses before fitting
   anything when one would get an arm. `--add-arm ... --refit-margins` fits
