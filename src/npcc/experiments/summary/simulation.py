@@ -1038,17 +1038,23 @@ def _member_agreement(s1: Collected, rerun: Collected) -> pd.DataFrame:
   read from both, so a superseded copy never enters.
   """
   kept = s1.sources.merge(rerun.sources, on="cell", suffixes=("_s1", "_k"))
-  frames = []
-  for (base, other), cells in kept.groupby(["source_s1", "source_k"]):
+  pairs = kept[["source_s1", "source_k"]].drop_duplicates()
+  frames: list[pd.DataFrame] = []
+  for base, other in pairs.itertuples(index=False):
+    cells = kept.loc[
+      (kept["source_s1"] == base) & (kept["source_k"] == other), "cell"
+    ]
     agreement = member_agreement(
       Path(str(base)), Path(str(other)), base_fmt=s1.fmt, other_fmt=rerun.fmt
     )
-    if not agreement.empty:
-      frames.append(agreement[agreement["cell"].isin(cells["cell"])])
-  frames = [frame for frame in frames if not frame.empty]
+    if agreement.empty:
+      continue
+    frames.append(
+      cast("pd.DataFrame", agreement[agreement["cell"].isin(cells)])
+    )
   if not frames:
     return pd.DataFrame()
-  return pd.concat(frames, ignore_index=True)
+  return cast("pd.DataFrame", pd.concat(frames, ignore_index=True))
 
 
 def _top(scores: pd.DataFrame) -> pd.DataFrame:
