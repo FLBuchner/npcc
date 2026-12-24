@@ -3,8 +3,13 @@
 # out-of-fold arm also fitted at k = 1. Named "s1", with S1's test design,
 # so its truths, training samples, test points and member seeds are S1's and
 # every difference is paired by replicate; its keys are S1's own. k_max
-# enters the signature, so this runs into an output directory of its own.
-# Nori is left out at d = 10, as in the ablation's budget.
+# enters the signature, so a resume into S1's output directory is refused and
+# this runs into one of its own; a summary reads it as a part of its own
+# beside S1's, never merged with it. pit_folds is a cell axis, not a
+# hashed setting, so its signature is S4-pit's: the manifest check would not
+# catch this config pointed at S4-pit's directory, but the keys (pf5 here,
+# pf1 there) never meet. Nori is left out at d = 10, as in the ablation's
+# budget.
 
 [study]
 name = "s1"

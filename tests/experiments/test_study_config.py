@@ -525,23 +525,24 @@ def test_s4s_five_fold_cells_are_its_in_sample_cells_bar_nori_at_d10() -> None:
 
   The ablation pairs each in-sample cell with the out-of-fold cell of the
   same truth; a cell the five-fold config lacked, or one it held beyond them,
-  would leave an arm unpaired. Nori at d = 10 is left out of the five-fold
-  arm only, and its keys are S1's own, so its output directory must be its
-  own.
+  would leave an arm unpaired. Its keys are S1's own, so only a signature of
+  its own keeps a resume from writing it into S1's output directory; it
+  shares S4-pit's, whose keys (pf1) it never meets.
   """
   root = _ROOT / "configs"
   pit = load_study(root / "study_s4_pit.toml")
   pit5 = load_study(root / "study_s4_pit5.toml")
   s1 = load_study(root / "study_s1.toml")
-  wanted = {
+  keys = {c.key for c in pit5.cells()}
+  assert keys == {
     replace(c, pit_folds=5).key
     for c in pit.cells()
     if not (c.backend == "nori" and c.d == 10)
   }
-  assert {c.key for c in pit5.cells()} == wanted
-  assert len(wanted) == 100
-  assert wanted <= {c.key for c in s1.cells()}
-  assert pit5.signature(317) not in (pit.signature(317), s1.signature(317))
+  assert len(keys) == 100
+  assert keys.isdisjoint(c.key for c in pit.cells())
+  assert keys <= {c.key for c in s1.cells()}
+  assert pit5.signature(317) != s1.signature(317) == _S1_SIGNATURE
 
 
 def test_s1_runs_its_decided_grid_replicate_major() -> None:
