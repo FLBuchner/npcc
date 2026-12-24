@@ -261,7 +261,9 @@ def test_shared_quantiles_are_bit_identical(
   last bit, since a study compares arms fitted under both.
   """
   data = [_data(1), _data(2)]
-  shared = _quantiles([_make(SharedTabICLRegressor, device) for _ in data], data)
+  shared = _quantiles(
+    [_make(SharedTabICLRegressor, device) for _ in data], data
+  )
   private = _quantiles([_make(TabICLRegressor, device) for _ in data], data)
   for got, want in zip(shared, private, strict=True):
     np.testing.assert_array_equal(got, want)

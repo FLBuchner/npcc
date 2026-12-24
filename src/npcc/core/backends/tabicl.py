@@ -120,6 +120,8 @@ class SharedTabICLRegressor(TabICLRegressor):
   network's lock.
   """
 
+  network_: _SharedNetwork
+
   def fit(self, X: np.ndarray, y: np.ndarray) -> Self:
     """Fit the regressor on the network shared by its settings.
 
@@ -176,12 +178,12 @@ class SharedTabICLRegressor(TabICLRegressor):
 
   def _passes(self) -> AbstractContextManager[object]:
     """The lock of the shared network, or none for weights of its own."""
-    network = self.__dict__.get("network_")
+    network: _SharedNetwork | None = self.__dict__.get("network_")
     return nullcontext() if network is None else network.lock
 
   def __getstate__(self) -> dict[str, object]:
     """TabICL's own state, without the network it reloads on unpickling."""
-    state = super().__getstate__()
+    state: dict[str, object] = super().__getstate__()
     state.pop("network_", None)
     return state
 
