@@ -843,6 +843,48 @@ def test_an_arm_on_refitted_margins_is_the_arm_on_stored_ones(
 
 
 @pytest.mark.usefixtures("noisy")
+def test_a_refit_is_checked_on_the_summed_margins_where_cells_hold_no_other(
+  tmp_path: Path,
+) -> None:
+  """A cell that stored the margins' joint log density alone must be refit.
+
+  Cells written before the per-margin columns hold ``margin_logpdf`` and
+  nothing per variable; looking for the per-margin columns alone, the check
+  stops every such cell with a lookup error, although the summed move it
+  bounds needs only the sum. The arm must be added, with the stored and
+  refitted sums side by side.
+  """
+  config = _recal_config()
+  _, unstored = _unstored(config, tmp_path)
+  (cell,) = _cells(unstored)
+  points = pd.read_csv(cell / "points.csv")
+  per_margin = [c for c in points.columns if c.startswith("margin_logpdf_")]
+  assert per_margin
+  points.drop(columns=per_margin).to_csv(cell / "points.csv", index=False)
+  run = RunConfig(out=unstored, device="cpu", fmt="csv")
+  added = runner.add_arms(
+    config,
+    run,
+    [runner.ArmSpec("recal")],
+    skip=("vine",),
+    truths=TRUTHS,
+    refit_margins=True,
+  )
+  assert added == 1
+  refit = pd.read_csv(cell / f"{runner.MARGIN_REFIT}.csv")
+  assert list(refit.columns) == [
+    "test_index",
+    "margin_logpdf",
+    "refit_margin_logpdf",
+  ]
+  np.testing.assert_allclose(
+    refit["margin_logpdf"], refit["refit_margin_logpdf"], rtol=0, atol=1e-12
+  )
+  arms = pd.read_csv(cell / "arms.csv").set_index("decomposition")
+  assert arms.loc["recal", "margins"] == "refit"
+
+
+@pytest.mark.usefixtures("noisy")
 def test_a_refit_that_moves_the_margins_is_refused(
   tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

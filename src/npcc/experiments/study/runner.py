@@ -222,7 +222,9 @@ COPULA_DATA = "copula_data.npz"
 
 #: The table an arm added on refitted margins leaves in its cell's directory:
 #: per test point, each margin's stored log density, ``margin_logpdf_<j>``,
-#: beside the refit's, ``refit_margin_logpdf_<j>``; see :func:`add_arms`.
+#: beside the refit's, ``refit_margin_logpdf_<j>``; see :func:`add_arms`. A
+#: cell whose ``points`` hold the margins' joint log density alone,
+#: ``margin_logpdf``, has that beside the refit's, ``refit_margin_logpdf``.
 MARGIN_REFIT = "margin_refit"
 
 #: The largest change in the summed margin KL a refit of a cell's margins
@@ -2115,13 +2117,23 @@ def _check_refit(
 
   Each margin's KL is the mean of its true less its fitted log density over
   the test points, so the refit moves the summed margin KL by the mean of
-  the stored less the refitted sum.
+  the stored less the refitted sum. That needs the sum alone, which is what
+  a cell's ``points`` hold where they hold no log density per margin.
   """
   d = fitted.cell.d
   points = read_table(cell_dir / "points", fmt).sort_values("test_index")
   names = [f"margin_logpdf_{j}" for j in range(d)]
-  stored = points[names].to_numpy(dtype=np.float64)
   refit = fitted.margin_logs.numpy()
+  if not set(names) <= set(points.columns):
+    names = ["margin_logpdf"]
+    refit = refit.sum(axis=1, keepdims=True)
+  if not set(names) <= set(points.columns):
+    raise ValueError(
+      f"cell {fitted.cell.key} must store its margins' log densities in "
+      f"its points table; got columns {list(points.columns)}. Compute the "
+      "cell afresh."
+    )
+  stored = points[names].to_numpy(dtype=np.float64)
   if stored.shape != refit.shape:
     raise ValueError(
       f"cell {fitted.cell.key} must refit one margin log density per stored "
