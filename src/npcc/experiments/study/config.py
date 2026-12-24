@@ -783,7 +783,7 @@ class StudyConfig:
     for decomposition, names in self.outputs.items():
       name = f"study.outputs.{decomposition}"
       if isinstance(names, str) or not isinstance(names, Sequence):
-        raise ValueError(
+        raise TypeError(
           f"{name} must list outputs, such as ['onedir']; got {names!r}"
         )
       if not names or not all(isinstance(o, str) and o for o in names):

@@ -468,7 +468,7 @@ def test_an_output_is_read_off_its_arm_and_refused_where_none_is_read(
   assert config.signature(1) != plain.signature(1)
   with pytest.raises(ValueError, match="keyed by the study's decompositions"):
     replace(plain, decompositions=("chain",), outputs={"vine": ("onedir",)})
-  with pytest.raises(ValueError, match="must list outputs"):
+  with pytest.raises(TypeError, match="must list outputs"):
     load_study(_write(tmp_path, 'outputs = { vine = "onedir" }'))
   with pytest.raises(ValueError, match="one output name or more"):
     replace(plain, outputs={"vine": ()})
