@@ -189,3 +189,22 @@ mixture member's copula log density) and `timing`, with the summaries
 `summary_scores`, `summary_paired` (the vine mixture minus each other arm,
 with date-block intervals), `summary_margins` and `summary_timing`, all per
 $L$.
+
+A sixth arm, the recalibrated independence copula `recal` (each margin's
+PIT regressed once more on the covariates alone; see the simulation study's
+arm of that name), is added to a finished run rather than fitted with it:
+
+```bash
+uv run npcc-application run --config "$cfg" --out results/a1 --add-arm recal
+uv run npcc-application run --config "$cfg" --out results/a1 --resume
+```
+
+The first command fits it on every finished cell that lacks it, from the
+PITs in the cell's `predictions.npz`, with the chain factors' controls and
+covariates and no copula score; no margin is fitted again and nothing is
+drawn, so it has the log score only. It writes the arm's log density into
+`logs.npz`, its fit into `timing` and its log scores into `log_scores`, last.
+A cell that holds the arm is skipped, a finished cell without
+`predictions.npz` is refused before anything is fitted, `--shard` splits the
+cells, and the run's signature is checked, not rewritten. The second command
+collects the tables, the arm among the others.

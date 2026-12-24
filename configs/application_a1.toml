@@ -6,7 +6,7 @@
 #   npcc-application preflight --config configs/application_a1.toml
 #   npcc-application run --config configs/application_a1.toml --out OUT \
 #     [--backend timesfm] [--stations 0 1] [--context-lengths 365] \
-#     [--device cuda] [--shard I/K] [--resume]
+#     [--device cuda] [--shard I/K] [--resume] [--add-arm recal]
 [application]
 backend = "tsicl"
 data_dir = "~/npcc-data/meteoswiss_zanetta2023"
