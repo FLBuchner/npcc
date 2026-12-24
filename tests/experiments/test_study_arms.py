@@ -29,7 +29,7 @@ from npcc.core import (
   registry,
 )
 from npcc.core.margin import MarginOptions
-from npcc.experiments._study import RunConfig
+from npcc.experiments._study import RunConfig, read_table
 from npcc.experiments.dgps import sobol_test_points
 from npcc.experiments.study import cli, runner
 from npcc.experiments.study.config import (
@@ -1200,3 +1200,147 @@ def test_a_rebuild_beyond_the_tolerance_is_written_and_marked_failed(
   arms = _rows(cell, "arms", {"vine-onedir", "vine-refit"})
   assert set(arms["rebuild_check"]) == {"fail"}
   assert "REBUILD CHECK FAILED" in caplog.text
+
+
+_EMPTY_TOML = """
+[study]
+name = "arms-empty"
+settings = ["iid"]
+d = [3]
+n = [60]
+reps = 1
+backends = ["noisy-gaussian"]
+decompositions = ["vine"]
+independence = false
+k_max = 2
+test_points = 32
+test_prefixes = [16]
+
+[[study.dgps]]
+kind = "gauss"
+label = "gauss"
+
+[run]
+device = "cpu"
+"""
+
+
+@pytest.mark.usefixtures("noisy")
+@pytest.mark.parametrize("fmt", ["csv", "parquet"])
+def test_a_cell_whose_every_arm_is_skipped_is_finished_and_summarized(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+  capsys: pytest.CaptureFixture[str],
+  fmt: str,
+) -> None:
+  """A cell left with no arm to fit must finish, its tables written.
+
+  Skipping a study's only decomposition with the independence copula off,
+  as a margins-first pass of the simplified-vine study does, leaves a cell
+  no arm. Building its ``pointwise`` table must not then raise before the
+  cell is finished, or no arm can ever be added to it: its margins must be
+  stored, its ``pointwise`` table must hold the columns an arm's rows have,
+  typed as theirs where the format keeps types, and the run's tables, its
+  summaries and the collection of its cells must take a cell with no score.
+  """
+  monkeypatch.setattr(
+    cli, "run_study", partial(runner.run_study, truths=TRUTHS)
+  )
+  monkeypatch.setattr(
+    cli, "resolve_cells", partial(runner.resolve_cells, truths=TRUTHS)
+  )
+  path = tmp_path / "study.toml"
+  path.write_text(_EMPTY_TOML)
+  out = tmp_path / "out"
+  common = ["--config", str(path), "--out", str(out), "--format", fmt]
+  assert cli.main([*common, "--skip-arms", "vine"]) == 0
+  assert cli.main([*common, "--list-cells"]) == 0
+  assert capsys.readouterr().out.rstrip().endswith("partial:vine")
+
+  (cell,) = _cells(out)
+  assert runner.read_copula_data(cell) is not None
+  pointwise = read_table(cell / "pointwise", fmt)
+  assert pointwise.empty
+  full = _config(settings=("iid",), references=(), noise_feature_seed=None)
+  _run(full, tmp_path / "full")
+  (other,) = _cells(tmp_path / "full")
+  theirs = pd.read_csv(other / "pointwise.csv")
+  assert list(pointwise.columns) == list(theirs.columns)
+  if fmt == "parquet":
+    assert pointwise.dtypes.to_dict() == theirs.dtypes.to_dict()
+  for name in ("members", "scores"):
+    assert read_table(cell / name, fmt).empty
+  arms = read_table(cell / "arms", fmt)
+  assert set(arms["status"]) == {"pending"}
+  assert set(arms["decomposition"]) == {"vine"}
+  timing = read_table(cell / "timing", fmt)
+  assert not timing.empty
+  assert timing["decomposition"].isna().all()
+
+  suffix = f".{fmt}"
+  for name in (*runner.TABLES, "scores_summary", "timing_summary"):
+    assert (out / name).with_suffix(suffix).exists(), name
+  pending = read_table(out / "pending_arms", fmt)
+  assert list(pending["decomposition"]) == ["vine"]
+  assert read_table(out / "prefix_summary", fmt).empty
+  collected = collect([out], fmt=fmt)
+  assert list(pending_arms(collected)["decomposition"]) == ["vine"]
+  assert collected.tables["scores"].empty
+
+
+#: The columns of a cell table that differ between two runs of one arm.
+_RUN_COLUMNS = ["seconds", "rss_mb", "gpu_peak_alloc_mb", "finished"]
+
+
+def _strings(cell: Path, name: str, labels: set[str]) -> pd.DataFrame:
+  """A cell table's rows of ``labels`` as the text written, run columns out."""
+  frame = pd.read_csv(cell / f"{name}.csv", dtype=str, keep_default_na=False)
+  frame = frame.drop(columns=_RUN_COLUMNS, errors="ignore")
+  mine = frame["decomposition"].isin(labels)
+  return cast("pd.DataFrame", frame[mine].reset_index(drop=True))
+
+
+@pytest.mark.usefixtures("noisy")
+@pytest.mark.parametrize("variant", [True, False], ids=["folds2", "pending"])
+def test_an_arm_added_to_a_cell_with_no_arm_is_the_one_beside_a_chain(
+  tmp_path: Path, training: str, variant: bool
+) -> None:
+  """An arm added to a cell that held none must write what it writes beside.
+
+  A cell computed with every arm skipped has no ``members`` or ``scores``
+  and a ``pointwise`` table without rows. The arm added to it, a variant
+  beside the pending one or the pending one itself, must write the rows it
+  writes into a cell whose chain was fitted beside the skipped vine, to the
+  character; a row-less table read back from CSV, every column ``object``,
+  must not retype the new rows, nor a missing table drop them.
+  """
+  only = _config(
+    settings=("iid",),
+    references=(),
+    noise_feature_seed=None,
+    decompositions=("vine",),
+    independence=False,
+  )
+  beside = replace(only, decompositions=("chain", "vine"))
+  spec = runner.ArmSpec("vine", training if variant else None)
+  skip = ("vine",) if variant else ()
+  for config, name in ((only, "only"), (beside, "beside")):
+    out = tmp_path / name
+    _run(config, out, skip=("vine",))
+    run = RunConfig(out=out, device="cpu", fmt="csv")
+    assert runner.add_arms(config, run, [spec], skip=skip, truths=TRUTHS) == 1
+  (mine,) = _cells(tmp_path / "only")
+  (theirs,) = _cells(tmp_path / "beside")
+  assert mine.name == theirs.name
+  pd.testing.assert_frame_equal(
+    pd.read_csv(mine / "points.csv"), pd.read_csv(theirs / "points.csv")
+  )
+  labels = {"vine", spec.label}
+  for name in ("members", "scores", "pointwise", "timing", "arms"):
+    rows = _strings(mine, name, labels)
+    assert not rows.empty, name
+    pd.testing.assert_frame_equal(rows, _strings(theirs, name, labels))
+  arms = pd.read_csv(mine / "arms.csv")
+  done = arms[arms["decomposition"] == spec.label]
+  assert set(done["status"]) == {"done"}
+  assert set(arms["status"]) == ({"done", "pending"} if variant else {"done"})

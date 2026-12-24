@@ -1835,25 +1835,40 @@ def _described(member: Member) -> tuple[str | None, str | None]:
 
 
 def _pointwise(fitted: FittedCell) -> pd.DataFrame:
-  """The ``pointwise`` table: every member's log ratios at every point."""
-  frames: list[pd.DataFrame] = []
+  """The ``pointwise`` table: every member's log ratios at every point.
+
+  A cell whose every arm is skipped gets the table without rows, its
+  columns typed as an arm's rows type them, for an arm added later to join.
+  """
   n_test = int(fitted.test.y.shape[0])
-  for arm in fitted.arms:
-    joint, copula = _ratios(fitted, arm)
+
+  def rows(
+    decomposition: str,
+    copula_backend: str,
+    joint: torch.Tensor,
+    copula: torch.Tensor,
+  ) -> pd.DataFrame:
     k = int(joint.shape[0])
-    frames.append(
-      pd.DataFrame(
-        {
-          "cell": fitted.cell.key,
-          "decomposition": arm.decomposition,
-          "copula_backend": arm.copula_backend,
-          "member": np.repeat(np.arange(k), n_test),
-          "test_index": np.tile(np.arange(n_test), k),
-          "log_ratio": joint.reshape(-1).numpy(),
-          "copula_log_ratio": copula.reshape(-1).numpy(),
-        }
-      )
+    return pd.DataFrame(
+      {
+        "cell": fitted.cell.key,
+        "decomposition": decomposition,
+        "copula_backend": copula_backend,
+        "member": np.repeat(np.arange(k), n_test),
+        "test_index": np.tile(np.arange(n_test), k),
+        "log_ratio": joint.reshape(-1).numpy(),
+        "copula_log_ratio": copula.reshape(-1).numpy(),
+      }
     )
+
+  if not fitted.arms:
+    # No row carries the labels; strings give their columns an arm's type.
+    none = torch.zeros(0, n_test, dtype=torch.float64)
+    return rows("", "", none, none)
+  frames = [
+    rows(arm.decomposition, arm.copula_backend, *_ratios(fitted, arm))
+    for arm in fitted.arms
+  ]
   return pd.concat(frames, ignore_index=True)
 
 
@@ -2473,7 +2488,14 @@ def _add_arm(
       # A step of the arm on no one backend, its scoring, has none.
       on = old["copula_backend"].isin(backends) | old["copula_backend"].isna()
       old = old[~(old["decomposition"].isin(labels) & on)]
-    frame = pd.concat([old, rows], ignore_index=True)
+    # A table with no row left is left out, whatever columns it was read
+    # with: a cell whose every arm was skipped writes ``pointwise`` without
+    # rows and no ``members`` or ``scores``, and its arm's rows must then be
+    # written as they are beside any other arm. A table read back from CSV
+    # without rows has every column typed ``object``, which would otherwise
+    # decide the type of the new rows' columns.
+    kept = [part for part in (old, rows) if not part.empty]
+    frame = pd.concat(kept, ignore_index=True) if kept else rows
     if name != "timing":
       frame = _in_arm_order(frame, order)
     _write_whole(frame, base, fmt)
