@@ -561,6 +561,10 @@ def add_arm(
       "joint_nll": joint_nll(log[tests], logpdf[tests]),
     }
   )
+  if not scores.empty:
+    # A CSV table reads its issues back as text; as dates again, the arm's
+    # rows and the cell's share one column type and are written alike.
+    scores = scores.assign(issue=pd.to_datetime(scores["issue"]))
   write_table(
     pd.concat([scores, rows], ignore_index=True), cell_dir / "log_scores", fmt
   )

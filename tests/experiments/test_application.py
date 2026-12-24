@@ -842,3 +842,25 @@ def test_a_collected_selection_pairs_with_recal_where_every_cell_holds_it(
   assert set(scores["arm"]) == set(ARMS)
   assert set(scores["context_length"]) == {6, 8}
   assert not (out / "summary_paired_recal.parquet").exists()
+
+
+def test_an_arm_added_to_csv_cells_is_collected(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """An arm added to a cell stored as CSV must write its issues as the cell does.
+
+  A CSV table reads its issues back as text, and the arm's rows carry
+  dates; written together, the arm's issues took a time of day the
+  others lack, so its cases matched no margin and the collect refused.
+  """
+  del calls
+  out = _run(config, "--context-lengths", "8", "--format", "csv")
+  _run(config, "--context-lengths", "8", "--format", "csv", "--add-arm", RECAL)
+  text = (out / "cells" / "s000_L8" / "log_scores.csv").read_text()
+  assert "00:00:00" not in text
+  _run(config, "--context-lengths", "8", "--format", "csv", "--resume")
+  scores = pd.read_csv(out / "log_scores.csv")
+  assert set(scores["arm"]) == {*ARMS, RECAL}
+  assert scores.groupby("issue").size().eq(len(ARMS) + 1).all()
+  paired = pd.read_csv(out / "summary_paired_recal.csv")
+  assert len(paired) == len(ARMS)
