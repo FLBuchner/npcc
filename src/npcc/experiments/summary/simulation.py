@@ -129,13 +129,13 @@ _UNIT: tuple[str, ...] = ("setting", "dgp", "d", "n", "rep")
 
 def _normalized(decomposition: pd.Series) -> pd.Series:
   """Whether each arm's mass is one: :data:`NORMALIZED` or one-direction."""
-  label = decomposition.astype(str)
-  return label.isin(NORMALIZED) | label.str.endswith(ONEDIR_SUFFIX)
+  return decomposition.astype(str).isin(NORMALIZED) | _onedir(decomposition)
 
 
 def _onedir(decomposition: pd.Series) -> pd.Series:
   """Whether each arm is a one-direction vine (:data:`ONEDIR_SUFFIX`)."""
-  return decomposition.astype(str).str.endswith(ONEDIR_SUFFIX)
+  ends = decomposition.astype(str).str.endswith(ONEDIR_SUFFIX)
+  return pd.Series(ends.to_numpy(dtype=bool), index=decomposition.index)
 
 
 def _present(frame: pd.DataFrame, columns: Sequence[str]) -> list[str]:
