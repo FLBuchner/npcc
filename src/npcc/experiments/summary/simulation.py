@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import cast
@@ -1159,12 +1160,11 @@ def _restrict(collected: Collected, keys: Collection[str]) -> Collected:
   if not superseded.empty:
     superseded = superseded[superseded["cell"].isin(wanted)]
     superseded = superseded.reset_index(drop=True)
-  return Collected(
-    tables,
-    sources.reset_index(drop=True),
-    superseded,
-    collected.fmt,
-    collected.arms,
+  return replace(
+    collected,
+    tables=tables,
+    sources=sources.reset_index(drop=True),
+    superseded=superseded,
   )
 
 
@@ -1353,7 +1353,9 @@ def s5_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       margins' fit and evaluation. An arm of another training, labeled
       ``<decomposition>-<training>`` in the cells (S5's vine is
       ``vine-folds10``), is read as its decomposition, its training in
-      ``training``, so a chain is set beside the vine whatever trained it.
+      ``training``, so a chain is set beside the vine whatever trained it;
+      so is the vine adopted at each ``d`` (:attr:`Collected.adopt`), such
+      as 10 folds at ``d <= 10`` and 20 at ``d = 20``.
   """
   timing = collected.tables.get("timing", pd.DataFrame())
   if timing.empty:
@@ -1375,6 +1377,12 @@ def s5_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   label = timing["decomposition"].astype(str).str.partition("-")
   timing["decomposition"] = label[0]
   timing["training"] = label[2]
+  if collected.adopt and "d" in timing.columns:
+    # An adopted vine reads as "vine" already; its training is the adopted
+    # one at the cell's d.
+    adopted = (label[0] == "vine") & (label[2] == "")
+    trained = timing["d"].map(lambda d: collected.vine_training(int(d)))
+    timing["training"] = label[2].where(~adopted, trained)
   keys = [
     "cell",
     *_present(timing, ("dgp", "d", "n", "backend", "rep")),

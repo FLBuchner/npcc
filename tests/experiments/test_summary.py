@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from npcc.experiments._study import read_table
 from npcc.experiments.application.scores import score_draws
 from npcc.experiments.study.config import load_study
 from npcc.experiments.summary import application, cli, sanity, simulation
@@ -990,3 +991,133 @@ def test_s5_reads_an_arm_of_another_training_as_its_decomposition() -> None:
   assert fit.loc["chain", "training"] == ""
   assert fit.loc["vine", "mean"] == pytest.approx(36.0)
   assert fit.loc["margins", "mean"] == pytest.approx(3.0)
+
+
+def _adopting_cells(root: Path) -> tuple[str, str]:
+  """Cells at d = 5 and 20 with every training; two lack their adopted one.
+
+  Returns the keys of the two lacking cells: replicate 1 at d = 5 holds the
+  study's own vine alone, and at d = 20 the 10-fold vine alone.
+  """
+
+  def arms(**vines: float) -> dict[tuple[str, str], Ratios]:
+    out = {
+      ("chain", TABPFN): (_const(0.5), _const(0.2)),
+      ("independence", "none"): (_const(0.9), _const(0.6)),
+    }
+    for label, value in vines.items():
+      out[(label.replace("_", "-"), TABPFN)] = (_const(value), _const(0.1))
+    return out
+
+  five = arms(vine=9.0, vine_folds10=0.2)
+  five[("vine", "tll")] = (_const(0.7), _const(0.3))
+  write_cell(root, five, d=5)
+  write_cell(root, arms(vine=9.0, vine_folds20=0.3, vine_folds10=8.0), d=20)
+  lacking_five = write_cell(root, arms(vine=9.0), d=5, rep=1)
+  lacking_twenty = write_cell(
+    root, arms(vine=9.0, vine_folds10=0.2), d=20, rep=1
+  )
+  return lacking_five, lacking_twenty
+
+
+ADOPT = {None: "vine-folds10", 20: "vine-folds20"}
+
+
+def test_the_vine_is_read_with_the_training_adopted_at_its_d(
+  tmp_path: Path,
+) -> None:
+  """S1 adopts 10 folds at d <= 10 and 20 at d = 20, one vine series across
+  d. Read by label alone, the two would be two arms and every table that
+  spans d would split; read beside the study's own vine, a cell would hold
+  two vines; and a cell without its adopted training, read with another,
+  would mix trainings inside the series. The adopted arm must read as the
+  vine, the others drop out, a cell lacking its adopted training must be
+  left out and listed, and the TLL vine, no training of the study's vine,
+  must stay."""
+  runs = tmp_path / "runs"
+  lacking = _adopting_cells(runs)
+  with pytest.raises(ValueError, match="vine-<training>"):
+    collect([runs], adopt={None: "chain-folds10"})
+  collected = collect([runs], adopt=ADOPT)
+  refused = collected.refused.set_index("cell")
+  assert sorted(refused.index) == sorted(lacking)
+  assert set(refused["expected"]) == {"vine-folds10", "vine-folds20"}
+  assert not set(lacking) & set(collected.sources["cell"])
+  scores = collected.tables["scores"]
+  assert set(scores["decomposition"]) == {"chain", "independence", "vine"}
+  assert set(scores["cell"]) == set(collected.sources["cell"])
+  figure = simulation.s1_tables(collected)["figure_s1a"]
+  kl = figure[figure["metric"] == "kl"]
+  vine = kl[kl["arm"] == "vine"].set_index("d")["mean"]
+  assert vine.to_dict() == pytest.approx({5: 0.2, 20: 0.3})
+  tll = kl[kl["arm"] == "vine-tll"]
+  assert tll["mean"].tolist() == pytest.approx([0.7])
+  pairs = pointwise_pairs(collected)
+  arms = set(pairs["arm_a"]) | set(pairs["arm_b"])
+  assert not any("folds" in arm for arm in arms)
+  adopted = {5: -0.2, 20: -0.3}
+  cells = collected.tables["cells"].set_index("cell")["d"]
+  for cell in collected.sources["cell"]:
+    pointwise = read_table(collected.cell_dir(cell) / "pointwise", "parquet")
+    read = collected.select(pointwise)
+    own = read[
+      (read["decomposition"] == "vine") & (read["copula_backend"] == TABPFN)
+    ]
+    assert not own.empty
+    np.testing.assert_allclose(own["log_ratio"], adopted[int(cells[cell])])
+
+
+def test_the_command_marks_the_adopted_training_by_d(tmp_path: Path) -> None:
+  """A table spanning d must say which training its vine is at each d, and
+  a run must say which cells it left out for lacking theirs; otherwise a
+  reader cannot tell one vine series from a mix of trainings."""
+  runs = tmp_path / "runs"
+  lacking = _adopting_cells(runs)
+  out = tmp_path / "summary"
+  argv = ["s1", "--in", str(runs), "--out", str(out)]
+  adopt = ["--adopt", "vine-folds10", "--adopt", "20=vine-folds20"]
+  assert cli.main([*argv, *adopt]) == 0
+  figure = pd.read_csv(out / "figure_s1a.csv")
+  trained = figure.groupby("d")["vine_training"].agg(set)
+  assert trained.to_dict() == {5: {"folds10"}, 20: {"folds20"}}
+  refused = pd.read_csv(out / "adoption_refused.csv")
+  assert sorted(refused["cell"]) == sorted(lacking)
+  manifest = json.loads((out / "manifest.json").read_text())
+  assert manifest["adopt"] == {"*": "vine-folds10", "20": "vine-folds20"}
+  with pytest.raises(SystemExit):
+    cli.main([*argv, "--out", str(tmp_path / "x"), "--adopt", "x=vine-a"])
+
+
+def test_s5_marks_the_vine_adopted_at_each_d() -> None:
+  """S5 fits 10 folds at d <= 10 and 20 at d = 20; once each reads as the
+  vine, Figure S5 must still say which training each d's vine is."""
+  rows = [
+    {
+      "d": d,
+      "step": "copula_fit",
+      "decomposition": label,
+      "seconds": 10.0,
+      "regressions": 4,
+    }
+    for d in (5, 20)
+    for label in ("chain", "vine")
+  ]
+  timing = pd.DataFrame(rows).assign(
+    cell=lambda f: "c" + f["d"].astype(str),
+    dgp="vine",
+    n=1000,
+    backend=TABPFN,
+    rep=0,
+    device_name="A100",
+  )
+  collected = Collected(
+    tables={"timing": timing},
+    sources=pd.DataFrame(columns=["cell", "part", "source"]),
+    adopt=ADOPT,
+  )
+  figure = simulation.s5_tables(collected)["figure_s5"]
+  fit = figure[(figure["quantity"] == "fit")]
+  vine = fit[fit["decomposition"] == "vine"].set_index("d")["training"]
+  assert vine.to_dict() == {5: "folds10", 20: "folds20"}
+  chain = fit[fit["decomposition"] == "chain"]
+  assert set(chain["training"]) == {""}

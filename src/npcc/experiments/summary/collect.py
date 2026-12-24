@@ -26,14 +26,22 @@ rows in the other tables, so it enters no paired difference, and
 the study's is labeled ``<decomposition>-<training>``, such as
 ``vine-ranks``; its rows are read only when asked for by that label, so
 no table mixes two trainings of one arm unasked.
+
+**The adopted vine.** A study may adopt one training of the vine per
+``d``, such as 10 folds at ``d <= 10`` and 20 at ``d = 20``: ``adopt``
+maps ``d`` to the label read as the ``vine`` series there. At a ``d`` it
+names, the adopted arm's rows read as ``vine``, the study's own vine and
+every other adopted label are left out, and a cell that holds no row of
+its adopted label is refused: left out of every table and listed, never
+read with another training in its place.
 """
 
 from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Collection, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
 
@@ -45,6 +53,7 @@ from npcc.experiments._study import read_table
 __all__ = [
   "BASE_ARMS",
   "MIN_ESS_SHARE",
+  "VINE",
   "Collected",
   "collect",
   "log_mean_exp",
@@ -65,6 +74,13 @@ STUDY_TABLES: tuple[str, ...] = (
   "timing",
   "arms",
 )
+
+#: The arm an adopted training is read as.
+VINE = "vine"
+
+#: The copula backend of the TLL vine, which shares the ``vine`` label and
+#: is no training of the study's vine.
+_TLL = "tll"
 
 #: The arm labels a study fits with its own settings; any other label in a
 #: ``decomposition`` column is an arm added with another training.
@@ -98,6 +114,12 @@ class Collected:
   arms : tuple of str
       The arms of other trainings than the study's read, by label; every
       other such arm's rows are left out.
+  adopt : mapping of int or None to str
+      The label read as the vine at each ``d``; the entry ``None`` covers
+      every ``d`` without its own. Empty: the study's own vine.
+  refused : pandas.DataFrame
+      One row per finished cell left out because it holds no row of the
+      label adopted at its ``d``: ``cell``, ``part``, ``d``, ``expected``.
   """
 
   tables: dict[str, pd.DataFrame]
@@ -105,6 +127,58 @@ class Collected:
   superseded: pd.DataFrame = field(default_factory=pd.DataFrame)
   fmt: str = "parquet"
   arms: tuple[str, ...] = ()
+  adopt: Mapping[int | None, str] = field(default_factory=dict)
+  refused: pd.DataFrame = field(default_factory=pd.DataFrame)
+
+  def adopted(self, d: int) -> str | None:
+    """The label read as the vine at ``d``.
+
+    Parameters
+    ----------
+    d : int
+        The dimension.
+
+    Returns
+    -------
+    str or None
+        The adopted label, or ``None`` where the study's own vine is read.
+    """
+    return self.adopt.get(d, self.adopt.get(None))
+
+  def vine_training(self, d: int) -> str:
+    """The training of the vine read at ``d``, ``""`` for the study's own.
+
+    Parameters
+    ----------
+    d : int
+        The dimension.
+
+    Returns
+    -------
+    str
+        The part of the adopted label after its ``-``.
+    """
+    label = self.adopted(d)
+    return "" if label is None else label.partition("-")[2]
+
+  def expected_labels(self) -> dict[str, str]:
+    """Each cell's adopted label, for the cells at a ``d`` that adopts one.
+
+    Returns
+    -------
+    dict of str to str
+        Cell key to the label read as its vine.
+    """
+    cells = self.tables.get("cells", pd.DataFrame())
+    if not self.adopt or cells.empty:
+      return {}
+    pairs = cells[["cell", "d"]].drop_duplicates()
+    out: dict[str, str] = {}
+    for cell, d in pairs.itertuples(index=False):
+      label = self.adopted(int(d))
+      if label is not None:
+        out[str(cell)] = label
+    return out
 
   def select(self, frame: pd.DataFrame) -> pd.DataFrame:
     """The rows of a cell table that belong to the arms read.
@@ -119,12 +193,24 @@ class Collected:
     -------
     pandas.DataFrame
         Without the rows of an arm of another training not in :attr:`arms`;
-        a row of no arm, such as a margin's timing, is kept.
+        a row of no arm, such as a margin's timing, is kept. Where a cell's
+        ``d`` adopts a label (:attr:`adopt`), that label's rows read as
+        ``vine``, and the study's own vine and the other adopted labels are
+        left out.
     """
     if frame.empty or "decomposition" not in frame.columns:
       return frame
     label = frame["decomposition"]
-    asked = label.isna() | label.isin([*BASE_ARMS, *self.arms])
+    adopted = set(self.adopt.values())
+    asked = label.isna() | label.isin([*BASE_ARMS, *self.arms, *adopted])
+    if self.adopt and "cell" in frame.columns:
+      expected = frame["cell"].map(self.expected_labels())
+      own = label == VINE
+      if "copula_backend" in frame.columns:
+        own &= frame["copula_backend"] != _TLL
+      other = label.isin(adopted - set(self.arms)) & (label != expected)
+      asked &= ~((expected.notna() & own) | other)
+      frame = frame.assign(decomposition=label.where(label != expected, VINE))
     if asked.all():
       return frame
     return cast("pd.DataFrame", frame[asked].reset_index(drop=True))
@@ -170,8 +256,11 @@ class Collected:
       if not self.superseded.empty
       else self.superseded
     )
-    return Collected(
-      tables, sources.reset_index(drop=True), superseded, self.fmt, self.arms
+    return replace(
+      self,
+      tables=tables,
+      sources=sources.reset_index(drop=True),
+      superseded=superseded,
     )
 
   def restrict(self, reps: Collection[int]) -> Collected:
@@ -206,8 +295,11 @@ class Collected:
       if not self.superseded.empty
       else self.superseded
     )
-    return Collected(
-      tables, sources.reset_index(drop=True), superseded, self.fmt, self.arms
+    return replace(
+      self,
+      tables=tables,
+      sources=sources.reset_index(drop=True),
+      superseded=superseded,
     )
 
   def labels(self) -> list[str]:
@@ -228,6 +320,7 @@ def collect(
   labels: Sequence[str] | None = None,
   arms: Sequence[str] = (),
   supersede: Sequence[tuple[Path, Path]] = (),
+  adopt: Mapping[int | None, str] | None = None,
 ) -> Collected:
   """Stack the row tables of every finished cell under ``dirs``.
 
@@ -252,6 +345,11 @@ def collect(
       Pairs ``(old, new)`` of input directories of one part: a key finished
       in both is read from ``new`` alone. Every other key of ``old`` is
       still read.
+  adopt : mapping of int or None to str, optional
+      The label read as the vine at each ``d``, ``None`` for every ``d``
+      without its own entry, such as ``{None: "vine-folds10", 20:
+      "vine-folds20"}``. A cell that holds no row of its adopted label is
+      refused, and listed in :attr:`Collected.refused`.
 
   Returns
   -------
@@ -266,8 +364,17 @@ def collect(
       If ``labels`` does not give one label per directory; if a ``supersede``
       pair names a directory not among ``dirs``, or two of different parts;
       or if a key is finished in two directories of one part and no
-      ``supersede`` pair says which copy is read.
+      ``supersede`` pair says which copy is read; or if an adopted label is
+      not ``vine-<training>``.
   """
+  adopt = dict(adopt or {})
+  for label in adopt.values():
+    decomposition, _, training = label.partition("-")
+    if decomposition != VINE or not training:
+      raise ValueError(
+        f"an adopted label must read vine-<training>, such as vine-folds10; "
+        f"got {label!r}"
+      )
   names = [""] * len(dirs) if labels is None else list(labels)
   if len(names) != len(dirs):
     raise ValueError(
@@ -344,7 +451,9 @@ def collect(
       "%d cells read from a declared rerun in place of the copy it supersedes",
       len(superseded),
     )
-  reading = Collected({}, pd.DataFrame(), fmt=fmt, arms=tuple(arms))
+  reading = Collected(
+    {}, pd.DataFrame(), fmt=fmt, arms=(*arms, *adopt.values())
+  )
   stacked = {
     name: reading.select(pd.concat(frames, ignore_index=True).infer_objects())
     if frames
@@ -358,7 +467,55 @@ def collect(
       "source": [str(root) for _, _, root in read],
     }
   )
-  return Collected(stacked, sources, superseded, fmt, tuple(arms))
+  collected = Collected(
+    stacked, sources, superseded, fmt, tuple(arms), adopt=adopt
+  )
+  refused = _unadopted(collected)
+  if refused.empty:
+    return replace(
+      collected,
+      tables={name: collected.select(f) for name, f in stacked.items()},
+      refused=refused,
+    )
+  logger.warning(
+    "%d cells hold no row of the vine adopted at their d and are left out, "
+    "listed in adoption_refused.csv; none is read with another training",
+    len(refused),
+  )
+  gone = set(refused["cell"])
+  kept = {
+    name: collected.select(frame[~frame["cell"].isin(gone)])
+    if "cell" in frame.columns
+    else frame
+    for name, frame in stacked.items()
+  }
+  return replace(
+    collected,
+    tables=kept,
+    sources=sources[~sources["cell"].isin(gone)].reset_index(drop=True),
+    refused=refused,
+  )
+
+
+def _unadopted(collected: Collected) -> pd.DataFrame:
+  """The cells that hold no score of the label adopted at their ``d``."""
+  columns = ["cell", "part", "d", "expected"]
+  expected = collected.expected_labels()
+  cells = collected.tables.get("cells", pd.DataFrame())
+  if not expected or cells.empty:
+    return pd.DataFrame(columns=columns)
+  scores = collected.tables.get("scores", pd.DataFrame())
+  held = (
+    set(zip(scores["cell"], scores["decomposition"], strict=True))
+    if not scores.empty
+    else set()
+  )
+  rows = [
+    {"cell": cell, "part": part, "d": int(d), "expected": expected[cell]}
+    for cell, part, d in cells[["cell", "part", "d"]].itertuples(index=False)
+    if cell in expected and (cell, expected[cell]) not in held
+  ]
+  return pd.DataFrame(rows, columns=columns)
 
 
 def pending_arms(collected: Collected) -> pd.DataFrame:

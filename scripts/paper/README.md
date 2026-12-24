@@ -90,11 +90,21 @@ and text-analytics-vm2's `~/rx/npcc/results/s1` (TabPFN and Nori reps 0-4),
 copied into `$R/s1/cells` as `$R/s1/README.txt` says under COLLECTING, or
 given as a second `--in`. The cells rerun whole under the release's code,
 `$R/s1-folds10-rerun`, keep their keys and supersede the old copies, which
-stay on disk:
+stay on disk (the d = 20 reruns go there too).
+
+The vine is one series across d, with the training adopted at each d:
+10 folds for the h-functions at d <= 10 (`vine-folds10`), 20 at d = 20
+(`vine-folds20`), the margins at 5 throughout. `--adopt` reads each as
+`vine` at its d and leaves out the study's own 5-fold vine there; a cell
+without its adopted arm is left out of every table and listed in
+`adoption_refused.csv` (an add still to run, or a failed one), never read
+with another training. Every table with a `d` column carries
+`vine_training`, and `manifest.json` the map:
 
 ```bash
 npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun \
-  --supersede $R/s1=$R/s1-folds10-rerun --out summaries/s1 \
+  --supersede $R/s1=$R/s1-folds10-rerun \
+  --adopt vine-folds10 --adopt 20=vine-folds20 --out summaries/s1 \
   --config configs/study_s1_tabicl.toml --config configs/study_s1_d20.toml \
   --config configs/study_s1_tabpfn_nori.toml
 ```
@@ -294,15 +304,16 @@ npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
 
 ```bash
 npcc-summary s5 --in <S5 run on gpu053> --out summaries/s5 \
-  --config configs/study_s5.toml --arm vine-folds10
+  --config configs/study_s5.toml --adopt vine-folds10 --adopt 20=vine-folds20
 ```
 
 - **Figure S5**: `figure_s5.csv`, per backend, decomposition, d and n, the
   seconds of fitting (`fit`) and of the test evaluation (`eval`), the
   regressions fitted and the seconds per regression; `decomposition =
-  margins` rows are the margins'. `device_name` names the GPU. S5 fits its
-  vine on 10 folds, labeled `vine-folds10` in the cells (hence `--arm`);
-  it reads as `decomposition = vine` with `training = folds10`.
+  margins` rows are the margins'. `device_name` names the GPU. S5 fits the
+  vine with the training adopted at each d, `vine-folds10` at d <= 10 and
+  `vine-folds20` at d = 20 in the cells; `--adopt` reads both as
+  `decomposition = vine`, `training` naming which.
 
 ## A1, rolling weather forecasts (main text, Section 4)
 
