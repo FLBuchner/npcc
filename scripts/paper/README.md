@@ -72,7 +72,14 @@ no plain test-point SE is reported; `mass_side.csv` sets each cell's chain
 mass, whose true value is one, beside the vine's plain and control-variate
 masses and the independence copula's, also exactly one. Every chain - vine table comes raw and mass-corrected,
 KL + log(mass) within each replicate before averaging, with either estimate
-(`*_mass_corrected.csv`, `*_mass_cv_corrected.csv`).
+(`*_mass_corrected.csv`, `*_mass_cv_corrected.csv`). Only the vine, in any
+training, is corrected: the chain, recal and the independence copula are
+densities, so their mass is one and they enter every corrected table as
+scored, on every replicate; a corrected entry is on the replicates whose
+vine mass passes the ESS rule. The per-arm tables (`figure_s1a.csv`,
+`table_s3a.csv`) carry each arm's corrected KL beside its raw one:
+`plain_units`, `plain_mean`, `plain_se` and `cv_*` alike, withheld where
+fewer than 80% of the entry's `units` have a mass.
 
 ## Layout of `summaries/<study>/`
 
@@ -143,8 +150,15 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun \
   independence arm carries both for comparison.
 - **High-dimensional view**: `s1_high_d.csv`, for d >= 10, per DGP x d x n
   x backend x metric, each arm beside the independence arm, with its paired
-  gain over independence (`gain`, `gain_lo`, `gain_hi` at two SE): whether
-  the vine still beats independence in every DGP and at every n.
+  gain over independence on `gain_units` replicates (`gain`, `gain_lo`,
+  `gain_hi` at two SE): whether the vine still beats independence in every
+  DGP and at every n.
+- **Arms not yet given a reading**: the one-direction and refit-averaged
+  vines (`vine-folds10-onedir`, `vine-folds20-onedir`, `vine-folds10-refit`)
+  are trainings of the vine. Asked for with `--arm`, each is its own arm in
+  every per-arm table, corrected by its own mass, and enters no chain -
+  vine pair; not asked for, it is left out. Experiments fixes how the paper
+  reads them.
 
 ## S2, unconditional (supplement)
 
@@ -287,8 +301,27 @@ run read-only on Baobab (`shared-cpu`, job 15414834) from 4866842; its
   lag 7, as the feature-transform pilot's, since successive one-step
   forecasts are autocorrelated.
 - **Table S3b** (quantile grid): `table_s3b_grid.csv`, each native-level
-  subset less TS-ICL's 99 native levels (`native`, from S3's own cells),
-  paired.
+  subset (21 and 9 levels) less TS-ICL's 99 native levels (`native`, from
+  S3's own cells), paired; the native levels have no row of their own.
+  `summaries/s3_2026-12-24/` predates this and also lists them, each a
+  comparison with itself.
+- **The vine renormalized** (from the d = 5 folder on): `table_s3a.csv`'s
+  `plain_*` and `cv_*` columns (see Mass, above), and
+  `table_s3a_vine_mass.csv`: by d x L x backend and metric, `vine`, `vine -
+  recal` (at each d the recal tables keep), `chain - vine` and
+  `independence - vine` (the vine's gain over independence), paired within
+  a series, raw and on the vine's density renormalized by either mass
+  (`version`: `raw`, `plain`, `cv`); `all_units` is the raw entry's series,
+  and a corrected entry is withheld below 80% of them.
+  `table_s3a_vine_mass_pooled.csv` is the same with each series averaging
+  its two L, over the series that have both.
+- **The context length's effect** (from the d = 5 folder on):
+  `table_s3_length.csv`, L = 730 less L = 365 (`long_length`,
+  `short_length`), paired within a series, by d x backend: the joint KL of
+  each arm (`quantity`: `chain`, `vine`, `recal`, `independence`), the
+  vine's also renormalized (`version`), and the margins' summed KL
+  (`margins`); `units`, `mean`, `se`, and `negative`, the number of series
+  whose difference is below zero.
 - **A1's backend** (supplement): `a1_backend.csv`, the plan's rule at d = 3
   over reps 3-12, as amended by Experiments on 2026-12-24: among the
   backends whose joint KL is within one paired SE of the best, the fastest
