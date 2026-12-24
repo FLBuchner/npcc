@@ -2368,7 +2368,7 @@ def _stored_mixture(
     return None
   out: list[np.ndarray] = []
   for column in ("log_ratio", "copula_log_ratio"):
-    ratios = torch.from_numpy(mine[column].to_numpy(dtype=np.float64))
+    ratios = torch.as_tensor(mine[column].to_numpy(dtype=np.float64, copy=True))
     out.append(mixture_log_density(ratios.reshape(k, n_test)).numpy())
   return out[0], out[1]
 
