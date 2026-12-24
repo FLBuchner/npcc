@@ -59,6 +59,7 @@ __all__ = [
   "SERIES_SE_LAG",
   "Adopted",
   "Collected",
+  "cell_commits",
   "collect",
   "log_mean_exp",
   "newey_west_se",
@@ -664,6 +665,78 @@ def pending_arms(collected: Collected) -> pd.DataFrame:
     if c in pending.columns
   ]
   return cast("pd.DataFrame", pending.drop(columns=drop).reset_index(drop=True))
+
+
+#: The commit recorded for a row written before arms recorded theirs.
+UNKNOWN_COMMIT = "unknown"
+#: The axes the commits are listed by: a study may take one backend's cells
+#: at one ``d`` from two commits, such as TabICL at ``d = 10`` in S1.
+_COMMIT_AXES: tuple[str, ...] = ("part", "backend", "d", "n")
+
+
+def cell_commits(collected: Collected) -> pd.DataFrame:
+  """Which commit wrote the rows read, by part, backend, ``d`` and ``n``.
+
+  Nothing in the summary requires one commit per study, part, backend or
+  ``d``: cells are read by key, and two runs of one signature at two
+  commits are read alike. This table is what makes such a mix visible.
+
+  Parameters
+  ----------
+  collected : Collected
+      The finished cells, with their ``arms`` tables.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per part, backend, ``d``, ``n``, ``source`` and commit:
+      ``source`` is ``cell`` for the arms a cell was computed with and
+      ``added`` for those added to it later; ``cells`` counts the cells and
+      ``arms`` lists the labels. A cell without an ``arms`` table, or an
+      arm without a commit, reads as :data:`UNKNOWN_COMMIT`.
+  """
+  cells = collected.tables.get("cells", pd.DataFrame())
+  columns = [*_COMMIT_AXES, "source", "commit", "cells", "arms"]
+  if cells.empty:
+    return pd.DataFrame(columns=columns)
+  axes = cells[_present(cells, ("cell", *_COMMIT_AXES))]
+  axes = axes.drop_duplicates(_present(cells, ("cell", "part")))
+  arms = collected.tables.get("arms", pd.DataFrame())
+  keys = [k for k in _present(cells, ("cell", "part")) if k in arms.columns]
+  if arms.empty or "commit" not in arms.columns:
+    done = axes.assign(source="cell", commit=None, decomposition="")
+  else:
+    status = arms.get("status", pd.Series("done", index=arms.index))
+    done = arms[status == "done"]
+    added = done.get("added", pd.Series(False, index=done.index))
+    done = done.assign(
+      source=np.where(added.eq(True), "added", "cell"),
+    )[[*keys, "source", "commit", "decomposition"]]
+    done = axes.merge(done, on=keys, how="left")
+    done["source"] = done["source"].fillna("cell")
+  done = done.assign(
+    commit=done["commit"].where(
+      done["commit"].notna() & (done["commit"] != ""), UNKNOWN_COMMIT
+    ),
+    decomposition=done["decomposition"].fillna("").astype(str),
+  )
+  by = [*_present(done, _COMMIT_AXES), "source", "commit"]
+  out = cast(
+    "pd.DataFrame",
+    done.groupby(by, as_index=False, dropna=False, sort=True).agg(
+      cells=("cell", "nunique"),
+      arms=(
+        "decomposition",
+        lambda d: ",".join(sorted({str(v) for v in d if str(v)})),
+      ),
+    ),
+  )
+  return out
+
+
+def _present(frame: pd.DataFrame, columns: Sequence[str]) -> list[str]:
+  """The entries of ``columns`` that ``frame`` has, in order."""
+  return [c for c in columns if c in frame.columns]
 
 
 def log_mean_exp(values: np.ndarray) -> np.ndarray:

@@ -2194,3 +2194,66 @@ def test_an_accepted_refit_enters_both_tables_and_the_manifest(
         failed,
       ]
     )
+
+
+def _commit_arms(
+  root: Path, key: str, commit: str, added: dict[str, str] | None = None
+) -> None:
+  """The cell's ``arms`` table: every arm done at ``commit``, except those
+  in ``added``, added later at the commit they map to."""
+  added = added or {}
+  folder = root / "cells" / key
+  cell = pd.read_parquet(folder / "cells.parquet").iloc[0].to_dict()
+  scores = pd.read_parquet(folder / "scores.parquet")
+  axes = ("cell", "setting", "dgp", "d", "n", "backend", "pit_folds", "rep")
+  arms = scores[["decomposition", "copula_backend"]].drop_duplicates()
+  labels = arms["decomposition"]
+  arms = arms.assign(
+    **{k: cell[k] for k in axes},
+    status="done",
+    added=labels.isin(list(added)),
+    commit=labels.map(added).fillna(commit),
+  )
+  arms.to_parquet(folder / "arms.parquet", index=False)
+
+
+def test_the_manifest_lists_the_commits_behind_each_backend_d_and_n(
+  tmp_path: Path,
+) -> None:
+  """TabICL's S1 cells at d = 10 come from two commits of one signature,
+  which the summary reads alike, by key. Unrecorded, a table mixing them
+  would read as one run; refused, the study could not be summarized. Every
+  backend x d x n must list the commits that computed its cells and those
+  that added arms, with cell counts, in the manifest and a table."""
+  runs = tmp_path / "runs"
+  arms = {
+    **_arms(0.5, 0.2, 0.9, backend="tabicl"),
+    ("recal", "tabicl"): (_const(0.7), _const(0.3)),
+  }
+  for rep in range(3):
+    for n, commit in ((1000, "ae70f98"), (500, "d5d48f8")):
+      if n == 500 and rep == 2:
+        commit = "ae70f98"
+      key = write_cell(runs, arms, backend="tabicl", d=10, n=n, rep=rep)
+      _commit_arms(runs, key, commit, {"recal": "e419b68"} if rep else None)
+  out = tmp_path / "summary"
+  assert cli.main(["s1", "--in", str(runs), "--out", str(out)]) == 0
+  table = pd.read_csv(out / "cell_commits.csv")
+  rows = table.set_index(["n", "source", "commit"])["cells"]
+  assert rows.to_dict() == {
+    (500, "cell", "ae70f98"): 1,
+    (500, "cell", "d5d48f8"): 2,
+    (500, "added", "e419b68"): 2,
+    (1000, "cell", "ae70f98"): 3,
+    (1000, "added", "e419b68"): 2,
+  }
+  manifest = json.loads((out / "manifest.json").read_text())
+  groups = {entry["n"]: entry for entry in manifest["commits"]}
+  assert groups[500]["backend"] == "tabicl"
+  assert groups[500]["d"] == 10
+  assert groups[500]["cell"] == {"ae70f98": 1, "d5d48f8": 2}
+  assert groups[500]["added"] == {"e419b68": 2}
+  assert groups[1000]["cell"] == {"ae70f98": 3}
+  figure = pd.read_csv(out / "figure_s1a.csv")
+  units = figure[(figure["metric"] == "kl") & (figure["arm"] == "vine")]
+  assert units.set_index("n")["units"].to_dict() == {500: 3, 1000: 3}

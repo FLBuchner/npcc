@@ -95,7 +95,8 @@ control-variate-corrected KL beside its raw one (`cv_units`, `cv_mean`,
 | `check_table.csv`, `check_units.csv`, `check_costs.csv` | what the rules read: KL per cell and per replicate, wall time and peak memory per cell |
 | `cells.csv` | every finished cell, its wall time, peak GPU and resident memory and device |
 | `progress.csv` | finished against configured replicates (with `--config`) |
-| `manifest.json` | inputs, configs, cell count, npcc commit |
+| `cell_commits.csv` | per part x backend x d x n, the commits that computed the cells read (`source = cell`) and that added arms to them (`added`), with cell counts and arm labels, from the cells' `arms` tables |
+| `manifest.json` | inputs, configs, cell count, npcc commit of the summary, and `commits`: `cell_commits.csv` per part x backend x d x n |
 
 Baobab paths below: `R=/srv/beegfs/scratch/users/v/vattert/npcc-runs`. Run
 `npcc-summary` with `uv run --no-sync` from a checkout of the commit to
@@ -109,6 +110,13 @@ copied into `$R/s1/cells` as `$R/s1/README.txt` says under COLLECTING, or
 given as a second `--in`. The cells rerun whole under the release's code,
 `$R/s1-folds10-rerun`, keep their keys and supersede the old copies, which
 stay on disk (the d = 20 reruns go there too).
+
+TabICL's cells at d = 10 come from two commits of one signature: ae70f98
+(n = 1000, on 80 GB cards) and d5d48f8 (n = 500 and 2000, on 24 GB cards,
+with every regressor sharing one network); their values agree up to
+TabICL's free-memory batching. The summary reads cells by key and refuses
+no mix of commits; `cell_commits.csv` and the manifest's `commits` list,
+per backend x d x n, which commit computed the cells and which added arms.
 
 The vine is one series across d, with the training adopted at each d:
 10 folds for the h-functions at d <= 10 (`vine-folds10`), 20 at d = 20

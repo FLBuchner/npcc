@@ -28,6 +28,7 @@ from npcc.experiments.summary.collect import (
   STUDY_TABLES,
   Adopted,
   Collected,
+  cell_commits,
   collect,
   pending_arms,
 )
@@ -158,6 +159,41 @@ def _projections(path: Path | None) -> pd.DataFrame | None:
   if path is None:
     return None
   return pd.read_csv(path, sep="\t" if path.suffix == ".tsv" else ",")
+
+
+def _commit_groups(commits: pd.DataFrame) -> list[dict[str, object]]:
+  """The manifest's commits, per part, backend, ``d`` and ``n``.
+
+  Each group maps the commits that computed its cells (``cell``) and that
+  added arms to them (``added``) to how many cells each wrote. A group
+  computed at more than one commit is logged, so a study that takes one
+  backend's cells from two commits says so where it is read.
+  """
+  axes = [c for c in ("part", "backend", "d", "n") if c in commits.columns]
+  groups: list[dict[str, object]] = []
+  if commits.empty:
+    return groups
+  for _, frame in commits.groupby(axes, dropna=False, sort=True):
+    entry: dict[str, object] = json.loads(
+      frame[axes].iloc[[0]].to_json(orient="records")
+    )[0]
+    by_source = {
+      source: dict(
+        zip(
+          frame.loc[frame["source"] == source, "commit"].astype(str).tolist(),
+          frame.loc[frame["source"] == source, "cells"].astype(int).tolist(),
+          strict=True,
+        )
+      )
+      for source in ("cell", "added")
+    }
+    entry.update(by_source)
+    if len(by_source["cell"]) > 1:
+      logger.info(
+        "cells computed at %d commits: %s", len(by_source["cell"]), entry
+      )
+    groups.append(entry)
+  return groups
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -352,6 +388,7 @@ def main(argv: list[str] | None = None) -> int:
       }
     )
     tables["cells"] = cell_costs(collected)
+    tables["cell_commits"] = cell_commits(collected)
     waiting = pending_arms(collected)
     if not waiting.empty:
       logger.warning(
@@ -391,6 +428,11 @@ def main(argv: list[str] | None = None) -> int:
       {"label": e.label, "d": e.d, "part": e.part} for e in collected.adopt
     ],
     "refused": collected.refused.to_dict(orient="records"),
+    **(
+      {"commits": _commit_groups(tables["cell_commits"])}
+      if "cell_commits" in tables
+      else {}
+    ),
     **({"accept_refit": args.accept_refits} if args.study == "s1" else {}),
     **(
       {
