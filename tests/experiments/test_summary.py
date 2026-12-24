@@ -1724,15 +1724,15 @@ def _s3_mass_cells(
   m = 64
   spike = _const(0.0, m=m)
   spike[0, 0] = 8.0
-  values = {}
+  values: dict[tuple[str, int, int], dict[str, float]] = {}
   for backend in ("timesfm", "tsicl"):
     for rep in range(5):
-      level = rng.normal(0.8, 0.1)
+      level = float(rng.normal(0.8, 0.1))
       for length in (365, 730):
-        shift = -0.1 * (length == 730) + rng.normal(0.0, 0.01)
+        shift = -0.1 * (length == 730) + float(rng.normal(0.0, 0.01))
         recal = level + shift
-        chain, vine, indep = recal + np.array([-0.27, -0.30, 0.13])
-        vine_copula = 0.25 + rng.normal(0.0, 0.02)
+        chain, vine, indep = (recal + d for d in (-0.27, -0.30, 0.13))
+        vine_copula = 0.25 + float(rng.normal(0.0, 0.02))
         row = {
           "chain": chain,
           "vine": vine,
