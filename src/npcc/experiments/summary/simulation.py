@@ -335,17 +335,23 @@ def cell_costs(collected: Collected) -> pd.DataFrame:
   Returns
   -------
   pandas.DataFrame
-      One row per cell: its axes, ``seconds`` summed over its steps,
-      ``gpu_peak_mb`` and ``rss_peak_mb``, the largest over its steps, and
-      ``device_name``, every device its steps ran on.
+      One row per cell: its axes, ``seconds`` summed over the steps of its
+      own run, ``gpu_peak_mb`` and ``rss_peak_mb``, the largest over them,
+      ``device_name``, every device they ran on, and ``added_seconds``,
+      summed over the steps of the arms added to it later (0 where none
+      was). An added arm runs in another job, often on another device, so
+      its steps are kept out of the run's wall time and devices.
   """
   timing = collected.tables.get("timing", pd.DataFrame())
   if timing.empty:
     return pd.DataFrame()
   keys = _present(timing, ("cell", "part", *_CELL_AXES, "rep"))
+  added = _added_rows(collected, timing)
   out = cast(
     "pd.DataFrame",
-    timing.groupby(keys, as_index=False, dropna=False).agg(
+    timing[~added]
+    .groupby(keys, as_index=False, dropna=False)
+    .agg(
       seconds=("seconds", "sum"),
       gpu_peak_mb=("gpu_peak_alloc_mb", "max"),
       rss_peak_mb=("rss_mb", "max"),
@@ -355,7 +361,35 @@ def cell_costs(collected: Collected) -> pd.DataFrame:
       ),
     ),
   )
+  extra = timing[added].groupby("cell")["seconds"].sum()
+  out["added_seconds"] = out["cell"].map(extra).fillna(0.0)
   return out
+
+
+def _added_rows(collected: Collected, timing: pd.DataFrame) -> pd.Series:
+  """Which timing rows belong to an arm added to its cell after the run.
+
+  A cell's ``arms`` table marks such an arm ``added``; its timing rows carry
+  the arm's label as their ``decomposition``.
+  """
+  arms = collected.tables.get("arms", pd.DataFrame())
+  none = pd.Series(False, index=timing.index)
+  if arms.empty or "added" not in arms.columns or "decomposition" not in timing:
+    return none
+  flag = arms["added"].astype(str).str.lower() == "true"
+  marked = set(
+    zip(
+      arms.loc[flag, "cell"].astype(str),
+      arms.loc[flag, "decomposition"].astype(str),
+      strict=True,
+    )
+  )
+  if not marked:
+    return none
+  pairs = zip(
+    timing["cell"].astype(str), timing["decomposition"].astype(str), strict=True
+  )
+  return pd.Series([pair in marked for pair in pairs], index=timing.index)
 
 
 #: A mass is reported for an arm in a cell only if at least this share of its
@@ -745,6 +779,13 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       it is left out, with a warning;
       ``table_s3a_recal_pooled``: the same with each series averaging its
       ``L``, over the series that have every one.
+      ``table_s3a_backends``: TimesFM less each other backend (column
+      ``backend``; ``reference`` names TimesFM), paired within a series,
+      by ``d``, ``L``, metric and ``quantity``: each arm's divergence
+      (``chain``, ``vine``, ``recal``, ``independence``) and each gain over
+      recal; ``kl`` reads at the fitted transforms, ``copula_kl`` at the
+      true ones. ``table_s3a_backends_pooled``: the same with each series
+      averaging its two ``L``.
       ``a1_backend``: see :func:`a1_backend_choice`. ``mass``,
       ``mass_units``, ``chain_vine`` and ``chain_vine_mass_corrected``: as
       in S1.
@@ -789,7 +830,9 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
     ("d", "context_length", "backend", "native_levels", "arm", "metric"),
     "diff",
   )
-  out.update(_s3_recal(native))
+  units = _s3_units(native, _recal_dims(native))
+  out.update(_s3_recal(units))
+  out.update(_s3_backends(units))
   out["a1_backend"] = a1_backend_choice(collected, native)
   return out
 
@@ -802,26 +845,24 @@ _RECAL_PAIRS: tuple[tuple[str, str, str], ...] = (
   ("vine - recal", "vine", _RECAL),
   ("recal - independence", _RECAL, INDEPENDENCE),
 )
+#: The quantities read only where every cell of a ``d`` holds recal.
+_RECAL_QUANTITIES: tuple[str, ...] = (
+  _RECAL,
+  *(name for name, _, _ in _RECAL_PAIRS),
+)
 
 
-def _s3_recal(native: pd.DataFrame) -> dict[str, pd.DataFrame]:
-  """Tables S3-a's recal rows: the arm and the gains over it, by L and pooled.
+def _recal_dims(native: pd.DataFrame) -> list[object]:
+  """The ``d`` whose cells all hold recal; a warning for each partial one.
 
-  Each series' four arms are paired within one backend, ``L`` and metric:
-  the chain and the vine on the backend's own transforms, the recalibrated
-  independence copula and the independence copula. Pooled, a series
-  averages its values over the ``L`` it has, and enters only with every
-  ``L`` the table holds, so that each pooled entry weighs the lengths
-  alike.
-
-  A ``d`` enters where every one of its cells holds recal. Where only some
-  do, recal's entries and the gains over it would be read off fewer
-  series than the other arms' at the same ``d``, so that ``d`` is left out,
-  with a warning naming how many cells hold it.
+  Where only some cells of a ``d`` hold recal, its entries and the gains
+  over it would be read off fewer series than the other arms' at the same
+  ``d``, so that ``d`` is left out, with a warning naming how many cells
+  hold it.
   """
   holding = native.groupby("d")["cell"].nunique()
   with_recal = native[native["arm"] == _RECAL].groupby("d")["cell"].nunique()
-  kept = []
+  kept: list[object] = []
   for d, cells in holding.items():
     held = int(with_recal.get(d, 0))
     if held == cells:
@@ -834,12 +875,23 @@ def _s3_recal(native: pd.DataFrame) -> dict[str, pd.DataFrame]:
         held,
         cells,
       )
-  frame = native[
-    native["d"].isin(kept)
-    & native["arm"].isin(["chain", "vine", _RECAL, INDEPENDENCE])
-  ]
+  return kept
+
+
+#: The arms whose divergences S3's per-series quantities hold.
+_S3_ARMS: tuple[str, ...] = ("chain", "vine", _RECAL, INDEPENDENCE)
+
+
+def _s3_units(native: pd.DataFrame, kept: Collection[object]) -> pd.DataFrame:
+  """Each series' arms and gains over recal, one row per quantity.
+
+  One row per series, backend, ``L``, metric and ``quantity``: the four
+  arms' divergences, then each paired difference of :data:`_RECAL_PAIRS`.
+  Recal and the gains over it are kept only at the ``d`` in ``kept``.
+  """
+  frame = native[native["arm"].isin(_S3_ARMS)]
   if frame.empty:
-    return {}
+    return pd.DataFrame()
   unit = _pairing("backend", "pit_folds", "context_length", "native_levels")
   keys = _present(frame, unit)
   wide = (
@@ -854,28 +906,109 @@ def _s3_recal(native: pd.DataFrame) -> dict[str, pd.DataFrame]:
       if {minuend, subtrahend} <= set(wide.columns)
       else np.nan
     )
-  quantities = [_RECAL, *(name for name, _, _ in _RECAL_PAIRS)]
+  quantities = [
+    *(arm for arm in _S3_ARMS if arm in wide.columns),
+    *(name for name, _, _ in _RECAL_PAIRS),
+  ]
   long = wide.melt(
     id_vars=keys, value_vars=quantities, var_name="quantity"
   ).dropna(subset=["value"])
-  by = ("d", "context_length", "native_levels", "backend", "metric", "quantity")
-  per_length = describe(long, by)
-  series = [k for k in keys if k not in ("context_length", "n_test")]
-  lengths = long.groupby([*series, "quantity"], dropna=False)[
-    "context_length"
-  ].transform("nunique")
-  complete = long[lengths == long["context_length"].nunique()]
-  pooled = cast(
-    "pd.DataFrame",
-    complete.groupby([*series, "quantity"], as_index=False, dropna=False)[
-      "value"
-    ].mean(),
+  recal = long["quantity"].isin(_RECAL_QUANTITIES)
+  return cast("pd.DataFrame", long[~recal | long["d"].isin(kept)])
+
+
+def _pool_lengths(long: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
+  """Each series averaged over its ``L``, kept only with every one.
+
+  A series enters with every ``L`` the frame holds, so that each pooled
+  entry weighs the lengths alike; ``by`` names the columns that, with the
+  series, identify an entry.
+  """
+  series = [
+    k
+    for k in _present(long, (*_UNIT, "metric", "pit_folds", "native_levels"))
+    if k not in by
+  ]
+  groups = [*series, *_present(long, by)]
+  lengths = long.groupby(groups, dropna=False)["context_length"].transform(
+    "nunique"
   )
+  complete = long[lengths == long["context_length"].nunique()]
+  return cast(
+    "pd.DataFrame",
+    complete.groupby(groups, as_index=False, dropna=False)["value"].mean(),
+  )
+
+
+def _s3_recal(units: pd.DataFrame) -> dict[str, pd.DataFrame]:
+  """Tables S3-a's recal rows: the arm and the gains over it, by L and pooled.
+
+  Each series' four arms are paired within one backend, ``L`` and metric:
+  the chain and the vine on the backend's own transforms, the recalibrated
+  independence copula and the independence copula. Pooled, a series
+  averages its values over the ``L`` it has, and enters only with every
+  ``L`` the table holds, so that each pooled entry weighs the lengths
+  alike. Only the ``d`` whose cells all hold recal enter
+  (:func:`_recal_dims`).
+  """
+  if units.empty:
+    return {}
+  long = units[units["quantity"].isin(_RECAL_QUANTITIES)]
+  if long.empty:
+    return {}
+  by = ("d", "context_length", "native_levels", "backend", "metric", "quantity")
+  pooled = _pool_lengths(long, ("backend", "quantity"))
   pooled_by = [b for b in by if b != "context_length"]
   return {
-    "table_s3a_recal": per_length,
+    "table_s3a_recal": describe(long, by),
     "table_s3a_recal_pooled": describe(pooled, pooled_by),
   }
+
+
+def _s3_backends(units: pd.DataFrame) -> dict[str, pd.DataFrame]:
+  """The reference backend less each other backend, paired by series.
+
+  Every quantity of :func:`_s3_units` -- each arm's divergence and each
+  gain over recal, joint (``kl``, at the fitted transforms) and copula
+  (``copula_kl``, at the true ones) -- is differenced between S3's
+  reference backend, TimesFM, and each other backend within one series,
+  ``L`` and metric, so that the series' level, shared by the backends,
+  drops out of the error. Pooled, a series averages its two ``L`` first.
+  """
+  reference = str(REFERENCES["forecasting"]["backend"])
+  if units.empty or reference not in set(units["backend"]):
+    return {}
+  frames = {}
+  for name, frame in (
+    ("table_s3a_backends", units),
+    (
+      "table_s3a_backends_pooled",
+      _pool_lengths(units, ("backend", "quantity")),
+    ),
+  ):
+    keys = _present(
+      frame,
+      (*_UNIT, "pit_folds", "context_length", "native_levels", "metric"),
+    )
+    keys.append("quantity")
+    wide = frame.pivot_table(
+      index=keys, columns="backend", values="value", aggfunc="first"
+    )
+    rows = []
+    for backend in wide.columns:
+      if backend == reference:
+        continue
+      diff = (wide[reference] - wide[backend]).dropna().rename("value")
+      rows.append(diff.reset_index().assign(backend=backend))
+    if not rows:
+      continue
+    diffs = pd.concat(rows, ignore_index=True)
+    by = _present(
+      diffs,
+      ("d", "context_length", "native_levels", "backend", "metric", "quantity"),
+    )
+    frames[name] = describe(diffs, by).assign(reference=reference)
+  return frames
 
 
 def _s3_margins(collected: Collected, native: pd.DataFrame) -> pd.DataFrame:
@@ -975,6 +1108,9 @@ A1_RULE_LENGTHS: tuple[int, ...] = (365, 730)
 A1_RULE_REPS: tuple[int, ...] = tuple(range(3, 13))
 #: The dimension of A1, the only one the rule reads.
 A1_RULE_D = 3
+#: The card whose whole-cell wall times order the backends by speed: the one
+#: A1 runs on.
+A1_RULE_DEVICE = "NVIDIA GeForce RTX 3080"
 
 
 def a1_backend_choice(
@@ -983,7 +1119,10 @@ def a1_backend_choice(
   """The plan's rule for A1's backend, applied to the S3 cells there are.
 
   Among the backends whose joint KL is within one paired standard error of
-  the best, the rule takes the fastest per forecast row. A unit is one
+  the best, the rule takes the fastest: the least mean whole-cell wall
+  time on :data:`A1_RULE_DEVICE`, the mean over ``L`` of each ``L``'s mean
+  over the cells run there, or, for a backend with no such cell at some
+  ``L``, the least wall time per forecast row over all its cells. A unit is one
   backend, ``L`` and series at d = 3; its joint KL is the mean of the chain
   and vine mixtures at their reported ``K``. Each series' value for a
   backend averages its units over both ``L``, and each backend is paired
@@ -1004,8 +1143,11 @@ def a1_backend_choice(
       One row per backend: ``units`` (backend, ``L`` and series),
       ``kl_mean``, ``diff_mean`` and ``diff_se`` against the best,
       ``seconds_per_row`` -- the cells' wall time over their rows, training
-      and test --, ``within_one_se``, ``chosen`` (``None`` while the verdict
-      is withheld) and ``verdict``, one line for the table.
+      and test, on any device --, ``device`` (:data:`A1_RULE_DEVICE`),
+      ``cells_<L>`` and ``minutes_per_cell_<L>`` -- the cells run there at
+      each ``L`` and their mean wall time --, ``minutes_per_cell``, their
+      mean over ``L``, ``within_one_se``, ``chosen`` (``None`` while the
+      verdict is withheld) and ``verdict``, one line for the table.
   """
   joint = native[
     (native["metric"] == "kl")
@@ -1056,6 +1198,8 @@ def a1_backend_choice(
       }
     )
   table = pd.DataFrame(rows)
+  table = table.merge(_device_minutes(costs), on="backend", how="left")
+  table["device"] = A1_RULE_DEVICE
   if len(units) < expected:
     table["chosen"] = None
     table["verdict"] = (
@@ -1063,15 +1207,62 @@ def a1_backend_choice(
     )
     return table
   eligible = table[table["within_one_se"]]
+  timed = bool(eligible["minutes_per_cell"].notna().all())
   fastest = eligible.sort_values(
-    "seconds_per_row", kind="stable", na_position="last"
+    "minutes_per_cell" if timed else "seconds_per_row",
+    kind="stable",
+    na_position="last",
   )
   chosen = str(fastest["backend"].iloc[0])
   table["chosen"] = table["backend"] == chosen
+  speed = f"per cell on the {A1_RULE_DEVICE}" if timed else "per row"
   table["verdict"] = (
-    f"{chosen}: the fastest per row within one paired SE of the best, {best}"
+    f"{chosen}: the fastest {speed} within one paired SE of the best, {best}"
   )
   return table
+
+
+def _device_minutes(costs: pd.DataFrame) -> pd.DataFrame:
+  """Each backend's mean whole-cell minutes on the rule's card, by ``L``.
+
+  One row per backend: ``cells_<L>`` and ``minutes_per_cell_<L>`` for each
+  of :data:`A1_RULE_LENGTHS`, and ``minutes_per_cell``, the mean over them,
+  ``nan`` unless every ``L`` has a cell run on :data:`A1_RULE_DEVICE`
+  alone.
+  """
+  columns = [
+    "backend",
+    *(
+      f"{name}_{length}"
+      for length in A1_RULE_LENGTHS
+      for name in ("cells", "minutes_per_cell")
+    ),
+    "minutes_per_cell",
+  ]
+  if costs.empty or "context_length" not in costs.columns:
+    return pd.DataFrame(columns=columns)
+  mine = costs[
+    (costs["device_name"] == A1_RULE_DEVICE)
+    & (costs["d"] == A1_RULE_D)
+    & costs["context_length"].isin(A1_RULE_LENGTHS)
+  ]
+  if mine.empty:
+    return pd.DataFrame(columns=columns)
+  stats = mine.groupby(["backend", "context_length"])["seconds"].agg(
+    ["size", "mean"]
+  )
+  backends = sorted(set(costs["backend"]))
+  lengths = list(A1_RULE_LENGTHS)
+  size = stats["size"].unstack("context_length")
+  size = size.reindex(index=backends, columns=lengths).fillna(0).astype(int)
+  mean = stats["mean"].unstack("context_length") / 60.0
+  mean = mean.reindex(index=backends, columns=lengths)
+  out = pd.DataFrame(index=pd.Index(backends, name="backend"))
+  for length in lengths:
+    out[f"cells_{length}"] = size[length]
+    out[f"minutes_per_cell_{length}"] = mean[length]
+  out["minutes_per_cell"] = mean.mean(axis=1, skipna=False)
+  return out.reset_index()[columns]
 
 
 def _seconds_per_row(
