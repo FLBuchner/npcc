@@ -476,7 +476,7 @@ class SkewedShiftBackend(ConditionalMargin):
 
   intercept: ClassVar[float] = 0.8
   slope: ClassVar[float] = 1.2
-  centre: ClassVar[float] = 0.0
+  center: ClassVar[float] = 0.0
 
   def _fit_model(self, x: torch.Tensor, z: torch.Tensor) -> None:
     return None
@@ -484,7 +484,7 @@ class SkewedShiftBackend(ConditionalMargin):
   def _predict_quantiles(
     self, x: torch.Tensor, alphas: torch.Tensor
   ) -> torch.Tensor:
-    mean = self.intercept + self.slope * (x[:, :1] - self.centre)
+    mean = self.intercept + self.slope * (x[:, :1] - self.center)
     return mean + 0.7 * normal_quantiles(alphas)
 
 
@@ -497,7 +497,7 @@ class MildShiftBackend(SkewedShiftBackend):
 
   intercept: ClassVar[float] = 0.3
   slope: ClassVar[float] = 1.0
-  centre: ClassVar[float] = 0.5
+  center: ClassVar[float] = 0.5
 
 
 def _shift_factory(
