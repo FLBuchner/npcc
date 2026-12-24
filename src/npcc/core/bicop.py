@@ -265,9 +265,7 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
     view.v_given_ux_, view.u_given_vx_ = self.u_given_vx_, self.v_given_ux_
     return view
 
-  def _recording(
-    self, sink: list[tuple[torch.Tensor, torch.Tensor]]
-  ) -> Self:
+  def _recording(self, sink: list[tuple[torch.Tensor, torch.Tensor]]) -> Self:
     """Return a view sharing the fitted margins that records its directions.
 
     Each density the view evaluates appends the two directional densities it

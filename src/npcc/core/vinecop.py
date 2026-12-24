@@ -785,7 +785,9 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
       removal.append(variable)
       variables.discard(variable)
       remaining = {
-        i for i in remaining if variable not in (edges[i].first, edges[i].second)
+        i
+        for i in remaining
+        if variable not in (edges[i].first, edges[i].second)
       }
     removal.extend(sorted(variables, key=position.__getitem__))
     # Refuses an order that is not valid, which the rule above never makes.

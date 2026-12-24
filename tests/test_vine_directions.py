@@ -146,7 +146,7 @@ def test_averaged_output_is_the_vine_logpdf_bit_for_bit(
   cells scored with the extra output would no longer pair with the finished
   cells scored without it.
   """
-  vine, x = vine5
+  vine, _ = vine5
   u = gaussian_copula_sample(256, 5, 0.3, seed=4)
   generator = torch.Generator().manual_seed(5)
   x_test = torch.rand(256, 1, generator=generator, dtype=torch.float64)
@@ -199,15 +199,13 @@ def test_one_direction_density_is_the_density_of_the_sampler_at_d5(
   w = 0.02 + 0.96 * torch.rand(m, d, generator=generator, dtype=torch.float64)
   x = torch.rand(m, 1, generator=generator, dtype=torch.float64)
   u = vine.inverse_rosenblatt(w, x=x)
-  torch.testing.assert_close(
-    vine.rosenblatt(u, x=x), w, atol=1e-8, rtol=0.0
-  )
+  torch.testing.assert_close(vine.rosenblatt(u, x=x), w, atol=1e-8, rtol=0.0)
   # Central differences of R, every coordinate of every draw in one call.
   shifts = h * torch.eye(d, dtype=torch.float64)
   ahead = (u[:, None, :] + shifts).reshape(-1, d)
   behind = (u[:, None, :] - shifts).reshape(-1, d)
   x_rep = x.repeat_interleave(d, dim=0)
-  jac = (vine.rosenblatt(ahead, x=x_rep) - vine.rosenblatt(behind, x=x_rep))
+  jac = vine.rosenblatt(ahead, x=x_rep) - vine.rosenblatt(behind, x=x_rep)
   jac = (jac / (2.0 * h)).reshape(m, d, d)
   log_det = torch.linalg.slogdet(jac).logabsdet
   averaged, _, u_given_v = vine.logpdf_by_direction(u, x=x)

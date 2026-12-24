@@ -1041,7 +1041,9 @@ def test_an_arm_added_to_an_older_cell_keeps_its_rows_whole(
 def _rows(cell: Path, name: str, labels: set[str]) -> pd.DataFrame:
   """A cell table's rows of the ICL arms ``labels``, the TLL vine left out."""
   frame = pd.read_csv(cell / f"{name}.csv")
-  mine = frame["decomposition"].isin(labels) & (frame["copula_backend"] != "tll")
+  mine = frame["decomposition"].isin(labels) & (
+    frame["copula_backend"] != "tll"
+  )
   return cast("pd.DataFrame", frame[mine].reset_index(drop=True))
 
 
@@ -1061,7 +1063,9 @@ def test_an_output_label_reads_its_arm_and_keeps_the_arms_key() -> None:
   )
   assert runner.ArmSpec.from_label("vine-folds10") == onedir.fitted
   assert runner.parse_arm("vine:folds10:onedir") == onedir
-  assert runner.parse_arm("vine:onedir") == runner.ArmSpec("vine", None, "onedir")
+  assert runner.parse_arm("vine:onedir") == runner.ArmSpec(
+    "vine", None, "onedir"
+  )
   assert onedir.key != onedir.fitted.key
   old = {
     "decomposition": "vine",

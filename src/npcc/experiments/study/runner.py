@@ -870,8 +870,7 @@ class ArmSpec:
       )
     if self.output is not None and self.output not in OUTPUTS:
       raise ValueError(
-        f"an arm's output must be one of {sorted(OUTPUTS)}; got "
-        f"{self.output!r}"
+        f"an arm's output must be one of {sorted(OUTPUTS)}; got {self.output!r}"
       )
     if self.output is not None and self.decomposition not in VINES:
       raise ValueError(
@@ -2385,9 +2384,7 @@ def _rebuild_record(
   """
   joint, copula = _ratios(fitted, arm)
   k, n_test = int(joint.shape[0]), int(joint.shape[1])
-  stored = _stored_mixture(
-    cell_dir, fmt, label, arm.copula_backend, k, n_test
-  )
+  stored = _stored_mixture(cell_dir, fmt, label, arm.copula_backend, k, n_test)
   if stored is None:
     raise ValueError(
       f"cell {fitted.cell.key} must hold {k} members of {label} on "
