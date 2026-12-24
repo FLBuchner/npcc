@@ -249,21 +249,32 @@ between probit and identity.
 
 ## S4, ablations (supplement)
 
-S4's three runs rerun S1's cells under S1's keys and seeds (configs
-`study_s4_k.toml`, `study_s4_svine.toml`, `study_s4_pit.toml`), so each is
-given its own label beside S1's:
+S4's four runs rerun S1's cells under S1's keys and seeds (configs
+`study_s4_k.toml`, `study_s4_svine.toml`, `study_s4_pit.toml`,
+`study_s4_pit5.toml`), so each is given its own label beside S1's. Table
+S4-a reads S1's `vine-folds10`, an arm of another training, hence `--arm`:
 
 ```bash
 npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   --supersede $R/s1=$R/s1-folds10-rerun --in k=$R/s4-k \
-  --in svine=$R/s4-svine --in pit=$R/s4-pit --out summaries/s4
+  --in svine=$R/s4-svine --in pit=$R/s4-pit --in pit5=$R/s4-pit5 \
+  --arm vine-folds10 --out summaries/s4
 ```
 
-- **Table S4-a**: `table_s4a.csv`, pit_folds 1 - 5 within an arm at k = 1
-  (S1's stored first-member mixture for pit_folds 5, from the copy of each
-  cell collect reads, so a rerun's where it supersedes), paired, and
-  `table_s4a_pit_sd.csv`, the spread of each margin's training transforms
-  by pit_folds (uniform: 0.289).
+- **Table S4-a**: three trainings of the vine at k = 1, each complete,
+  margins and copula alike: in-sample (`insample`, the `pit` cells' own
+  vine, pit_folds 1), 10 folds for the copula on 5-fold margins
+  (`folds10`, S1's `vine-folds10` first member, from the copy of each cell
+  collect reads, so a rerun's where it supersedes), and 5 folds for both
+  (`folds5`, the `pit5` cells' vine). Arms are picked by label and
+  pit_folds. `table_s4a.csv` holds the paired differences by `comparison`
+  (`insample-folds5`, `insample-folds10`, `folds10-folds5`), and
+  `table_s4a_trainings.csv` each training's level. Both are over the units
+  all three hold; `dropped` counts a group's units missing from any, and
+  `table_s4a_dropped.csv` lists them with the trainings that hold them
+  (Nori at d = 10 has no `pit5` cells). `table_s4a_pit_sd.csv` gives the
+  spread of each margin's training transforms by pit_folds (uniform:
+  0.289).
 - **Figure S4-b**: `figure_s4b.csv`, KL against the mixture size `k`: k = 1
   to 5 from S1's stored members, 6 to 10 from the K = 10 slice.
   `s4b_agreement.csv` is `npcc.experiments.study.compare.member_agreement`

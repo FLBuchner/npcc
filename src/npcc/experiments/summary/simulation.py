@@ -982,29 +982,113 @@ def _seconds_per_row(
   return float(spent / rows) if rows else math.nan
 
 
-def _in_sample_less_out_of_fold(top: pd.DataFrame) -> pd.DataFrame:
-  """Table S4-a: ``pit_folds`` 1 less 5 within an arm, at the same ``k``."""
-  if top.empty:
-    return pd.DataFrame()
-  inside = top[top["pit_folds"] == 1]
-  if inside.empty:
-    return pd.DataFrame()
-  arm = ["cell", "decomposition", "copula_backend"]
-  inside = inside[inside["k"] == inside.groupby(arm)["k"].transform("max")]
-  pair = pd.concat([inside, top[top["pit_folds"] == 5]], ignore_index=True)
-  versus = against(
-    pair,
-    {"pit_folds": 5},
-    _pairing("backend", "decomposition", "copula_backend", "k"),
-  )
-  versus = versus[versus["pit_folds"] == 1]
-  return describe(
-    versus, ("dgp", "d", "n", "backend", "arm", "k", "metric"), "diff"
-  )
+#: Table S4-a's three trainings of the vine at ``k = 1``, by name: the part
+#: they are read from, the arm's label and the cell's ``pit_folds``. The
+#: in-sample vine is the S4 cells' own; S1's ``vine-folds10`` fits its
+#: copula on 10 folds of transforms from margins fitted on 5; the extra run
+#: fits both on 5 folds.
+S4A_TRAININGS: dict[str, tuple[str, str, int]] = {
+  "insample": ("pit", "vine", 1),
+  "folds10": ("s1", "vine-folds10", 5),
+  "folds5": ("pit5", "vine", 5),
+}
+
+#: Table S4-a's comparisons, each a training less another, paired by unit.
+S4A_COMPARISONS: tuple[tuple[str, str], ...] = (
+  ("insample", "folds5"),
+  ("insample", "folds10"),
+  ("folds10", "folds5"),
+)
+
+#: What a training's row is matched on across S4-a's three sources: the
+#: cell's axes but its ``pit_folds``, its replicate and its test design.
+_S4A_MATCH: tuple[str, ...] = (
+  "setting",
+  "dgp",
+  "d",
+  "n",
+  "backend",
+  "rep",
+  "n_test",
+)
 
 
-#: The parts of S4's inputs: S1's cells, and the three reruns of them.
-S4_PARTS: tuple[str, ...] = ("s1", "k", "svine", "pit")
+def _s4a_rows(parts: Mapping[str, Collected]) -> pd.DataFrame:
+  """Each training's ``k = 1`` rows of the vine on its own backend."""
+  frames: list[pd.DataFrame] = []
+  for training, (label, arm, folds) in S4A_TRAININGS.items():
+    part = parts.get(label)
+    if part is None:
+      continue
+    scores = _top(part.tables.get("scores", pd.DataFrame()))
+    if scores.empty:
+      continue
+    picked = scores[
+      (scores["decomposition"] == arm)
+      & (scores["copula_backend"] == scores["backend"])
+      & (scores["pit_folds"] == folds)
+      & (scores["k"] == 1)
+    ]
+    frames.append(picked.assign(training=training))
+  if not frames:
+    return pd.DataFrame()
+  return pd.concat(frames, ignore_index=True)
+
+
+def _s4a_tables(parts: Mapping[str, Collected]) -> dict[str, pd.DataFrame]:
+  """Table S4-a on the units every one of its three trainings holds.
+
+  A unit missing from any training is dropped from all three, so each
+  comparison and each level is over one set of units; the dropped units
+  are listed, and counted per group in ``dropped``.
+  """
+  rows = _s4a_rows(parts)
+  if rows.empty:
+    return {}
+  match = list(_S4A_MATCH)
+  held = rows[match].drop_duplicates().reset_index(drop=True)
+  for training in S4A_TRAININGS:
+    has = rows.loc[rows["training"] == training, match].drop_duplicates()
+    held = held.merge(has.assign(**{training: True}), on=match, how="left")
+    held[training] = held[training].eq(True)
+  complete = held[list(S4A_TRAININGS)].all(axis=1)
+  dropped = held[~complete].reset_index(drop=True)
+  rows = rows.merge(held.loc[complete, match], on=match, how="inner")
+  group = ["dgp", "d", "n", "backend"]
+  counts = (
+    dropped.groupby(group, as_index=False)
+    .size()
+    .rename(columns={"size": "dropped"})
+  )
+  value = [*match, "metric", "value"]
+  diffs: list[pd.DataFrame] = []
+  for left, right in S4A_COMPARISONS:
+    paired = rows.loc[rows["training"] == left, value].merge(
+      rows.loc[rows["training"] == right, value],
+      on=[*match, "metric"],
+      suffixes=("", "_reference"),
+    )
+    paired["diff"] = paired["value"] - paired["value_reference"]
+    diffs.append(paired.assign(comparison=f"{left}-{right}"))
+  tables = {
+    "table_s4a": describe(
+      pd.concat(diffs, ignore_index=True),
+      (*group, "comparison", "metric"),
+      "diff",
+    ),
+    "table_s4a_trainings": describe(rows, (*group, "training", "metric")),
+  }
+  out: dict[str, pd.DataFrame] = {}
+  for name, table in tables.items():
+    table = table.merge(counts, on=group, how="left")
+    table["dropped"] = table["dropped"].fillna(0).astype(int)
+    out[name] = table
+  out["table_s4a_dropped"] = dropped
+  return out
+
+
+#: The parts of S4's inputs: S1's cells, and the four reruns of them.
+S4_PARTS: tuple[str, ...] = ("s1", "k", "svine", "pit", "pit5")
 
 
 def _restrict(collected: Collected, keys: Collection[str]) -> Collected:
@@ -1071,11 +1155,14 @@ def _top(scores: pd.DataFrame) -> pd.DataFrame:
 def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   """S4, the ablations: Tables S4-a and S4-c, Figure S4-b, from S1's cells.
 
-  S4's three runs rerun S1's cells under S1's keys and seeds, so each comes
-  as its own part (:data:`S4_PARTS`): ``s1`` for S1's output directories
-  (an unlabeled input counts as ``s1``), ``k`` for the ``K = 10`` slice,
-  ``svine`` for the simplified vine and ``pit`` for the in-sample
-  transforms. Each is paired with S1's cells of the same replicate.
+  S4's runs rerun S1's cells under S1's keys and seeds, so each comes as
+  its own part (:data:`S4_PARTS`): ``s1`` for S1's output directories (an
+  unlabeled input counts as ``s1``), ``k`` for the ``K = 10`` slice,
+  ``svine`` for the simplified vine, ``pit`` for the in-sample transforms
+  and ``pit5`` for the vine fitted on 5 folds throughout. Each is paired
+  with S1's cells of the same replicate. Table S4-a reads S1's
+  ``vine-folds10``, an arm of another training, so the collection must ask
+  for it (``--arm vine-folds10``).
 
   Parameters
   ----------
@@ -1085,10 +1172,12 @@ def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   Returns
   -------
   dict of str to pandas.DataFrame
-      ``table_s4a``: in-sample less out-of-fold transforms (``pit_folds`` 1
-      less 5), paired within an arm at the in-sample run's mixture size,
-      ``k = 1``, read for ``pit_folds = 5`` from S1's stored mixture of its
-      first member, by DGP, ``d``, ``n``, backend and arm.
+      ``table_s4a``: the vine's three trainings at ``k = 1``
+      (:data:`S4A_TRAININGS`) less one another (:data:`S4A_COMPARISONS`),
+      paired, by DGP, ``d``, ``n``, backend and ``comparison``, on the units
+      all three hold; ``dropped`` counts the units of the group missing from
+      any, listed in ``table_s4a_dropped`` with the trainings that hold
+      them. ``table_s4a_trainings``: each training's level on those units.
       ``table_s4a_pit_sd``: the spread of each margin's training transforms
       by ``pit_folds`` (uniform: 0.289). ``figure_s4b``: each mixture's
       divergence against its size ``k``, from S1's stored members up to
@@ -1105,14 +1194,9 @@ def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   s1_scores = _top(s1.tables.get("scores", pd.DataFrame()))
   out: dict[str, pd.DataFrame] = {}
 
+  out.update(_s4a_tables({**parts, "s1": s1}))
   if "pit" in parts:
     pit = parts["pit"]
-    out["table_s4a"] = _in_sample_less_out_of_fold(
-      pd.concat(
-        [_top(pit.tables.get("scores", pd.DataFrame())), s1_scores],
-        ignore_index=True,
-      )
-    )
     pits = pd.concat(
       [
         pit.tables.get("pits", pd.DataFrame()),
@@ -1131,7 +1215,9 @@ def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
 
   curve = (
     s1_scores[
-      (s1_scores["decomposition"] != INDEPENDENCE) & (s1_scores["k"] <= 5)
+      (s1_scores["decomposition"] != INDEPENDENCE)
+      & ~s1_scores["decomposition"].isin(collected.arms)
+      & (s1_scores["k"] <= 5)
     ]
     if not s1_scores.empty
     else s1_scores

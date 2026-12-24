@@ -838,9 +838,6 @@ def test_s4_runs_pair_with_s1_under_their_own_labels(tmp_path: Path) -> None:
   s4c = tables["table_s4c"].set_index("metric")
   assert s4c.loc["kl", "units"] == 2
   assert s4c.loc["kl", "mean"] == pytest.approx(-0.05)
-  s4a = tables["table_s4a"].set_index(["arm", "metric"])
-  assert s4a.loc[("vine", "kl"), "k"] == 1
-  assert s4a.loc[("vine", "kl"), "mean"] == pytest.approx(0.25)
   curve = tables["figure_s4b"]
   vine = curve[(curve["arm"] == "vine") & (curve["metric"] == "kl")]
   assert sorted(vine["k"]) == [1, 2, 3, 4, 5, 6, 7]
@@ -848,51 +845,79 @@ def test_s4_runs_pair_with_s1_under_their_own_labels(tmp_path: Path) -> None:
   assert agreement["max_abs_log_ratio"].max() == pytest.approx(0.0)
 
 
-def test_s4_reads_s1_from_the_rerun_that_supersedes_a_cell(
+def test_s4a_pairs_three_trainings_on_the_units_all_three_hold(
   tmp_path: Path,
 ) -> None:
-  """S4-a and S4-b read S1's stored members, so a rerun of an S1 cell under
-  its own key reaches them too: the in-sample difference and the slice's
-  agreement must pair with the rerun's copy, never with the old one, and
-  never with both, which would count a replicate twice."""
-  old, rerun, pit, k10 = (tmp_path / n for n in ("s1", "rerun", "pit", "k"))
+  """Table S4-a compares three trainings of the vine at k = 1: in-sample
+  (the S4 cells' own vine), S1's vine-folds10 and the 5-fold run. Read by
+  position, or from a superseded S1 copy, a comparison would pair the wrong
+  training or the wrong cell; a unit one training lacks would leave each
+  comparison on its own set of units. The rerun's S1 copy must be read, a
+  unit missing anywhere dropped from all three and counted, and the slice's
+  agreement read against the same copy."""
+  old, rerun, pit, pit5, k10 = (
+    tmp_path / name for name in ("s1", "rerun", "pit", "pit5", "k")
+  )
 
-  def s1_arms(vine: float) -> dict[tuple[str, str], Ratios]:
+  def s1_arms(folds10: float) -> dict[tuple[str, str], Ratios]:
     return {
-      ("chain", TABPFN): (_const(0.3, k=5), _const(0.1, k=5)),
-      ("vine", TABPFN): (_const(vine, k=5), _const(0.05, k=5)),
+      ("vine", TABPFN): (_const(folds10 + 1.0, k=5), _const(0.05, k=5)),
+      ("vine-folds10", TABPFN): (_const(folds10, k=5), _const(0.05, k=5)),
       ("independence", "none"): (_const(0.6), _const(0.4)),
     }
 
   write_cell(old, s1_arms(5.0), rep=0)
   write_cell(rerun, s1_arms(0.2), rep=0)
   write_cell(old, s1_arms(0.3), rep=1)
-  for rep in range(2):
+  for rep in range(3):
     base = 0.1 * rep
     write_cell(
       pit,
       {
-        ("chain", TABPFN): (_const(0.5), _const(0.3)),
+        ("chain", TABPFN): (_const(9.0), _const(9.0)),
         ("vine", TABPFN): (_const(0.45 + base), _const(0.25)),
-        ("independence", "none"): (_const(0.7), _const(0.4)),
       },
       rep=rep,
       pit_folds=1,
     )
-    write_cell(
-      k10,
-      {("vine", TABPFN): (_const(0.2 + base, k=7), _const(0.05, k=7))},
-      rep=rep,
-    )
-  dirs = [old, rerun, pit, k10]
-  labels = ["s1", "s1", "pit", "k"]
+    if rep < 2:
+      write_cell(
+        pit5,
+        {
+          ("chain", TABPFN): (_const(9.0), _const(9.0)),
+          ("vine", TABPFN): (_const(0.25 + base), _const(0.1)),
+        },
+        rep=rep,
+      )
+      write_cell(
+        k10,
+        {("vine", TABPFN): (_const(1.2 + base, k=7), _const(0.05, k=7))},
+        rep=rep,
+      )
+  dirs = [old, rerun, pit, pit5, k10]
+  labels = ["s1", "s1", "pit", "pit5", "k"]
   with pytest.raises(ValueError, match="--supersede OLD=NEW"):
-    collect(dirs, labels=labels)
-  collected = collect(dirs, labels=labels, supersede=[(old, rerun)])
+    collect(dirs, labels=labels, arms=["vine-folds10"])
+  collected = collect(
+    dirs, labels=labels, arms=["vine-folds10"], supersede=[(old, rerun)]
+  )
   tables = simulation.s4_tables(collected)
-  s4a = tables["table_s4a"].set_index(["arm", "metric"])
-  assert s4a.loc[("vine", "kl"), "units"] == 2
-  assert s4a.loc[("vine", "kl"), "mean"] == pytest.approx(0.25)
+  s4a = tables["table_s4a"]
+  s4a = s4a[s4a["metric"] == "kl"].set_index("comparison")
+  assert s4a.loc["insample-folds5", "mean"] == pytest.approx(0.2)
+  assert s4a.loc["insample-folds10", "mean"] == pytest.approx(0.25)
+  assert s4a.loc["folds10-folds5", "mean"] == pytest.approx(-0.05)
+  assert set(s4a["units"]) == {2}
+  assert set(s4a["dropped"]) == {1}
+  dropped = tables["table_s4a_dropped"]
+  assert dropped["rep"].tolist() == [2]
+  assert dropped[["insample", "folds10", "folds5"]].values.tolist() == [
+    [True, False, False]
+  ]
+  levels = tables["table_s4a_trainings"]
+  levels = levels[levels["metric"] == "kl"].set_index("training")
+  assert levels.loc["folds10", "mean"] == pytest.approx(0.25)
+  assert "vine-folds10" not in set(tables["figure_s4b"]["arm"])
   agreement = tables["s4b_agreement"]
   assert len(agreement) == 2
   assert agreement["cell"].is_unique
