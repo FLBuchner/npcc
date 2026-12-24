@@ -123,7 +123,13 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun \
 - **Table S1-b** (chain - vine, paired): `table_s1b.csv`, and
   `table_s1b_mass_corrected.csv` and `table_s1b_mass_cv_corrected.csv`;
   the main text takes `n = 1000`, the supplement the other n; `copula_kl`
-  rows for the supplement.
+  rows for the supplement. A replicate's mass counts only where its
+  importance ratios' ESS is at least a tenth of the test points, and an
+  entry's mass and corrected divergences are given where 80% of its
+  replicates pass; `mass_reporting.csv` gives, per DGP x d x n x backend
+  and for each arm, the replicates with a mass (`<arm>_units`), those
+  passing (`<arm>_estimable`) and whether the entry is reported
+  (`<arm>_reported`), from `mass.csv`'s full-mixture rows.
 - **Table S1-c** (each arm - the reference, by backend x decomposition and
   d): `table_s1c.csv`, pooled over DGPs and n as `dgp = all`, per DGP
   (pooled over n) for the supplement; the gain over independence is
