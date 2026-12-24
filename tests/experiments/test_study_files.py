@@ -38,7 +38,7 @@ def test_a_reader_never_sees_a_partial_manifest(tmp_path: Path) -> None:
     while not done.is_set():
       try:
         seen.add(json.loads(path.read_text())["signature"])
-      except BaseException as error:
+      except (OSError, ValueError, KeyError) as error:
         failures.append(error)
         return
 
