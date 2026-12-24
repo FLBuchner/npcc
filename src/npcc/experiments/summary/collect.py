@@ -744,10 +744,10 @@ def _stored_labels(collected: Collected, frame: pd.DataFrame) -> pd.Series:
   whether the study's training or the adopted one was computed there. The
   TLL vine keeps the ``vine`` label, as on disk.
   """
-  label = frame["decomposition"].fillna("").astype(str)
+  label = frame["decomposition"].fillna("").astype(str).to_numpy(dtype=object)
   expected = collected.expected_labels()
   if not expected or "cell" not in frame.columns:
-    return label
+    return pd.Series(label, index=frame.index)
   parts = (
     frame["part"].astype(str)
     if "part" in frame.columns
@@ -755,17 +755,17 @@ def _stored_labels(collected: Collected, frame: pd.DataFrame) -> pd.Series:
   )
   where = parts + "/" + frame["cell"].astype(str)
   tll = (
-    frame["copula_backend"] == _TLL
+    frame["copula_backend"].to_numpy() == _TLL
     if "copula_backend" in frame.columns
-    else pd.Series(False, index=frame.index)
+    else np.zeros(len(frame), dtype=bool)
   )
   for name in ADOPTABLE:
     wanted = where.map(
       {f"{p}/{c}": d[name] for (p, c), d in expected.items() if name in d}
     )
-    here = (label == name) & wanted.notna() & ~tll
-    label = label.where(~here, wanted.astype(str))
-  return label
+    here = (label == name) & wanted.notna().to_numpy() & ~tll
+    label = np.where(here, wanted.to_numpy(dtype=object), label)
+  return pd.Series(label, index=frame.index)
 
 
 def _present(frame: pd.DataFrame, columns: Sequence[str]) -> list[str]:
