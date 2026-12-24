@@ -1,0 +1,6 @@
+label	dir	sharing	pinned	card_used_at_start_mib	card_total_mib
+shared	out-shared	shared	no	9530	20480
+private	out-private	private	no	17	20480
+shared-b	out-shared-b	shared	no	1577	20480
+pin-shared	out-pin-shared	shared	yes	4826	20480
+pin-private	out-pin-private	private	yes	17	20480

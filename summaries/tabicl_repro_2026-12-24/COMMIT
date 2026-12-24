@@ -1,0 +1,3 @@
+HEAD d5d48f8110df14ef672fb52f4de2f328976e3a96
+branch tabicl-shared-weights (PR #124, merged into icl-framing as d5d48f8): icl-framing at a57fe91 plus the shared TabICL network
+source git archive of that commit on text-analytics-vm2 (~/ws-tabicl/src-d5d48f8), run through PYTHONPATH with the venv of ~/npcc-prepared-src-a763113 (uv.lock identical); all five runs ran from it

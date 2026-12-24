@@ -1,0 +1,55 @@
+TabICL's reproducibility on one card: a d = 10 vine fitted five times.
+(text-analytics-vm2, GRID A100D-20C vGPU, 20 GB; 2026-12-24.)
+
+The cell. accept.toml: S1's i.i.d. setting, vine DGP, d = 10, n = 1000,
+rep 0, TabICL margins and pair copulas, the vine decomposition at K = 1 and
+its independence arm, 8192 test points, base seed 317. Every run is that one
+cell, from npcc d5d48f8 (COMMIT), through run_study.py or run_pinned.py:
+
+  shared       the network shared by every regressor (PR #124), unpinned
+  private      TabICL's own regressor, one network copy each, unpinned
+  shared-b     shared again, unpinned
+  pin-shared   shared, TabICL's free-memory reads pinned
+  pin-private  private, TabICL's free-memory reads pinned
+
+"Unpinned" is TabICL as released: on every pass, its InferenceManager sizes
+the batch and picks the offload mode from the GPU memory free at that moment
+(torch.cuda.mem_get_info, tabicl 2.1.1 _model/inference.py) and the CPU
+memory available. run_pinned.py pins both reads to constants (4096 MB GPU,
+8192 MB CPU) and logs every pass's batch size and offload mode; the two
+pinned runs' logs (24060 lines each) are byte-identical, every pass on the
+GPU without splitting. The free memory at each run's start (runs.tsv, from
+nvidia-smi) differs because the S1 loop shared the card in some runs.
+
+Rule, fixed before the pinned result (coordinator and Experiments): the
+per-point maximum difference between pin-shared and pin-private exactly 0
+accepts the shared network for S1; anything else leaves TabICL at d = 10 on
+80 GB cards with a network per regressor.
+
+Result (pairs.csv). Pinned, shared vs private: every per-point log density
+and every score bit-identical (difference 0.0). Unpinned, the runs that
+started with the card mostly free (shared-b, 18.9 GB free; private, 20.5 GB)
+are bit-identical too, while the shared run that started beside a 9.5 GB
+loop cell differs from both by up to 0.060 per point (joint), 0.018
+(copula), 1.5e-5 in a score, and 5.8e-6 on average per point: the same code
+on the same card, batched differently. Verdict: accepted; the differences
+come from TabICL's memory-dependent batching, not from sharing.
+
+Memory (runs.csv): the vine's peak GPU allocation is 1.51 GB shared against
+12.37 GB private; each fitted regressor holds 111.7 MiB of network weights
+unshared and none shared (per_regressor.py on the same card: 20 regressors
+hold 2234.0 MiB private, 111.9 MiB shared).
+
+Commands (on text-analytics-vm2, W=~/ws-tabicl, SRC=$W/src-d5d48f8,
+PYTHONPATH=$SRC/src, HF_HUB_OFFLINE=1, 4 threads, under nice):
+  python $W/run_study.py  {shared,private} --config $W/accept.toml \
+    --out $W/out-<label> --device cuda
+  WS_PASS_LOG=$W/passes-<arm>.log \
+  python $W/run_pinned.py {shared,private} --config $W/accept.toml \
+    --out $W/out-pin-<arm> --device cuda
+each capped with torch.cuda.set_per_process_memory_fraction (WS_MEM_FRACTION:
+0.3 shared, 0.65 private); the private runs ran alone on the card.
+
+Table: scripts/paper/tabicl_repro/table.py --root $W --runs runs.tsv
+--summary summaries/tabicl_repro_2026-12-24, run on a copy of the five
+cells' pointwise, scores and timing tables; the run folders stay on vm2.

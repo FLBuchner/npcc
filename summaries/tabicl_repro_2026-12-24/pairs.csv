@@ -1,0 +1,5 @@
+left,right,question,points,max_abs_log_ratio,max_abs_copula_log_ratio,max_abs_score,mean_abs_log_ratio,mean_abs_copula_log_ratio,bit_identical,left_free_mib_at_start,right_free_mib_at_start,card
+shared,private,"sharing, unpinned",16384,0.059506739699376254,0.01773429739224408,1.5238013263640937e-05,5.797967516881132e-06,3.7550068810147336e-06,False,10950,20463,GRID A100D-20C
+shared,shared-b,"repeat of the shared arm, unpinned",16384,0.059506739699376254,0.01773429739224408,1.5238013263640937e-05,5.797967516881132e-06,3.7550068810147336e-06,False,10950,18903,GRID A100D-20C
+shared-b,private,"sharing, unpinned, both with the card mostly free",16384,0.0,0.0,0.0,0.0,0.0,True,18903,20463,GRID A100D-20C
+pin-shared,pin-private,"sharing, free-memory reads pinned (decides)",16384,0.0,0.0,0.0,0.0,0.0,True,15654,20463,GRID A100D-20C

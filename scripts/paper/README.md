@@ -574,6 +574,18 @@ the chain.
   rule of one `noqa` and renaming one variable codespell reads as a typo;
   they are not held to the library's lint rules.
 
+## TabICL's reproducibility on one card (supplement)
+
+`summaries/tabicl_repro_2026-12-24/` (`pairs.csv`, `runs.csv`, `runs.tsv`,
+`report.txt`, `COMMIT`): one d = 10, K = 1 TabICL vine cell fitted five
+times on text-analytics-vm2, with and without the shared network of #124,
+and with TabICL's free-memory reads pinned or not. Pinned, shared and private
+are bit-identical; unpinned, a run that started beside another job's memory
+differs by up to 0.060 per point, because TabICL sizes its batches from the
+free GPU memory. Table: `python scripts/paper/tabicl_repro/table.py --root
+<run folders> --runs summaries/tabicl_repro_2026-12-24/runs.tsv --summary
+summaries/tabicl_repro_2026-12-24`.
+
 ## S5, cost (main text, Section 3)
 
 ```bash
