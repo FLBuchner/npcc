@@ -300,6 +300,69 @@ npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   (the simplified-vine run has no chain, so its control-variate entries are
   empty); `mass.csv` gives the simplified vines' masses.
 
+## The vine's h-function folds: the screen (supplement)
+
+`summaries/vine_folds_screen_2026-12-24/` records why the vine's pair
+copulas may cross-fit their h-functions over more folds than the margins
+(`TRAININGS` in `npcc.experiments.study.runner`: `folds10`, `folds20`;
+opt-in by arm label, the study's training unchanged). S1's TabPFN vine at
+d = 20 had a copula KL of 17.70, against 7.49 for independence and 1.88 for
+the chain.
+
+- **Cause.** Each tree after the first is trained on the previous tree's
+  out-of-fold h-values, which come from fold models fitted on 4/5 of the
+  rows, and evaluated at test on h-values from the fit on all rows. The fold
+  models' errors are close to independent of each other and of the full
+  fit's (overall normal-scale correlation 0.50-0.53 full vs fold and
+  0.18-0.22 fold vs fold at d = 10 with 5 folds; `error_corr.csv`), so deeper
+  trees are trained on noisier, more spread arguments than they meet. The
+  mismatch compounds with depth: on an independence truth (`null_*.csv`)
+  the vine's KL is 0.012, 0.097 and 9.60 at d = 5, 10, 20, the chain's
+  0.016, 0.012 and 0.066, and at d = 20 almost all of it is in trees 6-18.
+  More folds bring the fold models close to the full fit (correlations
+  0.61-0.65 and 0.40-0.45 with 10 folds).
+- **Checks that cleared other causes**, with `cpu_checks.py`,
+  `folds_check.py` and `diag.py pair`: the conditioning columns of every
+  edge match the data; a vine of the DGP's exact pair copulas reproduces the
+  truth's density (KL 0 at d = 5 and 10); the out-of-fold rows line up with
+  their observations; a single pair with up to 22 conditioning features
+  stays near the truth (KL <= 0.0025).
+- **Stage 1** (null, d = 10, seeds 0-2, 2048 test points;
+  `stage1_candidates.csv`, `stage1_null_d10_arms.csv`,
+  `oracle_2x2_null_d10.csv`): rule (i) of `report.txt`. Only 10 and 20 folds
+  pass (1.10x and 0.96x the chain); rank-transformed pseudo-observations,
+  in-sample h-values, fold-averaged h-functions, another fold draw and each
+  single fold's models fail. The oracle 2 x 2 puts the excess in the
+  mismatch: trained and tested on the same kind of argument, the excess
+  over the chain is 0.03-0.09; trained on true conditional PITs and tested
+  on the cascade, 0.37-0.76.
+- **The d = 20 null** (`null_d20.csv`): vine 9.99, 10 folds 0.587, 20 folds
+  0.107, chain 0.059. The d = 20 true-structure oracles of S1's cell
+  (`oracle_cell_d20_r0.csv`) show the same split as the null.
+- **Stage 2** (`configs/study_vd_stage2_{tabpfn,tabicl}.toml`, reps 10-12,
+  which S1 does not draw, under S1's name and seeds; `cells.csv`,
+  `rule_ii.csv`, `rule_iii.csv`): every cell is computed without the vine
+  (`--skip-arms vine`), then `vine` and `vine-folds10` are added on the
+  stored margins (`--add-arm vine:folds10`), so the arms differ in the folds
+  alone. `vine-folds20` is added to the d = 10 cells by `add_d10.py`, which
+  limits `add_arms` to d = 10. The d = 20 cell (`study_vd_stage2_d20.toml`,
+  rep 10) carries all three, and `cell_d20_r10_trees.csv` is its per-tree
+  table from a refit outside the runner (`diag.py cell --rep 10`, 2048 test
+  points; diagnostic). Nori's d = 10 vine cell (`study_vd_stage2_nori.toml`,
+  rep 10) is a separate row.
+- **Commands.** The job scripts are in
+  `scripts/paper/vine_folds_screen/` (`job.sbatch` and `job_vd.sbatch` for
+  `diag.py`, `stage2*.sbatch` for the study runs), with the job ids and
+  sources in `COMMIT`. Then, on a CPU,
+  ```bash
+  python scripts/paper/vine_folds_screen/tables.py \
+    --diag /srv/beegfs/scratch/users/v/vattert/vine-d20-check \
+    --stage2 $R/vd-stage2 --summary summaries/vine_folds_screen_2026-12-24
+  ```
+  The diagnostic scripts are committed as they ran, apart from naming the
+  rule of one `noqa` and renaming one variable codespell reads as a typo;
+  they are not held to the library's lint rules.
+
 ## S5, cost (main text, Section 3)
 
 ```bash

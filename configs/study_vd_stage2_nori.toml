@@ -1,0 +1,22 @@
+# Stage 2 of the vine-fold check, Nori's diagnosis cell: S1's i.i.d. vine DGP
+# at d = 10, n = 1000, K = 1, on nori alone, for replicate 10, which S1 does
+# not draw (run with --reps 10). The study's name is S1's, so the truth,
+# training sample and test points are the ones S1 would draw. The cell is
+# computed with --skip-arms vine; the vine is then added on the stored
+# margins as vine (the study's 5 folds) and vine-folds10, so the two differ
+# in the h-functions' folds alone.
+
+[study]
+name = "s1"
+settings = ["iid"]
+d = [10]
+n = [1000]
+reps = 13
+backends = ["nori"]
+k_max = 1
+test_points = 8192
+test_prefixes = [2048, 4096]
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
