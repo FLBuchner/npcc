@@ -911,7 +911,9 @@ def _mass_row(
   }
   if control is not None:
     v = np.exp(control)
-    var = float(v.var(ddof=1))
+    # A constant control explains nothing; its sample variance is rounding
+    # noise rather than zero, and a slope over it would be arbitrary.
+    var = float(v.var(ddof=1)) if np.ptp(v) > 0 else 0.0
     beta = float(np.cov(w, v, ddof=1)[0, 1] / var) if var > 0 else 0.0
     adjusted = w - beta * (v - 1.0)
     row["mass_cv"] = float(adjusted.mean())
