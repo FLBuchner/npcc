@@ -607,7 +607,10 @@ npcc-summary s5 --in $R/s5 --out summaries/s5 \
   margins` rows are the margins'. `eval` is the one evaluation of the test
   points the paper reports, at the fitted transforms (`copula_eval`); the
   cells also time an evaluation at the true transforms
-  (`copula_eval_true`), a simulation's diagnostic, which is left out. `device_name` names the GPU. S5 fits the
+  (`copula_eval_true`), a simulation's diagnostic, which is left out.
+  `device_name` names the GPU: every S5 cell runs on an NVIDIA RTX 3090
+  (24 GB) with the card to itself, though other jobs may share the node
+  (`$R/s5-prepared/`, gate 15422564, cells 15422565). S5 fits the
   vine with the training adopted at each d, `vine-folds10` at d <= 10 and
   `vine-folds20` at d = 20 in the cells; `--adopt` reads both as
   `decomposition = vine`, `training` naming which.
