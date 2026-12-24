@@ -140,6 +140,18 @@ reps 0-2 chose the feature transform and the augmentation (see "S3's feature
 transform" below), so no run, resume or summary reads them. The logit run
 in `$R/s3-d3-20261223` (8 TimesFM cells) is superseded and cited nowhere.
 
+Two sources computed these cells. 9a72a20 computed every d = 3 cell but
+TimesFM's at L = 730, reps 4-12, and all of S3b; 622dc5d computed those
+nine, as a plain `--resume` (the runner with `--skip-arms` and
+`--add-arm`). The nine pair with the others. The add-arm change's
+acceptance tests are i.i.d. and do not reach the forecasting path, so the
+two commits were compared there: `src/npcc/core` is identical, the series
+and truth code only moved from `_fit_series` into `_series_design`, and
+the member seeds and copula settings are unchanged; `--list-cells` gives
+both the same keys and shard positions. The nine store their copula data
+(`copula_data.npz`), so an arm added later fits on their stored margins;
+every other cell needs `--refit-margins` for it.
+
 ```bash
 npcc-summary s3 --in $R/s3-d3-20261223-probit [--in <S3 d = 5>] \
   [--in <S3b>] --out summaries/s3 --config configs/study_s3.toml --reps 3-12
