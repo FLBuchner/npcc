@@ -50,7 +50,10 @@ __all__ = [
   "INDEPENDENCE",
   "MIN_REPORTED_SHARE",
   "NORMALIZED",
+  "ONEDIR_SUFFIX",
   "REFERENCES",
+  "REFIT_SUFFIX",
+  "S1_REPS",
   "S4A_COMPARISONS",
   "S4A_FOLDS5_MAX_D",
   "S4A_TRAININGS",
@@ -78,6 +81,18 @@ INDEPENDENCE = "independence"
 #: them as scored. Every other arm -- the vine in any training -- is
 #: corrected by its own.
 NORMALIZED: tuple[str, ...] = ("chain", "recal", INDEPENDENCE)
+
+#: The suffix of a one-direction vine's label, such as
+#: ``vine-folds10-onedir``: one Rosenblatt direction of the vine, a density
+#: whose mass is one, so it is never corrected, plain or control-variate.
+ONEDIR_SUFFIX = "-onedir"
+#: The suffix of a refit-averaged vine's label, such as
+#: ``vine-folds10-refit``: the averaged vine of a rebuilt cell, read against
+#: its one-direction vine in place of the stored one.
+REFIT_SUFFIX = "-refit"
+#: The replicates S1 runs in every cell; an entry of chain less the
+#: one-direction vine is shown only with all of them.
+S1_REPS: tuple[int, ...] = tuple(range(10))
 
 #: Each study's reference arm for paired differences, as fixed by the plan:
 #: the vine with TabPFN in S1, S2 and S4, and the vine with TimesFM at
@@ -110,6 +125,17 @@ _CELL_AXES: tuple[str, ...] = (
 )
 #: What pairs two arms: one replicate of one DGP, ``d`` and ``n``.
 _UNIT: tuple[str, ...] = ("setting", "dgp", "d", "n", "rep")
+
+
+def _normalized(decomposition: pd.Series) -> pd.Series:
+  """Whether each arm's mass is one: :data:`NORMALIZED` or one-direction."""
+  label = decomposition.astype(str)
+  return label.isin(NORMALIZED) | label.str.endswith(ONEDIR_SUFFIX)
+
+
+def _onedir(decomposition: pd.Series) -> pd.Series:
+  """Whether each arm is a one-direction vine (:data:`ONEDIR_SUFFIX`)."""
+  return decomposition.astype(str).str.endswith(ONEDIR_SUFFIX)
 
 
 def _present(frame: pd.DataFrame, columns: Sequence[str]) -> list[str]:
@@ -440,10 +466,13 @@ def mass_tables(
       ``value + log(mass)`` -- the divergence of the renormalized density
       -- every arm by its own plain mass, on the replicates where it is
       estimable; a chain's plain mass shares its sampling error with a
-      vine's, so their difference is read with both corrected.
+      vine's, so their difference is read with both corrected. A
+      one-direction vine (:data:`ONEDIR_SUFFIX`) is never corrected and
+      keeps its ``value`` on every replicate.
       ``corrected_cv``: the same with the control-variate mass, on the
       replicates whose control passes the ESS rule, an arm in
-      :data:`NORMALIZED` as scored (its mass is one) and every other arm
+      :data:`NORMALIZED` or a one-direction vine as scored (its mass is
+      one) and every other arm
       only where its own mass is also estimable. Empty without pointwise
       tables.
   """
@@ -481,12 +510,14 @@ def mass_tables(
   mixture = units[units["member"] == "mixture"]
   on = ["cell", "decomposition", "copula_backend"]
   plain = scores.merge(mixture[[*on, "ok_mass"]], on=on, how="inner")
-  plain = plain[plain["ok_mass"].notna()].copy()
-  plain["value"] = plain["value"] + np.log(plain["ok_mass"])
+  onedir = _onedir(plain["decomposition"])
+  plain = plain[onedir | plain["ok_mass"].notna()].copy()
+  onedir = _onedir(plain["decomposition"])
+  plain["value"] = plain["value"] + np.log(plain["ok_mass"].where(~onedir, 1.0))
   controlled = scores.merge(
     mixture[[*on, "ok_mass_cv", "control_ok"]], on=on, how="inner"
   )
-  normalized = controlled["decomposition"].isin(NORMALIZED)
+  normalized = _normalized(controlled["decomposition"])
   keep = controlled["control_ok"].astype(bool) & (
     normalized | controlled["ok_mass_cv"].notna()
   )
@@ -731,6 +762,19 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       and metric, each arm's divergence beside independence's, and its
       paired gain over independence on ``gain_units`` replicates, with
       ``gain_lo`` and ``gain_hi`` at two standard errors over them.
+      Where the cells hold a one-direction vine (:data:`ONEDIR_SUFFIX`):
+      ``table_s1b_onedir``, chain less the one-direction vine (``arm``),
+      both normalized and read as scored, paired, by DGP, ``d``, ``n``,
+      backend and metric, with ``reps`` and ``complete``, whether they are
+      all of :data:`S1_REPS`; ``mean`` and ``se`` are withheld otherwise.
+      ``table_s1b_onedir_vine``: the one-direction vine less the averaged
+      vine, raw and with the averaged vine corrected by its
+      control-variate mass (``version`` ``raw`` or ``cv``), withheld as in
+      the mass tables; a cell holding a refit-averaged vine
+      (:data:`REFIT_SUFFIX`) is read against it, never against its stored
+      vine, ``rebuilt`` counting those units, and one whose refit failed
+      its rebuild check is left out, with a warning, and counted in
+      ``refit_failed``.
   """
   scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
   if scores.empty:
@@ -748,6 +792,10 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
     versions = _chain_vine_versions(scores, masses, by_s1b)
     out["table_s1b_mass_corrected"] = versions["corrected"]
     out["table_s1b_mass_cv_corrected"] = versions["corrected_cv"]
+  if _onedir(scores["decomposition"]).any():
+    out["table_s1b_onedir"] = _s1b_onedir(scores)
+    arms = collected.tables.get("arms", pd.DataFrame())
+    out["table_s1b_onedir_vine"] = _onedir_vine(scores, masses, arms)
   versus = against(scores, REFERENCES["iid"], _pairing("pit_folds"))
   out["table_s1c"] = _per_dgp_and_all(
     versus, ("d", "backend", "arm", "metric"), "diff"
@@ -766,6 +814,142 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
     ignore_index=True,
   )
   return out
+
+
+#: What pairs two arms of one cell on one copula backend.
+_ARM_PAIRING: tuple[str, ...] = (
+  "backend",
+  "pit_folds",
+  "context_length",
+  "native_levels",
+  "copula_backend",
+)
+#: The entries of the one-direction tables.
+_ONEDIR_BY: tuple[str, ...] = (
+  "dgp",
+  "d",
+  "n",
+  "backend",
+  "copula_backend",
+  "arm",
+  "metric",
+)
+
+
+def _s1b_onedir(scores: pd.DataFrame) -> pd.DataFrame:
+  """Chain less the one-direction vine, shown only on every replicate.
+
+  Both are densities, so neither is corrected for mass. An entry whose
+  replicates are not all of :data:`S1_REPS` keeps its ``units`` and
+  ``reps`` but withholds ``mean`` and ``se``, so a partial entry cannot
+  read as the main comparison.
+  """
+  keys = _present(scores, _pairing(*_ARM_PAIRING))
+  chain = scores[scores["decomposition"] == "chain"]
+  onedir = scores[_onedir(scores["decomposition"])]
+  paired = onedir.merge(
+    chain[[*keys, "value"]].rename(columns={"value": "chain"}),
+    on=keys,
+    how="inner",
+  )
+  paired["diff"] = paired["chain"] - paired["value"]
+  table = describe(paired, _ONEDIR_BY, "diff")
+  if paired.empty:
+    return table.assign(reps="", complete=False)
+  groups = _present(paired, _ONEDIR_BY)
+  held = paired.groupby(groups, dropna=False)["rep"]
+  reps = pd.concat(
+    [
+      held.agg(lambda r: _rep_ranges(r.astype(int).tolist())).rename("reps"),
+      held.agg(lambda r: set(r.astype(int)) == set(S1_REPS)).rename("complete"),
+    ],
+    axis=1,
+  ).reset_index()
+  table = table.merge(reps, on=groups, how="left")
+  table.loc[~table["complete"].astype(bool), ["mean", "se"]] = math.nan
+  return table
+
+
+def _failed_refits(arms: pd.DataFrame) -> pd.DataFrame:
+  """The refit-averaged vines whose rebuild check failed, by cell."""
+  columns = ["cell", "decomposition", "copula_backend"]
+  if arms.empty or "rebuild_check" not in arms.columns:
+    return pd.DataFrame(columns=columns)
+  refit = arms["decomposition"].astype(str).str.endswith(REFIT_SUFFIX)
+  failed = arms[refit & (arms["rebuild_check"] == "fail")]
+  return cast("pd.DataFrame", failed[columns].drop_duplicates())
+
+
+def _onedir_vine(
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  arms: pd.DataFrame,
+) -> pd.DataFrame:
+  """The one-direction vine less the averaged vine, raw and CV-corrected.
+
+  The averaged vine is the cell's refit-averaged vine where it holds one,
+  so a rebuilt cell compares two vines of one rebuild, and the adopted vine
+  otherwise. A refit whose rebuild check failed is left out, its cell
+  then having no pair, never read against the stored vine. Corrected, the
+  averaged vine's divergence is on its density renormalized by its
+  control-variate mass (:func:`mass_tables`), the one-direction vine's as
+  scored.
+  """
+  cells = scores["cell"].drop_duplicates().to_numpy()
+  averaged = pd.Series("vine", index=cells, dtype=object)
+  refits = scores[
+    scores["decomposition"].astype(str).str.endswith(REFIT_SUFFIX)
+  ]
+  averaged.update(refits.groupby("cell")["decomposition"].first())
+  on = ["cell", "decomposition", "copula_backend"]
+  failed = _failed_refits(arms)
+  if not failed.empty:
+    logger.warning(
+      "S1: %d refit-averaged vines failed their rebuild check and are left "
+      "out of the one-direction comparison: %s",
+      len(failed),
+      ", ".join(sorted(failed["cell"].astype(str))),
+    )
+  frames = []
+  for version, frame in (("raw", scores), ("cv", masses.get("corrected_cv"))):
+    if frame is None or frame.empty:
+      continue
+    marked = frame.merge(failed.assign(failed=True), on=on, how="left")
+    frame = frame[~marked["failed"].eq(True).to_numpy()]
+    keys = _present(frame, _pairing(*_ARM_PAIRING))
+    onedir = frame[_onedir(frame["decomposition"])]
+    vine = frame[
+      frame["decomposition"].astype(str) == frame["cell"].map(averaged)
+    ]
+    reference = vine[[*keys, "value", "decomposition"]].rename(
+      columns={"value": "reference", "decomposition": "averaged"}
+    )
+    paired = onedir.merge(reference, on=keys, how="inner")
+    paired["diff"] = paired["value"] - paired["reference"]
+    paired["rebuilt"] = (
+      paired["averaged"].astype(str).str.endswith(REFIT_SUFFIX)
+    )
+    frames.append(paired.assign(version=version))
+  by = (*_ONEDIR_BY, "version")
+  if not frames:
+    return pd.DataFrame(columns=[*by, "units", "mean", "se"])
+  paired = pd.concat(frames, ignore_index=True)
+  table = describe(paired, by, "diff")
+  groups = _present(paired, by)
+  rebuilt = paired.groupby(groups, as_index=False, dropna=False)[
+    "rebuilt"
+  ].sum()
+  table = table.merge(rebuilt, on=groups, how="left")
+  onedir = scores[_onedir(scores["decomposition"])]
+  lost = onedir[onedir["cell"].isin(set(failed["cell"]))]
+  table["refit_failed"] = 0
+  if not lost.empty:
+    entries = _present(lost, _ONEDIR_BY)
+    counts = lost.groupby(entries, dropna=False).size().rename("lost")
+    table = table.merge(counts.reset_index(), on=entries, how="left")
+    table["refit_failed"] = table["lost"].fillna(0).astype(int)
+    table = table.drop(columns="lost")
+  return _withhold(table, _ONEDIR_BY)
 
 
 def _copula_per_term(arms: pd.DataFrame) -> pd.DataFrame:

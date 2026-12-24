@@ -1949,8 +1949,9 @@ def test_one_direction_and_refit_vines_are_arms_of_their_own(
   the vine (``vine-folds10-onedir``, ``vine-folds10-refit``). Read as the
   vine, a cell would hold several vines and chain - vine would pair the
   chain with each; dropped, an asked-for arm would vanish. Asked for, each
-  must be its own arm beside the adopted vine, enter no chain - vine
-  pair, and be corrected by its own mass; not asked for, it must be left
+  must be its own arm beside the adopted vine and enter no chain - vine
+  pair; the refit-averaged vine is corrected by its own mass, and the
+  one-direction vine, a density, by none. Not asked for, each must be left
   out without refusing the cell."""
   arms = {
     ("chain", TABPFN): (_const(0.5), _const(0.0)),
@@ -1969,7 +1970,7 @@ def test_one_direction_and_refit_vines_are_arms_of_their_own(
   kl = figure[figure["metric"] == "kl"].set_index("arm")
   assert set(kl.index) == {"chain", "vine", *extra, "independence"}
   assert kl.loc["vine", "mean"] == pytest.approx(0.2)
-  assert kl.loc["vine-folds10-onedir", "cv_mean"] == pytest.approx(0.3 - 0.2)
+  assert kl.loc["vine-folds10-onedir", "cv_mean"] == pytest.approx(0.3)
   assert kl.loc["vine-folds10-refit", "cv_mean"] == pytest.approx(0.25 - 0.15)
   s1b = tables["table_s1b"]
   s1b = s1b[s1b["metric"] == "kl"]
@@ -1982,3 +1983,110 @@ def test_one_direction_and_refit_vines_are_arms_of_their_own(
     "vine",
     "independence",
   }
+
+
+ONEDIR = "vine-folds10-onedir"
+REFIT = "vine-folds10-refit"
+
+
+def _onedir_arms(**values: float) -> dict[tuple[str, str], Ratios]:
+  """Constant arms: label to joint divergence; copula divergences fixed.
+
+  The chain's copula ratio is one (mass one); the vines' copula
+  divergences are 0.1 (stored), 0.15 (refit) and 0.2 (one-direction).
+  """
+  copula = {"chain": 0.0, "vine-folds10": 0.1, REFIT: 0.15, ONEDIR: 0.2}
+  out = {("independence", "none"): (_const(0.9), _const(0.6))}
+  for label, value in values.items():
+    name = label.replace("_", "-")
+    out[(name, TABPFN)] = (_const(value), _const(copula[name]))
+  return out
+
+
+def _write_arms(root: Path, key: str, checks: dict[str, str]) -> None:
+  """The cell's ``arms`` table, every scored arm done, refits checked."""
+  folder = root / "cells" / key
+  cell = pd.read_parquet(folder / "cells.parquet").iloc[0].to_dict()
+  scores = pd.read_parquet(folder / "scores.parquet")
+  axes = ("cell", "setting", "dgp", "d", "n", "backend", "pit_folds", "rep")
+  arms = scores[["decomposition", "copula_backend"]].drop_duplicates()
+  arms = arms.assign(
+    **{k: cell[k] for k in axes},
+    status="done",
+    rebuild_check=arms["decomposition"].map(checks),
+  )
+  arms.to_parquet(folder / "arms.parquet", index=False)
+
+
+def test_chain_less_onedir_is_shown_only_on_every_replicate(
+  tmp_path: Path,
+) -> None:
+  """Chain less the one-direction vine is S1-b's main comparison, between
+  two densities, so neither side may be corrected for mass, and an entry
+  short of S1's ten replicates must not read as complete: it keeps its
+  units and replicates and withholds its mean."""
+  arms = _onedir_arms(chain=0.5, vine_folds10=0.2, vine_folds10_onedir=0.3)
+  for rep in range(10):
+    write_cell(tmp_path, arms, d=5, n=500, rep=rep)
+    if rep < 9:
+      write_cell(tmp_path, arms, d=5, n=2000, rep=rep)
+  collected = collect(
+    [tmp_path], arms=(ONEDIR,), adopt=[Adopted("vine-folds10")]
+  )
+  tables = simulation.s1_tables(collected)
+  table = tables["table_s1b_onedir"]
+  rows = table[table["metric"] == "kl"].set_index("n")
+  assert set(rows["arm"]) == {ONEDIR}
+  assert rows.loc[500, "units"] == 10
+  assert bool(rows.loc[500, "complete"])
+  assert rows.loc[500, "reps"] == "0-9"
+  assert rows.loc[500, "mean"] == pytest.approx(0.5 - 0.3)
+  assert rows.loc[2000, "units"] == 9
+  assert rows.loc[2000, "reps"] == "0-8"
+  assert not bool(rows.loc[2000, "complete"])
+  assert np.isnan(rows.loc[2000, "mean"])
+  copula = table[table["metric"] == "copula_kl"].set_index("n")
+  assert copula.loc[500, "mean"] == pytest.approx(0.0 - 0.2)
+
+
+def test_onedir_reads_against_the_rebuilds_averaged_vine(
+  tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+  """A rebuilt cell holds the stored averaged vine beside the rebuild's;
+  its one-direction vine comes from the rebuild, so it must be compared
+  with the rebuild's averaged vine, never the stored one, here far off. A
+  refit that failed its rebuild check must be left out, warned about and
+  counted rather than read, or replaced by the stored vine. Corrected, the
+  averaged vine is renormalized by its control-variate mass and the
+  one-direction vine is not."""
+  fresh = write_cell(
+    tmp_path,
+    _onedir_arms(chain=0.5, vine_folds10=0.2, vine_folds10_onedir=0.3),
+    rep=0,
+  )
+  _write_arms(tmp_path, fresh, {})
+  rebuilt = _onedir_arms(
+    chain=0.5,
+    vine_folds10=9.0,
+    vine_folds10_refit=0.25,
+    vine_folds10_onedir=0.3,
+  )
+  for rep, check in ((1, "pass"), (2, "fail")):
+    key = write_cell(tmp_path, rebuilt, rep=rep)
+    _write_arms(tmp_path, key, {REFIT: check, ONEDIR: check})
+  collected = collect(
+    [tmp_path], arms=(ONEDIR, REFIT), adopt=[Adopted("vine-folds10")]
+  )
+  with caplog.at_level("WARNING"):
+    tables = simulation.s1_tables(collected)
+  assert "failed their rebuild check" in caplog.text
+  table = tables["table_s1b_onedir_vine"]
+  rows = table[table["metric"] == "kl"].set_index("version")
+  raw = rows.loc["raw"]
+  assert raw["units"] == 2
+  assert raw["mean"] == pytest.approx(np.mean([0.3 - 0.2, 0.3 - 0.25]))
+  assert raw["rebuilt"] == 1
+  assert raw["refit_failed"] == 1
+  cv = rows.loc["cv"]
+  assert cv["units"] == cv["all_units"] == 2
+  assert cv["mean"] == pytest.approx(np.mean([0.3 - 0.1, 0.3 - 0.1]))

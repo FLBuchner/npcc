@@ -158,12 +158,25 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun \
   gain over independence on `gain_units` replicates (`gain`, `gain_lo`,
   `gain_hi` at two SE): whether the vine still beats independence in every
   DGP and at every n.
-- **Arms not yet given a reading**: the one-direction and refit-averaged
-  vines (`vine-folds10-onedir`, `vine-folds20-onedir`, `vine-folds10-refit`)
-  are trainings of the vine. Asked for with `--arm`, each is its own arm in
-  every per-arm table, corrected by its own mass, and enters no chain -
-  vine pair; not asked for, it is left out. Experiments fixes how the paper
-  reads them.
+- **The one-direction vine** (main text, S1-b): `vine-folds10-onedir` and
+  `vine-folds20-onedir`, read off one Rosenblatt direction of the vine, and
+  `vine-folds10-refit`, the averaged vine of a cell whose vine was rebuilt
+  to read it. Each is asked for with `--arm` (one flag per label; not asked
+  for, it is left out) and is its own arm in every per-arm table. The
+  one-direction vine is a density, so it is never corrected for mass; the
+  refit, a vine, is corrected by its own. A cell holding a one-direction
+  vine but not its adopted vine is refused, as any other training is.
+  `table_s1b_onedir.csv`: chain - one-direction vine, paired, by DGP x d x
+  n x backend and metric, with `reps` and `complete`; the mean and SE are
+  given only where all ten replicates hold it. This is S1-b's main
+  comparison. `table_s1b_onedir_vine.csv`: one-direction - averaged vine,
+  raw and with the averaged vine CV-corrected (`version`), withheld as in
+  the other corrected tables. In a rebuilt cell both sides come from the
+  rebuild: the averaged side is `vine-folds10-refit`, never the stored
+  `vine-folds10` (`rebuilt` counts those units). A refit whose
+  `rebuild_check` in the `arms` table is `fail` is left out with a warning
+  and counted in `refit_failed`. The own-sampler mass (`sampler_mass`)
+  enters no table.
 
 ## S2, unconditional (supplement)
 
