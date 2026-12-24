@@ -3,24 +3,67 @@
 A :class:`~npcc.RosenblattBicop` averages its two Rosenblatt directions, so a
 vine of them is not normalized. Taking one direction per edge, along an
 order the variables can be drawn in, is; along the order of ``simulate`` it
-is the density of the vine's own draws. These tests fit the pairs with the
-hermetic linear-Gaussian backend, on features in the copula scale itself, so
-the two directions of every pair disagree.
+is the density of the vine's own draws. The pairs here are fitted with
+hermetic backends on features in the copula scale itself, so the two
+directions of every pair disagree.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
+from typing import cast
 
 import pytest
 import torch
 from pyvinecopulib import RVineStructure
 
 from npcc import (
+  ConditionalMargin,
   FitControlsRosenblattVinecop,
   RosenblattVinecop,
   select_structure,
 )
+from npcc.core import registry
+from npcc.core.margin import MarginOptions
+from tests.conftest import normal_quantiles
+
+
+class SkewedShiftBackend(ConditionalMargin):
+  """A fixed law, ``Normal(0.8 + 1.2 w, 0.7^2)`` on the probit scale.
+
+  ``w`` is the conditioning copula score, the first feature. The law ignores
+  the data, so neither direction is a copula and each disagrees with the
+  other: ``f(v | u)`` shifts ``v`` by ``u`` and ``f(u | v)`` shifts ``u`` by
+  ``v``. Their average then leaves the vine far from normalized, while
+  either direction alone, read in a valid order, integrates to one.
+  """
+
+  def _fit_model(self, x: torch.Tensor, z: torch.Tensor) -> None:
+    return None
+
+  def _predict_quantiles(
+    self, x: torch.Tensor, alphas: torch.Tensor
+  ) -> torch.Tensor:
+    mean = 0.8 + 1.2 * x[:, :1]
+    return mean + 0.7 * normal_quantiles(alphas)
+
+
+@pytest.fixture
+def register_skewed_shift_backend() -> Iterator[None]:
+  """Register :class:`SkewedShiftBackend` as ``"skewed-shift"``."""
+
+  def factory(**kwargs: object) -> SkewedShiftBackend:
+    margin = {
+      k: v for k, v in kwargs.items() if k in MarginOptions.__annotations__
+    }
+    return SkewedShiftBackend(**cast("MarginOptions", margin))
+
+  registry.register_backend("skewed-shift", factory)
+  try:
+    yield
+  finally:
+    registry._REGISTRY.pop("skewed-shift", None)
 
 
 def gaussian_copula_sample(
@@ -39,17 +82,18 @@ def fit(
   u: torch.Tensor,
   structure: RVineStructure,
   x: torch.Tensor | None = None,
+  backend: str = "linear-gaussian",
 ) -> RosenblattVinecop:
   controls = FitControlsRosenblattVinecop(
-    backend="linear-gaussian", transform="probit", device="cpu", pit_folds=1
+    backend=backend, transform="probit", device="cpu", pit_folds=1
   )
   return RosenblattVinecop(None, structure, device="cpu").fit(u, controls, x=x)
 
 
 @pytest.fixture
-def vine3(register_linear_gaussian_backend: None) -> RosenblattVinecop:
+def vine3(register_skewed_shift_backend: None) -> RosenblattVinecop:
   u = gaussian_copula_sample(400, 3, 0.6, seed=1)
-  return fit(u, RVineStructure.from_order([1, 2, 3]))
+  return fit(u, RVineStructure.from_order([1, 2, 3]), backend="skewed-shift")
 
 
 @pytest.fixture
@@ -135,7 +179,7 @@ def test_one_direction_density_has_mass_one_at_d3(
   averaged, sampler, alternate = grid_mass(vine)
   assert sampler == pytest.approx(1.0, abs=1e-3)
   assert alternate == pytest.approx(1.0, abs=1e-3)
-  assert abs(averaged - 1.0) > 5e-3
+  assert abs(averaged - 1.0) > 0.05
 
 
 def test_one_direction_density_is_the_density_of_the_sampler_at_d5(
