@@ -120,6 +120,16 @@ def _labeled(text: str) -> tuple[str, Path]:
   return "", Path(text)
 
 
+def _superseding(text: str) -> tuple[Path, Path]:
+  """Parse ``--supersede OLD=NEW`` into the two directories, resolved."""
+  old, sep, new = text.partition("=")
+  if not sep or not old or not new:
+    raise argparse.ArgumentTypeError(
+      f"--supersede must read OLD=NEW; got {text!r}"
+    )
+  return Path(old).resolve(), Path(new).resolve()
+
+
 def _projections(path: Path | None) -> pd.DataFrame | None:
   """Read a projections file, CSV or tab-separated by its suffix."""
   if path is None:
@@ -156,9 +166,22 @@ def main(argv: list[str] | None = None) -> int:
     metavar="[LABEL=]DIR",
     help=(
       "An output directory of the study, read only; repeat for the parts "
-      "run elsewhere. A cell in two directories of one label is read from "
-      "the first. Runs that reuse another's cell keys under other settings "
-      "take their own label: S4's are s1, k, svine and pit."
+      "run elsewhere. A cell finished in two directories of one label is "
+      "refused unless --supersede says which copy is read. Runs that reuse "
+      "another's cell keys under other settings take their own label: S4's "
+      "are s1, k, svine and pit."
+    ),
+  )
+  parser.add_argument(
+    "--supersede",
+    type=_superseding,
+    action="append",
+    default=[],
+    metavar="OLD=NEW",
+    help=(
+      "Two --in directories of one label, NEW a rerun of cells of OLD under "
+      "the same keys: a cell finished in both is read from NEW alone, and "
+      "OLD's other cells are still read. Repeat for several pairs."
     ),
   )
   parser.add_argument("--out", type=Path, required=True)
@@ -221,13 +244,17 @@ def main(argv: list[str] | None = None) -> int:
   application = args.study == "a1"
   if application and args.reps is not None:
     parser.error("--reps must be left out for a1, whose units are stations")
-  collected = collect(
-    inputs,
-    A1_TABLES if application else STUDY_TABLES,
-    args.fmt,
-    labels,
-    arms=args.arms,
-  )
+  try:
+    collected = collect(
+      inputs,
+      A1_TABLES if application else STUDY_TABLES,
+      args.fmt,
+      labels,
+      arms=args.arms,
+      supersede=args.supersede,
+    )
+  except ValueError as error:
+    parser.error(str(error))
   if args.reps is not None:
     collected = collected.restrict(args.reps)
   logger.info(
@@ -273,7 +300,10 @@ def main(argv: list[str] | None = None) -> int:
     ],
     "configs": [str(p) for p in args.configs],
     "cells": len(collected.sources),
-    "duplicates": collected.duplicates,
+    "supersede": [
+      {"old": str(old), "new": str(new)} for old, new in args.supersede
+    ],
+    "superseded": collected.superseded.to_dict(orient="records"),
     "tables": sorted(tables),
     **code_provenance(),
   }

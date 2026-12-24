@@ -4,9 +4,15 @@ A study's output directory holds one folder per cell under ``cells/``, its
 row tables written first and a ``DONE`` marker last
 (:func:`~npcc.experiments._study.sweep`). :func:`collect` reads the row
 tables of every folder that has its marker, from any number of directories
--- the parts of one study run on different machines -- and stacks them. A
-cell found in two directories is the same cell, computed from the same
-seeds, so the first directory's copy is kept and the others are listed.
+-- the parts of one study run on different machines -- and stacks them.
+
+**One copy of each cell.** A key is read once per part. A key found in two
+directories of one part is read from neither unless the input says which
+copy counts: a rerun of a cell under the same key replaces the copy it
+supersedes only where ``supersede`` names the pair of directories, and the
+superseded copies are listed. Two copies with no such declaration are
+refused, never resolved by input order: one may be a copy of the other,
+or a rerun under new code, and only the caller knows which.
 
 Nothing is written under an input directory, so a directory a running job
 is still filling can be read as it is: a cell without its marker is
@@ -83,9 +89,10 @@ class Collected:
   sources : pandas.DataFrame
       One row per cell kept: ``cell``, its key, ``part``, the label of its
       input, and ``source``, the directory it was read from.
-  duplicates : list of str
-      Keys found in more than one directory of one part; the first copy is
-      kept.
+  superseded : pandas.DataFrame
+      One row per copy left unread because a declared rerun replaces it:
+      ``cell``, ``part``, ``old``, the directory left unread, and ``new``,
+      the directory read.
   fmt : str
       The cells' table format.
   arms : tuple of str
@@ -95,7 +102,7 @@ class Collected:
 
   tables: dict[str, pd.DataFrame]
   sources: pd.DataFrame
-  duplicates: list[str] = field(default_factory=list)
+  superseded: pd.DataFrame = field(default_factory=pd.DataFrame)
   fmt: str = "parquet"
   arms: tuple[str, ...] = ()
 
@@ -158,8 +165,13 @@ class Collected:
       for name, frame in self.tables.items()
     }
     sources = self.sources[self.sources["part"] == label]
+    superseded = (
+      self.superseded[self.superseded["part"] == label].reset_index(drop=True)
+      if not self.superseded.empty
+      else self.superseded
+    )
     return Collected(
-      tables, sources.reset_index(drop=True), [], self.fmt, self.arms
+      tables, sources.reset_index(drop=True), superseded, self.fmt, self.arms
     )
 
   def restrict(self, reps: Collection[int]) -> Collected:
@@ -189,12 +201,13 @@ class Collected:
       for name, frame in self.tables.items()
     }
     sources = self.sources[self.sources["cell"].isin(keep)]
+    superseded = (
+      self.superseded[self.superseded["cell"].isin(keep)].reset_index(drop=True)
+      if not self.superseded.empty
+      else self.superseded
+    )
     return Collected(
-      tables,
-      sources.reset_index(drop=True),
-      [key for key in self.duplicates if key in keep],
-      self.fmt,
-      self.arms,
+      tables, sources.reset_index(drop=True), superseded, self.fmt, self.arms
     )
 
   def labels(self) -> list[str]:
@@ -214,6 +227,7 @@ def collect(
   fmt: str = "parquet",
   labels: Sequence[str] | None = None,
   arms: Sequence[str] = (),
+  supersede: Sequence[tuple[Path, Path]] = (),
 ) -> Collected:
   """Stack the row tables of every finished cell under ``dirs``.
 
@@ -227,13 +241,17 @@ def collect(
       The cells' table format.
   labels : sequence of str, or None, default=None
       A part's label per directory; ``None`` puts every directory in one
-      part, ``""``. A key is read once per part, from the first directory
-      of that part holding it, so the parts of one run split between
-      machines share a label, and runs that reuse another's cell keys under
-      other settings -- S4's reruns of S1's cells -- each take their own.
+      part, ``""``. A key is read once per part, so the parts of one run
+      split between machines share a label, and runs that reuse another's
+      cell keys under other settings -- S4's reruns of S1's cells -- each
+      take their own.
   arms : sequence of str, default=()
       Arms of other trainings than the study's to read, by label, such as
       ``vine-ranks``; the rows of every other such arm are left out.
+  supersede : sequence of (pathlib.Path, pathlib.Path), default=()
+      Pairs ``(old, new)`` of input directories of one part: a key finished
+      in both is read from ``new`` alone. Every other key of ``old`` is
+      still read.
 
   Returns
   -------
@@ -245,7 +263,10 @@ def collect(
   FileNotFoundError
       If a directory has no ``cells`` folder.
   ValueError
-      If ``labels`` does not give one label per directory.
+      If ``labels`` does not give one label per directory; if a ``supersede``
+      pair names a directory not among ``dirs``, or two of different parts;
+      or if a key is finished in two directories of one part and no
+      ``supersede`` pair says which copy is read.
   """
   names = [""] * len(dirs) if labels is None else list(labels)
   if len(names) != len(dirs):
@@ -253,31 +274,75 @@ def collect(
       f"labels must give one label per directory; got {len(names)} for "
       f"{len(dirs)}"
     )
-  seen: dict[tuple[str, str], Path] = {}
-  duplicates: list[str] = []
-  parts: dict[str, list[pd.DataFrame]] = {name: [] for name in tables}
-  for label, root in zip(names, dirs, strict=True):
-    cells = Path(root) / "cells"
+  roots = [Path(root) for root in dirs]
+  given = {root.resolve(): root for root in roots}
+  part_of = dict(zip(roots, names, strict=True))
+  replaced: set[tuple[Path, Path]] = set()
+  for old, new in supersede:
+    found_old = given.get(Path(old).resolve())
+    found_new = given.get(Path(new).resolve())
+    if found_old is None or found_new is None:
+      raise ValueError(
+        "supersede must name two input directories; got "
+        f"{old} -> {new}, inputs {[str(r) for r in roots]}"
+      )
+    if part_of[found_old] != part_of[found_new]:
+      raise ValueError(
+        "supersede must name two directories of one part; got "
+        f"{old} ({part_of[found_old]!r}) -> {new} ({part_of[found_new]!r})"
+      )
+    replaced.add((found_old, found_new))
+
+  found: dict[tuple[str, str], list[Path]] = {}
+  for label, root in zip(names, roots, strict=True):
+    cells = root / "cells"
     if not cells.is_dir():
       raise FileNotFoundError(
         f"an output directory must hold a cells folder; got {root}"
       )
     for cell_dir in sorted(cells.iterdir()):
-      if not (cell_dir / "DONE").exists():
-        continue
+      if (cell_dir / "DONE").exists():
+        found.setdefault((label, cell_dir.name), []).append(root)
+
+  chosen: dict[tuple[str, str], Path] = {}
+  left: list[dict[str, str]] = []
+  for (label, key), held in found.items():
+    kept = [
+      root
+      for root in held
+      if not any((root, other) in replaced for other in held)
+    ]
+    if len(kept) != 1:
+      raise ValueError(
+        f"collect must read cell {key} once in part {label!r}; got it "
+        f"finished in {[str(r) for r in held]}, with no supersede pair "
+        "saying which copy is read. Declare the rerun's directory as "
+        "superseding the other (--supersede OLD=NEW), or leave one out."
+      )
+    chosen[(label, key)] = kept[0]
+    left.extend(
+      {"cell": key, "part": label, "old": str(root), "new": str(kept[0])}
+      for root in held
+      if root != kept[0]
+    )
+
+  parts: dict[str, list[pd.DataFrame]] = {name: [] for name in tables}
+  read: list[tuple[str, str, Path]] = []
+  for label, root in zip(names, roots, strict=True):
+    for cell_dir in sorted((root / "cells").iterdir()):
       key = cell_dir.name
-      if (label, key) in seen:
-        duplicates.append(key)
+      if chosen.get((label, key)) != root:
         continue
-      seen[(label, key)] = Path(root)
+      read.append((label, key, root))
       for name in tables:
         frame = read_table(cell_dir / name, fmt)
         if not frame.empty:
           parts[name].append(frame.assign(part=label))
-  if duplicates:
-    logger.warning(
-      "%d cells found in more than one directory of a part; kept the first",
-      len(duplicates),
+  superseded = pd.DataFrame(left, columns=["cell", "part", "old", "new"])
+  if not superseded.empty:
+    logger.info(
+      "%d cells read from a declared rerun in place of the copy it supersedes",
+      len(superseded),
     )
   reading = Collected({}, pd.DataFrame(), fmt=fmt, arms=tuple(arms))
   stacked = {
@@ -288,12 +353,12 @@ def collect(
   }
   sources = pd.DataFrame(
     {
-      "cell": [key for _, key in seen],
-      "part": [label for label, _ in seen],
-      "source": [str(p) for p in seen.values()],
+      "cell": [key for _, key, _ in read],
+      "part": [label for label, _, _ in read],
+      "source": [str(root) for _, _, root in read],
     }
   )
-  return Collected(stacked, sources, duplicates, fmt, tuple(arms))
+  return Collected(stacked, sources, superseded, fmt, tuple(arms))
 
 
 def pending_arms(collected: Collected) -> pd.DataFrame:

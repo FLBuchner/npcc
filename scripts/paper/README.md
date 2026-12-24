@@ -24,9 +24,12 @@ is in git history: `git show bb9b686:scripts/paper/README.md`.
    every entry has `units`, the replicates (S1, S2, S4, S5), series (S3) or
    stations (A1) it holds, and `--config` adds `progress.csv`, finished
    against configured replicates per cell. An input may carry a label,
-   `--in LABEL=DIR`: a cell found under two directories of one label is the
-   same cell and is read once, while runs that reuse another's keys under
-   other settings (S4's reruns of S1's cells) take labels of their own.
+   `--in LABEL=DIR`, so runs that reuse another's keys under other settings
+   (S4's reruns of S1's cells) take labels of their own. A key finished in
+   two directories of one label is refused unless `--supersede OLD=NEW`
+   names the pair: then it is read from `NEW` alone, `OLD`'s other cells
+   are still read, and `manifest.json` lists every copy left unread under
+   `superseded`. Input order never decides between two copies.
    The stop rules are in `check_*.csv`. Rule 5 projects a cell's wall time
    from the other cells on its device with its backend and d, by a line in
    n, and falls back to `--projections` when the device has fewer than two;
@@ -85,10 +88,13 @@ record, on a CPU node.
 Cells: `$R/s1` (Baobab: TabICL, TabPFN at d = 20, TabPFN and Nori reps 5-9)
 and text-analytics-vm2's `~/rx/npcc/results/s1` (TabPFN and Nori reps 0-4),
 copied into `$R/s1/cells` as `$R/s1/README.txt` says under COLLECTING, or
-given as a second `--in`.
+given as a second `--in`. The cells rerun whole under the release's code,
+`$R/s1-folds10-rerun`, keep their keys and supersede the old copies, which
+stay on disk:
 
 ```bash
-npcc-summary s1 --in $R/s1 --out summaries/s1 \
+npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun \
+  --supersede $R/s1=$R/s1-folds10-rerun --out summaries/s1 \
   --config configs/study_s1_tabicl.toml --config configs/study_s1_d20.toml \
   --config configs/study_s1_tabpfn_nori.toml
 ```
@@ -120,8 +126,13 @@ npcc-summary s1 --in $R/s1 --out summaries/s1 \
 
 ## S2, unconditional (supplement)
 
+`$R/s2-8192` holds the cells on the 8192-point test design; the older
+`$R/s2` (4096 points) is superseded as a whole and is never an input. The
+TabICL cells rerun whole under the release's code supersede their copies:
+
 ```bash
-npcc-summary s2 --in $R/s2 --out summaries/s2 \
+npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
+  --supersede $R/s2-8192=$R/s2-8192-folds10-rerun --out summaries/s2 \
   --config configs/study_s2_tabicl.toml --config configs/study_s2_tabpfn_nori.toml
 ```
 
@@ -243,12 +254,14 @@ S4's three runs rerun S1's cells under S1's keys and seeds (configs
 given its own label beside S1's:
 
 ```bash
-npcc-summary s4 --in s1=$R/s1 --in k=$R/s4-k --in svine=$R/s4-svine \
-  --in pit=$R/s4-pit --out summaries/s4
+npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
+  --supersede $R/s1=$R/s1-folds10-rerun --in k=$R/s4-k \
+  --in svine=$R/s4-svine --in pit=$R/s4-pit --out summaries/s4
 ```
 
 - **Table S4-a**: `table_s4a.csv`, pit_folds 1 - 5 within an arm at k = 1
-  (S1's stored first-member mixture for pit_folds 5), paired, and
+  (S1's stored first-member mixture for pit_folds 5, from the copy of each
+  cell collect reads, so a rerun's where it supersedes), paired, and
   `table_s4a_pit_sd.csv`, the spread of each margin's training transforms
   by pit_folds (uniform: 0.289).
 - **Figure S4-b**: `figure_s4b.csv`, KL against the mixture size `k`: k = 1

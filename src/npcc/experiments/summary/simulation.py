@@ -1017,9 +1017,38 @@ def _restrict(collected: Collected, keys: Collection[str]) -> Collected:
     for name, frame in collected.tables.items()
   }
   sources = collected.sources[collected.sources["cell"].isin(wanted)]
+  superseded = collected.superseded
+  if not superseded.empty:
+    superseded = superseded[superseded["cell"].isin(wanted)]
+    superseded = superseded.reset_index(drop=True)
   return Collected(
-    tables, sources.reset_index(drop=True), [], collected.fmt, collected.arms
+    tables,
+    sources.reset_index(drop=True),
+    superseded,
+    collected.fmt,
+    collected.arms,
   )
+
+
+def _member_agreement(s1: Collected, rerun: Collected) -> pd.DataFrame:
+  """Each rerun cell's members against the copy of S1's cell collect read.
+
+  A key may be finished in more than one of S1's directories, one copy
+  superseded by a rerun; each pair of directories is compared on the cells
+  read from both, so a superseded copy never enters.
+  """
+  kept = s1.sources.merge(rerun.sources, on="cell", suffixes=("_s1", "_k"))
+  frames = []
+  for (base, other), cells in kept.groupby(["source_s1", "source_k"]):
+    agreement = member_agreement(
+      Path(str(base)), Path(str(other)), base_fmt=s1.fmt, other_fmt=rerun.fmt
+    )
+    if not agreement.empty:
+      frames.append(agreement[agreement["cell"].isin(cells["cell"])])
+  frames = [frame for frame in frames if not frame.empty]
+  if not frames:
+    return pd.DataFrame()
+  return pd.concat(frames, ignore_index=True)
 
 
 def _top(scores: pd.DataFrame) -> pd.DataFrame:
@@ -1107,18 +1136,9 @@ def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       (slice_scores["decomposition"] != INDEPENDENCE) & (slice_scores["k"] > 5)
     ]
     curve = pd.concat([curve, beyond], ignore_index=True)
-    agreement = [
-      member_agreement(
-        Path(base), Path(other), base_fmt=collected.fmt, other_fmt=collected.fmt
-      )
-      for base in s1.sources["source"].unique()
-      for other in parts["k"].sources["source"].unique()
-    ]
-    frames = [a for a in agreement if not a.empty]
-    if frames:
-      out["s4b_agreement"] = pd.concat(
-        frames, ignore_index=True
-      ).drop_duplicates(["cell", "decomposition", "copula_backend"])
+    agreement = _member_agreement(s1, parts["k"])
+    if not agreement.empty:
+      out["s4b_agreement"] = agreement
   if not curve.empty:
     out["figure_s4b"] = _with_bounds(
       describe(curve, ("dgp", "d", "n", "backend", "arm", "k", "metric"))

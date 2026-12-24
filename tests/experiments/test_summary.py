@@ -6,6 +6,7 @@ Hermetic: every cell is synthetic, written by
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -61,21 +62,56 @@ def test_only_finished_cells_are_read_and_inputs_are_untouched(
   tmp_path: Path,
 ) -> None:
   """A cell without its DONE marker is still running: reading it would mix
-  a half-written cell into the tables, and a cell in two parts of a study
-  would count twice. Nothing may be written under an input directory, which
-  a running job is still filling."""
-  a, b = tmp_path / "a", tmp_path / "b"
+  a half-written cell into the tables. Nothing may be written under an
+  input directory, which a running job is still filling."""
+  a = tmp_path / "a"
   key = write_cell(a, _arms(0.2, 0.1, 0.5))
-  write_cell(b, _arms(9.0, 9.0, 9.0))
   write_cell(a, _arms(0.2, 0.1, 0.5), done=False, n=1000)
-  before = _files(a) | _files(b)
-  collected = collect([a, b])
+  before = _files(a)
+  collected = collect([a])
   simulation.s1_tables(collected)
   sanity.check_cells(collected)
   assert list(collected.sources["cell"]) == [key]
-  assert collected.duplicates == [key]
-  assert collected.tables["scores"]["value"].max() < 1.0
-  assert _files(a) | _files(b) == before
+  assert collected.superseded.empty
+  assert _files(a) == before
+
+
+def test_a_cell_in_two_directories_is_refused_unless_one_supersedes(
+  tmp_path: Path,
+) -> None:
+  """A rerun under a cell's own key -- new code, a new arm -- and the old
+  copy are both finished cells; read in input order, the old copy would win
+  wherever its directory came first, or both would count as two units. The
+  caller alone knows which copy is current, so an undeclared pair must
+  stop the run, and a declared one must read the rerun whatever the input
+  order, while the old directory's other cells are still read."""
+  old, new = tmp_path / "old", tmp_path / "new"
+  key = write_cell(old, _arms(9.0, 9.0, 9.0))
+  other = write_cell(old, _arms(0.3, 0.2, 0.6), rep=1)
+  write_cell(new, _arms(0.2, 0.1, 0.5))
+  with pytest.raises(ValueError, match="--supersede OLD=NEW"):
+    collect([old, new])
+  for dirs in ([old, new], [new, old]):
+    collected = collect(dirs, supersede=[(old, new)])
+    assert sorted(collected.sources["cell"]) == sorted([key, other])
+    assert collected.cell_dir(key) == new / "cells" / key
+    assert collected.cell_dir(other) == old / "cells" / other
+    assert collected.superseded.to_dict(orient="records") == [
+      {"cell": key, "part": "", "old": str(old), "new": str(new)}
+    ]
+    scores = collected.tables["scores"]
+    assert scores.loc[scores["cell"] == key, "value"].max() < 1.0
+  with pytest.raises(ValueError, match="two directories of one part"):
+    collect([old, new], labels=["s1", "k"], supersede=[(old, new)])
+  with pytest.raises(ValueError, match="two input directories"):
+    collect([old], supersede=[(old, new)])
+  argv = ["s1", "--in", str(old), "--in", str(new), "--out"]
+  with pytest.raises(SystemExit):
+    cli.main([*argv, str(tmp_path / "refused")])
+  out = tmp_path / "summary"
+  assert cli.main([*argv, str(out), "--supersede", f"{old}={new}"]) == 0
+  manifest = json.loads((out / "manifest.json").read_text())
+  assert [row["cell"] for row in manifest["superseded"]] == [key]
 
 
 def test_full_scores_take_the_whole_mixture_and_test_design(
@@ -809,4 +845,55 @@ def test_s4_runs_pair_with_s1_under_their_own_labels(tmp_path: Path) -> None:
   vine = curve[(curve["arm"] == "vine") & (curve["metric"] == "kl")]
   assert sorted(vine["k"]) == [1, 2, 3, 4, 5, 6, 7]
   agreement = tables["s4b_agreement"]
+  assert agreement["max_abs_log_ratio"].max() == pytest.approx(0.0)
+
+
+def test_s4_reads_s1_from_the_rerun_that_supersedes_a_cell(
+  tmp_path: Path,
+) -> None:
+  """S4-a and S4-b read S1's stored members, so a rerun of an S1 cell under
+  its own key reaches them too: the in-sample difference and the slice's
+  agreement must pair with the rerun's copy, never with the old one, and
+  never with both, which would count a replicate twice."""
+  old, rerun, pit, k10 = (tmp_path / n for n in ("s1", "rerun", "pit", "k"))
+
+  def s1_arms(vine: float) -> dict[tuple[str, str], Ratios]:
+    return {
+      ("chain", TABPFN): (_const(0.3, k=5), _const(0.1, k=5)),
+      ("vine", TABPFN): (_const(vine, k=5), _const(0.05, k=5)),
+      ("independence", "none"): (_const(0.6), _const(0.4)),
+    }
+
+  write_cell(old, s1_arms(5.0), rep=0)
+  write_cell(rerun, s1_arms(0.2), rep=0)
+  write_cell(old, s1_arms(0.3), rep=1)
+  for rep in range(2):
+    base = 0.1 * rep
+    write_cell(
+      pit,
+      {
+        ("chain", TABPFN): (_const(0.5), _const(0.3)),
+        ("vine", TABPFN): (_const(0.45 + base), _const(0.25)),
+        ("independence", "none"): (_const(0.7), _const(0.4)),
+      },
+      rep=rep,
+      pit_folds=1,
+    )
+    write_cell(
+      k10,
+      {("vine", TABPFN): (_const(0.2 + base, k=7), _const(0.05, k=7))},
+      rep=rep,
+    )
+  dirs = [old, rerun, pit, k10]
+  labels = ["s1", "s1", "pit", "k"]
+  with pytest.raises(ValueError, match="--supersede OLD=NEW"):
+    collect(dirs, labels=labels)
+  collected = collect(dirs, labels=labels, supersede=[(old, rerun)])
+  tables = simulation.s4_tables(collected)
+  s4a = tables["table_s4a"].set_index(["arm", "metric"])
+  assert s4a.loc[("vine", "kl"), "units"] == 2
+  assert s4a.loc[("vine", "kl"), "mean"] == pytest.approx(0.25)
+  agreement = tables["s4b_agreement"]
+  assert len(agreement) == 2
+  assert agreement["cell"].is_unique
   assert agreement["max_abs_log_ratio"].max() == pytest.approx(0.0)
