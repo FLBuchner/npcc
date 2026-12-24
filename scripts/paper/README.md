@@ -184,8 +184,12 @@ every other cell needs `--refit-margins` for it.
 
 ```bash
 npcc-summary s3 --in $R/s3-d3-20261223-probit [--in <S3 d = 5>] \
-  [--in <S3b>] --out summaries/s3 --config configs/study_s3.toml --reps 3-12
+  [--in <S3b>] --out summaries/s3 --config configs/study_s3.toml --reps 3-12 \
+  --format csv
 ```
+
+S3's cells hold CSV tables, which `--format csv` reads; without it the
+summary looks for Parquet and finds no finished cell.
 
 - **Table S3-a**: `table_s3a.csv` (KL by backend x arm and d x L, with the
   gain over independence, `gain_*`, and the difference from TimesFM's vine
