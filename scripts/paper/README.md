@@ -72,14 +72,19 @@ no plain test-point SE is reported; `mass_side.csv` sets each cell's chain
 mass, whose true value is one, beside the vine's plain and control-variate
 masses and the independence copula's, also exactly one. Every chain - vine table comes raw and mass-corrected,
 KL + log(mass) within each replicate before averaging, with either estimate
-(`*_mass_corrected.csv`, `*_mass_cv_corrected.csv`). Only the vine, in any
-training, is corrected: the chain, recal and the independence copula are
-densities, so their mass is one and they enter every corrected table as
-scored, on every replicate; a corrected entry is on the replicates whose
-vine mass passes the ESS rule. The per-arm tables (`figure_s1a.csv`,
-`table_s3a.csv`) carry each arm's corrected KL beside its raw one:
-`plain_units`, `plain_mean`, `plain_se` and `cv_*` alike, withheld where
-fewer than 80% of the entry's `units` have a mass.
+(`*_mass_corrected.csv`, `*_mass_cv_corrected.csv`). The plain version
+corrects both arms by their own plain masses, on the replicates where both
+pass the ESS rule: the two estimates share their sampling error, which
+cancels in the difference, so plain is given for chain - vine alone. The
+control-variate version uses the chain's mean, so a replicate enters it
+only where the chain passes the ESS rule, and the vine only where it passes
+too; it leaves the chain, recal and the independence copula as scored,
+their mass being one. `mass_reporting.csv` gives both counts per arm
+(`<arm>_estimable`, `<arm>_cv_estimable`: for the vine, the replicates
+where the chain and the vine pass) and whether each is reported. The
+per-arm tables (`figure_s1a.csv`, `table_s3a.csv`) carry each arm's
+control-variate-corrected KL beside its raw one (`cv_units`, `cv_mean`,
+`cv_se`), withheld where fewer than 80% of the entry's `units` have it.
 
 ## Layout of `summaries/<study>/`
 
@@ -306,13 +311,14 @@ run read-only on Baobab (`shared-cpu`, job 15414834) from 4866842; its
   `summaries/s3_2026-12-24/` predates this and also lists them, each a
   comparison with itself.
 - **The vine renormalized** (from the d = 5 folder on): `table_s3a.csv`'s
-  `plain_*` and `cv_*` columns (see Mass, above), and
+  `cv_*` columns (see Mass, above), and
   `table_s3a_vine_mass.csv`: by d x L x backend and metric, `vine`, `vine -
   recal` (at each d the recal tables keep), `chain - vine` and
   `independence - vine` (the vine's gain over independence), paired within
-  a series, raw and on the vine's density renormalized by either mass
-  (`version`: `raw`, `plain`, `cv`); `all_units` is the raw entry's series,
-  and a corrected entry is withheld below 80% of them.
+  a series, raw and renormalized by the control-variate mass (`version`:
+  `raw`, `cv`), and chain - vine also with both arms corrected by their
+  plain masses (`plain`); `all_units` is the raw entry's series, and a
+  corrected entry is withheld below 80% of them.
   `table_s3a_vine_mass_pooled.csv` is the same with each series averaging
   its two L, over the series that have both.
 - **The context length's effect** (from the d = 5 folder on):

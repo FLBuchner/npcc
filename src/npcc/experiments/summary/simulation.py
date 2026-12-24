@@ -74,8 +74,9 @@ INDEPENDENCE = "independence"
 
 #: The arms whose fitted copula integrates to one: the chain's factors, the
 #: recalibrated independence copula's and the independence copula are each
-#: a density, so their mass is one and is not estimated into a correction.
-#: Every other arm -- the vine in any training -- is corrected by its own.
+#: a density, so their mass is one and the control-variate correction leaves
+#: them as scored. Every other arm -- the vine in any training -- is
+#: corrected by its own.
 NORMALIZED: tuple[str, ...] = ("chain", "recal", INDEPENDENCE)
 
 #: Each study's reference arm for paired differences, as fixed by the plan:
@@ -424,19 +425,26 @@ def mass_tables(
       ``mass_units``: per replicate, arm and member (or ``"mixture"``),
       :func:`~npcc.experiments.summary.collect.pointwise_masses`' row.
       ``mass``: per cell, arm and member, ``units``, ``estimable`` (how many
-      pass the ESS rule), the median ESS share, and the mean and error over
-      the estimable replicates of the plain estimate (``mean``, ``se``) and
-      of the control-variate one (``mean_cv``, ``se_cv``), ``nan`` unless
-      at least :data:`MIN_REPORTED_SHARE` of the replicates are estimable.
+      pass the ESS rule), ``cv_estimable`` (how many pass it with their
+      control, the cell's chain mixture on the same copula backend, also
+      passing it), the median ESS share, and the mean and error of the
+      plain estimate over the estimable replicates (``mean``, ``se``) and
+      of the control-variate one over those estimable with their control
+      (``mean_cv``, ``se_cv``), each ``nan`` unless at least
+      :data:`MIN_REPORTED_SHARE` of the replicates count.
       The plain mean is skewed low on a design of a few thousand points;
       ``mass_side`` sets it beside the chain's, whose mass is one: per
       cell, each arm's full-mixture mass, plain (column ``<arm>``) and
       controlled (``<arm>_cv``).
-      ``corrected`` and ``corrected_cv``: the full-mixture scores with
-      ``value`` replaced by ``value + log(mass)`` -- the divergence of the
-      renormalized density -- for each estimate, on the estimable
-      replicates alone; an arm in :data:`NORMALIZED` keeps its ``value``
-      on every replicate, its mass being one. Empty without pointwise
+      ``corrected``: the full-mixture scores with ``value`` replaced by
+      ``value + log(mass)`` -- the divergence of the renormalized density
+      -- every arm by its own plain mass, on the replicates where it is
+      estimable; a chain's plain mass shares its sampling error with a
+      vine's, so their difference is read with both corrected.
+      ``corrected_cv``: the same with the control-variate mass, on the
+      replicates whose control passes the ESS rule, an arm in
+      :data:`NORMALIZED` as scored (its mass is one) and every other arm
+      only where its own mass is also estimable. Empty without pointwise
       tables.
   """
   masses = pointwise_masses(collected)
@@ -446,14 +454,17 @@ def mass_tables(
   axes = [*_present(cells, ("cell", *_CELL_AXES)), "rep"]
   units = masses.merge(cells[axes], on="cell", how="inner")
   units["arm"] = _arm(units)
+  units["control_ok"] = _control_passes(units)
+  units["cv_estimable"] = units["estimable"] & units["control_ok"]
   units["ok_mass"] = units["mass"].where(units["estimable"])
-  units["ok_mass_cv"] = units["mass_cv"].where(units["estimable"])
+  units["ok_mass_cv"] = units["mass_cv"].where(units["cv_estimable"])
   by = [*_present(units, _CELL_AXES[1:]), "arm", "member"]
   table = cast(
     "pd.DataFrame",
     units.groupby(by, as_index=False, dropna=False, sort=True).agg(
       units=("mass", "size"),
       estimable=("estimable", "sum"),
+      cv_estimable=("cv_estimable", "sum"),
       ess_share=("ess_share", "median"),
       mean=("ok_mass", "mean"),
       sd=("ok_mass", "std"),
@@ -462,30 +473,66 @@ def mass_tables(
     ),
   )
   table["se"] = table["sd"] / np.sqrt(table["estimable"])
-  table["se_cv"] = table["sd_cv"] / np.sqrt(table["estimable"])
+  table["se_cv"] = table["sd_cv"] / np.sqrt(table["cv_estimable"])
   table = table.drop(columns=["sd", "sd_cv"])
-  shy = table["estimable"] < MIN_REPORTED_SHARE * table["units"]
-  table.loc[shy, ["mean", "se", "mean_cv", "se_cv"]] = math.nan
+  floor = MIN_REPORTED_SHARE * table["units"]
+  table.loc[table["estimable"] < floor, ["mean", "se"]] = math.nan
+  table.loc[table["cv_estimable"] < floor, ["mean_cv", "se_cv"]] = math.nan
   mixture = units[units["member"] == "mixture"]
-  out = {
-    "mass_units": units.drop(columns=["ok_mass", "ok_mass_cv"]),
+  on = ["cell", "decomposition", "copula_backend"]
+  plain = scores.merge(mixture[[*on, "ok_mass"]], on=on, how="inner")
+  plain = plain[plain["ok_mass"].notna()].copy()
+  plain["value"] = plain["value"] + np.log(plain["ok_mass"])
+  controlled = scores.merge(
+    mixture[[*on, "ok_mass_cv", "control_ok"]], on=on, how="inner"
+  )
+  normalized = controlled["decomposition"].isin(NORMALIZED)
+  keep = controlled["control_ok"].astype(bool) & (
+    normalized | controlled["ok_mass_cv"].notna()
+  )
+  controlled = controlled[keep].copy()
+  factor = controlled["ok_mass_cv"].where(~normalized[keep], 1.0)
+  controlled["value"] = controlled["value"] + np.log(factor)
+  return {
+    "mass_units": units.drop(columns=["ok_mass", "ok_mass_cv", "control_ok"]),
     "mass": table,
     "mass_side": _mass_side(table),
+    "corrected": cast("pd.DataFrame", plain.drop(columns="ok_mass")),
+    "corrected_cv": cast(
+      "pd.DataFrame", controlled.drop(columns=["ok_mass_cv", "control_ok"])
+    ),
   }
-  for name, column in (
-    ("corrected", "ok_mass"),
-    ("corrected_cv", "ok_mass_cv"),
-  ):
-    mass = mixture[["cell", "decomposition", "copula_backend", column]]
-    fixed = scores.merge(
-      mass, on=["cell", "decomposition", "copula_backend"], how="left"
-    )
-    normalized = fixed["decomposition"].isin(NORMALIZED)
-    fixed = fixed[normalized | fixed[column].notna()].copy()
-    factor = fixed[column].where(~fixed["decomposition"].isin(NORMALIZED), 1.0)
-    fixed["value"] = fixed["value"] + np.log(factor)
-    out[name] = cast("pd.DataFrame", fixed.drop(columns=column))
-  return out
+
+
+def _control_passes(units: pd.DataFrame) -> pd.Series:
+  """Whether each row's control passes the ESS rule.
+
+  The control of a mass is the cell's chain mixture on the same copula
+  backend, and for the independence copula the cell's first chain, as in
+  :func:`~npcc.experiments.summary.collect.pointwise_masses`. A
+  control-variate correction uses the control's mean, so a replicate whose
+  control fails the rule has no control-variate mass, and an arm without a
+  control has none either.
+  """
+  keys = _present(units, ("part", "cell"))
+  chains = units[
+    (units["decomposition"] == "chain") & (units["member"] == "mixture")
+  ].sort_values([*keys, "copula_backend"])
+  own = chains[[*keys, "copula_backend", "estimable"]].rename(
+    columns={"estimable": "own"}
+  )
+  first = chains.drop_duplicates(keys)[[*keys, "estimable"]].rename(
+    columns={"estimable": "first"}
+  )
+  frame = (
+    units[[*keys, "copula_backend", "decomposition"]]
+    .merge(own, on=[*keys, "copula_backend"], how="left")
+    .merge(first, on=keys, how="left")
+  )
+  passes = frame["own"].where(
+    frame["decomposition"] != INDEPENDENCE, frame["first"]
+  )
+  return pd.Series(passes.eq(True).to_numpy(), index=units.index)
 
 
 def mass_reporting(mass: pd.DataFrame) -> pd.DataFrame:
@@ -501,28 +548,31 @@ def mass_reporting(mass: pd.DataFrame) -> pd.DataFrame:
   pandas.DataFrame
       One row per cell's axes (DGP, ``d``, ``n``, backend and the rest it
       has), and for each arm with a mass: ``<arm>_units``, the replicates
-      with one, ``<arm>_estimable``, those passing the ESS rule, and
+      with one, ``<arm>_estimable``, those passing the ESS rule,
       ``<arm>_reported``, whether at least :data:`MIN_REPORTED_SHARE` of
-      them do, so that the arm's mass and the corrected divergences are
-      given. Empty without masses.
+      them do, so that the arm's plain mass and the plain-corrected
+      divergences are given, and ``<arm>_cv_estimable`` and
+      ``<arm>_cv_reported``, the same for the control-variate mass, which
+      needs the arm and its control, the chain, both to pass: for the vine,
+      the replicates where the chain and the vine pass. Empty without
+      masses.
   """
   if mass.empty:
     return pd.DataFrame()
   mixture = mass[mass["member"] == "mixture"].copy()
-  mixture["reported"] = (
-    mixture["estimable"] >= MIN_REPORTED_SHARE * (mixture["units"])
-  )
+  floor = MIN_REPORTED_SHARE * mixture["units"]
+  mixture["reported"] = mixture["estimable"] >= floor
+  mixture["cv_reported"] = mixture["cv_estimable"] >= floor
+  quantities = ("units", "estimable", "reported", "cv_estimable", "cv_reported")
   axes = _present(mixture, _CELL_AXES[1:])
   wide = mixture.pivot_table(
     index=axes,
     columns="arm",
-    values=["units", "estimable", "reported"],
+    values=list(quantities),
     aggfunc="first",
   )
   arms = sorted({arm for _, arm in wide.columns})
-  columns = [
-    (q, arm) for arm in arms for q in ("units", "estimable", "reported")
-  ]
+  columns = [(q, arm) for arm in arms for q in quantities]
   wide = wide.reindex(columns=columns)
   wide.columns = [f"{arm}_{q}" for q, arm in columns]
   return cast("pd.DataFrame", wide.reset_index())
@@ -586,24 +636,21 @@ def _with_mass_columns(
 ) -> pd.DataFrame:
   """``table`` with each entry's divergence on its renormalized density.
 
-  For each mass, ``<version>_units``, ``<version>_mean`` and
-  ``<version>_se``, the version ``plain`` or ``cv``: the mean over the
-  replicates whose mass is estimable, ``nan`` where they are fewer than
+  ``cv_units``, ``cv_mean`` and ``cv_se``, by the control-variate mass:
+  the mean over the replicates where :func:`mass_tables`' ``corrected_cv``
+  has the arm, ``nan`` where they are fewer than
   :data:`MIN_REPORTED_SHARE` of the entry's ``units``. An arm in
-  :data:`NORMALIZED` reads as its raw divergence.
+  :data:`NORMALIZED` reads as its raw divergence on those replicates.
   """
+  if "corrected_cv" not in masses:
+    return table
   keys = _present(table, by)
-  out = table
-  for version, name in _MASS_VERSIONS:
-    if name is None or name not in masses:
-      continue
-    corrected = describe(masses[name], keys)
-    part = _reported(corrected, table[[*keys, "units"]], keys)
-    part = part[[*keys, "units", "mean", "se"]].rename(
-      columns={c: f"{version}_{c}" for c in ("units", "mean", "se")}
-    )
-    out = out.merge(part, on=keys, how="left")
-  return out
+  corrected = describe(masses["corrected_cv"], keys)
+  part = _reported(corrected, table[[*keys, "units"]], keys)
+  part = part[[*keys, "units", "mean", "se"]].rename(
+    columns={c: f"cv_{c}" for c in ("units", "mean", "se")}
+  )
+  return table.merge(part, on=keys, how="left")
 
 
 def _withhold(table: pd.DataFrame, keys: Sequence[str]) -> pd.DataFrame:
@@ -660,10 +707,10 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       with ``lo`` and ``hi`` at two standard errors -- every cell, so it is
       also the supplement's full table, and the copula versions are its
       ``copula_kl`` rows; where the cells hold pointwise tables, with
-      each arm's divergence on its density renormalized by the plain and
-      the control-variate mass beside it (``plain_units``, ``plain_mean``,
-      ``plain_se``, and ``cv_*`` alike), withheld as in the mass tables
-      and raw for an arm in :data:`NORMALIZED`.
+      each arm's divergence on its density renormalized by the
+      control-variate mass beside it (``cv_units``, ``cv_mean``,
+      ``cv_se``), withheld as in the mass tables and raw for an arm in
+      :data:`NORMALIZED`.
       ``table_s1b``: chain less vine, paired, by DGP,
       ``d``, ``n`` and backend. ``table_s1c``: each arm less the reference
       (the vine with TabPFN), paired, by backend, decomposition and ``d``,
@@ -882,10 +929,10 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       every native level, with ``gain_mean`` and ``gain_se`` over
       independence and ``ref_mean`` and ``ref_se`` against the vine with
       TimesFM at ``L = 730``, and, where the cells hold pointwise tables,
-      the divergence on the density renormalized by the plain and the
-      control-variate mass (``plain_units``, ``plain_mean``, ``plain_se``,
-      and ``cv_*`` alike; raw for an arm in :data:`NORMALIZED`, withheld
-      as in the mass tables). ``table_s3a_chain_vine``: chain less vine.
+      the divergence on the density renormalized by the control-variate
+      mass (``cv_units``, ``cv_mean``, ``cv_se``; raw for an arm in
+      :data:`NORMALIZED`, withheld as in the mass tables).
+      ``table_s3a_chain_vine``: chain less vine.
       ``table_s3b_margins``: the margins' summed divergence per backend,
       ``d`` and ``L``; with ``variable``, per variable where the cells
       stored it, and the spread of the training and test transforms.
@@ -914,13 +961,14 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       true ones. ``table_s3a_backends_pooled``: the same with each series
       averaging its two ``L``.
       ``table_s3a_vine_mass``: the vine against each other arm, raw and
-      on its renormalized density (``version`` ``raw``, ``plain`` or
-      ``cv``), by ``d``, ``L``, backend and metric: ``vine``,
-      ``vine - recal`` (at the ``d`` the recal tables keep),
-      ``chain - vine`` and ``independence - vine``, the vine's gain over
-      independence, paired within a series; a corrected entry is on the
-      series whose vine mass is estimable, ``all_units`` the raw entry's,
-      and withheld below :data:`MIN_REPORTED_SHARE` of them.
+      on its renormalized density (``version`` ``raw`` or ``cv``, and
+      ``plain`` for ``chain - vine``, both arms corrected), by ``d``,
+      ``L``, backend and metric: ``vine``, ``vine - recal`` (at the ``d``
+      the recal tables keep), ``chain - vine`` and
+      ``independence - vine``, the vine's gain over independence, paired
+      within a series; a corrected entry is on the series whose masses are
+      estimable (:func:`mass_tables`), ``all_units`` the raw entry's, and
+      withheld below :data:`MIN_REPORTED_SHARE` of them.
       ``table_s3a_vine_mass_pooled``: the same with each series averaging
       its ``L``, over the series that have every one.
       ``table_s3_length``: the longest ``L`` less the shortest
@@ -1111,11 +1159,11 @@ def _s3_mass_units(
 ) -> pd.DataFrame:
   """Each series' vine quantities in every version, one row per quantity.
 
-  A corrected version reads the arms of :func:`mass_tables`' table: the
-  vine's divergence on its renormalized density where its mass is
-  estimable, and every arm in :data:`NORMALIZED` as scored, so a series
-  whose vine mass is not estimable has no corrected row. ``vine - recal``
-  is kept only at the ``d`` in ``kept``.
+  A corrected version reads the arms of :func:`mass_tables`' table, so a
+  series whose vine mass is not estimable has no corrected row; ``cv``
+  gives every quantity, ``plain`` only ``chain - vine``, where both arms'
+  plain masses share their sampling error. ``vine - recal`` is kept only
+  at the ``d`` in ``kept``.
   """
   frames: list[pd.DataFrame] = []
   for version, name in _MASS_VERSIONS:
@@ -1131,6 +1179,8 @@ def _s3_mass_units(
       if minuend not in wide or (
         subtrahend is not None and subtrahend not in wide
       ):
+        continue
+      if version == "plain" and quantity != "chain - vine":
         continue
       base = 0.0 if subtrahend is None else wide[subtrahend]
       wide[quantity] = wide[minuend] - base
