@@ -235,8 +235,8 @@ npcc-summary s3 --in $R/s3-d3-20261223-probit \
   --config configs/study_s3.toml --reps 3-12 --format csv
 ```
 
-run read-only on Baobab (`shared-cpu`, job 15414805) from 0204fe9 of
-this PR; its `COMMIT` names the source, the inputs and their signatures.
+run read-only on Baobab (`shared-cpu`, job 15414834) from 4866842; its
+`COMMIT` names the source, the inputs and their signatures.
 
 - **Table S3-a**: `table_s3a.csv` (KL by backend x arm and d x L, with the
   gain over independence, `gain_*`, and the difference from TimesFM's vine

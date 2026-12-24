@@ -2,11 +2,12 @@ S3, forecasting, at d = 3 (Baobab, 2026-12-24). S=/srv/beegfs/scratch/users/v/va
 R=$S/npcc-runs. The d = 5 cells ($R/s3-d5-20261224-probit) were still running and
 are not read; they go to a later folder.
 
-Summary code: npcc 0204fe9bda9279af4ef214224a309f66aeb2d7b3 (branch s3-summary, PR
-#118, on icl-framing 37e302e), frozen at $S/npcc-sum-src-0204fe9; venv
-$S/npcc-recal-ts-venv-7a1d7c4 (uv.lock unchanged from 7a1d7c4 to 0204fe9),
-PYTHONPATH=<source>/src, CPU. Slurm job 15414805 (shared-cpu, s3sum.sbatch), from
-the source's root, read-only on both inputs:
+Summary code: npcc 4866842e8647ea5090f20a3f8cbbeaa60b53b5df (branch s3-summary, PR
+#118, on icl-framing 37e302e), frozen at $S/npcc-sum-src-4866842; venv
+$S/npcc-recal-ts-venv-7a1d7c4 (uv.lock unchanged from 7a1d7c4 to 4866842),
+PYTHONPATH=<source>/src, CPU. Slurm job 15414834 (shared-cpu, s3sum.sbatch), from
+the source's root, read-only on both inputs (job 15414805, from 0204fe9, the same
+code but for two typing casts, wrote the same tables byte for byte):
 
   npcc-summary s3 --in $R/s3-d3-20261223-probit \
     --in $R/s3b-20261223-probit --out <this folder> \

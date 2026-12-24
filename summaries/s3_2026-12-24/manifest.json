@@ -1,6 +1,6 @@
 {
   "study": "s3",
-  "written": "2026-12-24T09:30:02+01:00",
+  "written": "2026-12-24T09:34:36+01:00",
   "inputs": [
     {
       "label": "",
@@ -44,6 +44,6 @@
     "table_s3b_grid",
     "table_s3b_margins"
   ],
-  "npcc_commit": "0204fe9bda9279af4ef214224a309f66aeb2d7b3",
+  "npcc_commit": "4866842e8647ea5090f20a3f8cbbeaa60b53b5df",
   "uncommitted": null
 }

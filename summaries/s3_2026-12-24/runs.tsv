@@ -83,4 +83,4 @@ recal	pilot, map tasks 0-2	15412900	7a1d7c4	s3-d3-20261223-probit	listed	3	0
 recal	L=365, map tasks 3-29	15413034	ff03b9e	s3-d3-20261223-probit	listed	3-12	0
 recal	L=730, map tasks 30-59	15413035	ff03b9e	s3-d3-20261223-probit	listed	3-12	0
 recal-check	ff03b9e on a scratch copy of the Timestral pilot cell	15412927	ff03b9e	scratch	0/6	3	0
-summary	npcc-summary s3 (this folder)	15414805	0204fe9	summaries/s3_2026-12-24		3-12	0
+summary	npcc-summary s3 (this folder)	15414834	4866842	summaries/s3_2026-12-24		3-12	0
