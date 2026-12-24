@@ -207,4 +207,20 @@ drawn, so it has the log score only. It writes the arm's log density into
 A cell that holds the arm is skipped, a finished cell without
 `predictions.npz` is refused before anything is fitted, `--shard` splits the
 cells, and the run's signature is checked, not rewritten. The second command
-collects the tables, the arm among the others.
+collects the tables, the arm among the others. It also writes `summary_paired_recal`
+(each arm less recal, and recal less independence, with date-block
+intervals) and `summary_station_recal` (the same per station).
+
+Before every cell is done, `collect` writes the same tables and summaries
+for the finished cells of a selection into a folder of its own, and writes
+nothing in the run folder:
+
+```bash
+uv run npcc-application collect --config "$cfg" --run results/a1 \
+  --out results/a1-L365 --context-lengths 365 [--stations 0 1] [--format csv]
+```
+
+`selection.json` in `--out` lists the cells read, the selected cells left
+out unfinished, the arms, and whether recal entered: it does where every
+cell read holds it, and where only some do it is left out of every table,
+with a warning, so that every arm covers the same cases.
