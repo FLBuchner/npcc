@@ -59,12 +59,13 @@ def _arms(
 
 
 def _s1(runs: Path) -> None:
-  """S1 at d = 10 and 20 in its five directories.
+  """S1 at d = 10 and 20 in its six directories.
 
   Replicates 0 and 1 at both d in ``s1``; replicate 2 at d = 10 an
   old-source cell rerun whole; vm2's replicates 3 to 5 at d = 10: one moved
   to Baobab for its vine, one old-source cell rerun on vm2, one read from
-  vm2's copy as it is.
+  vm2's copy as it is; replicate 6 at d = 10 a Baobab cell rebuilt on
+  its stored card type.
   """
   for rep in (0, 1):
     for d, vine in ((10, "vine-folds10"), (20, "vine-folds20")):
@@ -140,6 +141,28 @@ def _s1(runs: Path) -> None:
     d=10,
     n=1000,
   )
+  # Replicate 6: a Baobab cell whose rebuild on another card failed,
+  # copied without the rebuild's rows and rebuilt on its stored card type.
+  write_cell(
+    runs / "s1",
+    {**_arms("chain", value=0.5, k=5), **_arms("vine-folds10", k=5)},
+    pending=[("vine", TABPFN)],
+    rep=6,
+    d=10,
+    n=1000,
+  )
+  write_cell(
+    runs / "s1-rebuild-samecard",
+    {
+      **_arms("chain", value=0.5, k=5),
+      **_arms("vine-folds10", k=5),
+      **_arms("vine-folds10-onedir", value=0.3),
+    },
+    pending=[("vine", TABPFN)],
+    rep=6,
+    d=10,
+    n=1000,
+  )
 
 
 def test_s1_reads_one_vine_across_d_from_the_readme_command(
@@ -158,7 +181,7 @@ def test_s1_reads_one_vine_across_d_from_the_readme_command(
   vine = figure[(figure["arm"] == "vine") & (figure["metric"] == "kl")]
   assert sorted(set(vine["d"])) == [10, 20]
   assert vine["mean"].to_numpy() == pytest.approx(0.2)
-  assert vine.groupby("d")["units"].max().to_dict() == {10: 6, 20: 2}
+  assert vine.groupby("d")["units"].max().to_dict() == {10: 7, 20: 2}
   trained = vine.groupby("d")["vine_training"].agg(set).to_dict()
   assert trained == {10: {"folds10"}, 20: {"folds20"}}
   assert not pd.read_csv(out / "table_s1b.csv").empty
@@ -166,11 +189,11 @@ def test_s1_reads_one_vine_across_d_from_the_readme_command(
   onedir = figure[
     (figure["arm"] == "vine-folds10-onedir") & (figure["metric"] == "kl")
   ]
-  assert onedir["units"].tolist() == [1]
+  assert onedir["units"].tolist() == [2]
   manifest = json.loads((out / "manifest.json").read_text())
   superseded = {Path(e["old"]).name for e in manifest["superseded"]}
   assert superseded == {"s1", "s1-vm2"}
-  assert len(manifest["superseded"]) == 3
+  assert len(manifest["superseded"]) == 4
 
 
 def test_s2_reads_the_ten_fold_vine_and_keeps_the_tll_reference(
