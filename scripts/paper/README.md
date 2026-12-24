@@ -349,7 +349,19 @@ the chain.
   rep 10) carries all three, and `cell_d20_r10_trees.csv` is its per-tree
   table from a refit outside the runner (`diag.py cell --rep 10`, 2048 test
   points; diagnostic). Nori's d = 10 vine cell (`study_vd_stage2_nori.toml`,
-  rep 10) is a separate row.
+  rep 10) is a separate row; `single_cells.csv` pairs the arms of the d = 20
+  and Nori cells by test point.
+- **Results.** 10 folds pass rules (ii) and (iii): at d = 10 the copula KL
+  falls by 0.337 (SE 0.041) for TabICL and 0.195 (SE 0.032) for TabPFN, at
+  d = 5 it moves by -0.002 and +0.001 (within 2 SE), and the K = 1 cell costs
+  1.09-1.25x. 20 folds gain a further 0.027 (TabICL) and 0.013 (TabPFN) at
+  d = 10, more than 2 SE, but the TabICL cell costs 1.75x the original
+  (vine arm 1.84x), past rule (iii). In the d = 20 cell the copula KL is
+  15.35 (vine), 3.44 (10 folds), 2.18 (20 folds), 2.01 (chain) and 8.54
+  (independence); 20 folds cost 1.47x. Nori's d = 10 cell: 1.063 (vine),
+  0.821 (10 folds, paired SE 0.004), 0.948 (chain). The choice between
+  trainings is the authors' (npcc-paper PR #8); `TRAININGS` only makes each
+  one available by label.
 - **Commands.** The job scripts are in
   `scripts/paper/vine_folds_screen/` (`job.sbatch` and `job_vd.sbatch` for
   `diag.py`, `stage2*.sbatch` for the study runs), with the job ids and

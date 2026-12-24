@@ -1,0 +1,158 @@
+Rules, fixed before the stage-2 data (coordinator and Experiments,
+2026-12-23). The training under test changes only the folds the pair
+copulas' h-functions are cross-fitted over (pit_folds of the vine's fit
+controls); the margins' transforms, and so the chain, keep the study's 5.
+
+(i)   Null, d = 10, three seeds: a candidate's vine copula KL, mean over the
+      seeds, is at most 2 x the chain's mean over the same seeds.
+(ii)  Stage 2 (n = 1000, K = 1, DGPs mixture, vine and nsvine, reps 10-12,
+      TabPFN and TabICL): the candidate's copula KL is lower than the
+      current vine's at d = 10 by more than 2 paired SE for both backends,
+      and is not higher at d = 5 by more than 2 SE. The unit is a cell's
+      paired difference (candidate - vine). Average within each DGP over its
+      3 reps, then over the 3 DGPs; SE = sqrt(s1^2/3 + s2^2/3 + s3^2/3) / 3
+      with s_j the SD of DGP j's 3 differences. The nine differences and
+      the plain SE over the 9 cells are shown for information.
+(iii) Cost: the K = 1 cell (shared steps + chain + vine arm) and the vine
+      arm alone each at most 1.5 x their cost under the current training,
+      at n = 1000; the share of the copula fit at n = 2000 is reported to
+      project S1's larger cells.
+10 vs 20 folds: if both pass, 10 is the candidate unless 20 is better at
+      d = 10 by more than 2 SE (the same SE as (ii), on folds20 - folds10).
+d = 20: 20 folds are added to the d = 10 stage-2 cells only if, on the
+      d = 20 null, 20 folds' KL is at most half of 10 folds' (0.587 / 2).
+
+== stage1_candidates
+       candidate  seeds  kl_mean  chain_mean  kl_seed0  kl_seed1  kl_seed2  ratio_to_chain rule_i
+            base      3   0.0910      0.0244    0.1053    0.0872    0.0804          3.7280   fail
+           ranks      3   0.4722      0.0244    0.4636    0.4948    0.4582         19.3479   fail
+            pf10      3   0.0269      0.0244    0.0260    0.0331    0.0216          1.1023   pass
+        foldseed      3   0.0614      0.0244    0.0753    0.0649    0.0440          2.5160   fail
+             pf1      3   0.1314      0.0244    0.1692    0.1380    0.0869          5.3827   fail
+         foldavg      3   0.0970      0.0244    0.1112    0.0936    0.0863          3.9761   fail
+singlefold-fold0      3   0.7421      0.0244    0.8547    0.7411    0.6303         30.4056   fail
+singlefold-fold1      3   0.4776      0.0244    0.6122    0.4274    0.3932         19.5693   fail
+singlefold-fold2      3   0.4467      0.0244    0.4863    0.4344    0.4193         18.3025   fail
+singlefold-fold3      3   0.8447      0.0244    0.9439    0.5803    1.0100         34.6130   fail
+singlefold-fold4      3   0.4258      0.0244    0.4484    0.4053    0.4238         17.4484   fail
+    pf20 (rerun)      3   0.0235      0.0244    0.0261    0.0247    0.0197          0.9630   pass
+    pf10 (rerun)      3   0.0277      0.0244    0.0264    0.0331    0.0235          1.1346   pass
+
+== oracle_2x2_null_d10
+ seed  chain_kl  cascade_train/cascade_test  true_train/cascade_test  cascade_train/true_test  true_train/true_test
+    0    0.0165                      0.0888                   0.3721                   0.0344                0.0307
+    1    0.0274                      0.0598                   0.6696                   0.0155                0.0268
+    2    0.0293                      0.0511                   0.7602                   0.0159                0.0286
+
+== null_first_run
+ d   arm    kl  per_term  oof_train_kl
+ 5  vine 0.012    0.0012         0.038
+ 5 chain 0.016    0.0041         0.012
+10  vine 0.097    0.0021         0.905
+10 chain 0.012    0.0013         0.031
+20  vine 9.600    0.0505        24.171
+20 chain 0.066    0.0035         0.053
+
+== null_d20
+       arm test_args      kl     t0  t1-t5     t6+   total
+     chain         -  0.0591    NaN    NaN     NaN     NaN
+      base   cascade  9.9916 0.0153 0.0318  9.9445  9.9916
+      base  truetest  9.3733 0.0153 0.0188  9.3392  9.3733
+      pf10   cascade  0.5872 0.0153 0.0137  0.5582  0.5872
+      pf20   cascade  0.1066 0.0153 0.0129  0.0785  0.1066
+singlefold     fold0 23.1790 0.0231 0.5967 22.5592 23.1790
+singlefold     fold1 16.7921 0.0156 0.4325 16.3440 16.7921
+singlefold     fold2 17.3135 0.0189 0.3643 16.9303 17.3135
+singlefold     fold3 22.7944 0.0122 0.3858 22.3965 22.7944
+singlefold     fold4 31.2946 0.0201 0.9759 30.2987 31.2946
+
+== oracle_cell_d20_r0
+                                                                   fit      kl     t0  t1-t5     t6+
+              A: Dissmann structure, margins' PITs (S1 member 0 refit) 17.3930    NaN    NaN     NaN
+                            B: true structure, true PITs, cascade test 10.7120    NaN    NaN     NaN
+                     B: true structure, true PITs, true test arguments 11.3935 0.4195 0.6946 10.2794
+       O: each edge trained on its true conditional PITs, cascade test  9.1121 0.4195 2.4538  6.2388
+O: each edge trained on its true conditional PITs, true test arguments  1.4458 0.4195 0.6232  0.4031
+
+== rule_ii
+                 comparison          backend  d    metric  cells  mean_diff     se       z  plain_mean  plain_se                                                             differences
+        vine-folds10 - vine             nori 10 copula_kl      1    -0.2416 0.0000     NaN     -0.2416       NaN                                                                 -0.2416
+        vine-folds10 - vine           tabicl  5 copula_kl      9    -0.0022 0.0015 -1.5349     -0.0022    0.0013 -0.0010 -0.0031 -0.0050 -0.0020 -0.0074 +0.0057 +0.0010 -0.0054 -0.0030
+        vine-folds10 - vine           tabicl 10 copula_kl      9    -0.3371 0.0413 -8.1605     -0.3371    0.0380 -0.4691 -0.2219 -0.2603 -0.2722 -0.5189 -0.3714 -0.4231 -0.3013 -0.1955
+        vine-folds10 - vine tabpfn-quantiles  5 copula_kl      9     0.0012 0.0018  0.6429      0.0012    0.0019 -0.0002 +0.0032 +0.0120 +0.0013 -0.0034 +0.0032 -0.0024 +0.0047 -0.0078
+        vine-folds10 - vine tabpfn-quantiles 10 copula_kl      9    -0.1950 0.0315 -6.1873     -0.1950    0.0306 -0.3277 -0.1554 -0.1856 -0.1460 -0.3632 -0.1590 -0.1857 -0.1604 -0.0725
+        vine-folds10 - vine tabpfn-quantiles 20 copula_kl      1   -11.9117 0.0000     NaN    -11.9117       NaN                                                                -11.9117
+        vine-folds10 - vine             nori 10        kl      1    -0.2175 0.0000     NaN     -0.2175       NaN                                                                 -0.2175
+        vine-folds10 - vine           tabicl  5        kl      9    -0.0023 0.0013 -1.7048     -0.0023    0.0013 -0.0036 -0.0043 -0.0029 -0.0015 -0.0047 +0.0055 +0.0004 -0.0083 -0.0014
+        vine-folds10 - vine           tabicl 10        kl      9    -0.3348 0.0375 -8.9305     -0.3348    0.0360 -0.4609 -0.2132 -0.2474 -0.2959 -0.5093 -0.3864 -0.3941 -0.2958 -0.2103
+        vine-folds10 - vine tabpfn-quantiles  5        kl      9     0.0013 0.0021  0.5942      0.0013    0.0021 -0.0031 +0.0030 +0.0153 +0.0006 -0.0010 +0.0023 -0.0027 +0.0040 -0.0069
+        vine-folds10 - vine tabpfn-quantiles 10        kl      9    -0.1755 0.0293 -5.9861     -0.1755    0.0283 -0.3057 -0.1439 -0.1557 -0.1314 -0.3312 -0.1360 -0.1615 -0.1403 -0.0743
+        vine-folds10 - vine tabpfn-quantiles 20        kl      1   -11.7862 0.0000     NaN    -11.7862       NaN                                                                -11.7862
+        vine-folds20 - vine           tabicl 10 copula_kl      9    -0.3640 0.0460 -7.9178     -0.3640    0.0418 -0.5231 -0.2435 -0.2835 -0.2826 -0.5619 -0.3957 -0.4439 -0.3382 -0.2039
+        vine-folds20 - vine tabpfn-quantiles 10 copula_kl      9    -0.2079 0.0334 -6.2214     -0.2079    0.0326 -0.3553 -0.1686 -0.1965 -0.1545 -0.3807 -0.1729 -0.1960 -0.1730 -0.0737
+        vine-folds20 - vine tabpfn-quantiles 20 copula_kl      1   -13.1700 0.0000     NaN    -13.1700       NaN                                                                -13.1700
+        vine-folds20 - vine           tabicl 10        kl      9    -0.3612 0.0414 -8.7332     -0.3612    0.0394 -0.5119 -0.2364 -0.2674 -0.3095 -0.5492 -0.4189 -0.4110 -0.3246 -0.2215
+        vine-folds20 - vine tabpfn-quantiles 10        kl      9    -0.1818 0.0306 -5.9496     -0.1818    0.0299 -0.3188 -0.1529 -0.1663 -0.1301 -0.3454 -0.1428 -0.1605 -0.1454 -0.0742
+        vine-folds20 - vine tabpfn-quantiles 20        kl      1   -13.0101 0.0000     NaN    -13.0101       NaN                                                                -13.0101
+vine-folds20 - vine-folds10           tabicl 10 copula_kl      9    -0.0269 0.0055 -4.9333     -0.0269    0.0050 -0.0540 -0.0216 -0.0232 -0.0104 -0.0430 -0.0243 -0.0209 -0.0369 -0.0084
+vine-folds20 - vine-folds10 tabpfn-quantiles 10 copula_kl      9    -0.0129 0.0023 -5.6599     -0.0129    0.0024 -0.0276 -0.0132 -0.0109 -0.0085 -0.0175 -0.0139 -0.0103 -0.0126 -0.0012
+vine-folds20 - vine-folds10 tabpfn-quantiles 20 copula_kl      1    -1.2584 0.0000     NaN     -1.2584       NaN                                                                 -1.2584
+vine-folds20 - vine-folds10           tabicl 10        kl      9    -0.0264 0.0045 -5.8120     -0.0264    0.0044 -0.0510 -0.0231 -0.0200 -0.0136 -0.0399 -0.0325 -0.0169 -0.0288 -0.0112
+vine-folds20 - vine-folds10 tabpfn-quantiles 10        kl      9    -0.0063 0.0017 -3.7574     -0.0063    0.0020 -0.0131 -0.0090 -0.0106 +0.0013 -0.0142 -0.0068 +0.0010 -0.0051 +0.0000
+vine-folds20 - vine-folds10 tabpfn-quantiles 20        kl      1    -1.2240 0.0000     NaN     -1.2240       NaN                                                                 -1.2240
+
+== rule_iii
+         backend  d          arm  cells  shared_s  chain_s     arm_s  arm_fit_s  arm_eval_s    cell_s  cell_ratio_to_vine  arm_ratio_to_vine  fit_ratio_to_vine  cell_ratio_to_folds10  arm_ratio_to_folds10  fit_ratio_to_folds10
+            nori 10         vine      1  151.5082  89.8246 1721.0440   317.4314   1403.1846 1962.3768                 NaN                NaN                NaN                    NaN                   NaN                   NaN
+            nori 10 vine-folds10      1  151.5082  89.8246 2071.5509   668.0683   1403.0191 2312.8837              1.1786             1.2037             2.1046                    NaN                   NaN                   NaN
+          tabicl  5         vine      9   19.5683  10.9748  104.6184    32.0977     72.4221  135.1616                 NaN                NaN                NaN                    NaN                   NaN                   NaN
+          tabicl  5 vine-folds10      9   19.5683  10.9748  131.0532    58.0841     72.8495  161.5964              1.1956             1.2527             1.8096                    NaN                   NaN                   NaN
+          tabicl 10         vine      9   39.6336  26.0004  564.5065   185.1063    378.9309  630.1405                 NaN                NaN                NaN                    NaN                   NaN                   NaN
+          tabicl 10 vine-folds10      9   39.6336  26.0004  719.6307   342.6071    376.5497  785.2647              1.2462             1.2748             1.8509                    NaN                   NaN                   NaN
+          tabicl 10 vine-folds20      9   39.6336  26.0004 1038.7264   660.3294    377.7927 1104.3604              1.7526             1.8401             3.5673                 1.4064                1.4434                1.9274
+tabpfn-quantiles  5         vine      9   12.6103  11.2356   95.5661    11.4812     83.9859  119.4120                 NaN                NaN                NaN                    NaN                   NaN                   NaN
+tabpfn-quantiles  5 vine-folds10      9   12.6103  11.2356  106.8492    22.7309     84.0051  130.6952              1.0945             1.1181             1.9798                    NaN                   NaN                   NaN
+tabpfn-quantiles 10         vine      9   25.4636  26.3960  502.2075    66.8086    434.9232  554.0671                 NaN                NaN                NaN                    NaN                   NaN                   NaN
+tabpfn-quantiles 10 vine-folds10      9   25.4636  26.3960  567.4311   132.0069    434.9447  619.2907              1.1177             1.1299             1.9759                    NaN                   NaN                   NaN
+tabpfn-quantiles 10 vine-folds20      9   25.4636  26.3960  680.9590   257.9905    422.4189  732.8186              1.3226             1.3559             3.8616                 1.1833                1.2001                1.9544
+tabpfn-quantiles 20         vine      1   57.5847  46.7602 1903.6966   324.3982   1577.1480 2008.0415                 NaN                NaN                NaN                    NaN                   NaN                   NaN
+tabpfn-quantiles 20 vine-folds10      1   57.5847  46.7602 2208.8565   635.5712   1571.1107 2313.2014              1.1520             1.1603             1.9592                    NaN                   NaN                   NaN
+tabpfn-quantiles 20 vine-folds20      1   57.5847  46.7602 2843.2454  1264.7599   1576.3946 2947.5903              1.4679             1.4935             3.8988                 1.2742                1.2872                1.9900
+
+== single_cells
+                                                               cell    metric          arm   value     se  minus_vine-folds10  minus_vine-folds10_se  minus_vine  minus_vine_se
+iid__vine-b30df83c.b6b31746__d20__n1000__tabpfn-quantiles__pf5__r10 copula_kl        chain  2.0106 0.0267                 NaN                    NaN         NaN            NaN
+iid__vine-b30df83c.b6b31746__d20__n1000__tabpfn-quantiles__pf5__r10 copula_kl independence  8.5448 0.0652                 NaN                    NaN         NaN            NaN
+iid__vine-b30df83c.b6b31746__d20__n1000__tabpfn-quantiles__pf5__r10 copula_kl         vine 15.3497 0.0401             11.9117                 0.0322         NaN            NaN
+iid__vine-b30df83c.b6b31746__d20__n1000__tabpfn-quantiles__pf5__r10 copula_kl vine-folds10  3.4380 0.0274                 NaN                    NaN    -11.9117         0.0322
+iid__vine-b30df83c.b6b31746__d20__n1000__tabpfn-quantiles__pf5__r10 copula_kl vine-folds20  2.1796 0.0262             -1.2584                 0.0074    -13.1700         0.0324
+iid__vine-b30df83c.b6b31746__d20__n1000__tabpfn-quantiles__pf5__r10        kl        chain  1.9548 0.0287                 NaN                    NaN         NaN            NaN
+iid__vine-b30df83c.b6b31746__d20__n1000__tabpfn-quantiles__pf5__r10        kl independence  8.8393 0.0727                 NaN                    NaN         NaN            NaN
+iid__vine-b30df83c.b6b31746__d20__n1000__tabpfn-quantiles__pf5__r10        kl         vine 14.8911 0.0401             11.7862                 0.0325         NaN            NaN
+iid__vine-b30df83c.b6b31746__d20__n1000__tabpfn-quantiles__pf5__r10        kl vine-folds10  3.1050 0.0263                 NaN                    NaN    -11.7862         0.0325
+iid__vine-b30df83c.b6b31746__d20__n1000__tabpfn-quantiles__pf5__r10        kl vine-folds20  1.8810 0.0254             -1.2240                 0.0075    -13.0101         0.0329
+            iid__vine-b30df83c.0e2ab0d2__d10__n1000__nori__pf5__r10 copula_kl        chain  0.9484 0.0174                 NaN                    NaN         NaN            NaN
+            iid__vine-b30df83c.0e2ab0d2__d10__n1000__nori__pf5__r10 copula_kl independence  3.5371 0.0340                 NaN                    NaN         NaN            NaN
+            iid__vine-b30df83c.0e2ab0d2__d10__n1000__nori__pf5__r10 copula_kl         vine  1.0629 0.0168              0.2416                 0.0037         NaN            NaN
+            iid__vine-b30df83c.0e2ab0d2__d10__n1000__nori__pf5__r10 copula_kl vine-folds10  0.8214 0.0163                 NaN                    NaN     -0.2416         0.0037
+            iid__vine-b30df83c.0e2ab0d2__d10__n1000__nori__pf5__r10        kl        chain  1.0207 0.0193                 NaN                    NaN         NaN            NaN
+            iid__vine-b30df83c.0e2ab0d2__d10__n1000__nori__pf5__r10        kl independence  3.7944 0.0369                 NaN                    NaN         NaN            NaN
+            iid__vine-b30df83c.0e2ab0d2__d10__n1000__nori__pf5__r10        kl         vine  0.9757 0.0167              0.2175                 0.0040         NaN            NaN
+            iid__vine-b30df83c.0e2ab0d2__d10__n1000__nori__pf5__r10        kl vine-folds10  0.7582 0.0165                 NaN                    NaN     -0.2175         0.0040
+
+== cell_d20_r10_trees
+                       fit          arm  refit_copula_kl  study_copula_kl  logc_t0  logc_t1-t5  logc_t6+  logc_total  sd_train_t6+  sd_test_t6+  near_train_t6+  near_test_t6+
+     A_dissmann_marginpits         vine          15.3028          15.3497   4.0346      1.6281  -12.4047     -6.7420        0.3360       0.2455          0.1132     2.0560e-05
+A_dissmann_marginpits_pf10 vine-folds10           3.4142           3.4380   4.0346      1.7097   -0.5978      5.1466        0.2925       0.2741          0.0165     2.5144e-05
+A_dissmann_marginpits_pf20 vine-folds20           2.1683           2.1796   4.0346      1.7158    0.6421      6.3925        0.2948       0.2870          0.0032     4.8603e-05
+
+== error_corr (overall)
+ d  seed  folds    tree  full_vs_fold  fold_vs_fold  sd_err_full  sd_err_fold
+10     0      5 overall        0.5036        0.1829          NaN          NaN
+10     1      5 overall        0.5074        0.1975          NaN          NaN
+10     2      5 overall        0.5252        0.2155          NaN          NaN
+10     0     10 overall        0.6081        0.4045          NaN          NaN
+10     1     10 overall        0.6508        0.4511          NaN          NaN
+10     2     10 overall        0.6259        0.4211          NaN          NaN
+20     0      5 overall        0.5842        0.2706          NaN          NaN
+20     0     10 overall        0.6426        0.4181          NaN          NaN

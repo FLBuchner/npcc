@@ -1,0 +1,4 @@
+fit,arm,refit_copula_kl,study_copula_kl,logc_t0,logc_t1-t5,logc_t6+,logc_total,sd_train_t6+,sd_test_t6+,near_train_t6+,near_test_t6+
+A_dissmann_marginpits,vine,15.3028,15.3497,4.03464,1.62806,-12.4047,-6.74197,0.33598,0.245532,0.113215,2.056e-05
+A_dissmann_marginpits_pf10,vine-folds10,3.4142,3.43801,4.03464,1.70974,-0.597808,5.14658,0.292522,0.274135,0.01646,2.51437e-05
+A_dissmann_marginpits_pf20,vine-folds20,2.1683,2.17965,4.03464,1.71584,0.642053,6.39254,0.294752,0.286968,0.00324605,4.86027e-05

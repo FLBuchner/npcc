@@ -1,0 +1,47 @@
+Sources, commands and job ids of the vine-fold screen (Baobab, 2026-12-23/24).
+S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs, D=$S/vine-d20-check
+(the diagnostic scripts and their outputs, out/ and vd-*.out).
+Python: $S/npcc-s1-gpu-venv-142b632 throughout.
+
+Diagnostics (diag.py, cpu_checks.py, folds_check.py), npcc 142b632 (S1's
+frozen source $S/npcc-s1-src-142b632, installed in the venv), via job.sbatch:
+  15409640  cell --d 20 --parts AB --test-points 4096 --out out/cell20
+  15409641  null --ds 5 10 20 --test-points 4096 --out out/null
+            cell --d 10 --parts AB --test-points 4096 --out out/cell10
+  15409812  pair --ks 0 5 10 18 --reps 3 --test-points 4096 --out out/pair
+  15410035-7  arms --d 10 --seeds {0,1,2} --test-points 2048 --out out/stage1
+  15410038  cell --d 20 --parts MBbO --test-points 4096 --out out/cell20_2x2
+  15410224-6  arms --d 10 --seeds {0,1,2} --arms singlefold,pf20,pf10
+              --test-points 2048 --out out/stage1b
+  15410227  arms --d 20 --seeds 0 --arms base,singlefold --test-points 2048
+            --out out/null20
+  15410228  arms --d 20 --seeds 0 --arms pf10,pf20 --no-chain
+            --test-points 2048 --out out/null20
+  CPU checks (cpu_checks.py, folds_check.py) on CPU allocation 15409411.
+
+Stage 2, npcc d394204 ($S/npcc-vd-src-d394204: icl-framing with #93
+add-arm and the folds10/folds20 trainings of #96, merged as 390c06a; its
+configs/study_vd_stage2_{tabpfn,tabicl}.toml are 66c5e28's, its
+study_vd_stage2_d20.toml 390c06a's), PYTHONPATH=$S/npcc-vd-src-d394204/src:
+  15410517-9  stage2.sbatch tabpfn {0,1,2}   -> $R/vd-stage2/tabpfn-s{0,1,2}
+  15410520-2  stage2.sbatch tabicl {0,1,2}   -> $R/vd-stage2/tabicl-s{0,1,2}
+              (--reps 10-12 --shard i/3 --skip-arms vine, then
+              --add-arm vine:folds10, which also adds the pending vine)
+  15411295-7  stage2_f20.sbatch tabpfn {0,1,2}  (add_d10.py:
+  15411298-300 stage2_f20.sbatch tabicl {0,1,2}  --add-arm vine:folds20,
+              d = 10 cells only)
+  15411294  stage2_d20.sbatch -> $R/vd-stage2/d20 (--reps 10 --skip-arms
+            vine, then --add-arm vine:folds10 --add-arm vine:folds20)
+  15411324  job_vd.sbatch "cell --d 20 --rep 10 --config
+            $S/npcc-vd-src-d394204/configs/study_vd_stage2_d20.toml
+            --parts A --folds 5 10 20 --test-points 2048 --out out/cell20_r10"
+            (diag.py on d394204; diagnostic refit outside the runner)
+  15411364  stage2_nori.sbatch -> $R/vd-stage2/nori (d394204 plus
+            configs/study_vd_stage2_nori.toml of this commit's PR, #101)
+
+GPU hours: stage 2 15.05 (TabPFN and TabICL d = 5/10 7.48, folds20 at d = 10
+4.34, d = 20 cell 1.98, per-tree refit 1.25); Nori cell 1.13, outside it.
+
+Tables: scripts/paper/vine_folds_screen/tables.py, run on a copy of $D (its
+.csv and .out files) and of $R/vd-stage2 (scores, timing and pointwise
+parquet files) taken 2026-12-24 03:30, after every job above had ended.

@@ -323,7 +323,10 @@ def paired(cells: pd.DataFrame, new: str, old: str) -> pd.DataFrame:
 
 
 def costs(cells: pd.DataFrame, trainings: list[str]) -> pd.DataFrame:
-  """Rule (iii): mean seconds per cell and each training's ratios to vine."""
+  """Rule (iii): mean seconds per cell; ratios to vine and to vine-folds10.
+
+  A cell's cost is its shared steps, the chain and the one vine arm.
+  """
   index = ["backend", "d"]
   sec = cells.pivot_table(
     index=[*index, "cell"], columns="arm", values=["seconds", "fit_s", "eval_s"]
@@ -335,29 +338,32 @@ def costs(cells: pd.DataFrame, trainings: list[str]) -> pd.DataFrame:
         continue
       both = g[g[("seconds", arm)].notna()]
       base = both[("seconds", "shared")] + both[("seconds", "chain")]
-      cell_new = (base + both[("seconds", arm)]).mean()
-      cell_old = (base + both[("seconds", "vine")]).mean()
-      out.append(
-        dict(
-          backend=backend,
-          d=d,
-          arm=arm,
-          cells=len(both),
-          shared_s=both[("seconds", "shared")].mean(),
-          chain_s=both[("seconds", "chain")].mean(),
-          arm_s=both[("seconds", arm)].mean(),
-          arm_fit_s=both[("fit_s", arm)].mean(),
-          arm_eval_s=both[("eval_s", arm)].mean(),
-          cell_s=cell_new,
-          cell_ratio_to_vine=cell_new / cell_old,
-          arm_ratio_to_vine=(
-            both[("seconds", arm)].mean() / both[("seconds", "vine")].mean()
-          ),
-          fit_ratio_to_vine=(
-            both[("fit_s", arm)].mean() / both[("fit_s", "vine")].mean()
-          ),
-        )
+      row = dict(
+        backend=backend,
+        d=d,
+        arm=arm,
+        cells=len(both),
+        shared_s=both[("seconds", "shared")].mean(),
+        chain_s=both[("seconds", "chain")].mean(),
+        arm_s=both[("seconds", arm)].mean(),
+        arm_fit_s=both[("fit_s", arm)].mean(),
+        arm_eval_s=both[("eval_s", arm)].mean(),
+        cell_s=(base + both[("seconds", arm)]).mean(),
       )
+      for ref in ("vine", "vine-folds10"):
+        if arm == "vine" or ref == arm or ("seconds", ref) not in both:
+          continue
+        name = ref.removeprefix("vine-") if ref != "vine" else "vine"
+        row[f"cell_ratio_to_{name}"] = row["cell_s"] / (
+          (base + both[("seconds", ref)]).mean()
+        )
+        row[f"arm_ratio_to_{name}"] = (
+          row["arm_s"] / both[("seconds", ref)].mean()
+        )
+        row[f"fit_ratio_to_{name}"] = (
+          row["arm_fit_s"] / both[("fit_s", ref)].mean()
+        )
+      out.append(row)
   return pd.DataFrame(out)
 
 
