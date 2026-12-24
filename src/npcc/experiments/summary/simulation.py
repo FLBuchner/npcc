@@ -514,7 +514,7 @@ def mass_reporting(mass: pd.DataFrame) -> pd.DataFrame:
   ]
   wide = wide.reindex(columns=columns)
   wide.columns = [f"{arm}_{q}" for q, arm in columns]
-  return wide.reset_index()
+  return cast("pd.DataFrame", wide.reset_index())
 
 
 def _mass_side(table: pd.DataFrame) -> pd.DataFrame:
