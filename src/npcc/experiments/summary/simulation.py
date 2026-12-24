@@ -129,7 +129,9 @@ _UNIT: tuple[str, ...] = ("setting", "dgp", "d", "n", "rep")
 
 def _normalized(decomposition: pd.Series) -> pd.Series:
   """Whether each arm's mass is one: :data:`NORMALIZED` or one-direction."""
-  return decomposition.astype(str).isin(NORMALIZED) | _onedir(decomposition)
+  listed = decomposition.astype(str).isin(NORMALIZED).to_numpy(dtype=bool)
+  onedir = _onedir(decomposition).to_numpy(dtype=bool)
+  return pd.Series(listed | onedir, index=decomposition.index)
 
 
 def _onedir(decomposition: pd.Series) -> pd.Series:
