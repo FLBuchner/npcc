@@ -262,19 +262,23 @@ npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
 ```
 
 - **Table S4-a**: three trainings of the vine at k = 1, each complete,
-  margins and copula alike: in-sample (`insample`, the `pit` cells' own
-  vine, pit_folds 1), 10 folds for the copula on 5-fold margins
-  (`folds10`, S1's `vine-folds10` first member, from the copy of each cell
-  collect reads, so a rerun's where it supersedes), and 5 folds for both
-  (`folds5`, the `pit5` cells' vine). Arms are picked by label and
-  pit_folds. `table_s4a.csv` holds the paired differences by `comparison`
-  (`insample-folds5`, `insample-folds10`, `folds10-folds5`), and
-  `table_s4a_trainings.csv` each training's level. Both are over the units
-  all three hold; `dropped` counts a group's units missing from any, and
-  `table_s4a_dropped.csv` lists them with the trainings that hold them
-  (Nori at d = 10 has no `pit5` cells). `table_s4a_pit_sd.csv` gives the
-  spread of each margin's training transforms by pit_folds (uniform:
-  0.289).
+  margins and copula alike. "In-sample" is 1 fold for both (`insample`,
+  the `pit` cells' own vine, pit_folds 1); "10 folds" is 10 for the
+  h-functions alone, the margins kept at 5 (`folds10`, S1's
+  `vine-folds10` first member, from the copy of each cell collect reads,
+  so a rerun's where it supersedes); "5 folds" is 5 for both (`folds5`,
+  the `pit5` cells' vine). Arms are picked by label and pit_folds.
+  `table_s4a.csv`: each `comparison` (`insample-folds10`,
+  `insample-folds5`, `folds10-folds5`) paired over the units both its
+  trainings hold, with `units` per row and both levels (`left_mean`,
+  `right_mean`) on those same units; `not_run` counts the group's units
+  without one of the two by design (Nori at d = 10 has no 5-fold run,
+  `status = not run`), `missing` those lacking a cell that should exist.
+  `table_s4a_trainings.csv`: the three levels on the units all three hold,
+  which leaves Nori at d = 10 out of all three. `table_s4a_units.csv`:
+  every unit some training lacks, `held` / `missing` / `not run` in each.
+  `table_s4a_pit_sd.csv`: the spread of each margin's training transforms
+  by pit_folds (uniform: 0.289).
 - **Figure S4-b**: `figure_s4b.csv`, KL against the mixture size `k`: k = 1
   to 5 from S1's stored members, 6 to 10 from the K = 10 slice.
   `s4b_agreement.csv` is `npcc.experiments.study.compare.member_agreement`

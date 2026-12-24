@@ -28,6 +28,7 @@ from __future__ import annotations
 import math
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
+from types import MappingProxyType
 from typing import cast
 
 import numpy as np
@@ -41,6 +42,9 @@ __all__ = [
   "INDEPENDENCE",
   "MIN_REPORTED_SHARE",
   "REFERENCES",
+  "S4A_COMPARISONS",
+  "S4A_FOLDS5_MAX_D",
+  "S4A_TRAININGS",
   "S4_PARTS",
   "against",
   "cell_costs",
@@ -1035,56 +1039,105 @@ def _s4a_rows(parts: Mapping[str, Collected]) -> pd.DataFrame:
   return pd.concat(frames, ignore_index=True)
 
 
-def _s4a_tables(parts: Mapping[str, Collected]) -> dict[str, pd.DataFrame]:
-  """Table S4-a on the units every one of its three trainings holds.
+#: The largest ``d`` S4-a's 5-fold run fits each backend at, as
+#: ``configs/study_s4_pit5.toml``'s ``backend_max_d`` says: a unit above it
+#: has no 5-fold training by design, rather than a missing one.
+S4A_FOLDS5_MAX_D: Mapping[str, int] = MappingProxyType({"nori": 5})
 
-  A unit missing from any training is dropped from all three, so each
-  comparison and each level is over one set of units; the dropped units
-  are listed, and counted per group in ``dropped``.
+#: A unit's state in one of S4-a's trainings, in ``table_s4a_units``.
+HELD, MISSING, NOT_RUN = "held", "missing", "not run"
+
+
+def _s4a_units(rows: pd.DataFrame) -> pd.DataFrame:
+  """Each unit any training holds, with its state in every training."""
+  match = list(_S4A_MATCH)
+  units = rows[match].drop_duplicates().reset_index(drop=True)
+  limit = units["backend"].map(dict(S4A_FOLDS5_MAX_D))
+  planned = limit.isna() | (units["d"] <= limit)
+  for training in S4A_TRAININGS:
+    has = rows.loc[rows["training"] == training, match].drop_duplicates()
+    units = units.merge(has.assign(**{training: HELD}), on=match, how="left")
+    units[training] = units[training].fillna(MISSING)
+  units["folds5"] = units["folds5"].where(
+    planned | (units["folds5"] == HELD), NOT_RUN
+  )
+  return units
+
+
+def _s4a_tables(parts: Mapping[str, Collected]) -> dict[str, pd.DataFrame]:
+  """Table S4-a, each comparison on the units both of its trainings hold.
+
+  A comparison is paired over the units both its trainings hold, and the
+  levels set beside it are over those same units. The three-way levels are
+  over the units all three hold, so a unit without a 5-fold run by design
+  (:data:`S4A_FOLDS5_MAX_D`) is in the comparison of the other two alone.
+  Each group counts the units a comparison lacks as ``not_run``, by design,
+  or ``missing``, a cell that should be there and is not.
   """
   rows = _s4a_rows(parts)
   if rows.empty:
     return {}
   match = list(_S4A_MATCH)
-  held = rows[match].drop_duplicates().reset_index(drop=True)
-  for training in S4A_TRAININGS:
-    has = rows.loc[rows["training"] == training, match].drop_duplicates()
-    held = held.merge(has.assign(**{training: True}), on=match, how="left")
-    held[training] = held[training].eq(True)
-  complete = held[list(S4A_TRAININGS)].all(axis=1)
-  dropped = held[~complete].reset_index(drop=True)
-  rows = rows.merge(held.loc[complete, match], on=match, how="inner")
   group = ["dgp", "d", "n", "backend"]
-  counts = (
-    dropped.groupby(group, as_index=False)
-    .size()
-    .rename(columns={"size": "dropped"})
-  )
+  units = _s4a_units(rows)
+  states = rows.merge(units, on=match, how="inner")
   value = [*match, "metric", "value"]
-  diffs: list[pd.DataFrame] = []
+  tables: list[pd.DataFrame] = []
   for left, right in S4A_COMPARISONS:
-    paired = rows.loc[rows["training"] == left, value].merge(
-      rows.loc[rows["training"] == right, value],
-      on=[*match, "metric"],
-      suffixes=("", "_reference"),
+    paired = (
+      states.loc[states["training"] == left, value]
+      .merge(
+        states.loc[states["training"] == right, value],
+        on=[*match, "metric"],
+        suffixes=("_left", "_right"),
+      )
+      .assign(diff=lambda f: f["value_left"] - f["value_right"])
     )
-    paired["diff"] = paired["value"] - paired["value_reference"]
-    diffs.append(paired.assign(comparison=f"{left}-{right}"))
-  tables = {
-    "table_s4a": describe(
-      pd.concat(diffs, ignore_index=True),
-      (*group, "comparison", "metric"),
-      "diff",
-    ),
-    "table_s4a_trainings": describe(rows, (*group, "training", "metric")),
+    by = [*group, "metric"]
+    table = describe(paired, by, "diff")
+    sides = paired.groupby(by, as_index=False).agg(
+      left_mean=("value_left", "mean"), right_mean=("value_right", "mean")
+    )
+    table = table.merge(sides, on=by, how="left") if not table.empty else table
+    pair = units[[left, right]]
+    lacking = units[group].assign(
+      not_run=(pair == NOT_RUN).any(axis=1),
+      missing=~(pair == NOT_RUN).any(axis=1) & (pair == MISSING).any(axis=1),
+    )
+    counts = lacking.groupby(group, as_index=False)[
+      ["not_run", "missing"]
+    ].sum()
+    metrics = rows[["metric"]].drop_duplicates()
+    table = counts.merge(metrics, how="cross").merge(table, on=by, how="left")
+    table["units"] = table["units"].fillna(0).astype(int)
+    table["status"] = np.where(
+      (table["units"] == 0) & (table["not_run"] > 0), NOT_RUN, ""
+    )
+    tables.append(
+      table.assign(comparison=f"{left}-{right}", left=left, right=right)
+    )
+  complete = (units[list(S4A_TRAININGS)] == HELD).all(axis=1)
+  three = states.merge(units.loc[complete, match], on=match, how="inner")
+  levels = describe(three, (*group, "training", "metric"))
+  lacking = units.loc[~complete]
+  dropped = (
+    lacking.assign(
+      not_run=(lacking[list(S4A_TRAININGS)] == NOT_RUN).any(axis=1),
+    )
+    .groupby(group, as_index=False)["not_run"]
+    .agg(not_run="sum", lacking="size")
+  )
+  dropped["missing"] = dropped["lacking"] - dropped["not_run"]
+  levels = levels.merge(
+    dropped.drop(columns="lacking"), on=group, how="left"
+  ).fillna({"not_run": 0, "missing": 0})
+  return {
+    "table_s4a": pd.concat(tables, ignore_index=True),
+    "table_s4a_trainings": levels,
+    "table_s4a_units": units[
+      ~(units[list(S4A_TRAININGS)] == HELD).all(axis=1)
+    ].reset_index(drop=True),
   }
-  out: dict[str, pd.DataFrame] = {}
-  for name, table in tables.items():
-    table = table.merge(counts, on=group, how="left")
-    table["dropped"] = table["dropped"].fillna(0).astype(int)
-    out[name] = table
-  out["table_s4a_dropped"] = dropped
-  return out
 
 
 #: The parts of S4's inputs: S1's cells, and the four reruns of them.
@@ -1173,11 +1226,16 @@ def s4_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   -------
   dict of str to pandas.DataFrame
       ``table_s4a``: the vine's three trainings at ``k = 1``
-      (:data:`S4A_TRAININGS`) less one another (:data:`S4A_COMPARISONS`),
-      paired, by DGP, ``d``, ``n``, backend and ``comparison``, on the units
-      all three hold; ``dropped`` counts the units of the group missing from
-      any, listed in ``table_s4a_dropped`` with the trainings that hold
-      them. ``table_s4a_trainings``: each training's level on those units.
+      (:data:`S4A_TRAININGS`; "10 folds" for the h-functions alone, the
+      margins at 5; "5 folds" for both; in-sample, 1 for both), each less
+      another (:data:`S4A_COMPARISONS`), paired over the units both hold,
+      with both levels (``left_mean``, ``right_mean``) on those units, by
+      DGP, ``d``, ``n``, backend and ``comparison``; ``not_run`` and
+      ``missing`` count the group's units the comparison lacks by design
+      and otherwise, and ``status`` reads ``not run`` where it has none by
+      design. ``table_s4a_trainings``: the three levels on the units all
+      three hold. ``table_s4a_units``: every unit some training lacks, its
+      state in each (``held``, ``missing``, ``not run``).
       ``table_s4a_pit_sd``: the spread of each margin's training transforms
       by ``pit_folds`` (uniform: 0.289). ``figure_s4b``: each mixture's
       divergence against its size ``k``, from S1's stored members up to

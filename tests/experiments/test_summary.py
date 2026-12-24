@@ -14,6 +14,7 @@ import pandas as pd
 import pytest
 
 from npcc.experiments.application.scores import score_draws
+from npcc.experiments.study.config import load_study
 from npcc.experiments.summary import application, cli, sanity, simulation
 from npcc.experiments.summary.collect import (
   Collected,
@@ -845,50 +846,50 @@ def test_s4_runs_pair_with_s1_under_their_own_labels(tmp_path: Path) -> None:
   assert agreement["max_abs_log_ratio"].max() == pytest.approx(0.0)
 
 
-def test_s4a_pairs_three_trainings_on_the_units_all_three_hold(
+def test_s4a_pairs_each_comparison_on_the_units_both_trainings_hold(
   tmp_path: Path,
 ) -> None:
   """Table S4-a compares three trainings of the vine at k = 1: in-sample
   (the S4 cells' own vine), S1's vine-folds10 and the 5-fold run. Read by
   position, or from a superseded S1 copy, a comparison would pair the wrong
-  training or the wrong cell; a unit one training lacks would leave each
-  comparison on its own set of units. The rerun's S1 copy must be read, a
-  unit missing anywhere dropped from all three and counted, and the slice's
-  agreement read against the same copy."""
+  training or the wrong cell. Matched on the units all three hold, a
+  backend the 5-fold run leaves out by design (Nori at d = 10) would vanish
+  from in-sample less 10 folds, the ablation itself; and a failed cell must
+  be told from a unit left out by design. Each comparison is paired on its
+  own units, with both levels on them, and the slice's agreement is read
+  against the S1 copy collect kept."""
   old, rerun, pit, pit5, k10 = (
     tmp_path / name for name in ("s1", "rerun", "pit", "pit5", "k")
   )
+  nori = "nori"
 
-  def s1_arms(folds10: float) -> dict[tuple[str, str], Ratios]:
+  def s1_arms(folds10: float, backend: str) -> dict[tuple[str, str], Ratios]:
     return {
-      ("vine", TABPFN): (_const(folds10 + 1.0, k=5), _const(0.05, k=5)),
-      ("vine-folds10", TABPFN): (_const(folds10, k=5), _const(0.05, k=5)),
+      ("vine", backend): (_const(folds10 + 1.0, k=5), _const(0.05, k=5)),
+      ("vine-folds10", backend): (_const(folds10, k=5), _const(0.05, k=5)),
       ("independence", "none"): (_const(0.6), _const(0.4)),
     }
 
-  write_cell(old, s1_arms(5.0), rep=0)
-  write_cell(rerun, s1_arms(0.2), rep=0)
-  write_cell(old, s1_arms(0.3), rep=1)
+  def vine(value: float, backend: str) -> dict[tuple[str, str], Ratios]:
+    return {
+      ("chain", backend): (_const(9.0), _const(9.0)),
+      ("vine", backend): (_const(value), _const(0.1)),
+    }
+
+  write_cell(old, s1_arms(5.0, TABPFN), rep=0)
+  write_cell(rerun, s1_arms(0.2, TABPFN), rep=0)
+  for rep in (1, 2):
+    write_cell(old, s1_arms(0.2 + 0.1 * rep, TABPFN), rep=rep)
   for rep in range(3):
     base = 0.1 * rep
+    write_cell(pit, vine(0.45 + base, TABPFN), rep=rep, pit_folds=1)
     write_cell(
-      pit,
-      {
-        ("chain", TABPFN): (_const(9.0), _const(9.0)),
-        ("vine", TABPFN): (_const(0.45 + base), _const(0.25)),
-      },
-      rep=rep,
-      pit_folds=1,
+      pit, vine(0.5 + base, nori), rep=rep, pit_folds=1, d=10, backend=nori
     )
+    write_cell(old, s1_arms(0.3 + base, nori), rep=rep, d=10, backend=nori)
     if rep < 2:
-      write_cell(
-        pit5,
-        {
-          ("chain", TABPFN): (_const(9.0), _const(9.0)),
-          ("vine", TABPFN): (_const(0.25 + base), _const(0.1)),
-        },
-        rep=rep,
-      )
+      # Replicate 2 of TabPFN's 5-fold run failed: missing, not by design.
+      write_cell(pit5, vine(0.25 + base, TABPFN), rep=rep)
       write_cell(
         k10,
         {("vine", TABPFN): (_const(1.2 + base, k=7), _const(0.05, k=7))},
@@ -903,22 +904,51 @@ def test_s4a_pairs_three_trainings_on_the_units_all_three_hold(
   )
   tables = simulation.s4_tables(collected)
   s4a = tables["table_s4a"]
-  s4a = s4a[s4a["metric"] == "kl"].set_index("comparison")
-  assert s4a.loc["insample-folds5", "mean"] == pytest.approx(0.2)
-  assert s4a.loc["insample-folds10", "mean"] == pytest.approx(0.25)
-  assert s4a.loc["folds10-folds5", "mean"] == pytest.approx(-0.05)
-  assert set(s4a["units"]) == {2}
-  assert set(s4a["dropped"]) == {1}
-  dropped = tables["table_s4a_dropped"]
-  assert dropped["rep"].tolist() == [2]
-  assert dropped[["insample", "folds10", "folds5"]].values.tolist() == [
-    [True, False, False]
-  ]
+  s4a = s4a[s4a["metric"] == "kl"].set_index(["backend", "comparison"])
+  tab = s4a.loc[TABPFN]
+  assert tab.loc["insample-folds10", "units"] == 3
+  assert tab.loc["insample-folds10", "mean"] == pytest.approx(0.25)
+  assert tab.loc["insample-folds10", "missing"] == 0
+  for comparison in ("insample-folds5", "folds10-folds5"):
+    assert tab.loc[comparison, "units"] == 2
+    assert tab.loc[comparison, "missing"] == 1
+    assert tab.loc[comparison, "not_run"] == 0
+  assert tab.loc["insample-folds5", "mean"] == pytest.approx(0.2)
+  assert tab.loc["folds10-folds5", "mean"] == pytest.approx(-0.05)
+  # Both levels beside a difference are over its own units: replicates 0, 1.
+  assert tab.loc["folds10-folds5", "left_mean"] == pytest.approx(0.25)
+  assert tab.loc["insample-folds10", "right_mean"] == pytest.approx(0.3)
+  nor = s4a.loc[nori]
+  assert nor.loc["insample-folds10", "units"] == 3
+  assert nor.loc["insample-folds10", "mean"] == pytest.approx(0.2)
+  for comparison in ("insample-folds5", "folds10-folds5"):
+    assert nor.loc[comparison, "units"] == 0
+    assert nor.loc[comparison, "not_run"] == 3
+    assert nor.loc[comparison, "missing"] == 0
+    assert nor.loc[comparison, "status"] == "not run"
   levels = tables["table_s4a_trainings"]
-  levels = levels[levels["metric"] == "kl"].set_index("training")
-  assert levels.loc["folds10", "mean"] == pytest.approx(0.25)
+  levels = levels[levels["metric"] == "kl"]
+  assert set(levels["backend"]) == {TABPFN}
+  assert set(levels["units"]) == {2}
+  assert levels.set_index("training").loc["folds10", "mean"] == pytest.approx(
+    0.25
+  )
+  units = tables["table_s4a_units"].set_index(["backend", "rep"])
+  assert units.loc[(TABPFN, 2), "folds5"] == "missing"
+  assert set(units.loc[nori, "folds5"]) == {"not run"}
+  assert set(units.loc[nori, "folds10"]) == {"held"}
   assert "vine-folds10" not in set(tables["figure_s4b"]["arm"])
   agreement = tables["s4b_agreement"]
   assert len(agreement) == 2
   assert agreement["cell"].is_unique
   assert agreement["max_abs_log_ratio"].max() == pytest.approx(0.0)
+
+
+def test_s4a_reads_the_five_fold_runs_design_from_its_config() -> None:
+  """S4-a tells a unit left out of the 5-fold run by design from a failed
+  one by the run's backend_max_d; a config that changed it alone would
+  report failed cells as not run, or the other way round."""
+  config = load_study(
+    Path(__file__).resolve().parents[2] / "configs" / "study_s4_pit5.toml"
+  )
+  assert dict(config.backend_max_d) == dict(simulation.S4A_FOLDS5_MAX_D)
