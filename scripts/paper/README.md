@@ -117,14 +117,12 @@ so each such pair is named by a `--supersede`:
 | `$R/s1-vm2` | a copy of text-analytics-vm2's `~/rx/npcc/results/s1`: TabPFN and Nori reps 0-4 | `$R/s1-vm2moved-nori-d10`, `$R/s1-vm2-folds10-rerun` |
 | `$R/s1-vm2moved-nori-d10` | the 45 Nori cells at d = 10 (reps 3-4: 18, reps 0-2: 27) whose chain vm2 computed, copied here with their vine added on Baobab; vm2's copies hold no `vine-folds10` | |
 | `$R/s1-vm2-folds10-rerun` | a copy of vm2's `~/rx/npcc/results/s1-folds10-rerun`: vm2's old-source cells, rerun whole | |
-| `$R/s1-rebuild-samecard` | copies of `$R/s1`'s two cells at mixture, d = 10, n = 1000, rep 5 (TabPFN, Nori) whose refit failed its rebuild check on an A100, rebuilt on the card type of the stored vine (TabPFN: RTX 3090, job 15423643, equal to the stored vine at every point) | |
+| `$R/s1-rebuild-samecard` | copies of `$R/s1`'s two cells at mixture, d = 10, n = 1000, rep 5 (TabPFN, Nori) whose refit failed its rebuild check on an A100, rebuilt on the card type of the stored vine (TabPFN: RTX 3090, job 15423643; Nori: RTX 5000 Ada, job 15424454; each equal to the stored vine at every point) | |
 
 A superseded copy stays on disk and is listed in `manifest.json`; the rerun
 is read in its place, never beside it. So the same-card rebuild's
 one-direction and refit-averaged vines are the ones read for its cells,
-never the A100's failed ones; its Nori copy holds neither until its
-rebuild (job 15424454) has run, and its rep 5 is then missing from the
-one-direction tables rather than counted as `refit_failed`. vm2's two directories reach Baobab
+never the A100's failed ones. vm2's two directories reach Baobab
 through the hub, which can pull from vm2 and push to Baobab (an upload to
 vm2 stalls, so nothing is sent there), once vm2's last add (the
 one-direction vine, `s1-vm2-onedir`) and its reruns have finished:
@@ -737,13 +735,15 @@ S4's four runs rerun S1's cells under S1's keys and seeds (configs
 `svine-folds10` as its svine (Table S4-c), while the in-sample and 5-fold
 parts keep their own vine, so Table S4-a sets its three trainings side by
 side. S1's cells at d = 20 read their 20-fold vine, as in S1, rather than
-being refused for lacking a 10-fold one. S1's part is read from S1's five
-directories, with S1's three `--supersede` pairs:
+being refused for lacking a 10-fold one. S1's part is read from S1's six
+directories, with S1's four `--supersede` pairs:
 
 ```bash
 npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   --in s1=$R/s1-vm2 --in s1=$R/s1-vm2moved-nori-d10 \
-  --in s1=$R/s1-vm2-folds10-rerun --supersede $R/s1=$R/s1-folds10-rerun \
+  --in s1=$R/s1-vm2-folds10-rerun --in s1=$R/s1-rebuild-samecard \
+  --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1=$R/s1-rebuild-samecard \
   --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
   --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun --in k=$R/s4-k \
   --in svine=$R/s4-svine --in pit=$R/s4-pit --in pit5=$R/s4-pit5 \
@@ -1306,6 +1306,23 @@ differs by up to 0.060 per point, because TabICL sizes its batches from the
 free GPU memory. Table: `python scripts/paper/tabicl_repro/table.py --root
 <run folders> --runs summaries/tabicl_repro_2026-12-24/runs.tsv --summary
 summaries/tabicl_repro_2026-12-24`.
+
+## S1's rebuilt vines and the card type (supplement)
+
+`summaries/rebuild_cards_<date>/rebuild.csv`: one row per S1 cell whose
+stored vine was rebuilt on its stored margins when its one-direction output
+was added, for the three models: the card type of the stored vine and of
+the rebuild, the change in the mean of the full mixture's log density at
+the margins' and at the true transforms, the spread of the copula change
+across test points, the largest change at one point, and the cell's
+`rebuild_check`. It includes vm2's rebuild of TabPFN mixture d = 5,
+n = 1000, rep 5 and the failed TabPFN d = 10 cell's second rebuild on the
+card type of its stored vine. The script recomputes each difference from
+`pointwise` and stops unless it matches the cell's `arms` row. Table:
+`python scripts/paper/rebuild_cards/rebuild_table.py --in $R/s1 --in
+$R/s1-folds10-rerun --in $R/s1-rebuild-samecard --in
+vm2-ws1d-rebuild=<copy of vm2's ~/ws1d-rebuild/out> --out
+summaries/rebuild_cards_<date>`.
 
 ## S5, cost (main text, Section 3)
 
