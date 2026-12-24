@@ -1264,7 +1264,7 @@ def _device_minutes(costs: pd.DataFrame) -> pd.DataFrame:
     out[f"cells_{length}"] = size[length]
     out[f"minutes_per_cell_{length}"] = mean[length]
   out["minutes_per_cell"] = mean.mean(axis=1, skipna=False)
-  return out.reset_index()[columns]
+  return cast("pd.DataFrame", out.reset_index()[columns])
 
 
 def _native(frame: pd.DataFrame) -> pd.DataFrame:

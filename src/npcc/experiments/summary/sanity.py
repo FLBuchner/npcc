@@ -145,7 +145,7 @@ def _series_se(collected: Collected, scores: pd.DataFrame) -> pd.DataFrame:
   )
   forecasting = merged["setting"] == "forecasting"
   merged["se"] = merged["se"].where(~forecasting, merged["series_se"])
-  return cast("pd.DataFrame", merged.drop(columns="series_se"))
+  return merged.drop(columns="series_se")
 
 
 def _matches(wanted: object, value: object) -> bool:
