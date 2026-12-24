@@ -361,8 +361,50 @@ def costs(cells: pd.DataFrame, trainings: list[str]) -> pd.DataFrame:
   return pd.DataFrame(out)
 
 
-def cell_r10_trees(diag: Path, logs: str) -> pd.DataFrame | None:
-  """Stage 2's d = 20 cell refit outside the runner: mean log c-hat by tree."""
+def single_cells(stage2: Path) -> pd.DataFrame:
+  """The one-cell runs (d = 20, Nori): each arm, paired over test points.
+
+  A KL is minus the mean log ratio over the cell's test points, and its SE
+  the test points' standard error; a difference between two arms is paired
+  by test point.
+  """
+  rows = []
+  for path in sorted(stage2.glob("[dn]*/cells/*/pointwise.parquet")):
+    frame = pd.read_parquet(path)
+    cell = str(frame["cell"].iloc[0])
+    for metric, column in (
+      ("copula_kl", "copula_log_ratio"),
+      ("kl", "log_ratio"),
+    ):
+      wide = frame.pivot_table(
+        index="test_index", columns="decomposition", values=column
+      )
+      n = len(wide)
+      for arm in wide.columns:
+        x = -wide[arm]
+        row = dict(cell=cell, metric=metric, arm=arm, value=x.mean())
+        row["se"] = x.std(ddof=1) / np.sqrt(n)
+        for ref in ("vine", "vine-folds10"):
+          if ref in wide and ref != arm and arm.startswith("vine"):
+            diff = wide[ref] - wide[arm]
+            row[f"minus_{ref}"] = diff.mean()
+            row[f"minus_{ref}_se"] = diff.std(ddof=1) / np.sqrt(n)
+        rows.append(row)
+  return pd.DataFrame(rows)
+
+
+def cell_r10_trees(
+  diag: Path, logs: str, cells: pd.DataFrame
+) -> pd.DataFrame | None:
+  """Stage 2's d = 20 cell refit outside the runner: mean log c-hat by tree.
+
+  Diagnostic: ``diag.py cell --rep 10`` refits the cell's margins and its
+  vine at each fold count on the cell's first 2048 test points, so its KL
+  sits beside the study cell's own (``study_copula_kl``, 8192 points) and
+  differs from it by GPU non-determinism and the test points. The fitted
+  structure is not the truth's, so the KL is not split by tree; the mean
+  log c-hat is, summed over each band's edges.
+  """
   folder = diag / "out" / "cell20_r10"
   if not folder.exists():
     return None
@@ -372,7 +414,16 @@ def cell_r10_trees(diag: Path, logs: str) -> pd.DataFrame | None:
     tag = path.stem.removeprefix("trees_")
     frame = pd.read_csv(path)
     per_tree = bands(frame["test_logc_sum"])
-    row = dict(fit=tag, kl=kl.get(tag))
+    arm = {"": "vine", "_pf10": "vine-folds10", "_pf20": "vine-folds20"}[
+      tag.removeprefix("A_dissmann_marginpits")
+    ]
+    study = cells[(cells.d == 20) & (cells.rep == 10) & (cells.arm == arm)]
+    row = dict(
+      fit=tag,
+      arm=arm,
+      refit_copula_kl=kl.get(tag),
+      study_copula_kl=study.copula_kl.iloc[0] if len(study) else np.nan,
+    )
     row.update({f"logc_{k}": v for k, v in per_tree.items()})
     for column in ("sd_train", "sd_test", "near_train", "near_test"):
       row[f"{column}_t6+"] = float(frame[column].iloc[6:].mean())
@@ -408,7 +459,8 @@ def main() -> None:
     rule_ii.append(paired(cells, "vine-folds20", "vine-folds10"))
   tables["rule_ii"] = pd.concat(rule_ii, ignore_index=True)
   tables["rule_iii"] = costs(cells, trainings)
-  r10 = cell_r10_trees(args.diag, logs)
+  tables["single_cells"] = single_cells(args.stage2)
+  r10 = cell_r10_trees(args.diag, logs, cells)
   if r10 is not None:
     tables["cell_d20_r10_trees"] = r10
   for name, frame in tables.items():
