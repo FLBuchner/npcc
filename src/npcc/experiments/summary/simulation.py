@@ -1228,7 +1228,7 @@ def _device_minutes(costs: pd.DataFrame) -> pd.DataFrame:
   One row per backend: ``cells_<L>`` and ``minutes_per_cell_<L>`` for each
   of :data:`A1_RULE_LENGTHS`, and ``minutes_per_cell``, the mean over them,
   ``nan`` unless every ``L`` has a cell run on :data:`A1_RULE_DEVICE`
-  alone.
+  alone. Only S3's own cells count, on every native level.
   """
   columns = [
     "backend",
@@ -1241,11 +1241,13 @@ def _device_minutes(costs: pd.DataFrame) -> pd.DataFrame:
   ]
   if costs.empty or "context_length" not in costs.columns:
     return pd.DataFrame(columns=columns)
-  mine = costs[
-    (costs["device_name"] == A1_RULE_DEVICE)
-    & (costs["d"] == A1_RULE_D)
-    & costs["context_length"].isin(A1_RULE_LENGTHS)
-  ]
+  mine = _native(
+    costs[
+      (costs["device_name"] == A1_RULE_DEVICE)
+      & (costs["d"] == A1_RULE_D)
+      & costs["context_length"].isin(A1_RULE_LENGTHS)
+    ]
+  )
   if mine.empty:
     return pd.DataFrame(columns=columns)
   stats = mine.groupby(["backend", "context_length"])["seconds"].agg(
@@ -1265,13 +1267,26 @@ def _device_minutes(costs: pd.DataFrame) -> pd.DataFrame:
   return out.reset_index()[columns]
 
 
+def _native(frame: pd.DataFrame) -> pd.DataFrame:
+  """The rows of cells on every native level, where the frame says."""
+  if "native_levels" not in frame.columns:
+    return frame
+  return cast("pd.DataFrame", frame[frame["native_levels"] == "native"])
+
+
 def _seconds_per_row(
   costs: pd.DataFrame, cells: pd.DataFrame, backend: str
 ) -> float:
-  """A backend's wall time over its rows, training and test, at d = 3."""
+  """A backend's wall time over its rows, training and test, at d = 3.
+
+  Only S3's own cells count, on every native level: a quantile-grid cell
+  (S3b) forecasts fewer levels, so it would make its backend look faster.
+  """
   if costs.empty or cells.empty:
     return math.nan
-  mine = cells[(cells["backend"] == backend) & (cells["d"] == A1_RULE_D)]
+  mine = _native(
+    cells[(cells["backend"] == backend) & (cells["d"] == A1_RULE_D)]
+  )
   rows = (mine["n"].astype(float) + mine["n_test"].astype(float)).sum()
   spent = costs.loc[costs["cell"].isin(mine["cell"]), "seconds"].sum()
   return float(spent / rows) if rows else math.nan

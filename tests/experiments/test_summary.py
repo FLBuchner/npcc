@@ -445,13 +445,20 @@ def _a1_rule(
   *,
   swing: float = 0.02,
   missing: int = 0,
+  rtx3080: dict[str, float] | None = None,
+  grid: dict[str, float] | None = None,
 ) -> pd.DataFrame:
   """A1's backend rule on synthetic S3 scores and timings.
 
   Each backend's joint KL is ``kl[backend]`` plus a series effect shared by
   every backend and, for every backend but the first, a swing of
   ``+-swing`` by series, which sets the paired SE; ``missing`` units are
-  left out from the end.
+  left out from the end. A cell takes ``seconds[backend]`` per row on a
+  card of no account; given ``rtx3080``, the odd series' cells run on the
+  rule's card instead, ``rtx3080[backend]`` minutes each. Given ``grid``,
+  each backend it names also has quantile-grid cells (S3b, fewer native
+  levels) on the rule's card, ``grid[backend]`` minutes each and scored
+  nowhere.
   """
   rows, timing, cells = [], [], []
   first = next(iter(kl))
@@ -462,16 +469,57 @@ def _a1_rule(
         value = level + 0.1 * rep + (0.0 if backend == first else sign * swing)
         cell = f"{backend}-{length}-{rep}"
         cells.append(
-          {"cell": cell, "backend": backend, "d": 3, "n": 1460, "n_test": 365}
+          {
+            "cell": cell,
+            "backend": backend,
+            "d": 3,
+            "n": 1460,
+            "n_test": 365,
+            "native_levels": "native",
+          }
         )
+        if grid and backend in grid:
+          subset = f"{cell}-grid"
+          cells.append(
+            {
+              "cell": subset,
+              "backend": backend,
+              "d": 3,
+              "n": 1460,
+              "n_test": 365,
+              "native_levels": "0.1,0.5,0.9",
+            }
+          )
+          timing.append(
+            {
+              "cell": subset,
+              "backend": backend,
+              "d": 3,
+              "context_length": length,
+              "native_levels": "0.1,0.5,0.9",
+              "seconds": grid[backend] * 60.0,
+              "gpu_peak_alloc_mb": 1.0,
+              "rss_mb": 1.0,
+              "device_name": simulation.A1_RULE_DEVICE,
+            }
+          )
         timing.append(
           {
             "cell": cell,
             "backend": backend,
-            "seconds": seconds[backend] * (1460 + 365),
+            "d": 3,
+            "context_length": length,
+            "native_levels": "native",
+            "seconds": (
+              rtx3080[backend] * 60.0
+              if rtx3080 and rep % 2
+              else seconds[backend] * (1460 + 365)
+            ),
             "gpu_peak_alloc_mb": 1.0,
             "rss_mb": 1.0,
-            "device_name": "fake",
+            "device_name": (
+              simulation.A1_RULE_DEVICE if rtx3080 and rep % 2 else "fake"
+            ),
           }
         )
         for arm in ("chain", "vine"):
@@ -530,6 +578,35 @@ def test_a1_breaks_a_tie_on_time_per_row() -> None:
   )
   assert bool(tie.loc["tsicl", "chosen"])
   assert not bool(tie.loc["timestral", "chosen"])
+
+
+def test_a1_orders_the_backends_by_their_minutes_per_cell_on_the_3080() -> None:
+  """A1 runs on the RTX 3080, so the rule's speed is the whole-cell time
+  there. Seconds per row pool every card a backend happened to run on: a
+  backend whose other cells ran on a fast card looks fast per row while
+  being slower on the 3080, and would be chosen wrongly. The same holds
+  for its quantile-grid cells (S3b), which forecast fewer levels: only S3's
+  own cells may time a backend."""
+  table = _a1_rule(
+    {"timesfm": 0.9, "tsicl": 0.5, "timestral": 0.5},
+    {"timesfm": 5.0, "tsicl": 1.0, "timestral": 5.0},
+    swing=0.0,
+    rtx3080={"timesfm": 80.0, "tsicl": 60.0, "timestral": 30.0},
+    grid={"tsicl": 1.0},
+  )
+  assert (
+    table.loc["tsicl", "seconds_per_row"]
+    < table.loc["timestral", "seconds_per_row"]
+  )
+  for length in simulation.A1_RULE_LENGTHS:
+    assert table.loc["timestral", f"cells_{length}"] == 5
+    assert table.loc["timestral", f"minutes_per_cell_{length}"] == (
+      pytest.approx(30.0)
+    )
+  assert table.loc["tsicl", "minutes_per_cell"] == pytest.approx(60.0)
+  assert bool(table.loc["timestral", "chosen"])
+  assert table["chosen"].sum() == 1
+  assert "per cell on the NVIDIA GeForce RTX 3080" in table["verdict"].iloc[0]
 
 
 def test_a1_withholds_its_verdict_until_every_unit_is_in() -> None:
@@ -610,8 +687,9 @@ def _s3_cell(
   d: int,
   context_length: int,
   rep: int,
+  backend: str = "timesfm",
 ) -> None:
-  """One S3 TimesFM cell on every native level."""
+  """One S3 cell, TimesFM's unless named, on every native level."""
   write_cell(
     root,
     arms,
@@ -619,7 +697,7 @@ def _s3_cell(
     dgp="seasonal",
     d=d,
     n=1460,
-    backend="timesfm",
+    backend=backend,
     pit_folds=5,
     context_length=context_length,
     native_levels="native",
@@ -701,6 +779,117 @@ def test_the_recal_rows_pair_each_series_and_pool_its_two_lengths(
   assert s3a.loc[(3, 365, _RECAL, "kl"), "mean"] == pytest.approx(
     table[[k[1] == 365 for k in sorted(values)], 0].mean()
   )
+
+
+def test_timesfm_less_each_backend_pairs_by_series(tmp_path: Path) -> None:
+  """S3's backend comparison must difference within a series.
+
+  TimesFM and TS-ICL share each series' level, which here varies twenty
+  times more than their difference; unpaired, the error would carry that
+  spread and hide a difference the series agree on. The table must give
+  TimesFM less TS-ICL for each arm and each gain over recal, at each ``L``
+  and pooled, a series averaging its two ``L``.
+  """
+  rng = np.random.default_rng(11)
+  levels = rng.normal(0.8, 0.1, 5)
+  values: dict[tuple[str, int, int], np.ndarray] = {}
+  for rep, level in enumerate(levels):
+    for length in (365, 730):
+      for backend, shift in (("timesfm", -0.1), ("tsicl", 0.0)):
+        recal = level + shift + rng.normal(0.0, 0.005)
+        chain, vine, indep = recal + np.array([-0.27, -0.30, 0.13])
+        vine += 0.02 * (backend == "tsicl") + rng.normal(0.0, 0.005)
+        values[backend, length, rep] = np.array([recal, chain, vine, indep])
+        arms = {
+          ("chain", backend): (_const(chain), _const(0.1)),
+          ("vine", backend): (_const(vine), _const(0.1)),
+          (_RECAL, backend): (_const(recal), _const(0.3)),
+          ("independence", "none"): (_const(indep), _const(0.3)),
+        }
+        _s3_cell(
+          tmp_path, arms, d=3, context_length=length, rep=rep, backend=backend
+        )
+  tables = simulation.s3_tables(collect([tmp_path]))
+  per_length = tables["table_s3a_backends"]
+  assert set(per_length["backend"]) == {"tsicl"}
+  assert set(per_length["reference"]) == {"timesfm"}
+  rows = per_length[per_length["metric"] == "kl"].set_index(
+    ["context_length", "quantity"]
+  )
+
+  def diff(
+    length: int | None, column: int, base: int | None = None
+  ) -> list[float]:
+    out = []
+    for rep in range(5):
+      lengths = (365, 730) if length is None else (length,)
+      gap = np.mean(
+        [
+          values["timesfm", ell, rep] - values["tsicl", ell, rep]
+          for ell in lengths
+        ],
+        axis=0,
+      )
+      out.append(float(gap[column] - (gap[base] if base is not None else 0.0)))
+    return out
+
+  for length in (365, 730):
+    for quantity, column, base in (
+      (_RECAL, 0, None),
+      ("vine", 2, None),
+      ("vine - recal", 2, 0),
+    ):
+      expected = np.array(diff(length, column, base))
+      entry = rows.loc[(length, quantity)]
+      assert entry["units"] == 5
+      assert entry["mean"] == pytest.approx(expected.mean())
+      assert entry["se"] == pytest.approx(expected.std(ddof=1) / np.sqrt(5))
+  assert rows.loc[(365, _RECAL), "se"] < 0.2 * np.std(levels, ddof=1) / np.sqrt(
+    5
+  )
+  pooled = tables["table_s3a_backends_pooled"]
+  pooled = pooled[pooled["metric"] == "kl"].set_index("quantity")
+  expected = np.array(diff(None, 2, 0))
+  assert pooled.loc["vine - recal", "units"] == 5
+  assert pooled.loc["vine - recal", "mean"] == pytest.approx(expected.mean())
+  assert pooled.loc["vine - recal", "se"] == pytest.approx(
+    expected.std(ddof=1) / np.sqrt(5)
+  )
+
+
+def test_an_added_arm_stays_out_of_its_cells_wall_time(tmp_path: Path) -> None:
+  """An arm added to a finished cell runs in another job, often on another
+  card. Counted in the cell's wall time, it would inflate the run's cost,
+  and its device would join the cell's, so the cell would drop out of a
+  per-card speed comparison such as A1's rule."""
+  key = write_cell(
+    tmp_path,
+    {("chain", TABPFN): (_const(0.2), _const(0.1))},
+    seconds=40.0,
+    device="card A",
+  )
+  folder = tmp_path / "cells" / key
+  timing = pd.read_parquet(folder / "timing.parquet")
+  added = timing.iloc[[0]].assign(
+    step="copula_eval", decomposition=_RECAL, seconds=7.0, device_name="card B"
+  )
+  pd.concat([timing, added], ignore_index=True).to_parquet(
+    folder / "timing.parquet", index=False
+  )
+  cell = timing.iloc[0][
+    ["cell", "setting", "dgp", "d", "n", "backend"]
+  ].to_dict()
+  pd.DataFrame(
+    [
+      {**cell, "decomposition": "chain", "status": "done", "added": False},
+      {**cell, "decomposition": _RECAL, "status": "done", "added": True},
+    ]
+  ).to_parquet(folder / "arms.parquet", index=False)
+  costs = simulation.cell_costs(collect([tmp_path]))
+  assert len(costs) == 1
+  assert costs["seconds"].iloc[0] == pytest.approx(40.0)
+  assert costs["added_seconds"].iloc[0] == pytest.approx(7.0)
+  assert costs["device_name"].iloc[0] == "card A"
 
 
 def test_recal_enters_each_d_whose_cells_all_hold_it(
