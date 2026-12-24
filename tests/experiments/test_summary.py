@@ -1160,6 +1160,39 @@ def test_a_mass_corrects_the_divergence_and_needs_its_ess(
   assert unit[["mass", "mass_cv", "mass_cv_se"]].isna().all(axis=None)
 
 
+def test_mass_reporting_counts_the_replicates_passing_the_ess_rule(
+  tmp_path: Path,
+) -> None:
+  """Each entry's mass, and the corrected divergences, are given only when
+  at least 80% of its replicates pass the ESS rule. The table must count,
+  per arm and entry, the replicates with a mass and those passing, and say
+  whether the entry is reported: 4 of 5 is, 3 of 5 is not; read off the
+  mass's mean alone, a withheld entry would not say how close it came."""
+  m = 64
+  spiky = _const(0.0, m=m)
+  spiky[0, 0] = 8.0
+  flat = _const(0.1, m=m)
+  for rep in range(5):
+    arms = {
+      ("chain", TABPFN): (_const(0.3, m=m), spiky if rep == 0 else flat),
+      ("vine", TABPFN): (_const(0.2, m=m), spiky if rep < 2 else flat),
+      ("independence", "none"): (_const(0.6, m=m), _const(0.4, m=m)),
+    }
+    write_cell(tmp_path, arms, n=500, rep=rep)
+    write_cell(
+      tmp_path, {**arms, ("vine", TABPFN): (flat, flat)}, n=1000, rep=rep
+    )
+  table = simulation.s1_tables(collect([tmp_path]))["mass_reporting"]
+  rows = table.set_index("n")
+  assert rows.loc[500, "chain_units"] == 5
+  assert rows.loc[500, "chain_estimable"] == 4
+  assert bool(rows.loc[500, "chain_reported"])
+  assert rows.loc[500, "vine_estimable"] == 3
+  assert not bool(rows.loc[500, "vine_reported"])
+  assert rows.loc[1000, "vine_estimable"] == 5
+  assert bool(rows.loc[1000, "vine_reported"])
+
+
 def test_the_chain_is_the_control_variate_of_a_mass(tmp_path: Path) -> None:
   """The chain's ratio has mean one, so a vine's mass estimated against it
   loses the test-point noise they share; an estimate that ignored the

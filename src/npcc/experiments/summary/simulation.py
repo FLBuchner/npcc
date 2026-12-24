@@ -58,6 +58,7 @@ __all__ = [
   "cell_costs",
   "describe",
   "full_scores",
+  "mass_reporting",
   "mass_tables",
   "pool",
   "s1_tables",
@@ -476,6 +477,46 @@ def mass_tables(
   return out
 
 
+def mass_reporting(mass: pd.DataFrame) -> pd.DataFrame:
+  """Which full mixtures' masses are reported, and on how many replicates.
+
+  Parameters
+  ----------
+  mass : pandas.DataFrame
+      :func:`mass_tables`' ``mass``.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per cell's axes (DGP, ``d``, ``n``, backend and the rest it
+      has), and for each arm with a mass: ``<arm>_units``, the replicates
+      with one, ``<arm>_estimable``, those passing the ESS rule, and
+      ``<arm>_reported``, whether at least :data:`MIN_REPORTED_SHARE` of
+      them do, so that the arm's mass and the corrected divergences are
+      given. Empty without masses.
+  """
+  if mass.empty:
+    return pd.DataFrame()
+  mixture = mass[mass["member"] == "mixture"].copy()
+  mixture["reported"] = (
+    mixture["estimable"] >= MIN_REPORTED_SHARE * (mixture["units"])
+  )
+  axes = _present(mixture, _CELL_AXES[1:])
+  wide = mixture.pivot_table(
+    index=axes,
+    columns="arm",
+    values=["units", "estimable", "reported"],
+    aggfunc="first",
+  )
+  arms = sorted({arm for _, arm in wide.columns})
+  columns = [
+    (q, arm) for arm in arms for q in ("units", "estimable", "reported")
+  ]
+  wide = wide.reindex(columns=columns)
+  wide.columns = [f"{arm}_{q}" for q, arm in columns]
+  return wide.reset_index()
+
+
 def _mass_side(table: pd.DataFrame) -> pd.DataFrame:
   """The full mixtures' masses side by side, one row per cell.
 
@@ -559,7 +600,8 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       margins, pooled alike. ``s1_margin_kl``: the margins' divergence,
       summed over the variables, by DGP, ``d``, ``n`` and backend, and as
       ``dgp = "all"`` pooled over DGPs and ``n``. ``mass`` and
-      ``mass_units``: see :func:`mass_tables`; ``table_s1b_mass_corrected``
+      ``mass_units``: see :func:`mass_tables`; ``mass_reporting``: see
+      :func:`mass_reporting`; ``table_s1b_mass_corrected``
       and ``table_s1b_mass_cv_corrected``: chain less vine after each
       replicate's mixtures are renormalized by their plain or
       control-variate mass. ``s1_copula_per_term``: the copula rows of
@@ -582,6 +624,7 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
     out["mass"] = masses["mass"]
     out["mass_units"] = masses["mass_units"]
     out["mass_side"] = masses["mass_side"]
+    out["mass_reporting"] = mass_reporting(masses["mass"])
     versions = _chain_vine_versions(scores, masses, by_s1b)
     out["table_s1b_mass_corrected"] = versions["corrected"]
     out["table_s1b_mass_cv_corrected"] = versions["corrected_cv"]
@@ -675,6 +718,7 @@ def _mass_outputs(
     "mass": masses["mass"],
     "mass_units": masses["mass_units"],
     "mass_side": masses["mass_side"],
+    "mass_reporting": mass_reporting(masses["mass"]),
     "chain_vine": versions["raw"],
     "chain_vine_mass_corrected": versions["corrected"],
     "chain_vine_mass_cv_corrected": versions["corrected_cv"],
