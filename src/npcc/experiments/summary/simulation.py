@@ -1051,7 +1051,8 @@ HELD, MISSING, NOT_RUN = "held", "missing", "not run"
 def _s4a_units(rows: pd.DataFrame) -> pd.DataFrame:
   """Each unit any training holds, with its state in every training."""
   match = list(_S4A_MATCH)
-  units = rows[match].drop_duplicates().reset_index(drop=True)
+  units = cast("pd.DataFrame", rows[match].drop_duplicates())
+  units = units.reset_index(drop=True)
   limit = units["backend"].map(dict(S4A_FOLDS5_MAX_D))
   planned = limit.isna() | (units["d"] <= limit)
   for training in S4A_TRAININGS:
