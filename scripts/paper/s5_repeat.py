@@ -56,7 +56,9 @@ def read_timing(cell: Path) -> pd.DataFrame:
 def finished(out: Path) -> dict[str, Path]:
   """The finished cells of an ``npcc-study`` output folder, by key."""
   return {
-    p.name: p for p in sorted((out / "cells").glob("*")) if (p / "DONE").exists()
+    p.name: p
+    for p in sorted((out / "cells").glob("*"))
+    if (p / "DONE").exists()
   }
 
 
