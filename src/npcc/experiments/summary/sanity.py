@@ -32,7 +32,10 @@ differences where two arms are compared. With one, it is the test-point
 error of that replicate: the scores' own ``se`` for one arm, and for two arms
 the error of their pointwise difference
 (:func:`~npcc.experiments.summary.collect.pointwise_pairs`). Rule 2 is also
-applied to each replicate on its own, with its test-point error.
+applied to each replicate on its own, with its test-point error. A
+forecasting replicate's test points are the days of one series, so its
+test-point errors are Newey-West
+(:func:`~npcc.experiments.summary.collect.series_errors`).
 """
 
 from __future__ import annotations
@@ -44,7 +47,11 @@ from typing import cast
 import numpy as np
 import pandas as pd
 
-from npcc.experiments.summary.collect import Collected, pointwise_pairs
+from npcc.experiments.summary.collect import (
+  Collected,
+  pointwise_pairs,
+  series_errors,
+)
 from npcc.experiments.summary.simulation import (
   INDEPENDENCE,
   cell_costs,
@@ -111,6 +118,34 @@ def _over_units(
   one = out["units"] < 2
   out["se"] = np.where(one, out["unit_se"], out["sd"] / np.sqrt(out["units"]))
   return out.drop(columns=["sd", "unit_se"])
+
+
+def _series_se(collected: Collected, scores: pd.DataFrame) -> pd.DataFrame:
+  """The scores, a forecasting cell's ``se`` replaced by its Newey-West one.
+
+  A forecasting cell's test points are the days of one series, so the
+  scores' own error, which treats them as independent, is too small for
+  one replicate (:func:`~npcc.experiments.summary.collect.series_errors`).
+  """
+  if (
+    "setting" not in scores.columns
+    or not (scores["setting"] == "forecasting").any()
+  ):
+    return scores
+  errors = series_errors(collected)
+  if errors.empty:
+    return scores
+  keys = ["cell", "decomposition", "copula_backend", "metric", "n_test"]
+  # A cell read into two parts has the same points, so one error serves.
+  errors = errors.drop_duplicates(keys)
+  merged = scores.merge(
+    errors[[*keys, "se"]].rename(columns={"se": "series_se"}),
+    on=keys,
+    how="left",
+  )
+  forecasting = merged["setting"] == "forecasting"
+  merged["se"] = merged["se"].where(~forecasting, merged["series_se"])
+  return cast("pd.DataFrame", merged.drop(columns="series_se"))
 
 
 def _matches(wanted: object, value: object) -> bool:
@@ -265,7 +300,9 @@ def check_cells(
     return {"check_flags": pd.DataFrame(columns=["rule", "where", "detail"])}
   axes = _present(scores, CHECK_AXES)
   arm = [*axes, "arm", "metric"]
-  units = scores[["cell", *axes, "rep", "arm", "metric", "value", "se"]]
+  units = _series_se(collected, scores)[
+    ["cell", *axes, "rep", "arm", "metric", "value", "se"]
+  ]
   table = _over_units(units, arm, "value", "se")
   masses = mass_tables(collected, scores)
   if masses:

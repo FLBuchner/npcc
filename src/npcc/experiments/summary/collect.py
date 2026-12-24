@@ -56,13 +56,16 @@ __all__ = [
   "ADOPTABLE",
   "BASE_ARMS",
   "MIN_ESS_SHARE",
+  "SERIES_SE_LAG",
   "Adopted",
   "Collected",
   "collect",
   "log_mean_exp",
+  "newey_west_se",
   "pending_arms",
   "pointwise_masses",
   "pointwise_pairs",
+  "series_errors",
 ]
 
 logger = logging.getLogger(__name__)
@@ -704,6 +707,119 @@ def _arm_ratios(
   return arms
 
 
+#: The lag of the Newey-West error of one forecasting series' mean over its
+#: test days: a week, as the plan's feature-transform pilot. Successive
+#: one-step forecasts share most of their history, so their log ratios are
+#: autocorrelated and the plain error over the days is too small.
+SERIES_SE_LAG = 7
+
+#: The setting whose test points are successive days of one series.
+_FORECASTING = "forecasting"
+
+
+def newey_west_se(values: np.ndarray, lag: int = SERIES_SE_LAG) -> float:
+  """The Newey-West standard error of the mean of a series.
+
+  Parameters
+  ----------
+  values : numpy.ndarray, shape (m,)
+      The series, in time order.
+  lag : int, default=SERIES_SE_LAG
+      The largest lag whose autocovariance enters, with Bartlett weights.
+
+  Returns
+  -------
+  float
+      The error; ``nan`` for fewer than two values.
+  """
+  x = np.asarray(values, dtype=float)
+  m = x.shape[0]
+  if m < 2:
+    return math.nan
+  centered = x - x.mean()
+  variance = float(centered @ centered) / m
+  for k in range(1, min(lag, m - 1) + 1):
+    weight = 1.0 - k / (lag + 1.0)
+    variance += 2.0 * weight * float(centered[k:] @ centered[:-k]) / m
+  return math.sqrt(max(variance, 0.0) / m)
+
+
+def _test_point_se(values: np.ndarray, forecasting: bool) -> float:
+  """One replicate's error of a mean over its test points.
+
+  The points of a forecasting cell are the days of one series, so the error
+  is :func:`newey_west_se`'s; elsewhere they are independent draws.
+  """
+  if forecasting:
+    return newey_west_se(values)
+  m = values.shape[0]
+  return float(values.std(ddof=1) / np.sqrt(m)) if m > 1 else math.nan
+
+
+def _forecasting_cells(collected: Collected) -> set[str]:
+  """The keys of the collected cells in the forecasting setting."""
+  cells = collected.tables.get("cells", pd.DataFrame())
+  if cells.empty or "setting" not in cells.columns:
+    return set()
+  return set(cells.loc[cells["setting"] == _FORECASTING, "cell"].astype(str))
+
+
+def series_errors(collected: Collected) -> pd.DataFrame:
+  """Each forecasting cell's arms' test-point errors, Newey-West.
+
+  A forecasting cell's scores carry the plain error over their test days,
+  which treats the days as independent; this is the error of the same
+  means with their autocorrelation, at :data:`SERIES_SE_LAG`.
+
+  Parameters
+  ----------
+  collected : Collected
+      The cells, whose folders hold their ``pointwise`` tables.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per forecasting cell, arm and metric: ``cell``, ``part``,
+      ``decomposition``, ``copula_backend``, ``metric``, ``n_test`` and
+      ``se``, the error of the full mixture's divergence over the full test
+      design. Empty when no forecasting cell has a ``pointwise`` table.
+  """
+  forecasting = _forecasting_cells(collected)
+  columns = [
+    "cell",
+    "part",
+    "decomposition",
+    "copula_backend",
+    "metric",
+    "n_test",
+    "se",
+  ]
+  rows: list[dict[str, object]] = []
+  for key, part, source in collected.sources[
+    ["cell", "part", "source"]
+  ].itertuples(index=False):
+    if str(key) not in forecasting:
+      continue
+    pointwise = read_table(
+      Path(str(source)) / "cells" / str(key) / "pointwise", collected.fmt
+    )
+    pointwise = collected.select(pointwise, part=part)
+    for (decomposition, backend), ratios in _arm_ratios(pointwise).items():
+      for metric, values in ratios.items():
+        rows.append(
+          {
+            "cell": key,
+            "part": part,
+            "decomposition": decomposition,
+            "copula_backend": backend,
+            "metric": metric,
+            "n_test": values.shape[0],
+            "se": newey_west_se(values),
+          }
+        )
+  return pd.DataFrame(rows, columns=columns)
+
+
 def pointwise_pairs(collected: Collected) -> pd.DataFrame:
   """Paired differences within each cell, with their test-point errors.
 
@@ -724,8 +840,11 @@ def pointwise_pairs(collected: Collected) -> pd.DataFrame:
       One row per cell, pair and metric: ``cell``, ``part``, ``arm_a`` and
       ``arm_b`` as ``decomposition:copula_backend``, ``metric``, ``n_test``,
       ``diff_mean`` -- the divergence of ``a`` less that of ``b`` -- and
-      ``diff_se``. Empty when no cell has a ``pointwise`` table.
+      ``diff_se``, Newey-West in a forecasting cell, whose test points are
+      the days of one series (:func:`newey_west_se`). Empty when no cell
+      has a ``pointwise`` table.
   """
+  forecasting = _forecasting_cells(collected)
   rows: list[dict[str, object]] = []
   for key, part, source in collected.sources[
     ["cell", "part", "source"]
@@ -758,7 +877,7 @@ def pointwise_pairs(collected: Collected) -> pd.DataFrame:
             "metric": metric,
             "n_test": m,
             "diff_mean": float(diff.mean()),
-            "diff_se": float(diff.std(ddof=1) / np.sqrt(m)),
+            "diff_se": _test_point_se(diff, str(key) in forecasting),
           }
         )
   return pd.DataFrame(rows)

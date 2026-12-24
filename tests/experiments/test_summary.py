@@ -21,6 +21,7 @@ from npcc.experiments.summary.collect import (
   Adopted,
   Collected,
   collect,
+  newey_west_se,
   pointwise_pairs,
 )
 from tests.experiments._study_cells import Ratios, write_cell
@@ -890,6 +891,58 @@ def test_an_added_arm_stays_out_of_its_cells_wall_time(tmp_path: Path) -> None:
   assert costs["seconds"].iloc[0] == pytest.approx(40.0)
   assert costs["added_seconds"].iloc[0] == pytest.approx(7.0)
   assert costs["device_name"].iloc[0] == "card A"
+
+
+def test_the_newey_west_error_counts_a_series_autocorrelation() -> None:
+  """A forecasting cell's test points are successive days, whose log ratios
+  are autocorrelated; the plain error over them treats the days as
+  independent and is too small. The Newey-West error must grow with a
+  positive autocorrelation, stay near the plain error without one, and
+  follow its Bartlett-weighted formula."""
+  rng = np.random.default_rng(2)
+  m = 4000
+  noise = rng.standard_normal(m)
+  ar = np.empty(m)
+  ar[0] = noise[0]
+  for t in range(1, m):
+    ar[t] = 0.8 * ar[t - 1] + noise[t]
+  plain = ar.std(ddof=0) / np.sqrt(m)
+  assert newey_west_se(ar) > 2.0 * plain
+  assert newey_west_se(noise) == pytest.approx(
+    noise.std(ddof=0) / np.sqrt(m), rel=0.1
+  )
+  x = np.array([1.0, 3.0, 2.0, 5.0, 4.0])
+  c = x - x.mean()
+  gamma = [float(c[k:] @ c[: len(c) - k]) / 5 for k in range(3)]
+  variance = gamma[0] + 2 * (2 / 3) * gamma[1] + 2 * (1 / 3) * gamma[2]
+  assert newey_west_se(x, lag=2) == pytest.approx(np.sqrt(variance / 5))
+
+
+def test_a_forecasting_replicate_reads_its_newey_west_error(
+  tmp_path: Path,
+) -> None:
+  """One forecasting replicate's error, as ``check_units`` gives it and rule
+  2 reads it, must be the Newey-West error over its days; the scores'
+  own error treats the days as independent. An i.i.d. cell keeps the
+  scores' error."""
+  days = np.arange(64)
+  slow = (0.2 + 0.1 * np.sin(days / 6.0))[None, :]
+  arms = {
+    ("chain", "timesfm"): (-slow, -slow),
+    ("independence", "none"): (-(slow + 0.3), -(slow + 0.2)),
+  }
+  _s3_cell(tmp_path, arms, d=3, context_length=365, rep=3)
+  write_cell(tmp_path, {("chain", TABPFN): (-slow, -slow)})
+  units = sanity.check_cells(collect([tmp_path]))["check_units"]
+  forecast = units[
+    (units["setting"] == "forecasting") & (units["arm"] == "chain")
+  ]
+  for metric in ("kl", "copula_kl"):
+    se = forecast.loc[forecast["metric"] == metric, "se"].iloc[0]
+    assert se == pytest.approx(newey_west_se(slow[0]))
+    assert se > 1.5 * slow[0].std(ddof=1) / np.sqrt(64)
+  iid = units[(units["setting"] == "iid") & (units["metric"] == "kl")]
+  assert iid["se"].iloc[0] == pytest.approx(slow[0].std(ddof=1) / np.sqrt(64))
 
 
 def test_recal_enters_each_d_whose_cells_all_hold_it(
