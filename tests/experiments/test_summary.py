@@ -603,6 +603,30 @@ def test_the_s3_split_separates_margins_from_the_copula(tmp_path: Path) -> None:
   assert indep["copula_kl_fitted"] == pytest.approx(indep["copula_kl_true"])
 
 
+def _s3_cell(
+  root: Path,
+  arms: dict[tuple[str, str], Ratios],
+  *,
+  d: int,
+  context_length: int,
+  rep: int,
+) -> None:
+  """One S3 TimesFM cell on every native level."""
+  write_cell(
+    root,
+    arms,
+    setting="forecasting",
+    dgp="seasonal",
+    d=d,
+    n=1460,
+    backend="timesfm",
+    pit_folds=5,
+    context_length=context_length,
+    native_levels="native",
+    rep=rep,
+  )
+
+
 def test_the_recal_rows_pair_each_series_and_pool_its_two_lengths(
   tmp_path: Path,
 ) -> None:
@@ -618,14 +642,6 @@ def test_the_recal_rows_pair_each_series_and_pool_its_two_lengths(
   rng = np.random.default_rng(5)
   levels = rng.normal(0.8, 0.1, 5)
   shifts = rng.normal(0.0, 0.002, (5, 2, 3))
-  common = {
-    "setting": "forecasting",
-    "dgp": "seasonal",
-    "n": 1460,
-    "backend": "timesfm",
-    "pit_folds": 5,
-    "native_levels": "native",
-  }
   values = {}
   for rep, level in enumerate(levels):
     for j, length in enumerate((365, 730)):
@@ -642,8 +658,8 @@ def test_the_recal_rows_pair_each_series_and_pool_its_two_lengths(
         (_RECAL, "timesfm"): (_const(recal), _const(0.3)),
         ("independence", "none"): (_const(indep), _const(0.3)),
       }
-      write_cell(tmp_path, arms, d=3, context_length=length, rep=rep, **common)
-  write_cell(
+      _s3_cell(tmp_path, arms, d=3, context_length=length, rep=rep)
+  _s3_cell(
     tmp_path,
     {
       ("vine", "timesfm"): (_const(0.5), _const(0.1)),
@@ -652,7 +668,7 @@ def test_the_recal_rows_pair_each_series_and_pool_its_two_lengths(
     },
     d=5,
     context_length=365,
-    **common,
+    rep=0,
   )
   tables = simulation.s3_tables(collect([tmp_path]))
   per_length = tables["table_s3a_recal"]
