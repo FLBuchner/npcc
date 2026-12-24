@@ -485,9 +485,7 @@ def test_a_studys_output_is_read_off_the_one_fit_of_its_arm(
   S5's vine with another estimator than S1's. A vine skipped in such a
   study is pending with its output, and a resume adds both from one fit.
   """
-  config = _config(
-    trainings={"vine": training}, outputs={"vine": ("onedir",)}
-  )
+  config = _config(trainings={"vine": training}, outputs={"vine": ("onedir",)})
   label = f"vine-{training}"
   fits: list[int] = []
   fit = RosenblattVinecop.fit
