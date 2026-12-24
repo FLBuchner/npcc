@@ -325,17 +325,19 @@ d = 20 had a copula KL of 17.70, against 7.49 for independence and 1.88 for
 the chain.
 
 - **Cause.** Each tree after the first is trained on the previous tree's
-  out-of-fold h-values, which come from fold models fitted on 4/5 of the
-  rows, and evaluated at test on h-values from the fit on all rows. The fold
-  models' errors are close to independent of each other and of the full
-  fit's (overall normal-scale correlation 0.50-0.53 full vs fold and
-  0.18-0.22 fold vs fold at d = 10 with 5 folds; `error_corr.csv`), so deeper
-  trees are trained on noisier, more spread arguments than they meet. The
-  mismatch compounds with depth: on an independence truth (`null_*.csv`)
-  the vine's KL is 0.012, 0.097 and 9.60 at d = 5, 10, 20, the chain's
-  0.016, 0.012 and 0.066, and at d = 20 almost all of it is in trees 6-18.
-  More folds bring the fold models close to the full fit (correlations
-  0.61-0.65 and 0.40-0.45 with 10 folds).
+  out-of-fold h-values, which come from fold models fitted on 4/5 of the rows,
+  and evaluated at test on h-values from the fit on all rows. The fold models'
+  errors and the full fit's agree only in part: overall normal-scale correlation
+  about 0.5 between the full fit and a fold model (0.50-0.53) and about 0.2
+  between fold models (0.18-0.22), at d = 10 with 5 folds (`error_corr.csv`).
+  Deeper trees are therefore trained on noisier, more spread arguments than they
+  meet, and they also learn the fold models' particular errors as if they were
+  signal, which the full fit does not repeat at test. The mismatch compounds
+  with depth: on an independence truth (`null_*.csv`) the vine's KL is 0.012,
+  0.097 and 9.60 at d = 5, 10, 20, the chain's 0.016, 0.012 and 0.066, and at
+  d = 20 almost all of it is in trees 6-18. More folds help because they bring
+  the fold models closer to the full fit, leaving fewer fold-specific errors to
+  learn (correlations 0.61-0.65 and 0.40-0.45 with 10 folds).
 - **Checks that cleared other causes**, with `cpu_checks.py`,
   `folds_check.py` and `diag.py pair`: the conditioning columns of every
   edge match the data; a vine of the DGP's exact pair copulas reproduces the
@@ -347,10 +349,13 @@ the chain.
   `oracle_2x2_null_d10.csv`): rule (i) of `report.txt`. Only 10 and 20 folds
   pass (1.10x and 0.96x the chain); rank-transformed pseudo-observations,
   in-sample h-values, fold-averaged h-functions, another fold draw and each
-  single fold's models fail. The oracle 2 x 2 puts the excess in the
-  mismatch: trained and tested on the same kind of argument, the excess
-  over the chain is 0.03-0.09; trained on true conditional PITs and tested
-  on the cascade, 0.37-0.76.
+  single fold's models fail. The oracle 2 x 2 crosses estimated and true
+  conditional PITs as the deeper trees' training and test arguments; its
+  entries are vine KLs over the three seeds, against 0.017-0.029 for the
+  chain: estimated on both sides, the vine as it runs, 0.051-0.089;
+  estimated training and true test arguments, 0.016-0.034; true on both
+  sides, 0.027-0.031, level with the chain; true training and estimated
+  test arguments, 0.37-0.76.
 - **The d = 20 null** (`null_d20.csv`): vine 9.99, 10 folds 0.587, 20 folds
   0.107, chain 0.059. The d = 20 true-structure oracles of S1's cell
   (`oracle_cell_d20_r0.csv`) show the same split as the null.
