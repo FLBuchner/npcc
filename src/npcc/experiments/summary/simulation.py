@@ -1599,9 +1599,9 @@ def s4_tables(
   lacking = reps[reps["s1_lacking_units"] > 0] if not reps.empty else reps
   if not lacking.empty and not partial_s1:
     listed = "; ".join(
-      f"{row.part}: {row.backend} {row.dgp} d = {row.d} n = {row.n} "
-      f"reps {row.s1_lacking}"
-      for row in lacking.itertuples(index=False)
+      f"{row['part']}: {row['backend']} {row['dgp']} d = {row['d']} "
+      f"n = {row['n']} reps {row['s1_lacking']}"
+      for row in lacking.to_dict(orient="records")
     )
     raise ValueError(
       "S4 must pair every replicate of its parts with S1's cell of the same "

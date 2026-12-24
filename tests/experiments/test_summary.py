@@ -1242,7 +1242,6 @@ def _s4_rep_dirs(tmp_path: Path) -> tuple[Path, Path, Path]:
   s1, svine, k10 = (tmp_path / name for name in ("s1", "sv", "k"))
   for backend in (TABPFN, "nori"):
     for rep in range(4):
-      axes = {"backend": backend, "d": 10, "n": 1000, "rep": rep}
       if backend == TABPFN or rep >= 2:
         write_cell(
           s1,
@@ -1251,17 +1250,26 @@ def _s4_rep_dirs(tmp_path: Path) -> tuple[Path, Path, Path]:
             ("vine", backend): (_const(0.2, k=5), _const(0.05, k=5)),
             ("independence", "none"): (_const(0.6), _const(0.4)),
           },
-          **axes,
+          backend=backend,
+          d=10,
+          n=1000,
+          rep=rep,
         )
       write_cell(
         svine,
         {("svine", backend): (_const(0.25, k=5), _const(0.08, k=5))},
-        **axes,
+        backend=backend,
+        d=10,
+        n=1000,
+        rep=rep,
       )
       write_cell(
         k10,
         {("vine", backend): (_const(0.2, k=7), _const(0.05, k=7))},
-        **axes,
+        backend=backend,
+        d=10,
+        n=1000,
+        rep=rep,
       )
   return s1, svine, k10
 
