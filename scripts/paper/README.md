@@ -294,13 +294,15 @@ npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
 
 ```bash
 npcc-summary s5 --in <S5 run on gpu053> --out summaries/s5 \
-  --config configs/study_s5.toml
+  --config configs/study_s5.toml --arm vine-folds10
 ```
 
 - **Figure S5**: `figure_s5.csv`, per backend, decomposition, d and n, the
   seconds of fitting (`fit`) and of the test evaluation (`eval`), the
   regressions fitted and the seconds per regression; `decomposition =
-  margins` rows are the margins'. `device_name` names the GPU.
+  margins` rows are the margins'. `device_name` names the GPU. S5 fits its
+  vine on 10 folds, labeled `vine-folds10` in the cells (hence `--arm`);
+  it reads as `decomposition = vine` with `training = folds10`.
 
 ## A1, rolling weather forecasts (main text, Section 4)
 

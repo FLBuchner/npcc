@@ -1346,10 +1346,14 @@ def s5_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   Returns
   -------
   dict of str to pandas.DataFrame
-      ``figure_s5``: per backend, decomposition, ``d`` and ``n``, the wall
-      time of fitting every member, of evaluating them on the test points,
-      the regressions fitted and the seconds per regression, each the mean
-      over units; ``margins`` rows give the margins' fit and evaluation.
+      ``figure_s5``: per backend, decomposition, ``training``, ``d`` and
+      ``n``, the wall time of fitting every member, of evaluating them on
+      the test points, the regressions fitted and the seconds per
+      regression, each the mean over units; ``margins`` rows give the
+      margins' fit and evaluation. An arm of another training, labeled
+      ``<decomposition>-<training>`` in the cells (S5's vine is
+      ``vine-folds10``), is read as its decomposition, its training in
+      ``training``, so a chain is set beside the vine whatever trained it.
   """
   timing = collected.tables.get("timing", pd.DataFrame())
   if timing.empty:
@@ -1368,11 +1372,15 @@ def s5_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   timing["decomposition"] = timing["decomposition"].where(
     timing["step"].isin(_FIT_STEPS + _EVAL_STEPS), "margins"
   )
+  label = timing["decomposition"].astype(str).str.partition("-")
+  timing["decomposition"] = label[0]
+  timing["training"] = label[2]
   keys = [
     "cell",
     *_present(timing, ("dgp", "d", "n", "backend", "rep")),
     "device_name",
     "decomposition",
+    "training",
   ]
   timing = timing[timing["part"] != "other"]
   wide = timing.pivot_table(
@@ -1386,7 +1394,7 @@ def s5_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   )
   wide = wide.merge(regressions, on=keys, how="left")
   wide["seconds_per_regression"] = wide["fit"] / wide["regressions"]
-  by = ("dgp", "d", "n", "backend", "device_name", "decomposition")
+  by = ("dgp", "d", "n", "backend", "device_name", "decomposition", "training")
   frames = [
     describe(wide, by, column).assign(quantity=column)
     for column in ("fit", "eval", "regressions", "seconds_per_regression")

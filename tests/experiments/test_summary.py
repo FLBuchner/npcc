@@ -952,3 +952,41 @@ def test_s4a_reads_the_five_fold_runs_design_from_its_config() -> None:
     Path(__file__).resolve().parents[2] / "configs" / "study_s4_pit5.toml"
   )
   assert dict(config.backend_max_d) == dict(simulation.S4A_FOLDS5_MAX_D)
+
+
+def test_s5_reads_an_arm_of_another_training_as_its_decomposition() -> None:
+  """S5 fits its vine on 10 folds, labeled vine-folds10 in every table; read
+  by that label, Figure S5 would set no vine beside the chain, and a figure
+  comparing the two would have to special-case it. The vine must read as
+  the vine, its training kept beside it, and its fit and evaluation summed
+  apart from the margins'."""
+  axes = {"dgp": "vine", "d": 5, "n": 1000, "backend": TABPFN, "rep": 0}
+  rows = [
+    {
+      **axes,
+      "step": step,
+      "decomposition": label,
+      "seconds": seconds,
+      "regressions": regressions,
+    }
+    for step, label, seconds, regressions in (
+      ("margin_fit", None, 3.0, 5),
+      ("copula_fit", "chain", 10.0, 20),
+      ("copula_eval", "chain", 4.0, None),
+      ("structure", "vine-folds10", 6.0, 10),
+      ("copula_fit", "vine-folds10", 30.0, 40),
+      ("copula_eval", "vine-folds10", 8.0, None),
+    )
+  ]
+  timing = pd.DataFrame(rows).assign(cell="c", device_name="A100")
+  collected = Collected(
+    tables={"timing": timing},
+    sources=pd.DataFrame(columns=["cell", "part", "source"]),
+  )
+  figure = simulation.s5_tables(collected)["figure_s5"]
+  fit = figure[figure["quantity"] == "fit"].set_index("decomposition")
+  assert set(fit.index) == {"chain", "vine", "margins"}
+  assert fit.loc["vine", "training"] == "folds10"
+  assert fit.loc["chain", "training"] == ""
+  assert fit.loc["vine", "mean"] == pytest.approx(36.0)
+  assert fit.loc["margins", "mean"] == pytest.approx(3.0)
