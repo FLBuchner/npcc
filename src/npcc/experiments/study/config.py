@@ -508,6 +508,21 @@ class StudyConfig:
       The largest ``d`` a margin backend runs at, by backend; a backend left
       out runs at every ``d``. It only chooses the cells, so it is not part
       of the signature.
+  backend_decomposition_max_d : mapping of str to mapping, default={}
+      The largest ``d`` a decomposition is fitted at in one margin backend's
+      cells, by backend and then decomposition; it tightens
+      ``decomposition_max_d`` for that backend alone.
+  n_max_d : mapping of int to int, default={}
+      The largest ``d`` a sample size runs at, by ``n``; a size left out runs
+      at every ``d``. It only chooses the cells, so it is not part of the
+      signature.
+  trainings : mapping of str to str, default={}
+      The training a decomposition's mixture is fitted with in every cell, by
+      decomposition, named among the runner's ``TRAININGS``; one left out is
+      fitted with its default training. Its arm is labeled
+      ``<decomposition>-<training>``, as an arm added later with that
+      training is, and is fitted in the same process as the cell's other
+      arms.
   k_max : int, default=5
       Members of each decomposition's mixture; a chain has at most ``d!``.
       Every member's test log-densities are stored, so the mixture of the
@@ -573,6 +588,11 @@ class StudyConfig:
   decompositions: tuple[Decomposition, ...] = ("chain", "vine")
   decomposition_max_d: Mapping[str, int] = field(default_factory=dict)
   backend_max_d: Mapping[str, int] = field(default_factory=dict)
+  backend_decomposition_max_d: Mapping[str, Mapping[str, int]] = field(
+    default_factory=dict
+  )
+  n_max_d: Mapping[int, int] = field(default_factory=dict)
+  trainings: Mapping[str, str] = field(default_factory=dict)
   k_max: int = 5
   independence: bool = True
   references: tuple[Reference, ...] = ()
@@ -632,6 +652,7 @@ class StudyConfig:
       )
     for value in self.decomposition_max_d.values():
       _positive("decomposition_max_d", value, 2)
+    self._check_trainings()
     if self.references:
       _subset("references", self.references, REFERENCES)
       if "unconditional" not in self.settings:
@@ -673,9 +694,39 @@ class StudyConfig:
       "decomposition_max_d",
       MappingProxyType(dict(self.decomposition_max_d)),
     )
+    for name in ("backend_max_d", "n_max_d", "trainings"):
+      object.__setattr__(
+        self, name, MappingProxyType(dict(getattr(self, name)))
+      )
     object.__setattr__(
-      self, "backend_max_d", MappingProxyType(dict(self.backend_max_d))
+      self,
+      "backend_decomposition_max_d",
+      MappingProxyType(
+        {
+          backend: MappingProxyType(dict(caps))
+          for backend, caps in self.backend_decomposition_max_d.items()
+        }
+      ),
     )
+
+  def _check_trainings(self) -> None:
+    """Refuse a training for a decomposition the study does not fit.
+
+    Whether the name is registered is the runner's to say, as it holds
+    ``TRAININGS``; a run refuses an unregistered one before any cell.
+    """
+    stray = sorted(set(self.trainings) - set(self.decompositions))
+    if stray:
+      raise ValueError(
+        f"study.trainings must be keyed by the study's decompositions "
+        f"{list(self.decompositions)}; got {stray}"
+      )
+    for decomposition, training in self.trainings.items():
+      if not isinstance(training, str) or not training.isalnum():
+        raise ValueError(
+          f"study.trainings.{decomposition} must name a training, such as "
+          f"'folds10'; got {training!r}"
+        )
 
   def _check_backends(self) -> None:
     """Refuse an unknown backend, one no setting uses, or stray kwargs."""
@@ -721,6 +772,34 @@ class StudyConfig:
           f"study.backend_max_d must leave {name!r} at least one d, so "
           f"its cap must be >= min(d) = {min(self.dims)}; got {value}; "
           "drop the backend instead"
+        )
+    unknown = sorted(set(self.backend_decomposition_max_d) - set(self.backends))
+    if unknown:
+      raise ValueError(
+        f"study.backend_decomposition_max_d must be keyed by the study's "
+        f"backends {list(self.backends)}; got the unknown {unknown}"
+      )
+    for name, caps in self.backend_decomposition_max_d.items():
+      stray = sorted(set(caps) - set(DECOMPOSITIONS))
+      if stray:
+        raise ValueError(
+          f"study.backend_decomposition_max_d.{name} must be keyed by "
+          f"{list(DECOMPOSITIONS)}; got the unknown {stray}"
+        )
+      for value in caps.values():
+        _positive("backend_decomposition_max_d", value, 2)
+    unknown = sorted(set(self.n_max_d) - set(self.ns))
+    if unknown:
+      raise ValueError(
+        f"study.n_max_d must be keyed by the study's n {list(self.ns)}; got "
+        f"the unknown {unknown}"
+      )
+    for n, value in self.n_max_d.items():
+      _positive("n_max_d", value, 2)
+      if value < min(self.dims):
+        raise ValueError(
+          f"study.n_max_d must leave n={n} at least one d, so its cap must "
+          f"be >= min(d) = {min(self.dims)}; got {value}; drop the n instead"
         )
 
   def _check_noise_feature_seed(self) -> None:
@@ -863,22 +942,31 @@ class StudyConfig:
     """
     return tuple(b for b in self.backends if d <= self.backend_max_d.get(b, d))
 
-  def decompositions_at(self, d: int) -> tuple[Decomposition, ...]:
+  def decompositions_at(
+    self, d: int, backend: str | None = None
+  ) -> tuple[Decomposition, ...]:
     """The decompositions fitted at dimension ``d``.
 
     Parameters
     ----------
     d : int
         The number of variables.
+    backend : str, or None, default=None
+        The cell's margin backend, whose
+        :attr:`backend_decomposition_max_d` caps apply too.
 
     Returns
     -------
     tuple of str
         :attr:`decompositions` without those whose
-        :attr:`decomposition_max_d` is below ``d``.
+        :attr:`decomposition_max_d`, or ``backend``'s own cap, is below
+        ``d``.
     """
+    caps = self.backend_decomposition_max_d.get(backend or "", {})
     return tuple(
-      g for g in self.decompositions if d <= self.decomposition_max_d.get(g, d)
+      g
+      for g in self.decompositions
+      if d <= self.decomposition_max_d.get(g, d) and d <= caps.get(g, d)
     )
 
   def copula_backends_for(self, backend: str) -> tuple[str, ...]:
@@ -954,6 +1042,7 @@ class StudyConfig:
       for dgp in self.dgps
       for d in self.dims
       for n in self.ns
+      if d <= self.n_max_d.get(n, d)
       for backend in self.backends_at(d)
       if setting in _serves(backend)
       for folds in self.pit_folds
@@ -984,6 +1073,7 @@ class StudyConfig:
       for dgp in self.dgps
       for d in self.dims
       for n in self.ns
+      if d <= self.n_max_d.get(n, d)
       for backend in self.backends_at(d)
       for length in spec.context_lengths
       for levels in spec.native_levels
@@ -1067,12 +1157,18 @@ class StudyConfig:
         }
       ),
     }
-    # Each enters only when set, so a study that leaves both out keeps the
+    # Each enters only when set, so a study that leaves them out keeps the
     # signature its checkpoints were written under.
     if self.seed_root != self.name:
       payload["seed_name"] = self.seed_root
     if self.noise_feature_seed is not None:
       payload["noise_feature_seed"] = self.noise_feature_seed
+    if self.backend_decomposition_max_d:
+      payload["backend_decomposition_max_d"] = {
+        k: dict(v) for k, v in self.backend_decomposition_max_d.items()
+      }
+    if self.trainings:
+      payload["trainings"] = dict(self.trainings)
     return _digest(payload)
 
   def _forecasting_echo(self) -> dict[str, object] | None:
@@ -1111,6 +1207,11 @@ class StudyConfig:
       "decompositions": list(self.decompositions),
       "decomposition_max_d": dict(self.decomposition_max_d),
       "backend_max_d": dict(self.backend_max_d),
+      "backend_decomposition_max_d": {
+        k: dict(v) for k, v in self.backend_decomposition_max_d.items()
+      },
+      "n_max_d": {str(n): d for n, d in self.n_max_d.items()},
+      "trainings": dict(self.trainings),
       "k_max": self.k_max,
       "independence": self.independence,
       "references": list(self.references),
@@ -1179,6 +1280,9 @@ _TABLE_KEYS: tuple[str, ...] = (
   "backend_kwargs",
   "decomposition_max_d",
   "backend_max_d",
+  "backend_decomposition_max_d",
+  "n_max_d",
+  "trainings",
   "reference",
 )
 _REQUIRED: tuple[str, ...] = (
@@ -1198,6 +1302,16 @@ def _table(value: object, name: str) -> Mapping[str, Any]:
   if not isinstance(value, Mapping):
     raise TypeError(f"{name} must be a table; got {type(value).__name__}")
   return cast("Mapping[str, Any]", value)
+
+
+def _n_keyed(table: Mapping[str, Any], name: str) -> dict[int, int]:
+  """A TOML table keyed by sample sizes, which TOML spells as strings."""
+  out: dict[int, int] = {}
+  for key, value in table.items():
+    if not key.isdigit():
+      raise ValueError(f"{name} must be keyed by sample sizes; got {key!r}")
+    out[int(key)] = value
+  return out
 
 
 def _refuse_unknown(
@@ -1332,6 +1446,20 @@ def load_study(path: str | Path) -> StudyConfig:
   )
   fields["backend_max_d"] = dict(
     _table(study.get("backend_max_d", {}), "study.backend_max_d")
+  )
+  caps = _table(
+    study.get("backend_decomposition_max_d", {}),
+    "study.backend_decomposition_max_d",
+  )
+  fields["backend_decomposition_max_d"] = {
+    name: dict(_table(v, f"study.backend_decomposition_max_d.{name}"))
+    for name, v in caps.items()
+  }
+  fields["n_max_d"] = _n_keyed(
+    _table(study.get("n_max_d", {}), "study.n_max_d"), "study.n_max_d"
+  )
+  fields["trainings"] = dict(
+    _table(study.get("trainings", {}), "study.trainings")
   )
   if "forecasting" in study:
     fields["forecasting"] = _parse_forecasting(study["forecasting"])

@@ -326,6 +326,121 @@ def test_a_decomposition_stops_at_its_largest_d(
   assert config.decompositions_at(50) == ("chain",)
 
 
+def _capped(**changes: object) -> StudyConfig:
+  base = StudyConfig(
+    name="cap",
+    settings=("iid",),
+    dims=(5, 10, 20),
+    ns=(500, 1000),
+    reps=1,
+    backends=("tabpfn-quantiles", "tabicl"),
+    dgps=(DgpSpec("a", "A"),),
+  )
+  return replace(base, **changes)
+
+
+def test_a_backends_own_decomposition_cap_drops_that_backends_vine_alone() -> (
+  None
+):
+  """A vine capped for one backend must stop there and nowhere else.
+
+  The cost study fits TabICL's vine to d = 10 and TabPFN's to d = 20; a cap
+  that reached the other backend, or the chain, would drop cells the plan
+  times. Set, it is part of what a cell computes and enters the signature;
+  left out, it must not, or every finished study would refuse its resume.
+  """
+  config = _capped(backend_decomposition_max_d={"tabicl": {"vine": 10}})
+  assert config.decompositions_at(20, "tabicl") == ("chain",)
+  assert config.decompositions_at(10, "tabicl") == ("chain", "vine")
+  assert config.decompositions_at(20, "tabpfn-quantiles") == ("chain", "vine")
+  assert config.decompositions_at(20) == ("chain", "vine")
+  both = replace(config, decomposition_max_d={"vine": 5})
+  assert both.decompositions_at(10, "tabpfn-quantiles") == ("chain",)
+  plain = _capped()
+  assert config.signature(0) != plain.signature(0)
+  assert replace(config, backend_decomposition_max_d={}).signature(
+    0
+  ) == plain.signature(0)
+  with pytest.raises(ValueError, match="keyed by the study's backends"):
+    _capped(backend_decomposition_max_d={"nori": {"vine": 10}})
+  with pytest.raises(ValueError, match="keyed by"):
+    _capped(backend_decomposition_max_d={"tabicl": {"tree": 10}})
+
+
+def test_a_sample_sizes_cap_forms_no_cell_above_it_and_keeps_the_signature() -> (
+  None
+):
+  """An ``n`` capped at a dimension must form no cell above it.
+
+  The cost study runs n = 500 and 2000 at d <= 10 only; a cap that formed
+  their larger cells would spend the budget on cells the plan leaves out.
+  It chooses cells, as ``backend_max_d`` does, so it must stay out of the
+  signature.
+  """
+  config = _capped(n_max_d={500: 10})
+  assert sorted({(c.d, c.n) for c in config.cells()}) == [
+    (5, 500),
+    (5, 1000),
+    (10, 500),
+    (10, 1000),
+    (20, 1000),
+  ]
+  assert config.signature(0) == _capped().signature(0)
+  with pytest.raises(ValueError, match="keyed by the study's n"):
+    _capped(n_max_d={2000: 10})
+  with pytest.raises(ValueError, match="at least one d"):
+    _capped(n_max_d={500: 4})
+
+
+def test_a_training_names_a_decomposition_and_enters_the_signature_when_set(
+  tmp_path: Path, register_hermetic_backends: None
+) -> None:
+  """A decomposition's training must be read, checked, and hashed when set.
+
+  A cell whose vine is fitted with ten folds computes another arm than one
+  fitted with five, so a run must not resume the other's cells; and a study
+  that sets none must keep the signature its checkpoints were written under.
+  """
+  plain = load_study(_write(tmp_path))
+  trained = load_study(_write(tmp_path, 'trainings = { vine = "folds10" }'))
+  assert dict(trained.trainings) == {"vine": "folds10"}
+  assert plain.trainings == {}
+  assert trained.signature(1) != plain.signature(1)
+  with pytest.raises(ValueError, match="keyed by the study's decompositions"):
+    replace(plain, decompositions=("chain",), trainings={"vine": "folds10"})
+  with pytest.raises(ValueError, match="must name a training"):
+    replace(plain, trainings={"vine": "ten folds"})
+
+
+def test_s5_runs_the_plans_grid() -> None:
+  """S5 must time the cells the plan budgets, and those alone.
+
+  The plan: TabPFN's chain to d = 50 and vine to d = 20; TabICL's and Nori's
+  chain to d = 20 and vine to d = 10; n = 1000 everywhere and n = 500 and
+  2000 at d <= 10; 2^13 test points; the vine with its adopted ten-fold
+  training. A grid wider than that would overrun the GPU-hours accepted
+  for it, and a narrower one would leave a figure's point unmeasured.
+  """
+  config = load_study(_ROOT / "configs" / "study_s5.toml")
+  assert config.test_points == 2**13
+  assert dict(config.trainings) == {"vine": "folds10"}
+  chain_max = {"tabpfn-quantiles": 50, "tabicl": 20, "nori": 20}
+  vine_max = {"tabpfn-quantiles": 20, "tabicl": 10, "nori": 10}
+  expected = {
+    (backend, d, n)
+    for backend, top in chain_max.items()
+    for d in (5, 10, 20, 50)
+    if d <= top
+    for n in ((500, 1000, 2000) if d <= 10 else (1000,))
+  }
+  cells = config.cells()
+  assert {(c.backend, c.d, c.n) for c in cells} == expected
+  assert len(cells) == len(expected) == 22
+  for cell in cells:
+    vine = ("vine",) if cell.d <= vine_max[cell.backend] else ()
+    assert config.decompositions_at(cell.d, cell.backend) == ("chain", *vine)
+
+
 def test_the_tll_reference_is_an_arm_not_a_cell(
   register_hermetic_backends: None,
 ) -> None:

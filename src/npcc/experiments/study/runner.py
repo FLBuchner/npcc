@@ -154,12 +154,14 @@ __all__ = [
   "add_arms",
   "cell_seeds",
   "check_dgps",
+  "check_trainings",
   "compute_cell",
   "copula_controls",
   "draw_series",
   "draw_truth",
   "fit_cell",
   "member_seed",
+  "mixture_arms",
   "paired_summary",
   "parse_arm",
   "pending_arms",
@@ -1386,6 +1388,45 @@ def _fit_arm(
   return arms
 
 
+def mixture_arms(config: StudyConfig, cell: Cell) -> list[ArmSpec]:
+  """The mixture arms a full run fits in a cell, in the order it fits them.
+
+  Parameters
+  ----------
+  config : StudyConfig
+      The study; its :attr:`~StudyConfig.trainings` name each
+      decomposition's training.
+  cell : Cell
+      The cell, whose dimension and margin backend cap the decompositions.
+
+  Returns
+  -------
+  list of ArmSpec
+      One arm per decomposition fitted at the cell's ``d``.
+  """
+  return [
+    ArmSpec(g, config.trainings.get(g))
+    for g in config.decompositions_at(cell.d, cell.backend)
+  ]
+
+
+def check_trainings(config: StudyConfig) -> None:
+  """Refuse a study whose trainings the runner does not register.
+
+  Parameters
+  ----------
+  config : StudyConfig
+      The study.
+
+  Raises
+  ------
+  ValueError
+      If a training is not a key of :data:`TRAININGS`.
+  """
+  for decomposition, training in config.trainings.items():
+    ArmSpec(decomposition, training)
+
+
 def _fit_arms(
   fitted: FittedCell,
   config: StudyConfig,
@@ -1399,9 +1440,8 @@ def _fit_arms(
   whichever mixture arms are skipped.
   """
   cell = fitted.cell
-  for decomposition in config.decompositions_at(cell.d):
-    spec = ArmSpec(decomposition)
-    if decomposition in skip:
+  for spec in mixture_arms(config, cell):
+    if spec.decomposition in skip:
       fitted.pending.append(spec)
       continue
     fitted.arms.extend(_fit_arm(fitted, config, base_seed, spec))
@@ -1952,7 +1992,7 @@ def _arm_order(config: StudyConfig, cell: Cell) -> list[tuple[str, str]]:
   """A cell's arms, (decomposition, copula backend), in a full run's order."""
   backends = config.copula_backends_for(cell.backend)
   order: list[tuple[str, str]] = [
-    (g, b) for g in config.decompositions_at(cell.d) for b in backends
+    (spec.label, b) for spec in mixture_arms(config, cell) for b in backends
   ]
   if cell.setting == "unconditional" and TLL in config.references:
     order.append(("vine", TLL))
@@ -2403,6 +2443,7 @@ def run_study(
       Seconds spent computing the pending cells.
   """
   check_dgps(config, truths)
+  check_trainings(config)
   if run.device is None and config.device is not None:
     run = replace(run, device=config.device)
   if resume and (run.out / "manifest.json").exists():

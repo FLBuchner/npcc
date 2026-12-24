@@ -435,6 +435,42 @@ def test_a_variant_with_its_own_h_folds_leaves_u_and_the_chain_alone(
   assert set(mine["settings"]) == {'{"pit_folds": 2}'}
 
 
+@pytest.mark.usefixtures("noisy")
+def test_a_studys_training_fits_the_arm_an_added_training_would(
+  tmp_path: Path, training: str
+) -> None:
+  """A vine trained in a full run must be the vine added later with it.
+
+  S5 fits the adopted training beside the chain in one process, so both
+  arms are timed after the margins have loaded the model. Its rows must be
+  the ones an arm added with that training holds, under the same label;
+  otherwise the cost study would time an arm the accuracy studies never
+  scored.
+  """
+  config = _config(trainings={"vine": training})
+  label = f"vine-{training}"
+  tables = _run(config, tmp_path / "joint")
+  _run(config, tmp_path / "skip", skip=("vine",))
+  assert _add(config, tmp_path / "skip") == 2
+  _assert_same_cells(tmp_path / "joint", tmp_path / "skip")
+  members = tables["members"]
+  mixtures = set(
+    members.loc[members["copula_backend"] != "tll", "decomposition"]
+  )
+  assert label in mixtures
+  assert "vine" not in mixtures
+  timing = tables["timing"]
+  fits = timing[timing["step"] == "copula_fit"]
+  assert {"chain", label} <= set(fits["decomposition"])
+  for cell in _cells(tmp_path / "joint"):
+    arms = pd.read_csv(cell / "arms.csv")
+    mine = arms[arms["decomposition"] == label]
+    assert set(mine["status"]) == {"done"}
+    assert not mine["added"].any()
+  with pytest.raises(ValueError, match="training must be one of"):
+    _run(replace(config, trainings={"vine": "folds3"}), tmp_path / "bad")
+
+
 @pytest.mark.parametrize(("name", "folds"), [("folds10", 10), ("folds20", 20)])
 def test_a_fold_training_overrides_the_copula_folds_alone(
   name: str, folds: int
