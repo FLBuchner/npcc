@@ -48,6 +48,7 @@ from npcc import (
 from npcc.experiments.application.derived import derive
 from npcc.experiments.application.series import DERIVED, MODELED
 from npcc.experiments.scores import crps_quantiles
+from npcc.experiments.study._recal import RecalibratedIndependence
 from npcc.experiments.study.runner import _draw_structures
 
 if TYPE_CHECKING:
@@ -106,6 +107,9 @@ _D = len(MODELED)
 ARMS = ("vine-mixture", "vine", "chain-mixture", "chain", "independence")
 #: The arms drawn from; the single members have their log score only.
 SAMPLED = ("vine-mixture", "chain-mixture", "independence")
+#: The recalibrated independence copula: an arm a finished cell is given
+#: later, from its stored PITs, with its log score only.
+RECAL = "recal"
 #: How far inside the unit interval a common uniform is kept.
 _LEVEL_EPS = 1e-10
 
@@ -376,6 +380,46 @@ def copula_logs(
     logs[name] = to_numpy(mixture.fitted_logpdf())
     logs[name.removesuffix("-mixture")] = members[name][0]
   return logs, members
+
+
+def fit_recal(
+  series: DailySeries, u: np.ndarray, device: str, timer: StepTimer
+) -> np.ndarray:
+  """Fit the recalibrated independence copula and read its log densities.
+
+  Its ``d`` factors are chain factors -- the controls of
+  :func:`copula_controls`, fitted on the whole series once, as
+  :func:`fit_mixtures` fits the chain-rule mixture -- each regressing one
+  PIT on the covariates the chain factors read beside their copula scores,
+  :meth:`~npcc.experiments.application.series.DailySeries.features`, and
+  on no copula score (:class:`~npcc.experiments.study._recal.
+  RecalibratedIndependence`).
+
+  Parameters
+  ----------
+  series : DailySeries
+      The station.
+  u : numpy.ndarray, shape (T, d)
+      The copula data, from :func:`copula_data`.
+  device : str
+      The device of every forecaster.
+  timer : StepTimer
+      Receives the fit, as one ``copula_fit`` step of ``d`` regressions.
+
+  Returns
+  -------
+  numpy.ndarray, shape (T,)
+      The prequential copula log density at every row, NaN where a factor
+      has no forecast.
+  """
+  controls = copula_controls(series.cfg, series.context_length, device)
+  data = _torch(u, device)
+  x = _torch(series.features(), device)
+  recal = RecalibratedIndependence(_D, device=device)
+  with timer.step("copula_fit", decomposition=RECAL, k=1, regressions=_D):
+    recal.fit(data, controls, x=x)
+    log = recal.fitted_logpdf()
+  return to_numpy(log)
 
 
 def scored_issues(series: DailySeries) -> np.ndarray:

@@ -12,6 +12,11 @@ margins' PITs and log densities at every row and the test quantiles),
 ``logs.npz`` (every arm's and every member's copula log density at every
 row) and, with ``save_draws``, ``draws.npz`` (each sampled arm's draws on
 all five scales at every scored issue).
+
+The recalibrated independence copula, ``"recal"``, is not fitted with the
+other arms: :func:`add_arms` adds it to every finished cell, fitted on the
+PITs the cell stored, so a run that has finished gains it without fitting a
+margin again.
 """
 
 from __future__ import annotations
@@ -26,7 +31,15 @@ import numpy as np
 import pandas as pd
 import torch
 
-from npcc.experiments._study import release_gpu, sorted_frame, sweep
+from npcc.experiments._study import (
+  guard_manifest,
+  read_table,
+  release_gpu,
+  replace_file,
+  sorted_frame,
+  sweep,
+  write_table,
+)
 from npcc.experiments.application.data import (
   data_sha256,
   file_sha256,
@@ -36,11 +49,13 @@ from npcc.experiments.application.data import (
 )
 from npcc.experiments.application.forecast import (
   ARMS,
+  RECAL,
   SAMPLED,
   copula_data,
   copula_logs,
   fit_margins,
   fit_mixtures,
+  fit_recal,
   inverse_margins,
   marginal_rows,
   scored_issues,
@@ -63,6 +78,8 @@ Rows = list[dict[str, object]]
 
 #: The row tables every cell produces, in order.
 TABLES = ("log_scores", "draw_scores", "margins", "members", "timing")
+#: The arms :func:`add_arms` adds to a finished cell.
+ADDABLE = (RECAL,)
 _ORDER = {
   "log_scores": ["station", "context_length", "issue", "arm"],
   "draw_scores": ["station", "context_length", "issue", "arm"],
@@ -422,6 +439,215 @@ def run_application(
     for name, frame in zip(TABLES, frames, strict=True)
   }
   return tables, wall
+
+
+def _save_npz(path: Path, arrays: dict[str, np.ndarray]) -> None:
+  """Write ``arrays`` to ``path`` whole, as :func:`replace_file` does."""
+
+  def write(partial: Path) -> None:
+    # Through a handle: given a path, `np.savez` appends `.npz` to a name
+    # that lacks it, and the partial file's does.
+    with partial.open("wb") as f:
+      np.savez(f, allow_pickle=False, **arrays)
+
+  replace_file(path, write)
+
+
+def add_arm(
+  cell: Cell,
+  cfg: ApplicationConfig,
+  arm: str,
+  *,
+  device: str,
+  cell_dir: Path,
+  fmt: str,
+) -> bool:
+  """Fit one arm on a finished cell's stored PITs and add its log scores.
+
+  The arm sees what the cell's chain-rule mixture saw: the margins' PITs
+  stored in ``predictions.npz``, through :func:`copula_data`, and the
+  station's covariates; no margin is fitted again and nothing is drawn.
+  Its log score at each test issue adds the stored margin log densities, as
+  every other arm's does. Its log density at every row goes into
+  ``logs.npz``, its fit into ``timing`` and its log scores into
+  ``log_scores``, written last: a cell holds the arm once that table holds
+  its rows, and an interrupted attempt is started again, replacing what it
+  wrote.
+
+  Parameters
+  ----------
+  cell : Cell
+      The cell.
+  cfg : ApplicationConfig
+      The settings the cell was computed under.
+  arm : str
+      One of :data:`ADDABLE`.
+  device : str
+      The device of every forecaster.
+  cell_dir : pathlib.Path
+      The cell's folder, holding its ``DONE`` marker.
+  fmt : str
+      The format of the cell's tables, ``"parquet"`` or ``"csv"``.
+
+  Returns
+  -------
+  bool
+      Whether the arm was added; ``False`` when the cell held it already.
+
+  Raises
+  ------
+  ValueError
+      If ``arm`` is not addable, the cell stored no PITs, its stored issues
+      are not the station's, or the arm has no finite copula density at a
+      test issue.
+  """
+  if arm not in ADDABLE:
+    raise ValueError(f"arm must be one of {ADDABLE}; got {arm!r}")
+  scores = read_table(cell_dir / "log_scores", fmt)
+  if not scores.empty and (scores["arm"] == arm).any():
+    return False
+  predictions = cell_dir / "predictions.npz"
+  if not predictions.is_file():
+    raise ValueError(
+      f"cell {cell.key} must hold predictions.npz, the margins' PITs, for "
+      f"the {arm} arm to be added; got none in {cell_dir}. Compute the cell "
+      "again, or leave its station out with --stations."
+    )
+  with np.load(predictions) as stored:
+    issue, test = stored["issue"], stored["test"]
+    pits, logpdf = stored["pits"], stored["logpdf"]
+  series = load_series(cfg, cell)
+  if not (
+    np.array_equal(issue, series.issue) and np.array_equal(test, series.test)
+  ):
+    raise ValueError(
+      f"cell {cell.key} must have stored the issues and test rows of its "
+      f"station under these settings; got {len(issue)} issues against "
+      f"{len(series.issue)}. Add the arm with the configuration the run was "
+      "computed under."
+    )
+  timer = StepTimer(
+    torch.device(device),
+    {
+      "station": cell.station,
+      "context_length": cell.context_length,
+      "backend": cfg.backend,
+    },
+  )
+  log = fit_recal(series, copula_data(pits), device, timer)
+  _log_steps(cell, timer, 0)
+  tests = np.flatnonzero(test)
+  if not np.isfinite(log[tests]).all():
+    raise ValueError(
+      f"The {arm} copula must have a finite density at every test issue; "
+      "check the warm-up with the preflight stage"
+    )
+  with np.load(cell_dir / "logs.npz") as stored:
+    logs = {k: stored[k] for k in stored.files}
+  _save_npz(cell_dir / "logs.npz", {**logs, arm: log})
+  timing = read_table(cell_dir / "timing", fmt)
+  if not timing.empty:
+    timing = timing[timing["decomposition"] != arm]
+  frame = pd.DataFrame(timer.rows)
+  write_table(
+    pd.concat([timing, frame], ignore_index=True), cell_dir / "timing", fmt
+  )
+  rows = pd.DataFrame(
+    {
+      "station": cell.station,
+      "context_length": cell.context_length,
+      "issue": issue[tests],
+      "arm": arm,
+      "joint_nll": joint_nll(log[tests], logpdf[tests]),
+    }
+  )
+  write_table(
+    pd.concat([scores, rows], ignore_index=True), cell_dir / "log_scores", fmt
+  )
+  release_gpu()
+  return True
+
+
+def add_arms(
+  cfg: ApplicationConfig,
+  run: RunConfig,
+  arms: tuple[str, ...] = ADDABLE,
+  *,
+  stations: tuple[int, ...] | None = None,
+) -> int:
+  """Add arms to every finished cell that lacks them, from its stored PITs.
+
+  A cell is finished once its ``DONE`` marker is written; an unfinished one
+  is left to the run. Every finished cell that lacks an arm must hold
+  ``predictions.npz``, which is checked before anything is fitted, so a
+  run computed before the PITs were stored is refused whole. A cell that
+  holds an arm is left alone, so a call that stopped is resumed by calling
+  it again. The run's signature is checked, never written: adding an arm
+  changes no setting a cell was computed under. ``run.shard`` splits the
+  cells as :func:`run_application` splits them.
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings the run was computed under.
+  run : RunConfig
+      The run folder, format, device and shard.
+  arms : tuple of str, default=ADDABLE
+      The arms to add, from :data:`ADDABLE`.
+  stations : tuple of int, optional
+      The stations; as in :func:`application_cells`.
+
+  Returns
+  -------
+  int
+      The number of arms added, over cells.
+
+  Raises
+  ------
+  ValueError
+      If an arm is not addable, the run folder holds no manifest or one of
+      another signature, or a finished cell lacking an arm holds no
+      ``predictions.npz``.
+  """
+  unknown = [a for a in arms if a not in ADDABLE]
+  if unknown:
+    raise ValueError(f"arms must be among {ADDABLE}; got {unknown}")
+  if not (run.out / "manifest.json").is_file():
+    raise ValueError(
+      f"add_arms must find the run's manifest.json in {run.out}; got none. "
+      "Point --out at a run folder."
+    )
+  guard_manifest(run.out, signature(cfg), study="application", resume=True)
+  device = run.device or cfg.device
+  cells = application_cells(cfg, stations)
+  if run.shard is not None:
+    index, count = run.shard
+    cells = [c for position, c in enumerate(cells) if position % count == index]
+  jobs: list[tuple[Cell, Path, list[str]]] = []
+  for cell in cells:
+    cell_dir = run.out / "cells" / cell.key
+    if not (cell_dir / "DONE").exists():
+      continue
+    scores = read_table(cell_dir / "log_scores", run.fmt)
+    held = set() if scores.empty else set(scores["arm"])
+    todo = [a for a in arms if a not in held]
+    if todo:
+      jobs.append((cell, cell_dir, todo))
+  unstored = [c.key for c, d, _ in jobs if not (d / "predictions.npz").exists()]
+  if unstored:
+    raise ValueError(
+      f"add_arms must find predictions.npz in every cell it adds an arm to; "
+      f"got {len(unstored)} cells without it, such as {unstored[0]}. "
+      "Compute them again, or leave their stations out with --stations."
+    )
+  added = 0
+  for cell, cell_dir, todo in jobs:
+    for arm in todo:
+      added += add_arm(
+        cell, cfg, arm, device=device, cell_dir=cell_dir, fmt=run.fmt
+      )
+      logger.info("arm %s added to cell %s", arm, cell.key)
+  return added
 
 
 def summarize_timing(timing: pd.DataFrame) -> pd.DataFrame:

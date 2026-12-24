@@ -29,6 +29,7 @@ from npcc.experiments.application.derived import (
 from npcc.experiments.application.forecast import (
   ARMS,
   MARGINS,
+  RECAL,
   SAMPLED,
   Margins,
   common_uniforms,
@@ -51,7 +52,9 @@ from npcc.experiments.application.series import (
   cap_humidity,
   daily_series,
 )
+from npcc.experiments.scores import joint_nll
 from npcc.experiments.study import runner as study_runner
+from npcc.experiments.study._recal import RecalibratedIndependence
 from npcc.experiments.study._timing import StepTimer
 from npcc.experiments.study.config import load_study, native_table_config
 from tests.conftest import ARForecaster, normal_quantiles
@@ -623,3 +626,112 @@ def test_a_short_warmup_is_refused_before_fitting(
   with pytest.raises(ValueError, match="second-tree PITs"):
     cli.main(["preflight", "--config", str(config)])
   assert not calls
+
+
+def test_an_added_recal_arm_is_the_arm_fitted_directly(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """The recal arm added to a finished cell must be the one a direct fit gives.
+
+  Fitted from the stored PITs, it must equal
+  :class:`RecalibratedIndependence` fitted on the copula data the mixtures
+  saw, under their controls and covariates, and scored on the stored
+  margins: an arm fitted on other inputs -- the raw PITs, the copula scores
+  among its features, other controls -- or scored without the margins would
+  differ. No margin may be fitted again, the five fitted arms' rows must not
+  move, and the collected tables must carry the sixth arm into the paired
+  summary.
+  """
+  out = _run(config, "--context-lengths", "8")
+  cell = out / "cells" / "s000_L8"
+  before = pd.read_parquet(cell / "log_scores.parquet")
+  n = len(calls)
+  _run(config, "--context-lengths", "8", "--add-arm", RECAL)
+  # Three factors fitted once each; each margin's fit and quantiles are not.
+  assert 0 < len(calls) - n < n
+  cfg = load_config(config)
+  series = load_series(cfg, Cell(0, 8))
+  margins = fit_margins(series, "cpu", _timer())
+  recal = RecalibratedIndependence(3, device="cpu").fit(
+    torch.as_tensor(copula_data(margins.pits)),
+    copula_controls(cfg, 8, "cpu"),
+    x=torch.as_tensor(series.features()),
+  )
+  log = to_numpy(recal.fitted_logpdf())
+  tests = np.flatnonzero(series.test)
+  with np.load(cell / "logs.npz") as logs:
+    np.testing.assert_allclose(logs[RECAL], log)
+  added = pd.read_parquet(cell / "log_scores.parquet")
+  pd.testing.assert_frame_equal(added.iloc[: len(before)], before)
+  mine = added[added["arm"] == RECAL]
+  np.testing.assert_allclose(
+    mine["joint_nll"], joint_nll(log[tests], margins.logpdf[tests])
+  )
+  np.testing.assert_array_equal(mine["issue"], series.issue[tests])
+
+  _run(config, "--context-lengths", "8", "--resume")
+  scores = pd.read_parquet(out / "log_scores.parquet")
+  assert set(scores["arm"]) == {*ARMS, RECAL}
+  assert len(scores) == _N_TEST * (len(ARMS) + 1)
+  paired = pd.read_parquet(out / "summary_paired.parquet")
+  assert RECAL in set(paired.loc[paired["score"] == "joint_nll", "reference"])
+  assert RECAL not in set(
+    paired.loc[paired["score"] != "joint_nll", "reference"]
+  )
+  timing = pd.read_parquet(out / "timing.parquet")
+  assert (timing["decomposition"] == RECAL).sum() == 1
+
+
+def test_adding_an_arm_twice_fits_nothing(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """A cell that holds the recal arm must be left alone, its manifest too.
+
+  An array task restarted over cells it finished would otherwise fit the arm
+  again and write its rows twice, and a manifest rewritten by the add would
+  change the signature a later ``--resume`` checks.
+  """
+  out = _run(config, "--context-lengths", "8")
+  manifest = (out / "manifest.json").read_text()
+  _run(config, "--context-lengths", "8", "--add-arm", RECAL)
+  cell = out / "cells" / "s000_L8"
+  scores = pd.read_parquet(cell / "log_scores.parquet")
+  timing = pd.read_parquet(cell / "timing.parquet")
+  n = len(calls)
+  _run(config, "--context-lengths", "8", "--add-arm", RECAL)
+  assert len(calls) == n
+  pd.testing.assert_frame_equal(
+    pd.read_parquet(cell / "log_scores.parquet"), scores
+  )
+  pd.testing.assert_frame_equal(
+    pd.read_parquet(cell / "timing.parquet"), timing
+  )
+  assert (out / "manifest.json").read_text() == manifest
+
+
+def test_an_arm_is_added_to_finished_cells_with_stored_pits(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """A finished cell without ``predictions.npz`` must be refused before fitting.
+
+  Without the stored PITs the arm could only be fitted on margins fitted
+  again, which on a GPU are not the margins the other arms were scored on;
+  the refusal must come before any cell is fitted, so a run is not left
+  with the arm in some cells and not others. An unfinished cell is the
+  run's and is passed over, and a folder that is not a run is refused.
+  """
+  out = _run(config)
+  (out / "cells" / "s000_L8" / "predictions.npz").unlink()
+  n = len(calls)
+  with pytest.raises(ValueError, match=r"predictions\.npz.*s000_L8"):
+    _run(config, "--add-arm", RECAL)
+  assert len(calls) == n
+  assert not (
+    pd.read_parquet(out / "cells" / "s000_L6" / "log_scores.parquet")["arm"]
+    == RECAL
+  ).any()
+  (out / "cells" / "s000_L8" / "DONE").unlink()
+  _run(config, "--add-arm", RECAL)
+  assert len(calls) > n
+  with pytest.raises(ValueError, match=r"manifest\.json"):
+    _run(config, "--add-arm", RECAL, folder="elsewhere")

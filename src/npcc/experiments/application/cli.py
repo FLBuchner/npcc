@@ -6,6 +6,13 @@ data and warm-up and fits nothing; ``run`` sweeps the cells
 writes the collected tables, their summaries and an echo of the resolved
 configuration to ``--out``. ``--backend`` replaces the configured backend,
 ``--stations`` and ``--context-lengths`` narrow the sweep.
+
+``run --add-arm recal`` adds the recalibrated independence copula to every
+finished cell of ``--out`` that lacks it, from the PITs the cell stored
+(:func:`~npcc.experiments.application.runner.add_arms`), and computes no
+other cell; ``--shard`` splits those cells too. The same command with
+``--resume`` and without ``--add-arm`` then writes the tables, the added arm
+among the others. The flag does not enter the run's signature.
 """
 
 from __future__ import annotations
@@ -20,6 +27,8 @@ from npcc.experiments._study import _shard, replace_text, start, write_tables
 from npcc.experiments.application.config import load_config
 from npcc.experiments.application.data import fetch_data
 from npcc.experiments.application.runner import (
+  ADDABLE,
+  add_arms,
   preflight,
   run_application,
   summarize_timing,
@@ -118,6 +127,19 @@ def build_parser() -> argparse.ArgumentParser:
     help="Reuse the finished cells in --out and run only the rest.",
   )
   run.add_argument(
+    "--add-arm",
+    action="append",
+    default=[],
+    choices=ADDABLE,
+    metavar="ARM",
+    help=(
+      f"Add this arm, one of {', '.join(ADDABLE)}, to every finished cell "
+      "of --out that lacks it, from the PITs the cell stored; computes no "
+      "other cell. Run again with --resume and without this flag to write "
+      "the tables."
+    ),
+  )
+  run.add_argument(
     "--gpu-mem-fraction",
     type=float,
     default=None,
@@ -176,6 +198,16 @@ def main(argv: list[str] | None = None) -> int:
     return 0
   args.base_seed = cfg.base_seed
   run = start(args)
+  if args.add_arm:
+    added = add_arms(
+      cfg, run, tuple(dict.fromkeys(args.add_arm)), stations=stations
+    )
+    logger.info(
+      "Added %d arms; run again with --resume and without --add-arm to "
+      "write the tables",
+      added,
+    )
+    return 0
   tables, wall = run_application(
     cfg, run, stations=stations, resume=args.resume
   )
