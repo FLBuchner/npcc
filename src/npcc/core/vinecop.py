@@ -613,7 +613,7 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     :meth:`~npcc.core.bicop.RosenblattBicop.pdf_by_direction`), so the vine's
     product of them is not normalized for ``d >= 3``. A product taking one
     direction per edge is, when the directions follow a valid order in which
-    the variables can be drawn: :meth:`simulate` and
+    the variables can be drawn: :meth:`sample` and
     :meth:`inverse_rosenblatt` invert every edge's first argument given its
     second, so the product of those directions,
     ``u_given_v.sum(dim=0)``, is the density of the vine's own draws.
@@ -704,7 +704,7 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     removal : sequence of int, or None, optional
         The variables, labeled as in :attr:`order`, in the order they are
         removed: the reverse of the order they are drawn in. ``None`` is the
-        order of :meth:`simulate`, which removes ``order[0]`` first.
+        order of :meth:`sample`, which removes ``order[0]`` first.
 
     Returns
     -------
@@ -750,7 +750,7 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
 
     A vine on the variables not yet removed has one edge in its last tree,
     and either of that edge's conditioned variables can be removed next.
-    :meth:`simulate` removes the one it draws last; this removes the one it
+    :meth:`sample` removes the one it draws last; this removes the one it
     draws first, then repeats on the vine that is left. It is a valid order
     for :meth:`peeling_directions`, and differs from the sampler's wherever
     the vine has a choice, so the product of its directions is a second

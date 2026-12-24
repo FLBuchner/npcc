@@ -37,24 +37,19 @@ def test_the_sampler_estimates_the_mass_a_grid_integrates(
   ratios, and the mass of every vine at d >= 10 would be misread; the
   control, whose mean is one by construction, is what shows it.
   """
-  rows = sampler_mass(members, 4000, seed=3)
-  by_member = {row["member"]: row for row in rows}
+  rows = sampler_mass(members, 4000, seed=3).set_index("member")
   grid = [grid_mass(member)[0] for member in members]
   for j, mass in enumerate(grid):
-    row = by_member[j]
-    assert abs(float(row["mass"]) - mass) < 4.0 * float(row["mass_se"])
-    assert abs(float(row["control"]) - 1.0) < 4.0 * float(row["control_se"])
-  mixture = by_member["mixture"]
+    row = rows.loc[str(j)]
+    assert abs(row["mass"] - mass) < 4.0 * row["mass_se"]
+    assert abs(row["control"] - 1.0) < 4.0 * row["control_se"]
+  mixture = rows.loc["mixture"]
   expected = sum(grid) / len(grid)
-  assert abs(float(mixture["mass"]) - expected) < 4.0 * float(
-    mixture["mass_se"]
-  )
-  assert abs(float(mixture["control"]) - 1.0) < 4.0 * float(
-    mixture["control_se"]
-  )
+  assert abs(mixture["mass"] - expected) < 4.0 * mixture["mass_se"]
+  assert abs(mixture["control"] - 1.0) < 4.0 * mixture["control_se"]
   # The averaged vines are far from normalized, so the test can tell.
-  assert abs(expected - 1.0) > 10.0 * float(mixture["mass_se"])
-  assert 0.0 < float(mixture["mass_ess_share"]) <= 1.0
+  assert abs(expected - 1.0) > 10.0 * mixture["mass_se"]
+  assert 0.0 < mixture["mass_ess_share"] <= 1.0
 
 
 def test_importance_row_survives_ratios_past_the_float_range() -> None:

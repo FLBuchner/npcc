@@ -2,7 +2,7 @@
 
 A :class:`~npcc.RosenblattBicop` averages its two Rosenblatt directions, so a
 vine of them is not normalized. Taking one direction per edge, along an
-order the variables can be drawn in, is; along the order of ``simulate`` it
+order the variables can be drawn in, is; along the order of ``sample`` it
 is the density of the vine's own draws. The pairs here are fitted with
 hermetic backends on features in the copula scale itself, so the two
 directions of every pair disagree.

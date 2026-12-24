@@ -26,6 +26,7 @@ import math
 from collections.abc import Sequence
 
 import numpy as np
+import pandas as pd
 import torch
 
 from npcc.core import RosenblattVinecop, mixture_log_density
@@ -70,7 +71,7 @@ def sampler_mass(
   *,
   x: torch.Tensor | None = None,
   seed: int = 0,
-) -> list[dict[str, object]]:
+) -> pd.DataFrame:
   """The averaged vine's mass, from ``m`` draws of its own sampler.
 
   Draw ``i`` is made at covariate row ``x[i]``, by a member chosen uniformly
@@ -89,9 +90,9 @@ def sampler_mass(
 
   Returns
   -------
-  list of dict
-      One row per member, ``member`` its position, then one with
-      ``member = "mixture"``. Each holds ``mass``, ``mass_se``,
+  pandas.DataFrame
+      One row per member, ``member`` its position as a string, then one
+      with ``member = "mixture"``. Each holds ``mass``, ``mass_se``,
       ``log_mass`` and ``mass_ess_share`` of the averaged density's ratio
       ``p / q``, and ``control``, ``control_se``, ``log_control`` and
       ``control_ess_share`` of the alternate order's ``r / q``, whose mean
@@ -119,7 +120,7 @@ def sampler_mass(
     if rows.numel() == 0:
       continue
     at = None if x is None else x[rows].to(device)
-    u = member.simulate(int(rows.numel()), seeds=[seed + 1 + j], x=at)
+    u = member.sample(int(rows.numel()), seeds=[seed + 1 + j], x=at)
     draws[rows.to(device)] = u
   averaged, sampled, alternate = [], [], []
   x_all = None if x is None else x.to(device)
@@ -134,8 +135,8 @@ def sampler_mass(
     )
   p_k, q_k, r_k = (torch.stack(v) for v in (averaged, sampled, alternate))
   q = mixture_log_density(q_k)
-  units: list[tuple[object, torch.Tensor, torch.Tensor]] = [
-    (j, p_k[j], r_k[j]) for j in range(k)
+  units: list[tuple[str, torch.Tensor, torch.Tensor]] = [
+    (str(j), p_k[j], r_k[j]) for j in range(k)
   ]
   units.append(("mixture", mixture_log_density(p_k), mixture_log_density(r_k)))
   rows_out: list[dict[str, object]] = []
@@ -155,7 +156,7 @@ def sampler_mass(
         "control_ess_share": control["ess_share"],
       }
     )
-  return rows_out
+  return pd.DataFrame(rows_out)
 
 
 def truth_mass(log_ratio: np.ndarray | torch.Tensor) -> dict[str, float]:
