@@ -2488,14 +2488,7 @@ def _add_arm(
       # A step of the arm on no one backend, its scoring, has none.
       on = old["copula_backend"].isin(backends) | old["copula_backend"].isna()
       old = old[~(old["decomposition"].isin(labels) & on)]
-    # A table with no row left is left out, whatever columns it was read
-    # with: a cell whose every arm was skipped writes ``pointwise`` without
-    # rows and no ``members`` or ``scores``, and its arm's rows must then be
-    # written as they are beside any other arm. A table read back from CSV
-    # without rows has every column typed ``object``, which would otherwise
-    # decide the type of the new rows' columns.
-    kept = [part for part in (old, rows) if not part.empty]
-    frame = pd.concat(kept, ignore_index=True) if kept else rows
+    frame = pd.concat([old, rows], ignore_index=True)
     if name != "timing":
       frame = _in_arm_order(frame, order)
     _write_whole(frame, base, fmt)

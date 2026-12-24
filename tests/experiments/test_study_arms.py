@@ -1292,27 +1292,35 @@ def test_a_cell_whose_every_arm_is_skipped_is_finished_and_summarized(
 _RUN_COLUMNS = ["seconds", "rss_mb", "gpu_peak_alloc_mb", "finished"]
 
 
-def _strings(cell: Path, name: str, labels: set[str]) -> pd.DataFrame:
-  """A cell table's rows of ``labels`` as the text written, run columns out."""
-  frame = pd.read_csv(cell / f"{name}.csv", dtype=str, keep_default_na=False)
+def _written(cell: Path, name: str, labels: set[str], fmt: str) -> pd.DataFrame:
+  """A cell table's rows of ``labels`` as written, the run's columns out.
+
+  A CSV table is read as its text, a parquet one with its types.
+  """
+  if fmt == "csv":
+    path = cell / f"{name}.csv"
+    frame = pd.read_csv(path, dtype=str, keep_default_na=False)
+  else:
+    frame = read_table(cell / name, fmt)
   frame = frame.drop(columns=_RUN_COLUMNS, errors="ignore")
   mine = frame["decomposition"].isin(labels)
   return cast("pd.DataFrame", frame[mine].reset_index(drop=True))
 
 
 @pytest.mark.usefixtures("noisy")
+@pytest.mark.parametrize("fmt", ["csv", "parquet"])
 @pytest.mark.parametrize("variant", [True, False], ids=["folds2", "pending"])
 def test_an_arm_added_to_a_cell_with_no_arm_is_the_one_beside_a_chain(
-  tmp_path: Path, training: str, variant: bool
+  tmp_path: Path, training: str, variant: bool, fmt: str
 ) -> None:
   """An arm added to a cell that held none must write what it writes beside.
 
   A cell computed with every arm skipped has no ``members`` or ``scores``
   and a ``pointwise`` table without rows. The arm added to it, a variant
   beside the pending one or the pending one itself, must write the rows it
-  writes into a cell whose chain was fitted beside the skipped vine, to the
-  character; a row-less table read back from CSV, every column ``object``,
-  must not retype the new rows, nor a missing table drop them.
+  writes into a cell whose chain was fitted beside the skipped vine: to the
+  character in CSV, and with the same types in parquet. A table without
+  rows read back from disk must not retype the new rows' columns.
   """
   only = _config(
     settings=("iid",),
@@ -1326,21 +1334,21 @@ def test_an_arm_added_to_a_cell_with_no_arm_is_the_one_beside_a_chain(
   skip = ("vine",) if variant else ()
   for config, name in ((only, "only"), (beside, "beside")):
     out = tmp_path / name
-    _run(config, out, skip=("vine",))
-    run = RunConfig(out=out, device="cpu", fmt="csv")
+    run = RunConfig(out=out, device="cpu", fmt=fmt)
+    runner.run_study(config, run, truths=TRUTHS, skip=("vine",))
     assert runner.add_arms(config, run, [spec], skip=skip, truths=TRUTHS) == 1
   (mine,) = _cells(tmp_path / "only")
   (theirs,) = _cells(tmp_path / "beside")
   assert mine.name == theirs.name
   pd.testing.assert_frame_equal(
-    pd.read_csv(mine / "points.csv"), pd.read_csv(theirs / "points.csv")
+    read_table(mine / "points", fmt), read_table(theirs / "points", fmt)
   )
   labels = {"vine", spec.label}
   for name in ("members", "scores", "pointwise", "timing", "arms"):
-    rows = _strings(mine, name, labels)
+    rows = _written(mine, name, labels, fmt)
     assert not rows.empty, name
-    pd.testing.assert_frame_equal(rows, _strings(theirs, name, labels))
-  arms = pd.read_csv(mine / "arms.csv")
+    pd.testing.assert_frame_equal(rows, _written(theirs, name, labels, fmt))
+  arms = read_table(mine / "arms", fmt)
   done = arms[arms["decomposition"] == spec.label]
   assert set(done["status"]) == {"done"}
   assert set(arms["status"]) == ({"done", "pending"} if variant else {"done"})
