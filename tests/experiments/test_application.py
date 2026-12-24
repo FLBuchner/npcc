@@ -778,8 +778,11 @@ def test_finished_cells_are_collected_into_another_folder(
   assert set(selection["arms"]) == set(ARMS)
   scores = pd.read_parquet(out / "log_scores.parquet")
   assert set(scores["context_length"]) == {6}
+  cell = pd.read_parquet(run / "cells" / "s000_L6" / "log_scores.parquet")
+  order = ["station", "context_length", "issue", "arm"]
   pd.testing.assert_frame_equal(
-    scores, pd.read_parquet(run / "cells" / "s000_L6" / "log_scores.parquet")
+    scores.sort_values(order, ignore_index=True),
+    cell.sort_values(order, ignore_index=True),
   )
   paired = pd.read_parquet(out / "summary_paired.parquet")
   assert set(paired.loc[paired["score"] == "joint_nll", "reference"]) == (
@@ -820,8 +823,8 @@ def test_a_collected_selection_pairs_with_recal_where_every_cell_holds_it(
     *((arm, RECAL) for arm in ARMS if arm != "independence"),
     (RECAL, "independence"),
   }
-  for (minuend, subtrahend), row in paired.iterrows():
-    diff = wide[minuend] - wide[subtrahend]
+  for row in paired.reset_index().to_dict("records"):
+    diff = wide[str(row["minuend"])] - wide[str(row["subtrahend"])]
     assert row["mean"] == pytest.approx(diff.mean())
     assert row["low"] <= row["mean"] <= row["high"]
     assert row["n_cases"] == _N_TEST
