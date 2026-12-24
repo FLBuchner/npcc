@@ -636,8 +636,7 @@ def test_the_recal_rows_pair_each_series_and_pool_its_two_lengths(
   ``L``; unpaired, their errors would carry the spread between series,
   which here is fifty times the paired spread. Pooled, a series averages its
   two ``L`` and one with a single ``L`` stays out, as it would otherwise
-  weigh that length twice. A recal arm at ``d = 5`` must enter neither
-  table, the arm being reported at ``d = 3`` alone.
+  weigh that length twice.
   """
   rng = np.random.default_rng(5)
   levels = rng.normal(0.8, 0.1, 5)
@@ -659,17 +658,6 @@ def test_the_recal_rows_pair_each_series_and_pool_its_two_lengths(
         ("independence", "none"): (_const(indep), _const(0.3)),
       }
       _s3_cell(tmp_path, arms, d=3, context_length=length, rep=rep)
-  _s3_cell(
-    tmp_path,
-    {
-      ("vine", "timesfm"): (_const(0.5), _const(0.1)),
-      (_RECAL, "timesfm"): (_const(0.9), _const(0.3)),
-      ("independence", "none"): (_const(1.0), _const(0.3)),
-    },
-    d=5,
-    context_length=365,
-    rep=0,
-  )
   tables = simulation.s3_tables(collect([tmp_path]))
   per_length = tables["table_s3a_recal"]
   pooled = tables["table_s3a_recal_pooled"]
@@ -713,6 +701,47 @@ def test_the_recal_rows_pair_each_series_and_pool_its_two_lengths(
   assert s3a.loc[(3, 365, _RECAL, "kl"), "mean"] == pytest.approx(
     table[[k[1] == 365 for k in sorted(values)], 0].mean()
   )
+
+
+def test_recal_enters_each_d_whose_cells_all_hold_it(
+  tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+  """Recal must be reported at every ``d`` whole, or left out of it.
+
+  Table S3-a shows recal at ``d = 3`` and ``d = 5``. At a ``d`` where only
+  some cells hold it -- an add still running -- its entries would come
+  from fewer series than the other arms', so that ``d`` must be left out
+  of the recal tables, with a warning, while a ``d`` whose cells all hold
+  it stays in; once the add finishes, the ``d`` must enter.
+  """
+
+  def arms(*, recal: bool) -> dict[tuple[str, str], Ratios]:
+    out = {
+      ("chain", "timesfm"): (_const(0.55), _const(0.1)),
+      ("vine", "timesfm"): (_const(0.5), _const(0.1)),
+      ("independence", "none"): (_const(1.0), _const(0.3)),
+    }
+    if recal:
+      out[(_RECAL, "timesfm")] = (_const(0.8), _const(0.3))
+    return out
+
+  for rep in range(2):
+    _s3_cell(tmp_path, arms(recal=True), d=3, context_length=365, rep=rep)
+    _s3_cell(tmp_path, arms(recal=rep == 0), d=5, context_length=365, rep=rep)
+  with caplog.at_level("WARNING"):
+    tables = simulation.s3_tables(collect([tmp_path]))
+  assert set(tables["table_s3a_recal"]["d"]) == {3}
+  assert set(tables["table_s3a_recal_pooled"]["d"]) == {3}
+  assert "d = 5" in caplog.text
+  assert "1 of its 2 cells" in caplog.text
+
+  _s3_cell(tmp_path, arms(recal=True), d=5, context_length=365, rep=1)
+  tables = simulation.s3_tables(collect([tmp_path]))
+  rows = tables["table_s3a_recal"].set_index(["d", "metric", "quantity"])
+  assert set(rows.index.get_level_values("d")) == {3, 5}
+  assert rows.loc[(5, "kl", "vine - recal"), "mean"] == pytest.approx(-0.3)
+  assert rows.loc[(5, "kl", "vine - recal"), "units"] == 2
+  assert set(tables["table_s3a_recal_pooled"]["d"]) == {3, 5}
 
 
 def test_the_curve_over_k_keeps_every_mixture_size(tmp_path: Path) -> None:

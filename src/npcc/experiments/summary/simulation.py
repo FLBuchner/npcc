@@ -25,6 +25,7 @@ full test design, except in the curve over the mixture size (S4).
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
@@ -43,11 +44,12 @@ from npcc.experiments.summary.collect import (
   pointwise_masses,
 )
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
   "INDEPENDENCE",
   "MIN_REPORTED_SHARE",
   "REFERENCES",
-  "S3_RECAL_D",
   "S4A_COMPARISONS",
   "S4A_FOLDS5_MAX_D",
   "S4A_TRAININGS",
@@ -736,10 +738,11 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       true transforms (``copula_kl_true``); each with its ``_se``.
       ``margin_kl_vars`` is the per-variable sum, equal to ``margin_kl``.
       ``table_s3_split_units``: the same per series.
-      ``table_s3a_recal``: where the cells hold the recalibrated
-      independence copula, at ``d =`` :data:`S3_RECAL_D` alone, its
-      divergence and the paired ``chain - recal``, ``vine - recal`` and
-      ``recal - independence`` by ``L`` and backend, as ``quantity``;
+      ``table_s3a_recal``: at each ``d`` whose cells all hold the
+      recalibrated independence copula, its divergence and the paired
+      ``chain - recal``, ``vine - recal`` and ``recal - independence`` by
+      ``L`` and backend, as ``quantity``; a ``d`` where only some cells hold
+      it is left out, with a warning;
       ``table_s3a_recal_pooled``: the same with each series averaging its
       ``L``, over the series that have every one.
       ``a1_backend``: see :func:`a1_backend_choice`. ``mass``,
@@ -791,9 +794,6 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   return out
 
 
-#: The ``d`` the recalibrated independence copula is reported at in S3: the
-#: arm was added to the ``d = 3`` cells alone.
-S3_RECAL_D = 3
 #: The quantities of the recal tables: the arm, then each paired difference
 #: as ``(name, minuend, subtrahend)``.
 _RECAL = "recal"
@@ -813,12 +813,32 @@ def _s3_recal(native: pd.DataFrame) -> dict[str, pd.DataFrame]:
   averages its values over the ``L`` it has, and enters only with every
   ``L`` the table holds, so that each pooled entry weighs the lengths
   alike.
+
+  A ``d`` enters where every one of its cells holds recal. Where only some
+  do, recal's entries and the gains over it would be read off fewer
+  series than the other arms' at the same ``d``, so that ``d`` is left out,
+  with a warning naming how many cells hold it.
   """
+  holding = native.groupby("d")["cell"].nunique()
+  with_recal = native[native["arm"] == _RECAL].groupby("d")["cell"].nunique()
+  kept = []
+  for d, cells in holding.items():
+    held = int(with_recal.get(d, 0))
+    if held == cells:
+      kept.append(d)
+    elif held:
+      logger.warning(
+        "S3 at d = %s: recal is left out of the recal tables; %d of its %d "
+        "cells hold it",
+        d,
+        held,
+        cells,
+      )
   frame = native[
-    (native["d"] == S3_RECAL_D)
+    native["d"].isin(kept)
     & native["arm"].isin(["chain", "vine", _RECAL, INDEPENDENCE])
   ]
-  if not (frame["arm"] == _RECAL).any():
+  if frame.empty:
     return {}
   unit = _pairing("backend", "pit_folds", "context_length", "native_levels")
   keys = _present(frame, unit)

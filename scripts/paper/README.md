@@ -162,8 +162,8 @@ npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
 
 ## S3, forecasting (main text, Section 3)
 
-Cells: `$R/s3-d3-20261223-probit` (d = 3) and the d = 5 part when it runs;
-the quantile-grid study S3b (`configs/study_s3b.toml`, seeded as S3) as
+Cells: `$R/s3-d3-20261223-probit` (d = 3) and `$R/s3-d5-20261224-probit`
+(d = 5); the quantile-grid study S3b (`configs/study_s3b.toml`, seeded as S3) as
 another `--in`. The configs run probit features, TS-ICL without test-time
 augmentation and `min_history = 64`, on reps 3-12 (`first_rep = 3` of 13):
 reps 0-2 chose the feature transform and the augmentation (see "S3's feature
@@ -183,9 +183,9 @@ both the same keys and shard positions. The nine store their copula data
 every other cell needs `--refit-margins` for it.
 
 ```bash
-npcc-summary s3 --in $R/s3-d3-20261223-probit [--in <S3 d = 5>] \
-  [--in <S3b>] --out summaries/s3 --config configs/study_s3.toml --reps 3-12 \
-  --format csv
+npcc-summary s3 --in $R/s3-d3-20261223-probit \
+  --in $R/s3-d5-20261224-probit [--in <S3b>] --out summaries/s3 \
+  --config configs/study_s3.toml --reps 3-12 --format csv
 ```
 
 S3's cells hold CSV tables, which `--format csv` reads; without it the
@@ -197,12 +197,15 @@ summary looks for Parquet and finds no finished cell.
   mass-corrected versions `chain_vine_mass_corrected.csv` and
   `chain_vine_mass_cv_corrected.csv`. The recalibrated independence copula
   (`recal`, added to the d = 3 cells with `--add-arm recal
-  --refit-margins`) has its row in `table_s3a.csv` like every arm, and
-  `table_s3a_recal.csv` gives, at d = 3 alone, its KL and the gains over it
-  (`quantity`: `recal`, `chain - recal`, `vine - recal`, `recal -
-  independence`), paired within a series, by backend x L and metric (`kl`,
-  `copula_kl`); `table_s3a_recal_pooled.csv` is the same with each series
-  averaging its two L. There is no recal at d = 5.
+  --refit-margins` and to the d = 5 cells with `--add-arm recal`) has its
+  row in `table_s3a.csv` like every arm, and `table_s3a_recal.csv` gives,
+  at each d, its KL and the gains over it (`quantity`: `recal`, `chain -
+  recal`, `vine - recal`, `recal - independence`), paired within a series,
+  by backend x L and metric (`kl`, `copula_kl`);
+  `table_s3a_recal_pooled.csv` is the same with each series averaging its
+  two L. A d enters where every one of its cells holds recal; where only
+  some do, as while the add runs, that d is left out of both tables with a
+  warning.
 - **Table S3-b** (margins by backend): `table_s3b_margins.csv`: the summed
   margin KL for every cell (`variable = sum`), the spread of the training
   transforms per variable (`pit_sd`), and, for cells that store them, the
