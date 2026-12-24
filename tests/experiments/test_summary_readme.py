@@ -59,7 +59,13 @@ def _arms(
 
 
 def _s1(runs: Path) -> None:
-  """S1 at d = 10 and 20, two replicates, one old-source cell rerun."""
+  """S1 at d = 10 and 20 in its five directories.
+
+  Replicates 0 and 1 at both d in ``s1``; replicate 2 at d = 10 an
+  old-source cell rerun whole; vm2's replicates 3 to 5 at d = 10: one moved
+  to Baobab for its vine, one old-source cell rerun on vm2, one read from
+  vm2's copy as it is.
+  """
   for rep in (0, 1):
     for d, vine in ((10, "vine-folds10"), (20, "vine-folds20")):
       write_cell(
@@ -87,15 +93,64 @@ def _s1(runs: Path) -> None:
     d=10,
     n=1000,
   )
+  # Replicate 3: vm2 computed the chain, its own vine pending and no
+  # 10-fold vine; the cell moved to Baobab, which added both trainings.
+  write_cell(
+    runs / "s1-vm2",
+    _arms("chain", value=0.5, k=5),
+    pending=[("vine", TABPFN)],
+    rep=3,
+    d=10,
+    n=1000,
+  )
+  write_cell(
+    runs / "s1-vm2moved-nori-d10",
+    {
+      **_arms("chain", value=0.5, k=5),
+      **_arms("vine-folds10", k=5),
+      **_arms("vine-folds10-onedir", value=0.3),
+    },
+    pending=[("vine", TABPFN)],
+    rep=3,
+    d=10,
+    n=1000,
+  )
+  # Replicate 4: an old-source cell on vm2, rerun whole there.
+  write_cell(
+    runs / "s1-vm2",
+    {**_arms("chain", value=0.5, k=5), **_arms("vine", value=9.0, k=5)},
+    rep=4,
+    d=10,
+    n=1000,
+  )
+  write_cell(
+    runs / "s1-vm2-folds10-rerun",
+    {**_arms("chain", value=0.5, k=5), **_arms("vine-folds10", k=5)},
+    pending=[("vine", TABPFN)],
+    rep=4,
+    d=10,
+    n=1000,
+  )
+  # Replicate 5: read from vm2's copy, its 10-fold vine added on vm2.
+  write_cell(
+    runs / "s1-vm2",
+    {**_arms("chain", value=0.5, k=5), **_arms("vine-folds10", k=5)},
+    pending=[("vine", TABPFN)],
+    rep=5,
+    d=10,
+    n=1000,
+  )
 
 
 def test_s1_reads_one_vine_across_d_from_the_readme_command(
   tmp_path: Path,
 ) -> None:
   """S1's README command must read the 10-fold vine at d = 10 and the
-  20-fold one at d = 20 as one vine, the rerun in place of the old cell;
-  read without it, every S1 table would lack its vine, the cells holding
-  their own vine pending alone."""
+  20-fold one at d = 20 as one vine, each rerun or moved cell in place of
+  the copy it supersedes, and the one-direction vine as its own arm. Read
+  without the adoption, every S1 table would lack its vine; without a
+  directory or its supersede pair, a replicate would be missing or the
+  summary would refuse a key held twice."""
   runs, out = tmp_path / "R", tmp_path / "s1"
   _s1(runs)
   assert cli.main(_command("s1", runs, out)) == 0
@@ -103,11 +158,19 @@ def test_s1_reads_one_vine_across_d_from_the_readme_command(
   vine = figure[(figure["arm"] == "vine") & (figure["metric"] == "kl")]
   assert sorted(set(vine["d"])) == [10, 20]
   assert vine["mean"].to_numpy() == pytest.approx(0.2)
-  assert set(vine.groupby("d")["units"].max()) == {3, 2}
+  assert vine.groupby("d")["units"].max().to_dict() == {10: 6, 20: 2}
   trained = vine.groupby("d")["vine_training"].agg(set).to_dict()
   assert trained == {10: {"folds10"}, 20: {"folds20"}}
   assert not pd.read_csv(out / "table_s1b.csv").empty
   assert pd.read_csv(out / "adoption_refused.csv").empty
+  onedir = figure[
+    (figure["arm"] == "vine-folds10-onedir") & (figure["metric"] == "kl")
+  ]
+  assert onedir["units"].tolist() == [1]
+  manifest = json.loads((out / "manifest.json").read_text())
+  superseded = {Path(e["old"]).name for e in manifest["superseded"]}
+  assert superseded == {"s1", "s1-vm2"}
+  assert len(manifest["superseded"]) == 3
 
 
 def test_s2_reads_the_ten_fold_vine_and_keeps_the_tll_reference(

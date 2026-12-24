@@ -104,12 +104,38 @@ record, on a CPU node.
 
 ## S1, conditional i.i.d. (main text, Section 3)
 
-Cells: `$R/s1` (Baobab: TabICL, TabPFN at d = 20, TabPFN and Nori reps 5-9)
-and text-analytics-vm2's `~/rx/npcc/results/s1` (TabPFN and Nori reps 0-4),
-copied into `$R/s1/cells` as `$R/s1/README.txt` says under COLLECTING, or
-given as a second `--in`. The cells rerun whole under the release's code,
-`$R/s1-folds10-rerun`, keep their keys and supersede the old copies, which
-stay on disk (the d = 20 reruns go there too).
+Cells, in five directories; four of them hold keys another one holds too,
+so each such pair is named by a `--supersede`:
+
+| directory | what it holds | superseded by |
+|---|---|---|
+| `$R/s1` | Baobab: TabICL, TabPFN at d = 20, TabPFN and Nori reps 5-9 | `$R/s1-folds10-rerun` |
+| `$R/s1-folds10-rerun` | Baobab's cells first computed on an older source, rerun whole under the release's code (the d = 20 reruns too) | |
+| `$R/s1-vm2` | a copy of text-analytics-vm2's `~/rx/npcc/results/s1`: TabPFN and Nori reps 0-4 | `$R/s1-vm2moved-nori-d10`, `$R/s1-vm2-folds10-rerun` |
+| `$R/s1-vm2moved-nori-d10` | the 45 Nori cells at d = 10 (reps 3-4: 18, reps 0-2: 27) whose chain vm2 computed, copied here with their vine added on Baobab; vm2's copies hold no `vine-folds10` | |
+| `$R/s1-vm2-folds10-rerun` | a copy of vm2's `~/rx/npcc/results/s1-folds10-rerun`: vm2's old-source cells, rerun whole | |
+
+A superseded copy stays on disk and is listed in `manifest.json`; the rerun
+is read in its place, never beside it. vm2's two directories reach Baobab
+through the hub, which can pull from vm2 and push to Baobab (an upload to
+vm2 stalls, so nothing is sent there), once vm2's last add (the
+one-direction vine, `s1-vm2-onedir`) and its reruns have finished:
+
+```text
+M=~/Dropbox/thibault/npcc-runs-mirror/vm2-s1
+rsync -a text-analytics-vm2:rx/npcc/results/s1/ $M/s1/
+rsync -a text-analytics-vm2:rx/npcc/results/s1-folds10-rerun/ $M/s1-folds10-rerun/
+rsync -a $M/s1/ baobab:$R/s1-vm2/
+rsync -a $M/s1-folds10-rerun/ baobab:$R/s1-vm2-folds10-rerun/
+```
+
+Each target holds vm2's cells alone, so a repeat copy after a late add
+updates the cell's `arms` table and overwrites nothing of Baobab's; a copy
+into `$R/s1/cells` with `--ignore-existing`, as `$R/s1/README.txt` has it
+under COLLECTING, would keep a cell's first `arms` table beside its later scores. If
+the cells are copied into `$R/s1` all the same, drop `--in $R/s1-vm2` and
+write `$R/s1` for `$R/s1-vm2` in its two `--supersede` pairs. The summary
+reads no `*.npz`, which may be left behind (`--exclude '*.npz'`).
 
 TabICL's cells at d = 10 come from two commits of one signature: ae70f98
 (n = 1000, on 80 GB cards) and d5d48f8 (n = 500 and 2000, on 24 GB cards,
@@ -128,9 +154,14 @@ with another training. Every table with a `d` column carries
 `vine_training`, and `manifest.json` the map:
 
 ```bash
-npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun \
+npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
+  --in $R/s1-vm2moved-nori-d10 --in $R/s1-vm2-folds10-rerun \
   --supersede $R/s1=$R/s1-folds10-rerun \
-  --adopt vine-folds10 --adopt 20=vine-folds20 --out summaries/s1 \
+  --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+  --adopt vine-folds10 --adopt 20=vine-folds20 \
+  --arm vine-folds10-onedir --arm vine-folds20-onedir \
+  --arm vine-folds10-refit --arm vine-folds20-refit --out summaries/s1 \
   --config configs/study_s1_tabicl.toml --config configs/study_s1_d20.toml \
   --config configs/study_s1_tabpfn_nori.toml
 ```
@@ -424,11 +455,15 @@ S4's four runs rerun S1's cells under S1's keys and seeds (configs
 `svine-folds10` as its svine (Table S4-c), while the in-sample and 5-fold
 parts keep their own vine, so Table S4-a sets its three trainings side by
 side. S1's cells at d = 20 read their 20-fold vine, as in S1, rather than
-being refused for lacking a 10-fold one:
+being refused for lacking a 10-fold one. S1's part is read from S1's five
+directories, with S1's three `--supersede` pairs:
 
 ```bash
 npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
-  --supersede $R/s1=$R/s1-folds10-rerun --in k=$R/s4-k \
+  --in s1=$R/s1-vm2 --in s1=$R/s1-vm2moved-nori-d10 \
+  --in s1=$R/s1-vm2-folds10-rerun --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun --in k=$R/s4-k \
   --in svine=$R/s4-svine --in pit=$R/s4-pit --in pit5=$R/s4-pit5 \
   --adopt s1:vine-folds10 --adopt s1:20=vine-folds20 \
   --adopt k:vine-folds10 --adopt svine:svine-folds10 --out summaries/s4

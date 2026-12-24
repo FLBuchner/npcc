@@ -672,6 +672,8 @@ UNKNOWN_COMMIT = "unknown"
 #: The axes the commits are listed by: a study may take one backend's cells
 #: at one ``d`` from two commits, such as TabICL at ``d = 10`` in S1.
 _COMMIT_AXES: tuple[str, ...] = ("part", "backend", "d", "n")
+#: The columns of an ``arms`` row that name the arm.
+_ARM_COLUMNS: tuple[str, ...] = ("decomposition", "copula_backend")
 
 
 def cell_commits(collected: Collected) -> pd.DataFrame:
@@ -711,14 +713,14 @@ def cell_commits(collected: Collected) -> pd.DataFrame:
     added = done.get("added", pd.Series(False, index=done.index))
     done = done.assign(
       source=np.where(added.eq(True), "added", "cell"),
-    )[[*keys, "source", "commit", "decomposition"]]
+    )[[*keys, "source", "commit", *_present(done, _ARM_COLUMNS)]]
     done = axes.merge(done, on=keys, how="left")
     done["source"] = done["source"].fillna("cell")
   done = done.assign(
     commit=done["commit"].where(
       done["commit"].notna() & (done["commit"] != ""), UNKNOWN_COMMIT
     ),
-    decomposition=done["decomposition"].fillna("").astype(str),
+    decomposition=_stored_labels(collected, done),
   )
   by = [*_present(done, _COMMIT_AXES), "source", "commit"]
   out = cast(
@@ -732,6 +734,38 @@ def cell_commits(collected: Collected) -> pd.DataFrame:
     ),
   )
   return out
+
+
+def _stored_labels(collected: Collected, frame: pd.DataFrame) -> pd.Series:
+  """Each row's arm label as its cell stores it, not as the summary reads it.
+
+  :meth:`Collected.select` reads an adopted training under its
+  decomposition's name, so a commit listed against ``vine`` would not say
+  whether the study's training or the adopted one was computed there. The
+  TLL vine keeps the ``vine`` label, as on disk.
+  """
+  label = frame["decomposition"].fillna("").astype(str)
+  expected = collected.expected_labels()
+  if not expected or "cell" not in frame.columns:
+    return label
+  parts = (
+    frame["part"].astype(str)
+    if "part" in frame.columns
+    else pd.Series("", index=frame.index)
+  )
+  where = parts + "/" + frame["cell"].astype(str)
+  tll = (
+    frame["copula_backend"] == _TLL
+    if "copula_backend" in frame.columns
+    else pd.Series(False, index=frame.index)
+  )
+  for name in ADOPTABLE:
+    wanted = where.map(
+      {f"{p}/{c}": d[name] for (p, c), d in expected.items() if name in d}
+    )
+    here = (label == name) & wanted.notna() & ~tll
+    label = label.where(~here, wanted.astype(str))
+  return label
 
 
 def _present(frame: pd.DataFrame, columns: Sequence[str]) -> list[str]:

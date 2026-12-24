@@ -20,6 +20,7 @@ from npcc.experiments.summary import application, cli, sanity, simulation
 from npcc.experiments.summary.collect import (
   Adopted,
   Collected,
+  cell_commits,
   collect,
   newey_west_se,
   pointwise_pairs,
@@ -2257,3 +2258,27 @@ def test_the_manifest_lists_the_commits_behind_each_backend_d_and_n(
   figure = pd.read_csv(out / "figure_s1a.csv")
   units = figure[(figure["metric"] == "kl") & (figure["arm"] == "vine")]
   assert units.set_index("n")["units"].to_dict() == {500: 3, 1000: 3}
+
+
+def test_cell_commits_lists_an_adopted_training_by_its_stored_label(
+  tmp_path: Path,
+) -> None:
+  """The summary reads an adopted training under its decomposition's name.
+  Listed that way, a commit that added ``vine-folds10`` to a cell would read
+  as the commit of the study's own vine, which the cell may never have
+  computed, and the TLL vine, stored as ``vine``, would merge with it. Each
+  commit must list the labels its cells store."""
+  arms = {
+    ("chain", TABPFN): (_const(0.3), _const(0.1)),
+    ("vine-folds10", TABPFN): (_const(0.2), _const(0.1)),
+    ("vine", "tll"): (_const(0.7), _const(0.3)),
+    ("independence", "none"): (_const(0.9), _const(0.4)),
+  }
+  key = write_cell(tmp_path, arms, d=5, n=1000, rep=0)
+  _commit_arms(tmp_path, key, "ae70f98", {"vine-folds10": "a763113"})
+  collected = collect([tmp_path], adopt=[Adopted("vine-folds10")])
+  table = cell_commits(collected).set_index(["source", "commit"])["arms"]
+  assert table.to_dict() == {
+    ("added", "a763113"): "vine-folds10",
+    ("cell", "ae70f98"): "chain,independence,vine",
+  }
