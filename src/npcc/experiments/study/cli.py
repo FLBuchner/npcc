@@ -19,7 +19,11 @@ otherwise, its other arms identical to a run without the flag's.
 ``--add-arm vine`` later fits the arm on every finished cell that lacks it,
 on the cell's stored margins (:func:`~npcc.experiments.study.runner.add_arms`),
 and ``--add-arm vine:<training>`` adds a variant beside it, labeled
-``vine-<training>``. A ``--resume`` without ``--skip-arms`` adds every
+``vine-<training>``. ``--add-arm vine:<training>:onedir`` adds the vine's
+one-direction density, ``vine-<training>-onedir``: given with
+``--add-arm vine:<training>``, both come from one fit; given alone on a cell
+that holds the vine, the vine is rebuilt and written beside it as
+``vine-<training>-refit``. A ``--resume`` without ``--skip-arms`` adds every
 pending arm the same way before computing the cells not yet finished.
 A cell computed before arms could be added stored no margins, and
 ``--add-arm`` refuses it unless ``--refit-margins`` fits them again. None of
@@ -205,10 +209,12 @@ def main(argv: list[str] | None = None) -> int:
     default=[],
     metavar="ARM",
     help=(
-      "Add this arm, such as vine or vine:<training>, to every finished "
-      "cell that lacks it, and every arm a cell holds as pending, on the "
-      "cell's stored margins; computes no other cell. Repeat for several. "
-      "Run again with --resume and without this flag to write the tables."
+      "Add this arm, such as vine, vine:<training> or "
+      "vine:<training>:onedir, to every finished cell that lacks it, and "
+      "every arm a cell holds as pending, on the cell's stored margins; "
+      "computes no other cell. Repeat for several; a vine and its onedir "
+      "output given together are fitted once. Run again with --resume and "
+      "without this flag to write the tables."
     ),
   )
   parser.add_argument(

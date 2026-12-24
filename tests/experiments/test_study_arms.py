@@ -8,6 +8,8 @@ from another random state than a full run's would show in its numbers.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 from collections.abc import Iterator
 from dataclasses import fields, replace
@@ -1034,3 +1036,163 @@ def test_an_arm_added_to_an_older_cell_keeps_its_rows_whole(
   assert arms.loc["chain", "margins"] == "fitted"
   assert arms.loc["recal", "margins"] == "stored"
   assert pd.isna(arms.loc["vine", "margins"])
+
+
+def _rows(cell: Path, name: str, labels: set[str]) -> pd.DataFrame:
+  """A cell table's rows of the ICL arms ``labels``, the TLL vine left out."""
+  frame = pd.read_csv(cell / f"{name}.csv")
+  mine = frame["decomposition"].isin(labels) & (frame["copula_backend"] != "tll")
+  return cast("pd.DataFrame", frame[mine].reset_index(drop=True))
+
+
+def test_an_output_label_reads_its_arm_and_keeps_the_arms_key() -> None:
+  """An output must name its arm, parse back, and leave every old key alone.
+
+  The arms table keys a finished arm by its label and settings; were the
+  output to change the key of the arm it reads, every finished vine would
+  read as fitted with other settings and its cell would refuse new arms.
+  """
+  onedir = runner.ArmSpec("vine", "folds10", "onedir")
+  assert onedir.label == "vine-folds10-onedir"
+  assert onedir.fitted == runner.ArmSpec("vine", "folds10")
+  assert runner.ArmSpec.from_label("vine-folds10-onedir") == onedir
+  assert runner.ArmSpec.from_label("vine-onedir") == runner.ArmSpec(
+    "vine", output="onedir"
+  )
+  assert runner.ArmSpec.from_label("vine-folds10") == onedir.fitted
+  assert runner.parse_arm("vine:folds10:onedir") == onedir
+  assert runner.parse_arm("vine:onedir") == runner.ArmSpec("vine", None, "onedir")
+  assert onedir.key != onedir.fitted.key
+  old = {
+    "decomposition": "vine",
+    "training": "folds10",
+    "settings": {"pit_folds": 10},
+  }
+  digest = hashlib.sha256(json.dumps(old, sort_keys=True).encode())
+  assert onedir.fitted.key == digest.hexdigest()[:16]
+  with pytest.raises(ValueError, match="reads a vine"):
+    runner.ArmSpec("chain", output="onedir")
+  with pytest.raises(ValueError, match="refit"):
+    runner.parse_arm("vine:folds10:refit")
+  with pytest.raises(ValueError, match="must read"):
+    runner.parse_arm("vine:folds10:folds20:onedir")
+
+
+@pytest.mark.usefixtures("noisy")
+def test_a_vine_added_with_its_output_is_fitted_once_and_left_as_it_was(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """The one-direction output must leave the vine's rows bit for bit.
+
+  A vine added with its output is compared, byte for byte, with the vine a
+  full run fits without one: an output that moved the averaged values would
+  unpair the cells scored with it from those scored before. Both arms must
+  come from one fit, or the output would double the vine's cost and
+  describe another fit than the vine's.
+  """
+  config = _config()
+  _run(config, tmp_path / "joint")
+  _run(config, tmp_path / "skip", skip=("vine",))
+  fits: list[int] = []
+  fit = RosenblattVinecop.fit
+
+  def spy(self: RosenblattVinecop, *args: Any, **kw: Any) -> Any:
+    fits.append(1)
+    return fit(self, *args, **kw)
+
+  monkeypatch.setattr(RosenblattVinecop, "fit", spy)
+  onedir = runner.ArmSpec("vine", output="onedir")
+  assert _add(config, tmp_path / "skip", runner.ArmSpec("vine"), onedir) == 4
+  # k_max members in each of the two cells, each fitted once.
+  assert len(fits) == 2 * config.k_max
+  for joint, cell in zip(
+    _cells(tmp_path / "joint"), _cells(tmp_path / "skip"), strict=True
+  ):
+    for name in SAME_TABLES:
+      frame = pd.read_csv(cell / f"{name}.csv")
+      if "decomposition" in frame.columns:
+        frame = frame[frame["decomposition"] != "vine-onedir"]
+      mine = frame.to_csv(index=False)
+      assert mine == pd.read_csv(joint / f"{name}.csv").to_csv(index=False)
+    vine = _rows(cell, "pointwise", {"vine"})
+    out = _rows(cell, "pointwise", {"vine-onedir"})
+    assert len(out) == len(vine)
+    assert not np.allclose(out["copula_log_ratio"], vine["copula_log_ratio"])
+    arms = _rows(cell, "arms", {"vine", "vine-onedir"})
+    assert set(arms["status"]) == {"done"}
+    assert arms["arm_key"].nunique() == 2
+    members = _rows(cell, "members", {"vine", "vine-onedir"})
+    by_arm = members.groupby("decomposition")["structure"].apply(list)
+    assert by_arm["vine"] == by_arm["vine-onedir"]
+  assert _add(config, tmp_path / "skip", onedir) == 0
+
+
+@pytest.mark.usefixtures("noisy")
+def test_an_output_added_to_a_finished_vine_rebuilds_it_beside_the_stored(
+  tmp_path: Path,
+) -> None:
+  """A rebuild must leave the stored vine whole and record how far it moved.
+
+  Fitted copulas are not stored, so an output added to a finished vine
+  rebuilds it. The stored rows must not be touched, the rebuild's averaged
+  values must be written beside them under their own label so the two
+  densities come from one fit, and the rebuild must be checked against the
+  stored vine, here, on one device, to the bit. The study's signature must
+  not change.
+  """
+  config = _config()
+  out = tmp_path / "joint"
+  _run(config, out)
+  manifest = (out / "manifest.json").read_bytes()
+  labels = {"vine"}
+  before = {
+    (cell.name, name): _rows(cell, name, labels)
+    for cell in _cells(out)
+    for name in ("members", "scores", "pointwise", "timing", "arms")
+  }
+  onedir = runner.ArmSpec("vine", output="onedir")
+  assert _add(config, out, onedir) == 4
+  assert (out / "manifest.json").read_bytes() == manifest
+  for cell in _cells(out):
+    for name in ("members", "scores", "pointwise", "timing", "arms"):
+      stored = before[(cell.name, name)]
+      now = _rows(cell, name, labels)[stored.columns]
+      pd.testing.assert_frame_equal(now, stored)
+    vine = _rows(cell, "pointwise", {"vine"})
+    refit = _rows(cell, "pointwise", {"vine-refit"})
+    for column in ("log_ratio", "copula_log_ratio"):
+      np.testing.assert_array_equal(refit[column], vine[column])
+    arms = _rows(cell, "arms", {"vine-onedir", "vine-refit"})
+    assert set(arms["decomposition"]) == {"vine-onedir", "vine-refit"}
+    assert set(arms["rebuild_of"]) == {"vine"}
+    assert set(arms["rebuild_check"]) == {"pass"}
+    assert (arms["rebuild_joint_mean_diff"] == 0.0).all()
+    assert (arms["rebuild_max_abs_diff"] == 0.0).all()
+    timing = _rows(cell, "timing", {"vine-refit", "vine-onedir"})
+    fitted = timing[timing["step"] == "copula_fit"]
+    assert set(fitted["decomposition"]) == {"vine-refit"}
+  assert _add(config, out, onedir) == 0
+
+
+@pytest.mark.usefixtures("noisy")
+def test_a_rebuild_beyond_the_tolerance_is_written_and_marked_failed(
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+  caplog: pytest.LogCaptureFixture,
+) -> None:
+  """A rebuild that moved must still be written, marked failed and warned of.
+
+  The summaries decide what a failed rebuild is worth; refusing it would
+  lose the output, and writing it unmarked would let a moved rebuild pass
+  for the stored vine's fit.
+  """
+  config = _config(settings=("iid",), references=(), noise_feature_seed=None)
+  out = tmp_path / "out"
+  _run(config, out)
+  monkeypatch.setattr(runner, "REBUILD_TOLERANCE", -1.0)
+  with caplog.at_level("WARNING", logger="npcc.experiments.study.runner"):
+    assert _add(config, out, runner.ArmSpec("vine", output="onedir")) == 2
+  (cell,) = _cells(out)
+  arms = _rows(cell, "arms", {"vine-onedir", "vine-refit"})
+  assert set(arms["rebuild_check"]) == {"fail"}
+  assert "REBUILD CHECK FAILED" in caplog.text

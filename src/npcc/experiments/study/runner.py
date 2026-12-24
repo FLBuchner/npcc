@@ -136,11 +136,14 @@ __all__ = [
   "MARGIN_REFIT",
   "MARGIN_SOURCES",
   "NO_BACKEND",
+  "OUTPUTS",
+  "REBUILD_TOLERANCE",
   "RECAL",
   "REFIT_TOLERANCE",
   "SERIES_KINDS",
   "TABLES",
   "TRAININGS",
+  "VINES",
   "Arm",
   "ArmSpec",
   "DrawDgp",
@@ -252,6 +255,40 @@ TRAININGS: dict[str, dict[str, object]] = {
   "folds10": {"pit_folds": 10},
   "folds20": {"pit_folds": 20},
 }
+
+#: The outputs a vine arm may be read as besides its own density, by name.
+#: An arm of decomposition ``g`` and training ``t`` read as output ``o`` is
+#: labeled ``g-t-o`` (``g-o`` with the study's training), beside the arm
+#: ``g-t`` whose fit it reads. Neither refits anything of its own:
+#:
+#: ``onedir`` is each member's one-direction log density
+#: (:meth:`~npcc.core.RosenblattVinecop.logpdf_by_direction`): every pair's
+#: density taken in the one direction the vine's sampler inverts, rather than
+#: averaged over both. It is normalized, being the density of the member's
+#: own draws, where the averaged vine is not; the mixture is the mean of the
+#: members' densities, as for the arm it is read from. It is written from the
+#: evaluation that scores that arm.
+#:
+#: ``refit`` is the averaged log density of a vine fitted again to add an
+#: output to a cell that already holds the arm: fitted copulas are not
+#: stored, so the members are rebuilt from :data:`COPULA_DATA`, and their
+#: averaged values are written under this label rather than over the
+#: stored arm's, so the averaged and one-direction densities always come
+#: from one fit. :func:`add_arms` writes it, never a run on its own.
+OUTPUTS: dict[str, str] = {
+  "onedir": "the one-direction density of the vine's sampler",
+  "refit": "the averaged density of a rebuilt vine",
+}
+
+#: The decompositions whose members are vines, which the :data:`OUTPUTS`
+#: read.
+VINES: tuple[str, ...] = ("vine", "svine")
+
+#: The largest change a rebuilt vine may make in the mean over the test
+#: points of its full mixture's log density, at the margins' transforms or
+#: at the true ones, and still read as the stored arm's fit; see
+#: :func:`add_arms`.
+REBUILD_TOLERANCE = 1e-3
 
 #: Clamp of the true transforms the copulas are evaluated at, as
 #: :meth:`~npcc.core.RosenblattDist.fitted_copula_data` clamps its own.
@@ -587,6 +624,9 @@ class Arm:
       The fitted TLL vine, for that arm alone.
   spec : ArmSpec, or None
       What a mixture arm was fitted as; ``None`` for the other arms.
+  rebuild : dict of str to object, or None
+      For an arm read off a vine rebuilt to add an output, how far the
+      rebuild is from the stored arm (:func:`add_arms`); ``None`` otherwise.
   """
 
   decomposition: str
@@ -596,6 +636,7 @@ class Arm:
   members: list[Member] = field(default_factory=list)
   vine: pv.Vinecop | None = None
   spec: ArmSpec | None = None
+  rebuild: dict[str, object] | None = None
 
 
 @dataclass
@@ -787,10 +828,15 @@ class ArmSpec:
       members are, and what :func:`member_seed` draws them from.
   training : str, or None, default=None
       A key of :data:`TRAININGS`, or ``None`` for the study's own settings.
+  output : str, or None, default=None
+      A key of :data:`OUTPUTS`, for an arm read off the vine arm of the
+      same decomposition and training (:attr:`fitted`); ``None`` for that
+      arm's own density.
   """
 
   decomposition: str
   training: str | None = None
+  output: str | None = None
 
   def __post_init__(self) -> None:
     if self.decomposition not in DECOMPOSITIONS:
@@ -817,6 +863,21 @@ class ArmSpec:
         f"an arm's training must not be named {TLL!r}: the summaries name "
         "the TLL reference vine vine-tll"
       )
+    if self.training in OUTPUTS:
+      raise ValueError(
+        f"an arm's training must not be named like an output, one of "
+        f"{sorted(OUTPUTS)}; got {self.training!r}"
+      )
+    if self.output is not None and self.output not in OUTPUTS:
+      raise ValueError(
+        f"an arm's output must be one of {sorted(OUTPUTS)}; got "
+        f"{self.output!r}"
+      )
+    if self.output is not None and self.decomposition not in VINES:
+      raise ValueError(
+        f"an arm's output reads a vine, so its decomposition must be one of "
+        f"{list(VINES)}; got {self.decomposition!r}"
+      )
 
   @classmethod
   def from_label(cls, label: str) -> ArmSpec:
@@ -825,15 +886,28 @@ class ArmSpec:
     Parameters
     ----------
     label : str
-        ``"vine"``, or ``"vine-<training>"`` for a variant.
+        ``"vine"``, ``"vine-<training>"`` for a variant, and either followed
+        by ``"-<output>"`` for an output of it.
 
     Returns
     -------
     ArmSpec
         The arm.
+
+    Raises
+    ------
+    ValueError
+        If the label has more parts than a decomposition, a training and an
+        output.
     """
-    decomposition, _, training = label.partition("-")
-    return cls(decomposition, training or None)
+    decomposition, *rest = label.split("-")
+    output = rest.pop() if rest and rest[-1] in OUTPUTS else None
+    if len(rest) > 1:
+      raise ValueError(
+        "an arm's label must read <decomposition>[-<training>][-<output>]; "
+        f"got {label!r}"
+      )
+    return cls(decomposition, rest[0] if rest else None, output)
 
   @property
   def label(self) -> str:
@@ -842,11 +916,22 @@ class ArmSpec:
     Returns
     -------
     str
-        :attr:`decomposition`, then ``-`` and :attr:`training` for a variant.
+        :attr:`decomposition`, then ``-`` and :attr:`training` for a variant,
+        then ``-`` and :attr:`output` for an output.
     """
-    if self.training is None:
-      return self.decomposition
-    return f"{self.decomposition}-{self.training}"
+    parts = (self.decomposition, self.training, self.output)
+    return "-".join(part for part in parts if part is not None)
+
+  @property
+  def fitted(self) -> ArmSpec:
+    """The arm whose members are fitted: this one without its output.
+
+    Returns
+    -------
+    ArmSpec
+        Itself for an arm read as its own density.
+    """
+    return ArmSpec(self.decomposition, self.training)
 
   @property
   def settings(self) -> dict[str, object]:
@@ -872,30 +957,54 @@ class ArmSpec:
     str
         Sixteen hex digits.
     """
-    payload = {
+    payload: dict[str, object] = {
       "decomposition": self.decomposition,
       "training": self.training,
       "settings": self.settings,
     }
+    # Only when set, so every arm read as its own density keeps the key it
+    # was recorded with.
+    if self.output is not None:
+      payload["output"] = self.output
     record = json.dumps(payload, sort_keys=True, default=str)
     return hashlib.sha256(record.encode()).hexdigest()[:16]
 
 
 def parse_arm(text: str) -> ArmSpec:
-  """Read an arm from the command line: ``vine`` or ``vine:<training>``.
+  """Read an arm from the command line, such as ``vine:folds20:onedir``.
 
   Parameters
   ----------
   text : str
-      A decomposition, optionally followed by ``:`` and a training.
+      A decomposition, optionally followed by ``:`` and a training, and
+      optionally by ``:`` and an output: ``vine``, ``vine:folds20``,
+      ``vine:onedir`` or ``vine:folds20:onedir``.
 
   Returns
   -------
   ArmSpec
       The arm.
+
+  Raises
+  ------
+  ValueError
+      If it has more parts than that, or names the ``refit`` output, which
+      :func:`add_arms` writes on its own.
   """
-  decomposition, _, training = text.partition(":")
-  return ArmSpec(decomposition, training or None)
+  decomposition, *rest = text.split(":")
+  output = rest.pop() if rest and rest[-1] in OUTPUTS else None
+  if len(rest) > 1:
+    raise ValueError(
+      "an arm must read <decomposition>[:<training>][:<output>], such as "
+      f"vine:folds20:onedir; got {text!r}"
+    )
+  if output == "refit":
+    raise ValueError(
+      "an arm must not ask for the refit output, which add_arms writes "
+      "beside onedir where it rebuilds a vine; ask for "
+      f"{decomposition}:{':'.join([*rest, 'onedir'])}"
+    )
+  return ArmSpec(decomposition, (rest[0] if rest else None) or None, output)
 
 
 def copula_controls(
@@ -1116,8 +1225,20 @@ def _fit_members(
   spec: ArmSpec,
   backend: str,
   seed: int,
-) -> Arm:
-  """Draw, fit and evaluate one arm's members on one backend."""
+  outputs: Sequence[str] = (),
+) -> list[Arm]:
+  """Draw, fit and evaluate one arm's members on one backend.
+
+  The arm comes first, then one arm per name of ``outputs``, read off the
+  same evaluation (:data:`OUTPUTS`). Without outputs, the members are
+  evaluated through ``logpdf``; with them, through
+  :meth:`~npcc.core.RosenblattVinecop.logpdf_by_direction`, whose averaged
+  values are ``logpdf``'s bit for bit.
+  """
+  if outputs and spec.decomposition not in VINES:
+    raise ValueError(
+      f"an arm's outputs read a vine; got {list(outputs)} for {spec.label}"
+    )
   cell, timer, device = fitted.cell, fitted.timer, fitted.device
   d = cell.d
   decomposition = spec.label
@@ -1159,8 +1280,23 @@ def _fit_members(
   x_test = fitted.on_device(fitted.test.x)
   u_true = fitted.test.u_true.to(device)
   rows = fitted.test_rows
-  logs: list[torch.Tensor] = []
-  at_truth: list[torch.Tensor] = []
+  if outputs and rows is not None:
+    raise ValueError(
+      f"an arm's outputs are read at the test points of a cell with no "
+      f"series; got {list(outputs)} for {spec.label} in a forecasting cell"
+    )
+
+  def evaluate(member: Member, u: torch.Tensor) -> list[torch.Tensor]:
+    """The member's log density at ``u``, then each output's."""
+    if not outputs:
+      return [member.logpdf(u, x=x_test)]
+    vine = cast("RosenblattVinecop", member)
+    averaged, _, sampled = vine.logpdf_by_direction(u, x=x_test)
+    read = {"onedir": sampled.sum(dim=0), "refit": averaged}
+    return [averaged, *(read[name] for name in outputs)]
+
+  logs: list[list[torch.Tensor]] = []
+  at_truth: list[list[torch.Tensor]] = []
   for j, member in enumerate(members):
     with timer.step(
       "copula_eval",
@@ -1169,11 +1305,11 @@ def _fit_members(
       member=j,
     ):
       if rows is None:
-        log = member.logpdf(fitted.u_test, x=x_test)
+        values = evaluate(member, fitted.u_test)
       else:
         # The prequential density, read off the forecasts the fit made.
-        log = member.fitted_logpdf()[rows.to(device)]
-      logs.append(log.detach().cpu())
+        values = [member.fitted_logpdf()[rows.to(device)]]
+      logs.append([v.detach().cpu() for v in values])
     with timer.step(
       "copula_eval_true",
       decomposition=decomposition,
@@ -1181,20 +1317,24 @@ def _fit_members(
       member=j,
     ):
       if rows is None:
-        log = member.logpdf(u_true, x=x_test)
+        values = evaluate(member, u_true)
       else:
         # Each test step's own forecast, at the true transforms.
         with forecast_at(rows):
-          log = member.logpdf(u_true, x=x_test)
-      at_truth.append(log.detach().cpu())
-  return Arm(
-    decomposition,
-    backend,
-    torch.stack(logs),
-    torch.stack(at_truth),
-    members=members,
-    spec=spec,
-  )
+          values = [member.logpdf(u_true, x=x_test)]
+      at_truth.append([v.detach().cpu() for v in values])
+  specs = [spec, *(replace(spec, output=name) for name in outputs)]
+  return [
+    Arm(
+      read.label,
+      backend,
+      torch.stack([member[i] for member in logs]),
+      torch.stack([member[i] for member in at_truth]),
+      members=members,
+      spec=read,
+    )
+    for i, read in enumerate(specs)
+  ]
 
 
 def _fit_tll(fitted: FittedCell, eps: float) -> Arm:
@@ -1375,15 +1515,23 @@ def _post_margin_rng(fitted: FittedCell) -> Iterator[None]:
 
 
 def _fit_arm(
-  fitted: FittedCell, config: StudyConfig, base_seed: int, spec: ArmSpec
+  fitted: FittedCell,
+  config: StudyConfig,
+  base_seed: int,
+  spec: ArmSpec,
+  outputs: Sequence[str] = (),
 ) -> list[Arm]:
-  """Fit one arm on every copula backend, from the stored random state."""
+  """Fit one arm on every copula backend, from the stored random state.
+
+  On each backend the arm comes first, then one arm per name of ``outputs``
+  read off its evaluation.
+  """
   cell = fitted.cell
   seed = member_seed(cell, config, base_seed, spec.decomposition)
   arms: list[Arm] = []
   with _post_margin_rng(fitted):
     for backend in config.copula_backends_for(cell.backend):
-      arms.append(_fit_members(fitted, config, spec, backend, seed))
+      arms.extend(_fit_members(fitted, config, spec, backend, seed, outputs))
       release_gpu()
   return arms
 
@@ -1823,6 +1971,7 @@ def _arm_rows(fitted: FittedCell, config: StudyConfig, *, margins: str) -> Rows:
       "device": str(fitted.device),
       "device_name": fitted.timer.device_name,
       "finished": finished,
+      **(arm.rebuild or {}),
     }
     for arm in fitted.arms
   ]
@@ -2200,6 +2349,67 @@ def _check_refit(
     )
 
 
+def _stored_mixture(
+  cell_dir: Path, fmt: str, label: str, backend: str, k: int, n_test: int
+) -> tuple[np.ndarray, np.ndarray] | None:
+  """A stored arm's full-mixture joint and copula log ratios, by point.
+
+  ``None`` where the cell's ``pointwise`` table holds no ``k`` members of
+  the arm on ``backend`` at ``n_test`` points.
+  """
+  pointwise = read_table(cell_dir / "pointwise", fmt)
+  if pointwise.empty:
+    return None
+  mine = pointwise[
+    (pointwise["decomposition"] == label)
+    & (pointwise["copula_backend"] == backend)
+  ].sort_values(["member", "test_index"])
+  if len(mine) != k * n_test:
+    return None
+  out: list[np.ndarray] = []
+  for column in ("log_ratio", "copula_log_ratio"):
+    ratios = torch.from_numpy(mine[column].to_numpy(dtype=np.float64))
+    out.append(mixture_log_density(ratios.reshape(k, n_test)).numpy())
+  return out[0], out[1]
+
+
+def _rebuild_record(
+  fitted: FittedCell, arm: Arm, label: str, cell_dir: Path, fmt: str
+) -> dict[str, object]:
+  """How far a rebuilt vine's averaged density is from the stored arm's.
+
+  The full mixture's log ratios to the truth are compared point by point,
+  at the margins' transforms (``joint``) and at the true transforms
+  (``copula``): the margins and the truth are those the stored arm was
+  scored with, so the difference is the copula's alone.
+  """
+  joint, copula = _ratios(fitted, arm)
+  k, n_test = int(joint.shape[0]), int(joint.shape[1])
+  stored = _stored_mixture(
+    cell_dir, fmt, label, arm.copula_backend, k, n_test
+  )
+  if stored is None:
+    raise ValueError(
+      f"cell {fitted.cell.key} must hold {k} members of {label} on "
+      f"{arm.copula_backend} at {n_test} points in its pointwise table to "
+      "rebuild them; it does not. Add the arm with its outputs instead."
+    )
+  joint_diff = mixture_log_density(joint).numpy() - stored[0]
+  copula_diff = mixture_log_density(copula).numpy() - stored[1]
+  means = (float(joint_diff.mean()), float(copula_diff.mean()))
+  passed = all(abs(m) <= REBUILD_TOLERANCE for m in means)
+  return {
+    "rebuild_of": label,
+    "rebuild_joint_mean_diff": means[0],
+    "rebuild_copula_mean_diff": means[1],
+    "rebuild_max_abs_diff": float(
+      max(np.abs(joint_diff).max(), np.abs(copula_diff).max())
+    ),
+    "rebuild_tolerance": REBUILD_TOLERANCE,
+    "rebuild_check": "pass" if passed else "fail",
+  }
+
+
 def _add_arm(
   fitted: FittedCell,
   config: StudyConfig,
@@ -2208,17 +2418,45 @@ def _add_arm(
   cell_dir: Path,
   fmt: str,
   margins: str,
-) -> None:
+  outputs: Sequence[str] = (),
+  *,
+  rebuild: bool = False,
+) -> list[str]:
   """Fit one arm on a finished cell and write its rows into the cell's tables.
 
-  An earlier attempt's rows of the arm are replaced, and the ``arms`` table
-  is written last, so an interruption leaves the arm pending and the next
-  attempt starts it again.
+  ``outputs`` are written beside it, read off the same evaluation. With
+  ``rebuild``, the cell already holds the arm: its rows are left as they
+  are, and the fit's are written as its ``refit`` output instead, beside
+  ``outputs``, each recording how far the rebuild is from the stored arm.
+  The fit's timing is then the ``refit`` arm's.
+
+  An earlier attempt's rows of the arms written are replaced, and the
+  ``arms`` table is written last, so an interruption leaves them pending
+  and the next attempt starts them again.
+
+  Returns the labels written.
   """
+  if rebuild:
+    outputs = ["refit", *(o for o in outputs if o != "refit")]
   fitted.timer = StepTimer(fitted.device, fitted.cell.axes())
-  fitted.arms = _fit_arm(fitted, config, base_seed, spec)
+  arms = _fit_arm(fitted, config, base_seed, spec, outputs)
+  if rebuild:
+    refit_label = replace(spec, output="refit").label
+    arms = [a for a in arms if a.spec != spec]
+    records = {
+      a.copula_backend: _rebuild_record(fitted, a, spec.label, cell_dir, fmt)
+      for a in arms
+      if a.decomposition == refit_label
+    }
+    for arm in arms:
+      arm.rebuild = records[arm.copula_backend]
+    for row in fitted.timer.rows:
+      if row["decomposition"] == spec.label:
+        row["decomposition"] = refit_label
+  fitted.arms = arms
   fitted.pending = []
-  with fitted.timer.step("score", decomposition=spec.label):
+  labels = list(dict.fromkeys(arm.decomposition for arm in arms))
+  with fitted.timer.step("score", decomposition=labels[0]):
     scores = _score_rows(fitted, config)
   new = {
     "members": pd.DataFrame(_member_rows(fitted)),
@@ -2237,11 +2475,27 @@ def _add_arm(
     if not old.empty:
       # A step of the arm on no one backend, its scoring, has none.
       on = old["copula_backend"].isin(backends) | old["copula_backend"].isna()
-      old = old[~((old["decomposition"] == spec.label) & on)]
+      old = old[~(old["decomposition"].isin(labels) & on)]
     frame = pd.concat([old, rows], ignore_index=True)
     if name != "timing":
       frame = _in_arm_order(frame, order)
     _write_whole(frame, base, fmt)
+  for arm in arms:
+    record = arm.rebuild
+    if record is not None and record["rebuild_check"] != "pass":
+      logger.warning(
+        "REBUILD CHECK FAILED in cell %s: %s on %s moves the mean log "
+        "density of %s by %+.5f (joint) and %+.5f (copula), beyond %g; "
+        "its rows are written and marked failed in the arms table",
+        fitted.cell.key,
+        arm.decomposition,
+        arm.copula_backend,
+        record["rebuild_of"],
+        record["rebuild_joint_mean_diff"],
+        record["rebuild_copula_mean_diff"],
+        REBUILD_TOLERANCE,
+      )
+  return labels
 
 
 def add_arms(
@@ -2274,6 +2528,23 @@ def add_arms(
   code, device and time it was fitted with. Nothing is timed for the
   sampling of :attr:`StudyConfig.sample_draws`, which needs the margins.
 
+  **Outputs.** An arm read as an output (:data:`OUTPUTS`), such as
+  ``vine-folds20-onedir``, is written from the evaluation of the arm it
+  reads, ``vine-folds20``, which is fitted once for both when both are
+  added. Fitted copulas are not stored, so an output added to a cell that
+  already holds its arm rebuilds that arm's members, as above. The stored
+  arm's rows are left as they are: the rebuild's own averaged density is
+  written as the ``refit`` output, ``vine-folds20-refit``, beside the one
+  asked for, so the two always come from one fit, and the rebuild's
+  timing is the ``refit`` arm's. Each of their ``arms`` rows records how
+  far the rebuild is from the stored arm: ``rebuild_joint_mean_diff`` and
+  ``rebuild_copula_mean_diff``, the change in the mean over the test points
+  of the full mixture's log density at the margins' and at the true
+  transforms; ``rebuild_max_abs_diff``, the largest change at one point;
+  and ``rebuild_check``, ``pass`` when both means move by at most
+  :data:`REBUILD_TOLERANCE`, else ``fail``, which is written all the same
+  and logged as a warning.
+
   **A cell without stored margins.** A cell computed before arms could be
   added holds no :data:`COPULA_DATA`. Unless ``refit_margins`` is set, a
   call that would add an arm to one refuses before fitting anything. With
@@ -2295,7 +2566,8 @@ def add_arms(
       The output directory, format, device, base seed and shard; the cells
       a shard owns are those :func:`run_study` gives it.
   arms : sequence of ArmSpec, default=()
-      The arms to add wherever a finished cell lacks them.
+      The arms to add wherever a finished cell lacks them, outputs
+      included.
   skip : collection of str, default=()
       Decompositions whose pending arms are left pending.
   truths : Truths, optional
@@ -2309,7 +2581,8 @@ def add_arms(
   Returns
   -------
   int
-      The number of arms added, over cells.
+      The number of arms added, over cells, outputs and ``refit`` arms
+      included.
 
   Raises
   ------
@@ -2364,11 +2637,34 @@ def add_arms(
     else:
       fitted = _refit_inputs(cell, config, run.base_seed, device, truths, data)
       margins = "stored"
+    records = _arm_records(cell_dir, run.fmt)
+    backends = config.copula_backends_for(cell.backend)
+    # One fit per arm, its outputs read off it.
+    groups: dict[ArmSpec, list[str]] = {}
     for spec in todo:
-      _add_arm(fitted, config, run.base_seed, spec, cell_dir, run.fmt, margins)
-      added += 1
+      outputs = groups.setdefault(spec.fitted, [])
+      if spec.output is not None:
+        outputs.append(spec.output)
+    for spec, outputs in groups.items():
+      rebuild = bool(outputs) and _holds(records, spec, cell.key, backends)
+      labels = _add_arm(
+        fitted,
+        config,
+        run.base_seed,
+        spec,
+        cell_dir,
+        run.fmt,
+        margins,
+        outputs,
+        rebuild=rebuild,
+      )
+      added += len(labels)
       logger.info(
-        "arm %s added to cell %s on %s margins", spec.label, cell.key, margins
+        "arms %s added to cell %s on %s margins%s",
+        ", ".join(labels),
+        cell.key,
+        margins,
+        f", rebuilding {spec.label}" if rebuild else "",
       )
     del fitted
     release_gpu()
