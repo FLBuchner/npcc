@@ -1129,9 +1129,11 @@ def test_a_mass_corrects_the_divergence_and_needs_its_ess(
   of its mass, the size of the chain - vine gaps; the mass-corrected table
   must remove that. A mass whose importance ratios rest on a few points is
   no estimate and must not be reported (E12's ESS rule), neither in the
-  table nor as a number in the unit's own row."""
+  table nor as a number in the unit's own row. The per-arm table must carry
+  each arm's corrected divergence beside its raw one, the chain and the
+  independence copula, whose mass is one, as scored."""
   arms = {
-    ("chain", TABPFN): (_const(0.3), _const(0.1)),
+    ("chain", TABPFN): (_const(0.3), _const(0.0)),
     ("vine", TABPFN): (_const(0.2), _const(0.25)),
     ("independence", "none"): (_const(0.6), _const(0.4)),
   }
@@ -1142,7 +1144,14 @@ def test_a_mass_corrects_the_divergence_and_needs_its_ess(
   corrected = tables["table_s1b_mass_corrected"].set_index("metric")
   assert corrected.loc["copula_kl", "mean"] == pytest.approx(0.0, abs=1e-12)
   raw = tables["table_s1b"].set_index("metric")
-  assert raw.loc["copula_kl", "mean"] == pytest.approx(-0.15)
+  assert raw.loc["copula_kl", "mean"] == pytest.approx(-0.25)
+  figure = tables["figure_s1a"].set_index(["arm", "metric"])
+  for version in ("plain", "cv"):
+    vine = figure.loc[("vine", "kl")]
+    assert vine[f"{version}_mean"] == pytest.approx(0.2 - 0.25)
+    assert vine[f"{version}_units"] == 1
+    for arm, value in (("chain", 0.3), ("independence", 0.6)):
+      assert figure.loc[(arm, "kl"), f"{version}_mean"] == pytest.approx(value)
   spiky = _const(0.0, m=64)
   spiky[0, 0] = 8.0
   arms[("vine", TABPFN)] = (spiky, spiky)
@@ -1696,3 +1705,251 @@ def test_s5_marks_the_vine_adopted_at_each_d() -> None:
   assert vine.to_dict() == {5: "folds10", 20: "folds20"}
   chain = fit[fit["decomposition"] == "chain"]
   assert set(chain["training"]) == {""}
+
+
+def _s3_mass_cells(
+  root: Path, *, spiky: dict[str, set[tuple[int, int]]]
+) -> dict[tuple[str, int, int], dict[str, float]]:
+  """S3 cells at d = 3, two backends, five series and two lengths.
+
+  Every arm's copula log ratio is constant, so a mass is ``exp`` of minus
+  it, plain and controlled alike, except the vine's at the ``(rep, L)`` in
+  ``spiky[backend]``, which rests on one test point and has no mass. The
+  chain's copula ratio is spiky at series 0 and ``L = 365``: its mass is
+  one, so it must stay on every series. Returns each cell's joint
+  divergences, the vine's copula divergence (``vine_copula``) and the
+  margins' (``margins``).
+  """
+  rng = np.random.default_rng(21)
+  m = 64
+  spike = _const(0.0, m=m)
+  spike[0, 0] = 8.0
+  values = {}
+  for backend in ("timesfm", "tsicl"):
+    for rep in range(5):
+      level = rng.normal(0.8, 0.1)
+      for length in (365, 730):
+        shift = -0.1 * (length == 730) + rng.normal(0.0, 0.01)
+        recal = level + shift
+        chain, vine, indep = recal + np.array([-0.27, -0.30, 0.13])
+        vine_copula = 0.25 + rng.normal(0.0, 0.02)
+        row = {
+          "chain": chain,
+          "vine": vine,
+          "recal": recal,
+          "independence": indep,
+          "vine_copula": vine_copula,
+          "margins": indep - 0.3,
+        }
+        values[backend, rep, length] = row
+        vine_ratio = (
+          spike if (rep, length) in spiky[backend] else _const(vine_copula, m=m)
+        )
+        chain_ratio = spike if (rep, length) == (0, 365) else _const(0.0, m=m)
+        arms = {
+          ("chain", backend): (_const(chain, m=m), chain_ratio),
+          ("vine", backend): (_const(vine, m=m), vine_ratio),
+          (_RECAL, backend): (_const(recal, m=m), _const(0.0, m=m)),
+          ("independence", "none"): (_const(indep, m=m), _const(0.3, m=m)),
+        }
+        _s3_cell(
+          root, arms, d=3, context_length=length, rep=rep, backend=backend
+        )
+  return values
+
+
+def test_s3_reads_the_vine_on_its_renormalized_density(tmp_path: Path) -> None:
+  """Most of the vine's raw lead over recal and the chain at d = 3 is its
+  mass, so every vine comparison must come renormalized beside raw: per L
+  and pooled, on the series whose vine mass is estimable, with the units
+  shown and the entry withheld below 80% of the raw entry's series. The
+  chain, recal and independence are normalized and must stay on every
+  series as scored; correcting the chain by an estimate of a known mass, or
+  dropping it where that estimate fails, would move the comparison."""
+  spiky = {"timesfm": {(4, 730)}, "tsicl": {(3, 730), (4, 730)}}
+  values = _s3_mass_cells(tmp_path, spiky=spiky)
+  tables = simulation.s3_tables(collect([tmp_path]))
+
+  def expected(
+    backend: str, lengths: tuple[int, ...], version: str
+  ) -> dict[str, list[float]]:
+    """Each series' quantities, on the series the version keeps."""
+    out: dict[str, list[float]] = {}
+    for rep in range(5):
+      if version != "raw" and any(
+        (rep, ell) in spiky[backend] for ell in lengths
+      ):
+        continue
+      rows = [values[backend, rep, ell] for ell in lengths]
+      drop = 0.0 if version == "raw" else 1.0
+      vine = float(np.mean([r["vine"] - drop * r["vine_copula"] for r in rows]))
+      quantities = {
+        "vine": 0.0,
+        "vine - recal": float(np.mean([r["recal"] for r in rows])),
+      }
+      for name, other in quantities.items():
+        out.setdefault(name, []).append(vine - other)
+      chain = float(np.mean([r["chain"] for r in rows]))
+      indep = float(np.mean([r["independence"] for r in rows]))
+      out.setdefault("chain - vine", []).append(chain - vine)
+      out.setdefault("independence - vine", []).append(indep - vine)
+    return out
+
+  per_length = tables["table_s3a_vine_mass"]
+  per_length = per_length[per_length["metric"] == "kl"].set_index(
+    ["backend", "context_length", "quantity", "version"]
+  )
+  pooled = tables["table_s3a_vine_mass_pooled"]
+  pooled = pooled[pooled["metric"] == "kl"].set_index(
+    ["backend", "quantity", "version"]
+  )
+  for version in ("raw", "plain", "cv"):
+    for length in (365, 730):
+      for name, diffs in expected("timesfm", (length,), version).items():
+        entry = per_length.loc[("timesfm", length, name, version)]
+        assert entry["units"] == len(diffs)
+        assert entry["all_units"] == 5
+        assert entry["mean"] == pytest.approx(np.mean(diffs))
+        assert entry["se"] == pytest.approx(
+          np.std(diffs, ddof=1) / np.sqrt(len(diffs))
+        )
+    for name, diffs in expected("timesfm", (365, 730), version).items():
+      entry = pooled.loc[("timesfm", name, version)]
+      assert entry["units"] == len(diffs) == (5 if version == "raw" else 4)
+      assert entry["mean"] == pytest.approx(np.mean(diffs))
+    thin = per_length.loc[("tsicl", 730, "vine - recal", version)]
+    assert thin["units"] == (5 if version == "raw" else 3)
+    assert np.isnan(thin["mean"]) == (version != "raw")
+    assert np.isnan(pooled.loc[("tsicl", "chain - vine", version), "se"]) == (
+      version != "raw"
+    )
+  s3a = tables["table_s3a"].set_index(
+    ["backend", "context_length", "arm", "metric"]
+  )
+  chain = s3a.loc[("timesfm", 365, "chain", "kl")]
+  assert chain["cv_units"] == chain["plain_units"] == chain["units"] == 5
+  assert chain["cv_mean"] == pytest.approx(chain["mean"])
+  vine = s3a.loc[("timesfm", 730, "vine", "kl")]
+  assert vine["cv_units"] == 4
+  assert vine["cv_mean"] == pytest.approx(
+    np.mean(expected("timesfm", (730,), "cv")["vine"])
+  )
+  chain_vine = tables["chain_vine_mass_cv_corrected"].set_index(
+    ["backend", "context_length", "metric"]
+  )
+  assert chain_vine.loc[("timesfm", 365, "kl"), "units"] == 5
+
+
+def test_the_length_effect_pairs_each_series_two_lengths(
+  tmp_path: Path,
+) -> None:
+  """The effect of the context length is L = 730 less L = 365 within one
+  series and backend; unpaired, it would carry the spread between series,
+  here ten times the effect. Each quantity -- every arm's joint
+  divergence, the vine's also renormalized, and the margins' -- must give
+  its mean, error, units and the number of series in which it is negative,
+  the count a reader checks a mean against."""
+  values = _s3_mass_cells(
+    tmp_path, spiky={"timesfm": {(4, 730)}, "tsicl": set()}
+  )
+  table = simulation.s3_tables(collect([tmp_path]))["table_s3_length"]
+  assert set(table["long_length"]) == {730}
+  assert set(table["short_length"]) == {365}
+  rows = table.set_index(["backend", "quantity", "version"])
+  for quantity in ("chain", "vine", "recal", "independence", "margins"):
+    diffs = np.array(
+      [
+        values["timesfm", rep, 730][quantity]
+        - values["timesfm", rep, 365][quantity]
+        for rep in range(5)
+      ]
+    )
+    entry = rows.loc[("timesfm", quantity, "raw")]
+    assert entry["units"] == 5
+    assert entry["mean"] == pytest.approx(diffs.mean())
+    assert entry["se"] == pytest.approx(diffs.std(ddof=1) / np.sqrt(5))
+    assert entry["negative"] == int((diffs < 0).sum())
+  corrected = [
+    (
+      values["timesfm", rep, 730]["vine"]
+      - values["timesfm", rep, 730]["vine_copula"]
+    )
+    - (
+      values["timesfm", rep, 365]["vine"]
+      - values["timesfm", rep, 365]["vine_copula"]
+    )
+    for rep in range(4)
+  ]
+  entry = rows.loc[("timesfm", "vine", "cv")]
+  assert entry["units"] == 4
+  assert entry["all_units"] == 5
+  assert entry["mean"] == pytest.approx(np.mean(corrected))
+  assert ("timesfm", "chain", "cv") not in rows.index
+
+
+def test_the_quantile_grid_compares_only_the_subsets(tmp_path: Path) -> None:
+  """Table S3b compares each subset of the native levels with all of them;
+  a row for the native levels themselves is a comparison with itself, zero
+  by construction, and read beside the others it looks like a result."""
+  for rep in range(2):
+    for levels, value in (("native", 0.5), ("21", 0.6), ("9", 0.7)):
+      write_cell(
+        tmp_path,
+        _arms(value + 0.01, value, value + 0.3, backend="tsicl"),
+        setting="forecasting",
+        dgp="seasonal",
+        n=1460,
+        backend="tsicl",
+        pit_folds=5,
+        context_length=365,
+        native_levels=levels,
+        rep=rep,
+      )
+  grid = simulation.s3_tables(collect([tmp_path]))["table_s3b_grid"]
+  assert set(grid["native_levels"]) == {"21", "9"}
+  kl = grid[(grid["metric"] == "kl") & (grid["arm"] == "vine")]
+  assert kl.set_index("native_levels")["mean"].to_dict() == pytest.approx(
+    {"21": 0.1, "9": 0.2}
+  )
+
+
+def test_one_direction_and_refit_vines_are_arms_of_their_own(
+  tmp_path: Path,
+) -> None:
+  """The one-direction and refit-averaged vines are labeled as trainings of
+  the vine (``vine-folds10-onedir``, ``vine-folds10-refit``). Read as the
+  vine, a cell would hold several vines and chain - vine would pair the
+  chain with each; dropped, an asked-for arm would vanish. Asked for, each
+  must be its own arm beside the adopted vine, enter no chain - vine
+  pair, and be corrected by its own mass; not asked for, it must be left
+  out without refusing the cell."""
+  arms = {
+    ("chain", TABPFN): (_const(0.5), _const(0.0)),
+    ("vine-folds10", TABPFN): (_const(0.2), _const(0.1)),
+    ("vine-folds10-onedir", TABPFN): (_const(0.3), _const(0.2)),
+    ("vine-folds10-refit", TABPFN): (_const(0.25), _const(0.15)),
+    ("independence", "none"): (_const(0.9), _const(0.6)),
+  }
+  for rep in range(2):
+    write_cell(tmp_path, arms, d=5, rep=rep)
+  extra = ("vine-folds10-onedir", "vine-folds10-refit")
+  asked = collect([tmp_path], arms=extra, adopt=[Adopted("vine-folds10")])
+  assert asked.refused.empty
+  tables = simulation.s1_tables(asked)
+  figure = tables["figure_s1a"]
+  kl = figure[figure["metric"] == "kl"].set_index("arm")
+  assert set(kl.index) == {"chain", "vine", *extra, "independence"}
+  assert kl.loc["vine", "mean"] == pytest.approx(0.2)
+  assert kl.loc["vine-folds10-onedir", "cv_mean"] == pytest.approx(0.3 - 0.2)
+  assert kl.loc["vine-folds10-refit", "cv_mean"] == pytest.approx(0.25 - 0.15)
+  s1b = tables["table_s1b"]
+  s1b = s1b[s1b["metric"] == "kl"]
+  assert s1b["units"].tolist() == [2]
+  assert s1b["mean"].tolist() == pytest.approx([0.3])
+  plain = collect([tmp_path], adopt=[Adopted("vine-folds10")])
+  assert plain.refused.empty
+  assert set(plain.tables["scores"]["decomposition"]) == {
+    "chain",
+    "vine",
+    "independence",
+  }

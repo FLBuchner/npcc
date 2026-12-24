@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
   "INDEPENDENCE",
   "MIN_REPORTED_SHARE",
+  "NORMALIZED",
   "REFERENCES",
   "S4A_COMPARISONS",
   "S4A_FOLDS5_MAX_D",
@@ -70,6 +71,12 @@ __all__ = [
 ]
 
 INDEPENDENCE = "independence"
+
+#: The arms whose fitted copula integrates to one: the chain's factors, the
+#: recalibrated independence copula's and the independence copula are each
+#: a density, so their mass is one and is not estimated into a correction.
+#: Every other arm -- the vine in any training -- is corrected by its own.
+NORMALIZED: tuple[str, ...] = ("chain", "recal", INDEPENDENCE)
 
 #: Each study's reference arm for paired differences, as fixed by the plan:
 #: the vine with TabPFN in S1, S2 and S4, and the vine with TimesFM at
@@ -428,7 +435,9 @@ def mass_tables(
       ``corrected`` and ``corrected_cv``: the full-mixture scores with
       ``value`` replaced by ``value + log(mass)`` -- the divergence of the
       renormalized density -- for each estimate, on the estimable
-      replicates alone. Empty without pointwise tables.
+      replicates alone; an arm in :data:`NORMALIZED` keeps its ``value``
+      on every replicate, its mass being one. Empty without pointwise
+      tables.
   """
   masses = pointwise_masses(collected)
   cells = collected.tables.get("cells", pd.DataFrame())
@@ -469,10 +478,12 @@ def mass_tables(
   ):
     mass = mixture[["cell", "decomposition", "copula_backend", column]]
     fixed = scores.merge(
-      mass, on=["cell", "decomposition", "copula_backend"], how="inner"
+      mass, on=["cell", "decomposition", "copula_backend"], how="left"
     )
-    fixed = fixed[fixed[column].notna()].copy()
-    fixed["value"] = fixed["value"] + np.log(fixed[column])
+    normalized = fixed["decomposition"].isin(NORMALIZED)
+    fixed = fixed[normalized | fixed[column].notna()].copy()
+    factor = fixed[column].where(~fixed["decomposition"].isin(NORMALIZED), 1.0)
+    fixed["value"] = fixed["value"] + np.log(factor)
     out[name] = cast("pd.DataFrame", fixed.drop(columns=column))
   return out
 
@@ -558,6 +569,62 @@ def _reported(
   return out
 
 
+#: The versions of a divergence: as scored, and on the density renormalized
+#: by the plain or the control-variate mass, with the :func:`mass_tables`
+#: table each is read from.
+_MASS_VERSIONS: tuple[tuple[str, str | None], ...] = (
+  ("raw", None),
+  ("plain", "corrected"),
+  ("cv", "corrected_cv"),
+)
+
+
+def _with_mass_columns(
+  table: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  by: Sequence[str],
+) -> pd.DataFrame:
+  """``table`` with each entry's divergence on its renormalized density.
+
+  For each mass, ``<version>_units``, ``<version>_mean`` and
+  ``<version>_se``, the version ``plain`` or ``cv``: the mean over the
+  replicates whose mass is estimable, ``nan`` where they are fewer than
+  :data:`MIN_REPORTED_SHARE` of the entry's ``units``. An arm in
+  :data:`NORMALIZED` reads as its raw divergence.
+  """
+  keys = _present(table, by)
+  out = table
+  for version, name in _MASS_VERSIONS:
+    if name is None or name not in masses:
+      continue
+    corrected = describe(masses[name], keys)
+    part = _reported(corrected, table[[*keys, "units"]], keys)
+    part = part[[*keys, "units", "mean", "se"]].rename(
+      columns={c: f"{version}_{c}" for c in ("units", "mean", "se")}
+    )
+    out = out.merge(part, on=keys, how="left")
+  return out
+
+
+def _withhold(table: pd.DataFrame, keys: Sequence[str]) -> pd.DataFrame:
+  """A table by ``version``, ``nan`` where a corrected entry is too thin.
+
+  ``all_units`` is the raw entry's ``units`` within the same ``keys``; a
+  corrected entry with fewer than :data:`MIN_REPORTED_SHARE` of them has
+  its ``mean`` and ``se`` withheld, as in every mass-corrected table.
+  """
+  columns = _present(table, keys)
+  raw = table[table["version"] == "raw"][[*columns, "units"]]
+  out = table.merge(
+    raw.rename(columns={"units": "all_units"}), on=columns, how="left"
+  )
+  shy = (out["version"] != "raw") & (
+    out["units"] < MIN_REPORTED_SHARE * out["all_units"]
+  )
+  out.loc[shy, ["mean", "se"]] = math.nan
+  return out
+
+
 def _chain_vine_versions(
   scores: pd.DataFrame,
   masses: Mapping[str, pd.DataFrame],
@@ -592,7 +659,12 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       ``figure_s1a``: each arm's divergence by DGP, ``d``, ``n`` and backend,
       with ``lo`` and ``hi`` at two standard errors -- every cell, so it is
       also the supplement's full table, and the copula versions are its
-      ``copula_kl`` rows. ``table_s1b``: chain less vine, paired, by DGP,
+      ``copula_kl`` rows; where the cells hold pointwise tables, with
+      each arm's divergence on its density renormalized by the plain and
+      the control-variate mass beside it (``plain_units``, ``plain_mean``,
+      ``plain_se``, and ``cv_*`` alike), withheld as in the mass tables
+      and raw for an arm in :data:`NORMALIZED`.
+      ``table_s1b``: chain less vine, paired, by DGP,
       ``d``, ``n`` and backend. ``table_s1c``: each arm less the reference
       (the vine with TabPFN), paired, by backend, decomposition and ``d``,
       per DGP pooled over ``n`` and, as ``dgp = "all"``, pooled over DGPs
@@ -610,8 +682,8 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       every arm, and ``per_term``, the vine's per edge and the chain's per
       factor. ``s1_high_d``: for ``d >= 10``, by DGP, ``d``, ``n``, backend
       and metric, each arm's divergence beside independence's, and its
-      paired gain over independence with ``gain_lo`` and ``gain_hi`` at
-      two standard errors over replicates.
+      paired gain over independence on ``gain_units`` replicates, with
+      ``gain_lo`` and ``gain_hi`` at two standard errors over them.
   """
   scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
   if scores.empty:
@@ -621,6 +693,7 @@ def s1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   out["table_s1b"] = describe(_chain_minus_vine(scores), by_s1b, "diff")
   masses = mass_tables(collected, scores)
   if masses:
+    out["figure_s1a"] = _with_mass_columns(out["figure_s1a"], masses, _ARM_BY)
     out["mass"] = masses["mass"]
     out["mass_units"] = masses["mass_units"]
     out["mass_side"] = masses["mass_side"]
@@ -683,8 +756,10 @@ def _high_d(arms: pd.DataFrame, scores: pd.DataFrame) -> pd.DataFrame:
   rows = big[big["arm"] != INDEPENDENCE][[*cell, "arm", "units", "mean", "se"]]
   gains = _gain(scores)
   gains = gains[gains["d"] >= HIGH_D]
-  gain = describe(gains, (*cell, "arm"), "gain")[[*cell, "arm", "mean", "se"]]
-  gain = gain.rename(columns={"mean": "gain", "se": "gain_se"})
+  gain = describe(gains, (*cell, "arm"), "gain")
+  gain = gain[[*cell, "arm", "units", "mean", "se"]].rename(
+    columns={"units": "gain_units", "mean": "gain", "se": "gain_se"}
+  )
   out = rows.merge(indep, on=cell, how="left").merge(
     gain, on=[*cell, "arm"], how="left"
   )
@@ -705,10 +780,9 @@ def _per_dgp_and_all(
 
 
 def _mass_outputs(
-  collected: Collected, scores: pd.DataFrame, by: Sequence[str]
+  masses: Mapping[str, pd.DataFrame], scores: pd.DataFrame, by: Sequence[str]
 ) -> dict[str, pd.DataFrame]:
   """The mass tables and the raw and mass-corrected chain less vine."""
-  masses = mass_tables(collected, scores)
   if not masses:
     return {}
   versions = _chain_vine_versions(
@@ -754,7 +828,11 @@ def s2_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   )
   keys = _present(means, by)
   out = {"table_s2": means.merge(diffs, on=keys, how="left")}
-  out.update(_mass_outputs(collected, scores, ("dgp", "d", "n", "backend")))
+  out.update(
+    _mass_outputs(
+      mass_tables(collected, scores), scores, ("dgp", "d", "n", "backend")
+    )
+  )
   return out
 
 
@@ -803,13 +881,17 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       ``table_s3a``: each arm's divergence by ``d``, ``L`` and backend on
       every native level, with ``gain_mean`` and ``gain_se`` over
       independence and ``ref_mean`` and ``ref_se`` against the vine with
-      TimesFM at ``L = 730``. ``table_s3a_chain_vine``: chain less vine.
+      TimesFM at ``L = 730``, and, where the cells hold pointwise tables,
+      the divergence on the density renormalized by the plain and the
+      control-variate mass (``plain_units``, ``plain_mean``, ``plain_se``,
+      and ``cv_*`` alike; raw for an arm in :data:`NORMALIZED`, withheld
+      as in the mass tables). ``table_s3a_chain_vine``: chain less vine.
       ``table_s3b_margins``: the margins' summed divergence per backend,
       ``d`` and ``L``; with ``variable``, per variable where the cells
       stored it, and the spread of the training and test transforms.
-      ``table_s3b_grid``: each native-level subset's divergence less that
-      of every native level, paired, by backend, decomposition, ``d`` and
-      ``L``. ``table_s3_split``: each arm's joint divergence split, by
+      ``table_s3b_grid``: each subset of the native levels' divergence
+      less that of every native level, paired, by backend, decomposition,
+      ``d`` and ``L``; the native levels themselves have no row. ``table_s3_split``: each arm's joint divergence split, by
       ``d``, ``L``, native levels and backend (S3 and S3b alike), into the
       margins' (``margin_kl``, summed, and ``margin_kl_<j>`` per variable
       where the cells stored it) and the copula's at the fitted transforms
@@ -831,6 +913,22 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       recal; ``kl`` reads at the fitted transforms, ``copula_kl`` at the
       true ones. ``table_s3a_backends_pooled``: the same with each series
       averaging its two ``L``.
+      ``table_s3a_vine_mass``: the vine against each other arm, raw and
+      on its renormalized density (``version`` ``raw``, ``plain`` or
+      ``cv``), by ``d``, ``L``, backend and metric: ``vine``,
+      ``vine - recal`` (at the ``d`` the recal tables keep),
+      ``chain - vine`` and ``independence - vine``, the vine's gain over
+      independence, paired within a series; a corrected entry is on the
+      series whose vine mass is estimable, ``all_units`` the raw entry's,
+      and withheld below :data:`MIN_REPORTED_SHARE` of them.
+      ``table_s3a_vine_mass_pooled``: the same with each series averaging
+      its ``L``, over the series that have every one.
+      ``table_s3_length``: the longest ``L`` less the shortest
+      (``long_length``, ``short_length``), paired within a series, by
+      ``d``, backend and ``quantity``: the joint divergence of each arm,
+      the vine's also in each corrected ``version``, and the margins'
+      summed divergence (``margins``); ``negative`` counts the series whose
+      difference is below zero.
       ``a1_backend``: see :func:`a1_backend_choice`. ``mass``,
       ``mass_units``, ``chain_vine`` and ``chain_vine_mass_corrected``: as
       in S1.
@@ -850,7 +948,8 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   )
   keys = _present(means, by)
   table = means.merge(gain, on=keys, how="left").merge(ref, on=keys, how="left")
-  out = {"table_s3a": table}
+  masses = mass_tables(collected, native)
+  out = {"table_s3a": _with_mass_columns(table, masses, by)}
   out["table_s3a_chain_vine"] = describe(
     _chain_minus_vine(native),
     ("d", "context_length", "native_levels", "backend", "metric"),
@@ -858,7 +957,7 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   )
   out.update(
     _mass_outputs(
-      collected, native, ("d", "context_length", "native_levels", "backend")
+      masses, native, ("d", "context_length", "native_levels", "backend")
     )
   )
   out["table_s3b_margins"] = _s3_margins(collected, native)
@@ -870,14 +969,18 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
     {"native_levels": "native"},
     _pairing("backend", "context_length", "decomposition", "copula_backend"),
   )
+  grid = grid[grid["native_levels"] != "native"]
   out["table_s3b_grid"] = describe(
     grid,
     ("d", "context_length", "backend", "native_levels", "arm", "metric"),
     "diff",
   )
-  units = _s3_units(native, _recal_dims(native))
+  kept = _recal_dims(native)
+  units = _s3_units(native, kept)
   out.update(_s3_recal(units))
   out.update(_s3_backends(units))
+  out.update(_s3_vine_mass(_s3_mass_units(native, masses, kept)))
+  out["table_s3_length"] = _s3_length(native, masses)
   out["a1_backend"] = a1_backend_choice(collected, native)
   return out
 
@@ -937,14 +1040,7 @@ def _s3_units(native: pd.DataFrame, kept: Collection[object]) -> pd.DataFrame:
   frame = native[native["arm"].isin(_S3_ARMS)]
   if frame.empty:
     return pd.DataFrame()
-  unit = _pairing("backend", "pit_folds", "context_length", "native_levels")
-  keys = _present(frame, unit)
-  wide = (
-    frame.groupby([*keys, "arm"], dropna=False)["value"]
-    .mean()
-    .unstack("arm")
-    .reset_index()
-  )
+  wide, keys = _series_wide(frame)
   for name, minuend, subtrahend in _RECAL_PAIRS:
     wide[name] = (
       wide[minuend] - wide[subtrahend]
@@ -983,6 +1079,137 @@ def _pool_lengths(long: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
     "pd.DataFrame",
     complete.groupby(groups, as_index=False, dropna=False)["value"].mean(),
   )
+
+
+def _series_wide(frame: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+  """One row per series, backend, ``L`` and metric; a column per arm."""
+  unit = _pairing("backend", "pit_folds", "context_length", "native_levels")
+  keys = _present(frame, unit)
+  wide = (
+    frame.groupby([*keys, "arm"], dropna=False)["value"]
+    .mean()
+    .unstack("arm")
+    .reset_index()
+  )
+  return cast("pd.DataFrame", wide), keys
+
+
+#: The vine's quantities read raw and renormalized, as ``(name, minuend,
+#: subtrahend)``; the subtrahend ``None`` reads the arm itself.
+_VINE_QUANTITIES: tuple[tuple[str, str, str | None], ...] = (
+  ("vine", "vine", None),
+  ("vine - recal", "vine", _RECAL),
+  ("chain - vine", "chain", "vine"),
+  ("independence - vine", INDEPENDENCE, "vine"),
+)
+
+
+def _s3_mass_units(
+  native: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  kept: Collection[object],
+) -> pd.DataFrame:
+  """Each series' vine quantities in every version, one row per quantity.
+
+  A corrected version reads the arms of :func:`mass_tables`' table: the
+  vine's divergence on its renormalized density where its mass is
+  estimable, and every arm in :data:`NORMALIZED` as scored, so a series
+  whose vine mass is not estimable has no corrected row. ``vine - recal``
+  is kept only at the ``d`` in ``kept``.
+  """
+  frames: list[pd.DataFrame] = []
+  for version, name in _MASS_VERSIONS:
+    frame = native if name is None else masses.get(name)
+    if frame is None:
+      continue
+    frame = frame[frame["arm"].isin(_S3_ARMS)]
+    if frame.empty or "vine" not in set(frame["arm"]):
+      continue
+    wide, keys = _series_wide(frame)
+    names = []
+    for quantity, minuend, subtrahend in _VINE_QUANTITIES:
+      if minuend not in wide or (
+        subtrahend is not None and subtrahend not in wide
+      ):
+        continue
+      base = 0.0 if subtrahend is None else wide[subtrahend]
+      wide[quantity] = wide[minuend] - base
+      names.append(quantity)
+    long = wide.melt(id_vars=keys, value_vars=names, var_name="quantity")
+    frames.append(long.dropna(subset=["value"]).assign(version=version))
+  if not frames:
+    return pd.DataFrame()
+  long = pd.concat(frames, ignore_index=True)
+  recal = long["quantity"] == "vine - recal"
+  return cast("pd.DataFrame", long[~recal | long["d"].isin(kept)])
+
+
+def _s3_vine_mass(units: pd.DataFrame) -> dict[str, pd.DataFrame]:
+  """The vine's quantities raw and renormalized, by ``L`` and pooled."""
+  if units.empty:
+    return {}
+  by = ("d", "context_length", "native_levels", "backend", "metric", "quantity")
+  pooled_by = [b for b in by if b != "context_length"]
+  pooled = _pool_lengths(units, ("backend", "quantity", "version"))
+  return {
+    "table_s3a_vine_mass": _withhold(describe(units, (*by, "version")), by),
+    "table_s3a_vine_mass_pooled": _withhold(
+      describe(pooled, (*pooled_by, "version")), pooled_by
+    ),
+  }
+
+
+def _s3_length(
+  native: pd.DataFrame, masses: Mapping[str, pd.DataFrame]
+) -> pd.DataFrame:
+  """The longest context length less the shortest, paired by series.
+
+  Every arm's joint divergence, the vine's also on its renormalized
+  density, and the margins' summed divergence (:func:`_margin_kl`), each
+  differenced within one series, backend and set of native levels.
+  """
+  frames: list[pd.DataFrame] = []
+  for version, name in _MASS_VERSIONS:
+    frame = native if name is None else masses.get(name)
+    if frame is None:
+      continue
+    arms = _S3_ARMS if name is None else ("vine",)
+    frame = frame[frame["arm"].isin(arms) & (frame["metric"] == "kl")]
+    frames.append(frame.assign(quantity=frame["arm"], version=version))
+  margins = _margin_kl(native)
+  if not margins.empty:
+    frames.append(
+      margins.assign(quantity="margins", version="raw", metric="kl")
+    )
+  long = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+  by = ("d", "native_levels", "backend", "metric", "quantity")
+  if long.empty or long["context_length"].nunique() < 2:
+    return pd.DataFrame(columns=[*by, "version", "units", "mean", "se"])
+  lengths = sorted(long["context_length"].unique())
+  short, longest = lengths[0], lengths[-1]
+  # Each cell is read at its full test design (full_scores), so n_test is
+  # no key: a series pairs its two cells whatever size each recorded.
+  keys = _present(
+    long, (*_UNIT, "metric", "backend", "pit_folds", "native_levels")
+  )
+  wide = (
+    long.groupby(
+      [*keys, "quantity", "version", "context_length"], dropna=False
+    )["value"]
+    .mean()
+    .unstack("context_length")
+  )
+  diff = (wide[longest] - wide[short]).dropna().rename("value").reset_index()
+  table = describe(diff, (*by, "version"))
+  groups = _present(diff, (*by, "version"))
+  negative = (
+    diff.assign(negative=diff["value"] < 0)
+    .groupby(groups, as_index=False, dropna=False)["negative"]
+    .sum()
+  )
+  table = table.merge(negative, on=groups, how="left")
+  table = _withhold(table, by)
+  return table.assign(long_length=longest, short_length=short)
 
 
 def _s3_recal(units: pd.DataFrame) -> dict[str, pd.DataFrame]:
