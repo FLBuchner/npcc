@@ -191,7 +191,14 @@ npcc-summary s3 --in $R/s3-d3-20261223-probit [--in <S3 d = 5>] \
   gain over independence, `gain_*`, and the difference from TimesFM's vine
   at L = 730, `ref_*`) and `table_s3a_chain_vine.csv`, with its
   mass-corrected versions `chain_vine_mass_corrected.csv` and
-  `chain_vine_mass_cv_corrected.csv`.
+  `chain_vine_mass_cv_corrected.csv`. The recalibrated independence copula
+  (`recal`, added to the d = 3 cells with `--add-arm recal
+  --refit-margins`) has its row in `table_s3a.csv` like every arm, and
+  `table_s3a_recal.csv` gives, at d = 3 alone, its KL and the gains over it
+  (`quantity`: `recal`, `chain - recal`, `vine - recal`, `recal -
+  independence`), paired within a series, by backend x L and metric (`kl`,
+  `copula_kl`); `table_s3a_recal_pooled.csv` is the same with each series
+  averaging its two L. There is no recal at d = 5.
 - **Table S3-b** (margins by backend): `table_s3b_margins.csv`: the summed
   margin KL for every cell (`variable = sum`), the spread of the training
   transforms per variable (`pit_sd`), and, for cells that store them, the

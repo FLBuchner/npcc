@@ -47,6 +47,7 @@ __all__ = [
   "INDEPENDENCE",
   "MIN_REPORTED_SHARE",
   "REFERENCES",
+  "S3_RECAL_D",
   "S4A_COMPARISONS",
   "S4A_FOLDS5_MAX_D",
   "S4A_TRAININGS",
@@ -735,6 +736,12 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       true transforms (``copula_kl_true``); each with its ``_se``.
       ``margin_kl_vars`` is the per-variable sum, equal to ``margin_kl``.
       ``table_s3_split_units``: the same per series.
+      ``table_s3a_recal``: where the cells hold the recalibrated
+      independence copula, at ``d =`` :data:`S3_RECAL_D` alone, its
+      divergence and the paired ``chain - recal``, ``vine - recal`` and
+      ``recal - independence`` by ``L`` and backend, as ``quantity``;
+      ``table_s3a_recal_pooled``: the same with each series averaging its
+      ``L``, over the series that have every one.
       ``a1_backend``: see :func:`a1_backend_choice`. ``mass``,
       ``mass_units``, ``chain_vine`` and ``chain_vine_mass_corrected``: as
       in S1.
@@ -779,8 +786,76 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
     ("d", "context_length", "backend", "native_levels", "arm", "metric"),
     "diff",
   )
+  out.update(_s3_recal(native))
   out["a1_backend"] = a1_backend_choice(collected, native)
   return out
+
+
+#: The ``d`` the recalibrated independence copula is reported at in S3: the
+#: arm was added to the ``d = 3`` cells alone.
+S3_RECAL_D = 3
+#: The quantities of the recal tables: the arm, then each paired difference
+#: as ``(name, minuend, subtrahend)``.
+_RECAL = "recal"
+_RECAL_PAIRS: tuple[tuple[str, str, str], ...] = (
+  ("chain - recal", "chain", _RECAL),
+  ("vine - recal", "vine", _RECAL),
+  ("recal - independence", _RECAL, INDEPENDENCE),
+)
+
+
+def _s3_recal(native: pd.DataFrame) -> dict[str, pd.DataFrame]:
+  """Tables S3-a's recal rows: the arm and the gains over it, by L and pooled.
+
+  Each series' four arms are paired within one backend, ``L`` and metric:
+  the chain and the vine on the backend's own transforms, the recalibrated
+  independence copula and the independence copula. Pooled, a series
+  averages its values over the ``L`` it has, and enters only with every
+  ``L`` the table holds, so that each pooled entry weighs the lengths
+  alike.
+  """
+  frame = native[
+    (native["d"] == S3_RECAL_D)
+    & native["arm"].isin(["chain", "vine", _RECAL, INDEPENDENCE])
+  ]
+  if not (frame["arm"] == _RECAL).any():
+    return {}
+  unit = _pairing("backend", "pit_folds", "context_length", "native_levels")
+  keys = _present(frame, unit)
+  wide = (
+    frame.groupby([*keys, "arm"], dropna=False)["value"]
+    .mean()
+    .unstack("arm")
+    .reset_index()
+  )
+  for name, minuend, subtrahend in _RECAL_PAIRS:
+    wide[name] = (
+      wide[minuend] - wide[subtrahend]
+      if {minuend, subtrahend} <= set(wide.columns)
+      else np.nan
+    )
+  quantities = [_RECAL, *(name for name, _, _ in _RECAL_PAIRS)]
+  long = wide.melt(
+    id_vars=keys, value_vars=quantities, var_name="quantity"
+  ).dropna(subset=["value"])
+  by = ("d", "context_length", "native_levels", "backend", "metric", "quantity")
+  per_length = describe(long, by)
+  series = [k for k in keys if k not in ("context_length", "n_test")]
+  lengths = long.groupby([*series, "quantity"], dropna=False)[
+    "context_length"
+  ].transform("nunique")
+  complete = long[lengths == long["context_length"].nunique()]
+  pooled = cast(
+    "pd.DataFrame",
+    complete.groupby([*series, "quantity"], as_index=False, dropna=False)[
+      "value"
+    ].mean(),
+  )
+  pooled_by = [b for b in by if b != "context_length"]
+  return {
+    "table_s3a_recal": per_length,
+    "table_s3a_recal_pooled": describe(pooled, pooled_by),
+  }
 
 
 def _s3_margins(collected: Collected, native: pd.DataFrame) -> pd.DataFrame:

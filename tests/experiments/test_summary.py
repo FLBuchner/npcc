@@ -27,6 +27,7 @@ from tests.experiments._study_cells import Ratios, write_cell
 
 M = 8
 TABPFN = "tabpfn-quantiles"
+_RECAL = "recal"
 
 
 def _const(value: float, k: int = 1, m: int = M) -> np.ndarray:
@@ -600,6 +601,102 @@ def test_the_s3_split_separates_margins_from_the_copula(tmp_path: Path) -> None:
   assert vine["copula_kl_fitted"] < 0 < vine["copula_kl_true"]
   indep = rows.loc["independence"]
   assert indep["copula_kl_fitted"] == pytest.approx(indep["copula_kl_true"])
+
+
+def test_the_recal_rows_pair_each_series_and_pool_its_two_lengths(
+  tmp_path: Path,
+) -> None:
+  """Table S3-a's recal rows must pair within a series and pool whole series.
+
+  The gains over recal are differences within one series, backend and
+  ``L``; unpaired, their errors would carry the spread between series,
+  which here is fifty times the paired spread. Pooled, a series averages its
+  two ``L`` and one with a single ``L`` stays out, as it would otherwise
+  weigh that length twice. A recal arm at ``d = 5`` must enter neither
+  table, the arm being reported at ``d = 3`` alone.
+  """
+  rng = np.random.default_rng(5)
+  levels = rng.normal(0.8, 0.1, 5)
+  shifts = rng.normal(0.0, 0.002, (5, 2, 3))
+  common = {
+    "setting": "forecasting",
+    "dgp": "seasonal",
+    "n": 1460,
+    "backend": "timesfm",
+    "pit_folds": 5,
+    "native_levels": "native",
+  }
+  values = {}
+  for rep, level in enumerate(levels):
+    for j, length in enumerate((365, 730)):
+      if rep == 4 and length == 730:
+        continue
+      recal = level - 0.1 * j
+      chain, vine, indep = (
+        recal + np.array([-0.27, -0.30, 0.13]) + shifts[rep, j]
+      )
+      values[rep, length] = (recal, chain, vine, indep)
+      arms = {
+        ("chain", "timesfm"): (_const(chain), _const(0.1)),
+        ("vine", "timesfm"): (_const(vine), _const(0.1)),
+        (_RECAL, "timesfm"): (_const(recal), _const(0.3)),
+        ("independence", "none"): (_const(indep), _const(0.3)),
+      }
+      write_cell(tmp_path, arms, d=3, context_length=length, rep=rep, **common)
+  write_cell(
+    tmp_path,
+    {
+      ("vine", "timesfm"): (_const(0.5), _const(0.1)),
+      (_RECAL, "timesfm"): (_const(0.9), _const(0.3)),
+      ("independence", "none"): (_const(1.0), _const(0.3)),
+    },
+    d=5,
+    context_length=365,
+    **common,
+  )
+  tables = simulation.s3_tables(collect([tmp_path]))
+  per_length = tables["table_s3a_recal"]
+  pooled = tables["table_s3a_recal_pooled"]
+  assert set(per_length["d"]) == set(pooled["d"]) == {3}
+  kl = per_length[per_length["metric"] == "kl"].set_index(
+    ["context_length", "quantity"]
+  )
+  table = np.array([values[key] for key in sorted(values)])
+  reps = [rep for rep, _ in sorted(values)]
+  for j, length in enumerate((365, 730)):
+    rows = table[[length == key[1] for key in sorted(values)]]
+    recal, chain, vine, indep = rows.T
+    for quantity, diff in (
+      (_RECAL, recal),
+      ("chain - recal", chain - recal),
+      ("vine - recal", vine - recal),
+      ("recal - independence", recal - indep),
+    ):
+      entry = kl.loc[(length, quantity)]
+      assert entry["units"] == len(diff) == (5 - j)
+      assert entry["mean"] == pytest.approx(diff.mean())
+      assert entry["se"] == pytest.approx(diff.std(ddof=1) / np.sqrt(len(diff)))
+  assert kl.loc[(365, "vine - recal"), "se"] < 0.1 * kl.loc[(365, _RECAL), "se"]
+  both = np.array(
+    [table[[r == rep for r in reps]].mean(axis=0) for rep in range(4)]
+  )
+  recal, chain, vine, indep = both.T
+  rows = pooled[pooled["metric"] == "kl"].set_index("quantity")
+  for quantity, diff in (
+    (_RECAL, recal),
+    ("chain - recal", chain - recal),
+    ("vine - recal", vine - recal),
+    ("recal - independence", recal - indep),
+  ):
+    assert rows.loc[quantity, "units"] == 4
+    assert rows.loc[quantity, "mean"] == pytest.approx(diff.mean())
+    assert rows.loc[quantity, "se"] == pytest.approx(
+      diff.std(ddof=1) / np.sqrt(4)
+    )
+  s3a = tables["table_s3a"].set_index(["d", "context_length", "arm", "metric"])
+  assert s3a.loc[(3, 365, _RECAL, "kl"), "mean"] == pytest.approx(
+    table[[k[1] == 365 for k in sorted(values)], 0].mean()
+  )
 
 
 def test_the_curve_over_k_keeps_every_mixture_size(tmp_path: Path) -> None:
