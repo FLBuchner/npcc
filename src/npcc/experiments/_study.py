@@ -286,7 +286,7 @@ def read_table(base: Path, fmt: str) -> pd.DataFrame:
   Returns
   -------
   pandas.DataFrame
-      The table.
+      The table; an empty frame for a table written without columns.
   """
   path = base.with_suffix(".parquet" if fmt == "parquet" else ".csv")
   if not path.exists():
@@ -298,9 +298,14 @@ def read_table(base: Path, fmt: str) -> pd.DataFrame:
   # field, which is how `to_csv` writes a missing value, reads as missing:
   # pandas' other defaults would turn a label such as "null" or "NA" into
   # NaN, and every groupby would drop its rows.
-  return pd.read_csv(
-    path, float_precision="round_trip", keep_default_na=False, na_values=[""]
-  )
+  try:
+    return pd.read_csv(
+      path, float_precision="round_trip", keep_default_na=False, na_values=[""]
+    )
+  except pd.errors.EmptyDataError:
+    # `to_csv` writes a frame without columns as a bare line ending, which
+    # the parser refuses: a summary of a run with no score is one.
+    return pd.DataFrame()
 
 
 def write_tables(
