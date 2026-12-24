@@ -1088,7 +1088,7 @@ def test_a_vine_added_with_its_output_is_fitted_once_and_left_as_it_was(
 ) -> None:
   """The one-direction output must leave the vine's rows bit for bit.
 
-  A vine added with its output is compared, byte for byte, with the vine a
+  A vine added with its output is compared, to the byte, with the vine a
   full run fits without one: an output that moved the averaged values would
   unpair the cells scored with it from those scored before. Both arms must
   come from one fit, or the output would double the vine's cost and

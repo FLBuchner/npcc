@@ -11,7 +11,6 @@ directions of every pair disagree.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
 from typing import cast
 
 import pytest
@@ -19,51 +18,10 @@ import torch
 from pyvinecopulib import RVineStructure
 
 from npcc import (
-  ConditionalMargin,
   FitControlsRosenblattVinecop,
   RosenblattVinecop,
   select_structure,
 )
-from npcc.core import registry
-from npcc.core.margin import MarginOptions
-from tests.conftest import normal_quantiles
-
-
-class SkewedShiftBackend(ConditionalMargin):
-  """A fixed law, ``Normal(0.8 + 1.2 w, 0.7^2)`` on the probit scale.
-
-  ``w`` is the conditioning copula score, the first feature. The law ignores
-  the data, so neither direction is a copula and each disagrees with the
-  other: ``f(v | u)`` shifts ``v`` by ``u`` and ``f(u | v)`` shifts ``u`` by
-  ``v``. Their average then leaves the vine far from normalized, while
-  either direction alone, read in a valid order, integrates to one.
-  """
-
-  def _fit_model(self, x: torch.Tensor, z: torch.Tensor) -> None:
-    return None
-
-  def _predict_quantiles(
-    self, x: torch.Tensor, alphas: torch.Tensor
-  ) -> torch.Tensor:
-    mean = 0.8 + 1.2 * x[:, :1]
-    return mean + 0.7 * normal_quantiles(alphas)
-
-
-@pytest.fixture
-def register_skewed_shift_backend() -> Iterator[None]:
-  """Register :class:`SkewedShiftBackend` as ``"skewed-shift"``."""
-
-  def factory(**kwargs: object) -> SkewedShiftBackend:
-    margin = {
-      k: v for k, v in kwargs.items() if k in MarginOptions.__annotations__
-    }
-    return SkewedShiftBackend(**cast("MarginOptions", margin))
-
-  registry.register_backend("skewed-shift", factory)
-  try:
-    yield
-  finally:
-    registry._REGISTRY.pop("skewed-shift", None)
 
 
 def gaussian_copula_sample(
