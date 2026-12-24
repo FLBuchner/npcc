@@ -75,7 +75,7 @@ def gaussian_copula_sample(
   corr.fill_diagonal_(1.0)
   z = torch.randn(n, d, generator=generator, dtype=torch.float64)
   z = z @ torch.linalg.cholesky(corr).T
-  return torch.special.ndtr(z)
+  return cast("torch.Tensor", torch.special.ndtr(z))
 
 
 def fit(

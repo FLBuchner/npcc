@@ -602,7 +602,7 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
 
   def logpdf_by_direction(
     self,
-    u: np.ndarray | torch.Tensor,
+    u: torch.Tensor,
     /,
     *,
     x: torch.Tensor | None = None,
@@ -626,7 +626,7 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
 
     Parameters
     ----------
-    u : array, shape (n, d), dtype float
+    u : torch.Tensor, shape (n, d)
         Pseudo-observations.
     x : torch.Tensor, shape (n, p), or None, optional
         External covariates.
