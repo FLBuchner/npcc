@@ -130,12 +130,8 @@ rsync -a $M/s1-folds10-rerun/ baobab:$R/s1-vm2-folds10-rerun/
 ```
 
 Each target holds vm2's cells alone, so a repeat copy after a late add
-updates the cell's `arms` table and overwrites nothing of Baobab's; a copy
-into `$R/s1/cells` with `--ignore-existing`, as `$R/s1/README.txt` has it
-under COLLECTING, would keep a cell's first `arms` table beside its later scores. If
-the cells are copied into `$R/s1` all the same, drop `--in $R/s1-vm2` and
-write `$R/s1` for `$R/s1-vm2` in its two `--supersede` pairs. The summary
-reads no `*.npz`, which may be left behind (`--exclude '*.npz'`).
+updates the cell's `arms` table and overwrites nothing of Baobab's. The
+summary reads no `*.npz`, which may be left behind (`--exclude '*.npz'`).
 
 TabICL's cells at d = 10 come from two commits of one signature: ae70f98
 (n = 1000, on 80 GB cards) and d5d48f8 (n = 500 and 2000, on 24 GB cards,
