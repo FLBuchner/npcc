@@ -529,6 +529,19 @@ def _variogram_pairs(
   return pairs, pd.DataFrame(shares), worst
 
 
+def _station_scores(own: pd.DataFrame) -> pd.DataFrame:
+  """Each station's mean centered variogram score, per ``L`` and arm."""
+  means = (
+    own.groupby(["station", "context_length", "arm"])[CENTERED]
+    .mean()
+    .rename("value")
+    .reset_index()
+  )
+  means.insert(3, "score", CENTERED)
+  means.insert(0, ADDED_MARKER, True)
+  return means
+
+
 def summarize_rescored(
   rescored: pd.DataFrame, training: pd.DataFrame, draw_scores: pd.DataFrame
 ) -> dict[str, pd.DataFrame]:
@@ -578,7 +591,12 @@ def summarize_rescored(
       ``summary_added_after_l365_variogram_shares``: per ``L`` and pair, the
       distance's mean, minimum and maximum over stations, and each arm's
       mean part and its ``share_<arm>``, the mean part over the mean whole
-      score, means over stations. Empty when ``rescored`` is.
+      score, means over stations.
+      ``summary_added_after_l365_station_scores``: per ``L``, arm and
+      station, the mean of ``variogram_centered`` over the scored days, in
+      the long layout of ``npcc-summary a1``'s station means (``score``,
+      ``value``), so that Table A1-a gets its levels. Empty when
+      ``rescored`` is.
 
   Raises
   ------
@@ -635,4 +653,5 @@ def summarize_rescored(
     "summary_added_after_l365_checks": checks,
     "summary_added_after_l365_variogram_pairs": pairs,
     "summary_added_after_l365_variogram_shares": shares,
+    "summary_added_after_l365_station_scores": _station_scores(own),
   }

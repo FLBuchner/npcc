@@ -1,4 +1,5 @@
 """pit_folds=5 row-identity check of the out-of-fold vine fit cascade."""
+
 from __future__ import annotations
 
 import sys
@@ -7,7 +8,9 @@ import pyvinecopulib as pv
 import torch
 from scipy.stats import norm
 
-sys.path.insert(0, "/srv/beegfs/scratch/users/v/vattert/npcc-s1-src-142b632/tests")
+sys.path.insert(
+  0, "/srv/beegfs/scratch/users/v/vattert/npcc-s1-src-142b632/tests"
+)
 from conftest import FeatureHungryBackend  # noqa: E402
 
 from npcc.core import FitControlsRosenblattVinecop, RosenblattVinecop  # noqa: E402
@@ -39,16 +42,26 @@ def run(seed: int) -> bool:
   x = torch.column_stack([ids, torch.rand(N, generator=g, dtype=torch.float64)])
   diag.FIT_RECORD.clear()
   vine = RosenblattVinecop(None, s, device="cpu")
-  vine.fit(u, FitControlsRosenblattVinecop(backend="feature-hungry", device="cpu", pit_folds=5, transform="probit"), x=x)
+  vine.fit(
+    u,
+    FitControlsRosenblattVinecop(
+      backend="feature-hungry", device="cpu", pit_folds=5, transform="probit"
+    ),
+    x=x,
+  )
+
   # (c) the next tree is fitted on exactly the OOF h-values, row by row.
   def at(tree, edge, args, cond, need1, need2):
     pair = vine.pair_copulas[tree][edge]
     u_fit, _ = diag.FIT_RECORD[id(pair)]
     if not torch.equal(args, u_fit):
-      print(f"  seed {seed} ({tree},{edge}): training args differ from the OOF cascade; max {float((args-u_fit).abs().max()):.3g}")
+      print(
+        f"  seed {seed} ({tree},{edge}): training args differ from the OOF cascade; max {float((args - u_fit).abs().max()):.3g}"
+      )
       at.bad = True
     z0 = torch.zeros(N, dtype=torch.float64)
     return z0, z0, z0, pair.fitted_hfunc1().cpu(), pair.fitted_hfunc2().cpu()
+
   at.bad = False
   diag.cascade(s, at, u, x)
   ok = not at.bad
@@ -64,7 +77,10 @@ def run(seed: int) -> bool:
       ):
         fits = mg.fitted_on
         preds = [p for p in mg.predicted_at if p.shape[0] < N]
-        assert len(fits) == 6 and len(preds) == 5, (len(fits), [p.shape for p in mg.predicted_at])
+        assert len(fits) == 6 and len(preds) == 5, (
+          len(fits),
+          [p.shape for p in mg.predicted_at],
+        )
         all_ids = set(fits[0][:, id_col].tolist())
         assert all_ids == set(ids.tolist())
         covered = set()
@@ -80,23 +96,44 @@ def run(seed: int) -> bool:
         # (b) expected OOF CDF per row from the fold that holds it out.
         oof = mg.fitted_cdf()
         zr = torch.from_numpy(norm.ppf(resp.numpy()))
-        feats = torch.column_stack([first, x_fit]) if x_fit is not None else first[:, None]
+        feats = (
+          torch.column_stack([first, x_fit])
+          if x_fit is not None
+          else first[:, None]
+        )
         exp = torch.empty(N, dtype=torch.float64)
         for f, p in zip(fits[1:], preds):
-          held = torch.tensor([v in set(p[:, id_col].tolist()) for v in feats[:, id_col].tolist()])
-          design = torch.column_stack([torch.ones(int((~held).sum()), dtype=torch.float64), feats[~held]])
+          held = torch.tensor(
+            [v in set(p[:, id_col].tolist()) for v in feats[:, id_col].tolist()]
+          )
+          design = torch.column_stack(
+            [torch.ones(int((~held).sum()), dtype=torch.float64), feats[~held]]
+          )
           beta = torch.linalg.pinv(design) @ zr[~held]
           sd = (zr[~held] - design @ beta).std()
-          mean = torch.column_stack([torch.ones(int(held.sum()), dtype=torch.float64), feats[held]]) @ beta
-          exp[held] = torch.from_numpy(norm.cdf(((zr[held] - mean) / sd).numpy()))
+          mean = (
+            torch.column_stack(
+              [torch.ones(int(held.sum()), dtype=torch.float64), feats[held]]
+            )
+            @ beta
+          )
+          exp[held] = torch.from_numpy(
+            norm.cdf(((zr[held] - mean) / sd).numpy())
+          )
         err = float((oof - exp).abs().max())
         run.errs.append((err, float((oof - exp.roll(1)).abs().max())))
         if err > 2e-2:
           ok = False
-          print(f"  seed {seed} ({t},{e}) {name}: OOF cdf vs refit max err {err:.3g}")
-  me = max(e for e, _ in run.errs); mp = min(p for _, p in run.errs); run.errs.clear()
+          print(
+            f"  seed {seed} ({t},{e}) {name}: OOF cdf vs refit max err {err:.3g}"
+          )
+  me = max(e for e, _ in run.errs)
+  mp = min(p for _, p in run.errs)
+  run.errs.clear()
   print(f"  max OOF err {me:.2e}; min err if rows shifted by one {mp:.2e}")
-  print(f"seed {seed} order {list(s.order)}: {'OK' if ok else 'FAIL'}", flush=True)
+  print(
+    f"seed {seed} order {list(s.order)}: {'OK' if ok else 'FAIL'}", flush=True
+  )
   return ok
 
 

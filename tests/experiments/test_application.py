@@ -63,6 +63,7 @@ from npcc.experiments.study import runner as study_runner
 from npcc.experiments.study._recal import RecalibratedIndependence
 from npcc.experiments.study._timing import StepTimer
 from npcc.experiments.study.config import load_study, native_table_config
+from npcc.experiments.summary import cli as summary_cli
 from tests.conftest import ARForecaster, normal_quantiles
 
 if TYPE_CHECKING:
@@ -887,8 +888,9 @@ def test_a_run_writes_the_pairs_and_tables_added_after_l365(
   out = _run(config, "--context-lengths", "6")
   paired = pd.read_parquet(out / "summary_paired.parquet")
   chain = paired[paired["primary"] == "chain-mixture"]
-  assert set(chain["reference"]) == {"independence"}
-  assert set(chain["score"]) == {"joint_nll", *CHAIN_PAIRED, CENTERED}
+  against = chain[chain["reference"] == "independence"]
+  assert set(chain["reference"]) == {"independence", "chain"}
+  assert set(against["score"]) == {"joint_nll", *CHAIN_PAIRED, CENTERED}
   centered = paired[paired["score"] == CENTERED]
   assert centered["added_after_l365"].all()
   assert set(zip(centered["primary"], centered["reference"], strict=True)) == {
@@ -896,13 +898,20 @@ def test_a_run_writes_the_pairs_and_tables_added_after_l365(
     ("vine-mixture", "independence"),
     ("chain-mixture", "independence"),
   }
-  assert not paired.loc[paired["score"] != CENTERED, "added_after_l365"].any()
+  member = (paired["primary"] == "chain-mixture") & (
+    paired["reference"] == "chain"
+  )
+  assert paired.loc[member, "added_after_l365"].all()
+  assert not paired.loc[
+    (paired["score"] != CENTERED) & ~member, "added_after_l365"
+  ].any()
   for name in (
     "crps_margins",
     "same_margins",
     "checks",
     "variogram_pairs",
     "variogram_shares",
+    "station_scores",
   ):
     table = pd.read_parquet(out / f"summary_added_after_l365_{name}.parquet")
     assert table["added_after_l365"].all()
@@ -962,3 +971,133 @@ def test_case_counts_read_saturation_from_the_published_data(
   assert overall.loc[6, "scored_dates"] == _N_SCORED
   assert overall.loc[10, "test_chain_warmup_stations"] == 1
   assert overall.loc[6, "training_days_min"] == len(parts["training"])
+
+
+def test_the_chain_mixture_is_paired_with_its_first_member(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """The chain mixture must be set against its first order, as the vine is.
+
+  Without the interval, what the mixture adds over one chain had a point
+  estimate for the vine alone; the row must be the case-paired difference
+  of the two arms' log scores, at every context length.
+  """
+  del calls
+  out = _run(config)
+  scores = pd.read_parquet(out / "log_scores.parquet")
+  paired = pd.read_parquet(out / "summary_paired.parquet")
+  rows = paired[
+    (paired["primary"] == "chain-mixture") & (paired["reference"] == "chain")
+  ].set_index("context_length")
+  assert set(rows.index) == {6, 8}
+  assert set(rows["score"]) == {"joint_nll"}
+  for length in (6, 8):
+    wide = scores[scores["context_length"] == length].pivot(
+      index="issue", columns="arm", values="joint_nll"
+    )
+    diff = wide["chain-mixture"] - wide["chain"]
+    assert rows.loc[length, "primary_minus_reference"] == pytest.approx(
+      diff.mean()
+    )
+    assert rows.loc[length, "n_cases"] == _N_TEST
+
+
+def test_the_centered_variogram_score_has_levels_in_both_tables(
+  config: Path, calls: list[tuple[int, int, int]], tmp_path: Path
+) -> None:
+  """The centered score must come with its levels, not its differences alone.
+
+  Table A1-a and ``summary_scores`` average the cells' draw scores, which
+  hold only the uncentered variogram score, so the main table would have
+  had centered differences and no centered level. Both must hold it for
+  the three drawn arms, from the stored draws, marked as added after the
+  results at L = 365.
+  """
+  del calls
+  out = _run(config, "--context-lengths", "6")
+  rescored = pd.read_parquet(out / "rescored_draws.parquet")
+  own = rescored[rescored["margins"] == "own"]
+  expected = own.groupby("arm")[CENTERED].mean()
+  scores = pd.read_parquet(out / "summary_scores.parquet").set_index("arm")
+  assert (scores["added_after_l365_scores"] == CENTERED).all()
+  for arm in ARMS:
+    if arm in SAMPLED:
+      assert scores.loc[arm, CENTERED] == pytest.approx(expected[arm])
+    else:
+      assert np.isnan(scores.loc[arm, CENTERED])
+  summary = tmp_path / "a1"
+  assert summary_cli.main(["a1", "--in", str(out), "--out", str(summary)]) == 0
+  table = pd.read_csv(summary / "table_a1a.csv")
+  centered = table[table["score"] == CENTERED].set_index("arm")
+  assert set(centered.index) == set(SAMPLED)
+  assert centered["added_after_l365"].all()
+  assert not table.loc[table["score"] != CENTERED, "added_after_l365"].any()
+  for arm in SAMPLED:
+    assert centered.loc[arm, "mean"] == pytest.approx(expected[arm])
+  assert centered.loc["vine-mixture", "diff_mean"] == pytest.approx(0.0)
+
+
+def _ready(config: Path, run: Path) -> int:
+  return cli.main(["ready", "--config", str(config), "--run", str(run)])
+
+
+def _complete(config: Path, run: Path, folder: str) -> Path:
+  out = config.parent / folder
+  argv = ["collect", "--config", str(config), "--run", str(run)]
+  status = cli.main([*argv, "--out", str(out), "--require-complete"])
+  assert status == 1
+  return out
+
+
+def test_a_summary_with_an_unfinished_cell_is_refused(
+  config: Path,
+  calls: list[tuple[int, int, int]],
+  capsys: pytest.CaptureFixture[str],
+) -> None:
+  """A run with a cell still pending must be refused before any score.
+
+  ``collect`` leaves an unfinished cell out and carries on, so a final
+  summary started too early would be computed on part of the stations
+  and read as complete. The check and the complete collect must both
+  refuse, the check giving its counts per context length.
+  """
+  del calls
+  run = _run(config, "--context-lengths", "6")
+  _run(config, "--context-lengths", "6", "--add-arm", RECAL)
+  capsys.readouterr()
+  assert _ready(config, run) == 1
+  printed = capsys.readouterr()
+  assert "L = 6: 1 of 1 cells finished, 1 of them holding recal" in (
+    printed.out
+  )
+  assert "L = 8: 0 of 1 cells finished" in printed.out
+  assert "got 1 of 2 cells ready" in printed.err
+  out = _complete(config, run, "partial")
+  assert not out.exists()
+
+
+def test_a_summary_with_recal_missing_in_one_cell_is_refused(
+  config: Path,
+  calls: list[tuple[int, int, int]],
+  capsys: pytest.CaptureFixture[str],
+) -> None:
+  """A run whose recal arm is in some cells only must be refused.
+
+  ``collect`` drops recal from every cell with a warning when one lacks
+  it, so the summary would lose the recal comparison without failing.
+  Both the check and the complete collect must refuse; once every cell
+  holds it, the check must pass.
+  """
+  del calls
+  run = _run(config)
+  _run(config, "--context-lengths", "6", "--add-arm", RECAL)
+  capsys.readouterr()
+  assert _ready(config, run) == 1
+  printed = capsys.readouterr()
+  assert "L = 8: 1 of 1 cells finished, 0 of them holding recal" in (
+    printed.out
+  )
+  out = _complete(config, run, "no-recal")
+  assert not out.exists()
+  _run(config, "--context-lengths", "8", "--add-arm", RECAL)
+  assert _ready(config, run) == 0

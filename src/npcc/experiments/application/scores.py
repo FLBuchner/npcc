@@ -53,6 +53,8 @@ DRAW_PAIRED = (
 CENTERED = "variogram_centered"
 #: The second paired arm, put first against independence alone.
 CHAIN = "chain-mixture"
+#: The chain mixture's first member, the chain along its first order.
+CHAIN_MEMBER = "chain"
 #: The arm :data:`CHAIN` is paired with.
 INDEPENDENCE = "independence"
 #: The scores the chain mixture is paired with independence on, besides the
@@ -381,8 +383,12 @@ def summarize(
       from. ``summary_paired``: per context length and score, ``primary``
       less ``reference`` with a date-block interval: the primary arm less
       each other arm, then :data:`CHAIN` less :data:`INDEPENDENCE` on the
-      log score and :data:`CHAIN_PAIRED`; with ``rescored``, the same
-      pairs on :data:`CENTERED` follow, marked ``added_after_l365``.
+      log score and :data:`CHAIN_PAIRED`. Rows marked ``added_after_l365``
+      follow: :data:`CHAIN` less :data:`CHAIN_MEMBER` on the log score,
+      mirroring the vine mixture less its first member, and, with
+      ``rescored``, the same pairs as above on :data:`CENTERED`. With
+      ``rescored``, ``summary_scores`` also holds :data:`CENTERED` for the
+      drawn arms, and ``added_after_l365_scores`` names it.
       ``summary_margins``: each variable's mean CRPS and log score and its
       PITs' uniformity, per context length.
 
@@ -411,10 +417,11 @@ def summarize(
   pairs += _paired(draw_scores, DRAW_PAIRED, primary)
   pairs += _paired(log_scores, ("joint_nll",), CHAIN, (INDEPENDENCE,))
   pairs += _paired(draw_scores, CHAIN_PAIRED, CHAIN, (INDEPENDENCE,))
-  added: list[tuple[object, ...]] = []
+  added = _paired(log_scores, ("joint_nll",), CHAIN, (CHAIN_MEMBER,))
+  own = pd.DataFrame()
   if rescored is not None and not rescored.empty:
     own = rescored[rescored["margins"] == "own"]
-    added = _paired(own, (CENTERED,), primary)
+    added += _paired(own, (CENTERED,), primary)
     added += _paired(own, (CENTERED,), CHAIN, (INDEPENDENCE,))
   paired = pd.DataFrame(
     pairs + added,
@@ -438,6 +445,9 @@ def summarize(
   means = _means(log_scores, ["joint_nll"]).join(
     _means(draw_scores, drawn), how="left"
   )
+  if not own.empty:
+    means = means.join(_means(own, [CENTERED]), how="left")
+    means["added_after_l365_scores"] = CENTERED
   rows = []
   for key, group in margins.groupby(["context_length", "variable"]):
     length, variable = cast("tuple[int, str]", key)

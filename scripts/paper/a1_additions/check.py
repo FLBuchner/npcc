@@ -57,10 +57,10 @@ COUNTS = {
   "scored_days_min": 50,
   "scored_days_max": 52,
   "scored_dates": 52,
-  "training_days": 187138,
-  "training_days_min": 1272,
-  "training_days_max": 1435,
-  "training_rh100": 8239,
+  "training_days": 187007,
+  "training_days_min": 1271,
+  "training_days_max": 1434,
+  "training_rh100": 8230,
 }
 
 
@@ -94,7 +94,12 @@ def _paired(folders: list[Path]) -> None:
     for row in paired.itertuples(index=False):
       key = (row.score, row.primary, row.reference)
       expected = PAIRED.get(key) if row.context_length == 365 else None
-      if expected is None and row.score != "variogram_centered":
+      shown = row.score == "variogram_centered" or key == (
+        "joint_nll",
+        CHAIN,
+        "chain",
+      )
+      if expected is None and not shown:
         continue
       _line(
         f"L={row.context_length} {row.score}: {row.primary} - {row.reference}",

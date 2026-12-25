@@ -673,8 +673,12 @@ npcc-summary a1 --in <A1 run, one per backend> --out summaries/a1
   `variogram_centered`, the main table's variogram score, each variable
   less its training mean and divided by its training SD (the rows of
   `series.training_rows()`), for vine − chain, vine − independence and
-  chain − independence; `variogram`, divided only, is the version fixed
-  first and goes to the supplement. `a1_paired_recal.csv` holds every arm
+  chain − independence, and the chain mixture less its first member
+  (`chain`) on `joint_nll`, mirroring the vine's row; `variogram`, divided
+  only, is the version fixed first and goes to the supplement. The levels
+  of `variogram_centered` come in `table_a1a.csv` (rows with
+  `added_after_l365` true, from the application's
+  `summary_added_after_l365_station_scores`) and in `a1_scores.csv`. `a1_paired_recal.csv` holds every arm
   less recalibrated independence on the log score.
 - **Case counts**: `a1_case_counts.csv`, per L, one `part = station` row
   per station (training, test and scored days, each with its days of
@@ -711,12 +715,20 @@ npcc-summary a1 --in <A1 run, one per backend> --out summaries/a1
   in the run folder; `npcc-summary a1` passes them through. To summarize
   cells that sit beside others not to be read, give `npcc-summary a1` a
   folder whose `cells/` holds links to those cells alone and whose
-  `summary_*` files are `collect`'s:
+  `summary_*` files are `collect`'s. `npcc-application ready` checks the
+  run's signature and that every selected cell is finished and holds
+  recal, computing nothing, and `collect --require-complete` refuses a
+  partial selection before any summary:
   ```bash
+  npcc-application ready --config $R/a1-prepared/application_a1.toml \
+    --backend timesfm --format csv --run $R/a1-timesfm-20261224
   npcc-application collect --config $R/a1-prepared/application_a1.toml \
-    --backend timesfm --format csv --run $R/a1-timesfm-20261224 --out OUT
+    --backend timesfm --format csv --run $R/a1-timesfm-20261224 --out OUT \
+    --require-complete
   python scripts/paper/a1_additions/check.py OUT
   ```
+  `scripts/paper/a1_additions/job.sbatch SRC OUT COMMIT` runs the three,
+  then `npcc-summary a1` and the check, for both L.
 
 ## Earlier results kept here
 

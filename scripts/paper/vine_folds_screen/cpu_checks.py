@@ -1,4 +1,5 @@
 """WS-VD CPU checks: feature order, exact-pairs cascade, truth normalization."""
+
 from __future__ import annotations
 
 import sys
@@ -10,7 +11,9 @@ import torch
 from scipy import stats
 from scipy.stats import qmc
 
-sys.path.insert(0, "/srv/beegfs/scratch/users/v/vattert/npcc-s1-src-142b632/tests")
+sys.path.insert(
+  0, "/srv/beegfs/scratch/users/v/vattert/npcc-s1-src-142b632/tests"
+)
 from conftest import FeatureHungryBackend  # noqa: E402
 
 from npcc.core import FitControlsRosenblattVinecop, RosenblattVinecop  # noqa: E402
@@ -45,7 +48,13 @@ def check_feature_order():
     x = torch.rand((80, 2), generator=g, dtype=torch.float64)
     INSTANCES.clear()
     vine = RosenblattVinecop(None, s, device="cpu")
-    vine.fit(u, FitControlsRosenblattVinecop(backend="feature-hungry", device="cpu", pit_folds=1, transform="probit"), x=x)
+    vine.fit(
+      u,
+      FitControlsRosenblattVinecop(
+        backend="feature-hungry", device="cpu", pit_folds=1, transform="probit"
+      ),
+      x=x,
+    )
     for b in INSTANCES:
       b.predicted_at.clear()
     vine.logpdf(u, x=x)
@@ -58,11 +67,17 @@ def check_feature_order():
           fit_ctx = mg.fitted_on[-1][:, 1:]
           ev = [p[:, 1:] for p in mg.predicted_at if p.shape[0] == 80]
           rows = lambda t: sorted(tuple(r.tolist()) for r in t)
-          ok = rows(fit_ctx) == rows(expect) and len(ev) > 0 and all(rows(p) == rows(expect) for p in ev)
+          ok = (
+            rows(fit_ctx) == rows(expect)
+            and len(ev) > 0
+            and all(rows(p) == rows(expect) for p in ev)
+          )
           if not ok:
             bad.append((t, e, name, cond))
     is_dc = "D/C?" if s.trunc_lvl else ""
-    print(f"seed {seed} order {list(s.order)} pairs ok: {not bad} {bad[:4]} {is_dc}")
+    print(
+      f"seed {seed} order {list(s.order)} pairs ok: {not bad} {bad[:4]} {is_dc}"
+    )
     ok_all &= not bad
   print("FEATURE ORDER OK:", ok_all, flush=True)
 
@@ -79,7 +94,7 @@ class ExactPair(RosenblattBicop):
   def _par(self, x):
     xn = x.numpy()
     p = self.truth.p
-    uD, xx = xn[:, : xn.shape[1] - p], xn[:, xn.shape[1] - p:]
+    uD, xx = xn[:, : xn.shape[1] - p], xn[:, xn.shape[1] - p :]
     assert uD.shape[1] == self.tree, (uD.shape, self.tree)
     return self.truth._parameter_fn(xx)(self.tree, self.edge, uD)
 
@@ -102,10 +117,23 @@ class ExactPair(RosenblattBicop):
 def truth_for(kind, d, rep=0):
   config = load_study(CONFIG)
   cells = R.resolve_cells(config, 317, reps=[rep])
-  cell = next(c for c in cells if c.dgp.label == kind and c.d == d and c.n == 1000 and c.backend == "tabpfn-quantiles")
+  cell = next(
+    c
+    for c in cells
+    if c.dgp.label == kind
+    and c.d == d
+    and c.n == 1000
+    and c.backend == "tabpfn-quantiles"
+  )
   seeds = R.cell_seeds(cell, config, 317)
   truth = R.draw_truth(cell, seeds["truth"], R.DGPS)
-  test = R._test_design(truth, config, seeds["test"], R.StepTimer(torch.device("cpu"), cell.axes()), R.DGPS.test_points)
+  test = R._test_design(
+    truth,
+    config,
+    seeds["test"],
+    R.StepTimer(torch.device("cpu"), cell.axes()),
+    R.DGPS.test_points,
+  )
   return truth, test
 
 
@@ -115,15 +143,20 @@ def check_exact_pairs():
     for d in (5, 10, 20):
       t0 = time.time()
       truth, test = truth_for(kind, d)
-      pairs = [[ExactPair(truth, t, e) for e in range(d - t - 1)] for t in range(d - 1)]
+      pairs = [
+        [ExactPair(truth, t, e) for e in range(d - t - 1)] for t in range(d - 1)
+      ]
       vine = RosenblattVinecop(pairs, truth.structure, device="cpu")
       m = 4096
       u, x = test.u_true[:m], test.x[:m]
       lv = vine.logpdf(u, x=x).double()
       lt = truth.copula_logpdf(u, x).double()
       diff = lv - lt
-      print(f"{kind} d={d}: mean log c truth {float(lt.mean()):.4f}  vine-cascade {float(lv.mean()):.4f}  "
-            f"KL {float(-diff.mean()):.2e}  max|diff| {float(diff.abs().max()):.2e}  ({time.time()-t0:.0f}s)", flush=True)
+      print(
+        f"{kind} d={d}: mean log c truth {float(lt.mean()):.4f}  vine-cascade {float(lv.mean()):.4f}  "
+        f"KL {float(-diff.mean()):.2e}  max|diff| {float(diff.abs().max()):.2e}  ({time.time() - t0:.0f}s)",
+        flush=True,
+      )
 
 
 def check_truth():
@@ -142,18 +175,32 @@ def check_truth():
         us = truth.copula_sample(xr, g)
         lc = truth.copula_logpdf(us, xr).numpy()
         w = np.exp(-lc)
-        res_self.append((w.mean(), w.std() / np.sqrt(N), (w.sum() ** 2 / (w ** 2).sum()) / N))
+        res_self.append(
+          (w.mean(), w.std() / np.sqrt(N), (w.sum() ** 2 / (w**2).sum()) / N)
+        )
         # (b) mass under uniform proposal (Sobol): E_unif[c] = int c.
         if d <= 10:
-          sob = qmc.Sobol(d, scramble=True, seed=r).random(2 ** 18)
+          sob = qmc.Sobol(d, scramble=True, seed=r).random(2**18)
           sob = np.clip(sob, 1e-12, 1 - 1e-12)
           xs = x0.expand(sob.shape[0], -1).contiguous()
           cu = np.exp(truth.copula_logpdf(torch.from_numpy(sob), xs).numpy())
-          res_unif.append((cu.mean(), cu.std() / np.sqrt(len(cu)), (cu.sum() ** 2 / (cu ** 2).sum()) / len(cu)))
+          res_unif.append(
+            (
+              cu.mean(),
+              cu.std() / np.sqrt(len(cu)),
+              (cu.sum() ** 2 / (cu**2).sum()) / len(cu),
+            )
+          )
       fmt = lambda t: f"{t[0]:.4f}±{t[1]:.4f}(ess {t[2]:.3f})"
-      print(f"{kind} d={d}: E_self[1/c] " + " ".join(fmt(t) for t in res_self), flush=True)
+      print(
+        f"{kind} d={d}: E_self[1/c] " + " ".join(fmt(t) for t in res_self),
+        flush=True,
+      )
       if res_unif:
-        print(f"{kind} d={d}: E_unif[c]   " + " ".join(fmt(t) for t in res_unif), flush=True)
+        print(
+          f"{kind} d={d}: E_unif[c]   " + " ".join(fmt(t) for t in res_unif),
+          flush=True,
+        )
       # (c) vine truths: Rosenblatt of self-samples must be iid uniform.
       if kind != "mixture":
         x = torch.rand((20000, truth.p), generator=g, dtype=torch.float64)
@@ -162,7 +209,10 @@ def check_truth():
         ks = [stats.kstest(ros[:, j], "uniform").pvalue for j in range(d)]
         cr = np.corrcoef(stats.norm.ppf(ros).T)
         off = np.abs(cr[np.triu_indices(d, 1)]).max()
-        print(f"{kind} d={d}: Rosenblatt of samples: min KS p {min(ks):.3f}, max |corr| {off:.3f} (n=20000, ~{3/np.sqrt(20000):.3f} noise)", flush=True)
+        print(
+          f"{kind} d={d}: Rosenblatt of samples: min KS p {min(ks):.3f}, max |corr| {off:.3f} (n=20000, ~{3 / np.sqrt(20000):.3f} noise)",
+          flush=True,
+        )
 
 
 if __name__ == "__main__":

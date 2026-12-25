@@ -18,7 +18,9 @@ for count in (2, 20):
   gc.collect()
   torch.cuda.empty_cache()
   base = torch.cuda.memory_allocated()
-  regressors = [cls(n_estimators=1, device="cuda").fit(x, y) for _ in range(count)]
+  regressors = [
+    cls(n_estimators=1, device="cuda").fit(x, y) for _ in range(count)
+  ]
   held[count] = (torch.cuda.memory_allocated() - base) / 2**20
   print(f"{sys.argv[1]}: {count} regressors hold {held[count]:.1f} MiB")
   del regressors

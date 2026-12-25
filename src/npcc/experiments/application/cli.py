@@ -20,7 +20,14 @@ of the run in ``RUN``, before every cell is done, into ``OUT``, writing
 nothing in ``RUN`` (:func:`~npcc.experiments.application.runner.
 collect_cells`). ``OUT/selection.json`` lists the cells and arms read; the
 recalibrated independence copula enters where every cell read holds it and
-is left out, with a warning, where only some do.
+is left out, with a warning, where only some do; with ``--require-complete``
+the command refuses, before computing any summary, unless every selected
+cell is finished and holds it.
+
+``ready --run RUN`` computes nothing: it checks the run's signature against
+the configuration and counts, per context length, the selected cells that
+are finished and hold every added arm, and exits with status 1 unless all
+do.
 """
 
 from __future__ import annotations
@@ -51,8 +58,10 @@ from npcc.experiments.application.runner import (
   add_arms,
   application_cells,
   case_counts,
+  check_signature,
   collect_cells,
   preflight,
+  readiness,
   run_application,
   summarize_timing,
 )
@@ -103,7 +112,10 @@ def build_parser() -> argparse.ArgumentParser:
   gather = stages.add_parser(
     "collect", help="write the tables of a run's finished cells elsewhere"
   )
-  for sub in (fetch, check, run, gather):
+  ready = stages.add_parser(
+    "ready", help="check that every cell of a run is finished; score nothing"
+  )
+  for sub in (fetch, check, run, gather, ready):
     sub.add_argument(
       "--config", required=True, type=Path, help="The application TOML."
     )
@@ -117,7 +129,7 @@ def build_parser() -> argparse.ArgumentParser:
     action="store_true",
     help="Check the files already in the data folder; download nothing.",
   )
-  for sub in (check, run, gather):
+  for sub in (check, run, gather, ready):
     sub.add_argument(
       "--backend",
       default=None,
@@ -136,25 +148,34 @@ def build_parser() -> argparse.ArgumentParser:
       help="Context lengths L, over the configured ones.",
     )
   run.add_argument("--out", required=True, type=Path, help="The run folder.")
+  for sub in (gather, ready):
+    sub.add_argument(
+      "--run",
+      dest="run_dir",
+      required=True,
+      type=Path,
+      help="The run folder to read; nothing is written in it.",
+    )
+    sub.add_argument(
+      "--format",
+      dest="fmt",
+      default="parquet",
+      choices=["csv", "parquet"],
+      help="The format of the run's tables, which the output keeps.",
+    )
   gather.add_argument(
-    "--run",
-    dest="run_dir",
-    required=True,
-    type=Path,
-    help="The run folder to read; nothing is written in it.",
+    "--require-complete",
+    action="store_true",
+    help=(
+      "Refuse, before any summary, unless every selected cell is finished "
+      "and holds the recal arm."
+    ),
   )
   gather.add_argument(
     "--out",
     required=True,
     type=Path,
     help="The folder the tables go to, outside the run folder.",
-  )
-  gather.add_argument(
-    "--format",
-    dest="fmt",
-    default="parquet",
-    choices=["csv", "parquet"],
-    help="The format of the run's tables, which the output keeps.",
   )
   run.add_argument(
     "--device", default=None, help="The device, over the configuration's."
@@ -252,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
     return 0
   if args.stage == "collect":
     return _collect(args, cfg, stations)
+  if args.stage == "ready":
+    return _ready(args, cfg, stations)
   args.base_seed = cfg.base_seed
   run = start(args)
   if args.add_arm:
@@ -324,6 +347,43 @@ def _summaries(
   return out
 
 
+#: How :func:`collect_cells` records a recal arm every cell read holds.
+RECAL_IN = "included"
+
+
+def _ready(
+  args: argparse.Namespace,
+  cfg: ApplicationConfig,
+  stations: tuple[int, ...] | None,
+) -> int:
+  """Check a run's signature and count its finished cells; score nothing."""
+  run_dir = args.run_dir.resolve()
+  try:
+    digest = check_signature(cfg, run_dir)
+  except ValueError as exc:
+    print(f"npcc-application ready: {exc}", file=sys.stderr)
+    return 1
+  print(f"signature {digest} matches {run_dir / 'manifest.json'}")
+  counts = readiness(cfg, run_dir, stations=stations, fmt=args.fmt)
+  for row in counts.to_dict("records"):
+    print(
+      f"L = {row['context_length']}: {row['finished']} of {row['selected']} "
+      f"cells finished, {row['ready']} of them holding {', '.join(ADDABLE)}"
+    )
+  ready, selected = int(counts["ready"].sum()), int(counts["selected"].sum())
+  if ready < selected:
+    print(
+      f"npcc-application ready: every selected cell must be finished and "
+      f"hold {', '.join(ADDABLE)}; got {ready} of {selected} cells ready",
+      file=sys.stderr,
+    )
+    return 1
+  print(
+    f"ready: all {selected} cells finished and holding {', '.join(ADDABLE)}"
+  )
+  return 0
+
+
 def _collect(
   args: argparse.Namespace,
   cfg: ApplicationConfig,
@@ -342,6 +402,16 @@ def _collect(
   tables, selection = collect_cells(
     cfg, run_dir, stations=stations, fmt=args.fmt
   )
+  unfinished = cast("list[str]", selection["cells_unfinished"])
+  if args.require_complete and (unfinished or selection["recal"] != RECAL_IN):
+    print(
+      f"npcc-application collect: every selected cell must be finished and "
+      f"hold the recal arm; got {len(unfinished)} unfinished, such as "
+      f"{unfinished[:3]}, and recal {selection['recal']} "
+      f"({selection['recal_cells']} cells). Nothing was written.",
+      file=sys.stderr,
+    )
+    return 1
   read = set(cast("list[str]", selection["cells_read"]))
   cells = [c for c in application_cells(cfg, stations) if c.key in read]
   summaries = _summaries(tables, cfg, run_dir / "cells", cells)

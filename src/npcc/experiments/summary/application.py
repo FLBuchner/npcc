@@ -80,7 +80,9 @@ def a1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   dict of str to pandas.DataFrame
       ``table_a1a``: each score's mean over stations per ``L`` and arm, with
       ``units`` stations, and ``diff_mean``, the arm less the vine mixture,
-      paired by station. ``a1_<name>``: each ``summary_<name>`` table the
+      paired by station; ``added_after_l365`` marks the scores added after
+      the results at L = 365, ``variogram_centered`` from the application's
+      ``summary_added_after_l365_station_scores``. ``a1_<name>``: each ``summary_<name>`` table the
       application wrote in an input directory, with its ``source``: the
       paired differences' intervals among them. ``figure_a1b``: per station
       and ``L``, the log-score gain of the vine and chain mixtures over
@@ -99,9 +101,11 @@ def a1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   if draws.empty and not combined.empty:
     draws = combined
   crps = [c for c in draws.columns if c.startswith("crps_")]
+  summaries = _application_summaries(collected)
+  added = _added_station_scores(summaries)
+  parts = [_long(logs, ["joint_nll"]), _long(draws, [*DRAW_SCORES, *crps])]
   station = pd.concat(
-    [_long(logs, ["joint_nll"]), _long(draws, [*DRAW_SCORES, *crps])],
-    ignore_index=True,
+    [p for p in [*parts, added] if not p.empty] or parts, ignore_index=True
   )
   if station.empty:
     return {}
@@ -118,9 +122,9 @@ def a1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
     columns={"units": "pairs", "mean": "diff_mean"}
   )
   diffs = diffs.drop(columns="se")
-  out["table_a1a"] = means.merge(
-    diffs, on=["context_length", "score", "arm"], how="left"
-  )
+  table = means.merge(diffs, on=["context_length", "score", "arm"], how="left")
+  table["added_after_l365"] = table["score"].isin(set(added["score"]))
+  out["table_a1a"] = table
   nll = station[station["score"] == "joint_nll"]
   wide = nll.pivot_table(
     index=["station", "context_length"], columns="arm", values="value"
@@ -139,7 +143,7 @@ def a1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   margins = tables.get("margins", pd.DataFrame())
   if not margins.empty:
     out["a1_margins"] = _margin_rows(margins)
-  out.update(_application_summaries(collected))
+  out.update(summaries)
   violations = [c for c in draws.columns if c.startswith("violation_")]
   if violations:
     out["a1_violations"] = (
@@ -167,6 +171,20 @@ def _margin_rows(margins: pd.DataFrame) -> pd.DataFrame:
       }
     )
   return pd.DataFrame(rows)
+
+
+#: The application's table of station means added after the L = 365
+#: results, as it comes through :func:`_application_summaries`.
+_ADDED_STATION_SCORES = "a1_added_after_l365_station_scores"
+
+
+def _added_station_scores(summaries: dict[str, pd.DataFrame]) -> pd.DataFrame:
+  """The station means the application added after L = 365, long layout."""
+  columns = ["station", "context_length", "arm", "score", "value"]
+  frame = summaries.get(_ADDED_STATION_SCORES)
+  if frame is None or frame.empty:
+    return pd.DataFrame(columns=columns)
+  return cast("pd.DataFrame", frame[columns])
 
 
 def _application_summaries(collected: Collected) -> dict[str, pd.DataFrame]:

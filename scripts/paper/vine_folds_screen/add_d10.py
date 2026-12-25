@@ -1,4 +1,5 @@
 """Run the study CLI with add_arms restricted to the d = 10 cells."""
+
 import npcc.experiments.study.runner as runner
 from npcc.experiments.study import cli
 

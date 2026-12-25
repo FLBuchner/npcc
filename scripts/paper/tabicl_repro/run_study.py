@@ -7,7 +7,9 @@ import torch
 
 # Cap this process, so the S1 loop sharing the card is never the one to OOM.
 if os.environ.get("WS_MEM_FRACTION"):
-  torch.cuda.set_per_process_memory_fraction(float(os.environ["WS_MEM_FRACTION"]))
+  torch.cuda.set_per_process_memory_fraction(
+    float(os.environ["WS_MEM_FRACTION"])
+  )
 
 if sys.argv[1] == "private":
   import tabicl

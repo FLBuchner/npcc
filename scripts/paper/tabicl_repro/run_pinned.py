@@ -18,7 +18,9 @@ CPU_FREE_MB = 8192.0
 log = open(os.environ["WS_PASS_LOG"], "w")
 
 if os.environ.get("WS_MEM_FRACTION"):
-  torch.cuda.set_per_process_memory_fraction(float(os.environ["WS_MEM_FRACTION"]))
+  torch.cuda.set_per_process_memory_fraction(
+    float(os.environ["WS_MEM_FRACTION"])
+  )
 
 Manager = inference.InferenceManager
 Manager.get_available_gpu_memory = lambda self: GPU_FREE_MB
@@ -35,7 +37,9 @@ def logged_estimate(self, seq_len, *args, **kwargs):
 
 def logged_resolve(self, output_mb, *args, **kwargs):
   mode, reason = resolve(self, output_mb, *args, **kwargs)
-  log.write(f"{self.enc_name} output_mb={output_mb:.3f} mode={mode} reason={reason}\n")
+  log.write(
+    f"{self.enc_name} output_mb={output_mb:.3f} mode={mode} reason={reason}\n"
+  )
   return mode, reason
 
 

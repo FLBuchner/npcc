@@ -657,6 +657,96 @@ def add_arms(
   return added
 
 
+def check_signature(cfg: ApplicationConfig, run_dir: Path) -> str:
+  """Check that a run was computed under ``cfg``, reading only its manifest.
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings, backend included.
+  run_dir : pathlib.Path
+      The run folder.
+
+  Returns
+  -------
+  str
+      The signature, :func:`signature`'s, which the manifest holds.
+
+  Raises
+  ------
+  ValueError
+      If ``run_dir`` holds no manifest or one of another signature.
+  """
+  path = run_dir / "manifest.json"
+  if not path.is_file():
+    raise ValueError(
+      f"the run's manifest.json must be in {run_dir}; got none. Point --run "
+      "at a run folder."
+    )
+  expected = signature(cfg)
+  if json.loads(path.read_text()).get("signature") != expected:
+    raise ValueError(
+      f"the run in {run_dir} must have been computed under these settings "
+      "to be collected; its manifest holds another signature. Pass the "
+      "configuration and --backend the run used."
+    )
+  return expected
+
+
+def readiness(
+  cfg: ApplicationConfig,
+  run_dir: Path,
+  *,
+  stations: tuple[int, ...] | None = None,
+  fmt: str = "parquet",
+) -> pd.DataFrame:
+  """How many selected cells are finished, and hold every added arm, per L.
+
+  A cell is finished when it holds its ``DONE`` marker, and holds an added
+  arm (:data:`ADDABLE`) when its ``log_scores`` table, which
+  :func:`add_arm` writes last, has the arm's rows; only that table's
+  ``arm`` column is read. No score is read or computed.
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings; their stations and context lengths select the cells.
+  run_dir : pathlib.Path
+      The run folder.
+  stations : tuple of int, optional
+      The stations; as in :func:`application_cells`.
+  fmt : str, default="parquet"
+      The format of the cells' tables.
+
+  Returns
+  -------
+  pandas.DataFrame
+      Per context length: ``selected``, ``finished``, and ``ready``, the
+      finished cells holding every added arm.
+  """
+  rows: dict[int, dict[str, int]] = {}
+  for cell in application_cells(cfg, stations):
+    row = rows.setdefault(
+      cell.context_length, {"selected": 0, "finished": 0, "ready": 0}
+    )
+    row["selected"] += 1
+    cell_dir = run_dir / "cells" / cell.key
+    if not (cell_dir / "DONE").exists():
+      continue
+    row["finished"] += 1
+    base = cell_dir / "log_scores"
+    if fmt == "csv":
+      path = base.with_suffix(".csv")
+      arms = pd.read_csv(path, usecols=["arm"]) if path.is_file() else None
+    else:
+      path = base.with_suffix(".parquet")
+      arms = pd.read_parquet(path, columns=["arm"]) if path.is_file() else None
+    if arms is not None and set(ADDABLE) <= set(arms["arm"]):
+      row["ready"] += 1
+  frame = pd.DataFrame.from_dict(rows, orient="index")
+  return frame.rename_axis("context_length").reset_index()
+
+
 def collect_cells(
   cfg: ApplicationConfig,
   run_dir: Path,
@@ -702,19 +792,7 @@ def collect_cells(
       If ``run_dir`` holds no manifest or one of another signature, or no
       cell of the selection is finished.
   """
-  path = run_dir / "manifest.json"
-  if not path.is_file():
-    raise ValueError(
-      f"collect_cells must find the run's manifest.json in {run_dir}; got "
-      "none. Point --run at a run folder."
-    )
-  expected = signature(cfg)
-  if json.loads(path.read_text()).get("signature") != expected:
-    raise ValueError(
-      f"the run in {run_dir} must have been computed under these settings "
-      "to be collected; its manifest holds another signature. Pass the "
-      "configuration and --backend the run used."
-    )
+  expected = check_signature(cfg, run_dir)
   cells = application_cells(cfg, stations)
   done = [c for c in cells if (run_dir / "cells" / c.key / "DONE").exists()]
   missing = [c.key for c in cells if c not in done]

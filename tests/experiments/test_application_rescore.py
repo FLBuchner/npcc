@@ -211,6 +211,7 @@ def test_the_added_tables_say_they_were_added_after_the_results() -> None:
       "checks",
       "variogram_pairs",
       "variogram_shares",
+      "station_scores",
     )
   }
   for frame in tables.values():
@@ -292,3 +293,24 @@ def test_the_variogram_pairs_add_up_and_carry_the_offsets() -> None:
     )
   total = shares[[f"share_{s}" for s in ("chain", "vine", "independence")]]
   np.testing.assert_allclose(total.sum(axis=0), 1.0)
+
+
+def test_the_station_scores_are_each_stations_centered_mean() -> None:
+  """Table A1-a must get each station's mean centered score, per arm.
+
+  Its levels are means of station means, read from this table; a mean over
+  the cases instead, or another margins' rows, would weigh stations by
+  their days or score the re-ranked draws.
+  """
+  rescored, training, stored = _frames()
+  table = summarize_rescored(rescored, training, stored)[
+    "summary_added_after_l365_station_scores"
+  ]
+  assert set(table["score"]) == {CENTERED}
+  assert table[ADDED_MARKER].all()
+  own = rescored[rescored["margins"] == "own"]
+  expected = own.groupby(["station", "arm"])[CENTERED].mean()
+  got = table.set_index(["station", "arm"])["value"]
+  pd.testing.assert_series_equal(
+    got.sort_index(), expected.sort_index(), check_names=False
+  )
