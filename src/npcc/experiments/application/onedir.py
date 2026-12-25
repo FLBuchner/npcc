@@ -56,7 +56,10 @@ from npcc.experiments.summary.application import (
   A1_MAIN_LENGTH,
   AVERAGED,
   ONEDIR_ARMS,
+  PITS_RECORD,
+  check_same_pits,
   onedir_as_vine,
+  stored_pits_digest,
 )
 
 if TYPE_CHECKING:
@@ -392,7 +395,9 @@ def compute_onedir_cell(
       If the stored issues are not the station's under ``cfg``, or a member
       has no finite density at a test issue.
   """
-  with np.load(run_dir / "cells" / cell.key / "predictions.npz") as stored:
+  predictions = run_dir / "cells" / cell.key / "predictions.npz"
+  digest = stored_pits_digest(predictions)
+  with np.load(predictions) as stored:
     issue, test = stored["issue"], stored["test"]
     pits, logpdf = stored["pits"], stored["logpdf"]
   series = load_series(cfg, cell)
@@ -435,6 +440,11 @@ def compute_onedir_cell(
     issue=issue,
     **logs,
     **{f"{ONEDIR_MIXTURE}_members": members},
+  )
+  # Read by the collect step, which checks that the run still holds these
+  # PITs, the ones every other arm added to the cell read.
+  (cell_dir / PITS_RECORD).write_text(
+    json.dumps({"predictions_sha256": digest}, indent=2)
   )
   log_scores: Rows = [
     {**case, "issue": issue[i], "arm": arm, "joint_nll": float(v)}
@@ -578,6 +588,7 @@ def with_onedir(
   onedir_dir: Path,
   cells: Sequence[Cell],
   *,
+  run_dir: Path,
   signature: str,
   fmt: str,
 ) -> dict[str, pd.DataFrame]:
@@ -606,6 +617,10 @@ def with_onedir(
       The cells the tables were read from; each at
       :data:`~npcc.experiments.summary.application.A1_MAIN_LENGTH` must be
       done in ``onedir_dir``.
+  run_dir : pathlib.Path
+      The run folder, whose cells' ``predictions.npz`` every cell done in
+      ``onedir_dir`` must have read (:func:`~npcc.experiments.summary.
+      application.check_same_pits`).
   signature : str
       The run's signature, which ``onedir_dir``'s manifest must hold.
   fmt : str
@@ -619,8 +634,9 @@ def with_onedir(
   Raises
   ------
   ValueError
-      If ``onedir_dir`` holds no manifest or one of another signature, or a
-      cell at the main ``L`` is not done there.
+      If ``onedir_dir`` holds no manifest or one of another signature, a
+      cell at the main ``L`` is not done there, or a cell done there read
+      other PITs than the run holds.
   """
   path = onedir_dir / "manifest.json"
   if not path.is_file() or (
@@ -642,6 +658,9 @@ def with_onedir(
       f"{missing[0]}. Run the one-direction pass on them, or collect without "
       "--onedir."
     )
+
+  for c in done:
+    check_same_pits(run_dir / "cells" / c.key, onedir_dir / "cells" / c.key)
 
   def read(name: str) -> pd.DataFrame:
     frames = [

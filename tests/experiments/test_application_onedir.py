@@ -430,3 +430,54 @@ def test_the_summary_reads_the_one_direction_vine_as_the_vine(
     "vine-mixture",
     "vine",
   }
+
+
+def test_the_pass_and_recal_must_have_read_the_same_pits(
+  config: Path,
+  forecaster: list[int],
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  """A summary must refuse one-direction scores of other PITs than the run's.
+
+  The pass may run before the recal arm is added, as it reads nothing recal
+  writes; both read the cell's ``predictions.npz``. If those PITs could
+  differ between the two, the vine and recal arms of one case would stand
+  on different margins and their difference would mean nothing. Added in
+  either order, they must be collected; a run cell whose PITs no longer
+  match what the pass recorded, or a pass cell with no record, must be
+  refused by ``collect`` and by ``npcc-summary a1`` alike.
+  """
+  del forecaster
+  for module in (application, onedir_module):
+    monkeypatch.setattr(module, "A1_MAIN_LENGTH", 8)
+  l8 = ("--context-lengths", "8", "--format", "csv")
+  run = _run(config, *l8)
+  out = tmp_path / "onedir"
+  assert _onedir(config, run, out, *l8) == 0
+  _run(config, *l8, "--add-arm", "recal")
+  cell, mine = run / "cells" / "s000_L8", out / "cells" / "s000_L8"
+  record = json.loads((mine / application.PITS_RECORD).read_text())
+  digest = application.stored_pits_digest(cell / "predictions.npz")
+  assert record == {"predictions_sha256": digest}
+  argv = ["collect", "--config", str(config), "--run", str(run), *l8]
+  argv += ["--onedir", str(out)]
+  assert cli.main([*argv, "--out", str(tmp_path / "both")]) == 0
+  scores = pd.read_csv(tmp_path / "both" / "log_scores.csv")
+  assert {"recal", "vine-mixture", f"vine-mixture{AVERAGED}"} <= set(
+    scores["arm"]
+  )
+  summary = ["a1", "--in", str(run), "--format", "csv", "--onedir", str(out)]
+  assert summary_cli.main([*summary, "--out", str(tmp_path / "a1")]) == 0
+
+  with np.load(cell / "predictions.npz") as stored:
+    arrays = {name: stored[name] for name in stored.files}
+  arrays["pits"] = np.clip(arrays["pits"] + 1e-6, 0.0, 1.0)
+  np.savez(cell / "predictions.npz", **arrays)
+  with pytest.raises(ValueError, match="computed from the PITs"):
+    cli.main([*argv, "--out", str(tmp_path / "moved")])
+  with pytest.raises(SystemExit):
+    summary_cli.main([*summary, "--out", str(tmp_path / "a1-moved")])
+  (mine / application.PITS_RECORD).unlink()
+  with pytest.raises(ValueError, match="computed from the PITs"):
+    cli.main([*argv, "--out", str(tmp_path / "unrecorded")])
