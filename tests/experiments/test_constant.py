@@ -396,6 +396,12 @@ def test_a_cells_constant_arms_are_scored_as_its_other_arms(
   assert (arms["nonfinite_fitted"] == 0).all()
   assert (arms["clipped_fitted"] == 1).all()
   assert (arms["clipped_true"] == 2).all()
+  flags = new["pointwise"].drop_duplicates(["copula_backend", "test_index"])
+  for _, rows in flags.groupby("copula_backend"):
+    assert rows.sort_values("test_index")["clipped"].tolist() == (
+      [True] + [False] * 39
+    )
+    assert rows["clipped_true"].sum() == 2
   assert set(new["pointwise"]["decomposition"]) == {"constant"}
   described = new["members"]
   assert list(

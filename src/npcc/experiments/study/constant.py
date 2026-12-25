@@ -53,10 +53,12 @@ test points whose density is zero or not finite (``nonfinite_fitted``,
 floored; and they count the test points with a transform outside
 ``[EPS, 1 - EPS]``, where every copula of the cell clamps it, the chain's
 and the vine's as well (``clipped_fitted``, ``clipped_true``;
-:func:`clipped_points`). ``--out NEW`` writes a copy of every cell's
-tables, the constant rows merged in and ``DONE`` last, under
-``NEW/cells/<key>``, for the summary to read with ``--supersede DIR=NEW``
-for each input ``DIR``; ``--in-place`` merges them into the input cells. Either replaces an
+:func:`clipped_points`). ``pointwise`` flags each such point (``clipped``,
+``clipped_true``; :func:`clipped_flags`), for a summary to mask the same
+points in every arm. ``--out NEW`` writes a copy of every cell's tables,
+the constant rows merged in and ``DONE`` last, under ``NEW/cells/<key>``,
+for the summary to read with ``--supersede DIR=NEW`` for each input
+``DIR``; ``--in-place`` merges them into the input cells. Either replaces an
 earlier attempt's constant rows and writes ``arms`` last.
 ``NEW/constant.json`` lists the cells written and those left out, with the
 reason, and the criterion.
@@ -118,6 +120,7 @@ __all__ = [
   "add_constant",
   "cell_rows",
   "cell_transforms",
+  "clipped_flags",
   "clipped_points",
   "main",
   "read_transforms",
@@ -411,10 +414,25 @@ def _score_rows(
 
 
 def _pointwise_rows(
-  key: str, backend: str, joint: np.ndarray, copula: np.ndarray | None
+  key: str,
+  backend: str,
+  joint: np.ndarray,
+  copula: np.ndarray | None,
+  points: tuple[np.ndarray, np.ndarray | None],
 ) -> pd.DataFrame:
-  """The ``pointwise`` rows of one arm: each member's log ratios."""
+  """The ``pointwise`` rows of one arm: each member's log ratios.
+
+  ``clipped`` and ``clipped_true`` flag the test points whose transforms,
+  fitted and true, :func:`clipped_flags` marks; ``clipped_true`` is missing
+  where the true transforms are.
+  """
   k, n = joint.shape
+  fitted = clipped_flags(points[0])
+  true = (
+    np.full(n, pd.NA, dtype=object)
+    if points[1] is None
+    else clipped_flags(points[1])
+  )
   return pd.DataFrame(
     {
       "cell": key,
@@ -426,8 +444,26 @@ def _pointwise_rows(
       "copula_log_ratio": (
         np.full(k * n, np.nan) if copula is None else copula.reshape(-1)
       ),
+      "clipped": pd.array(np.tile(fitted, k), dtype="boolean"),
+      "clipped_true": pd.array(np.tile(true, k), dtype="boolean"),
     }
   )
+
+
+def clipped_flags(u: np.ndarray) -> np.ndarray:
+  """Whether each point has a coordinate outside ``[EPS, 1 - EPS]``.
+
+  Parameters
+  ----------
+  u : numpy.ndarray, shape (n, d)
+      Copula arguments.
+
+  Returns
+  -------
+  numpy.ndarray of bool, shape (n,)
+      ``True`` where a coordinate is below ``EPS`` or above ``1 - EPS``.
+  """
+  return ((u < EPS) | (u > 1.0 - EPS)).any(axis=1)
 
 
 def clipped_points(u: np.ndarray) -> int:
@@ -448,7 +484,7 @@ def clipped_points(u: np.ndarray) -> int:
       The number of rows with a coordinate below ``EPS`` or above
       ``1 - EPS``.
   """
-  return int(((u < EPS) | (u > 1.0 - EPS)).any(axis=1).sum())
+  return int(clipped_flags(u).sum())
 
 
 def _nonfinite(logs: np.ndarray) -> int:
@@ -586,7 +622,9 @@ def cell_rows(
     out["scores"].append(
       pd.DataFrame(_score_rows(labels, backend, joint, copula, sizes))
     )
-    out["pointwise"].append(_pointwise_rows(key, backend, joint, copula))
+    out["pointwise"].append(
+      _pointwise_rows(key, backend, joint, copula, points)
+    )
     out["members"].append(
       pd.DataFrame(
         {

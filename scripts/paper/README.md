@@ -727,9 +727,18 @@ they are fitted on or evaluated at is clipped into `[1e-6, 1 - 1e-6]`
 (`EPS`, the default `eps` of `FitControlsRosenblattBicop`), the clamp of
 the chain's and the vine's pair copulas, on the recalibrated PITs as well;
 the uniforms a draw is made from are not clipped. The test points with a
-transform outside that interval are counted (`clipped_fitted`,
-`clipped_true` in S1-S3, `clipped_test_days` in A1), the same points for
-every copula of the cell. A density of zero or one that is not finite is
+transform outside that interval are the same for every copula of the
+cell, the chain's and the vine's included, and are stored for the
+summary to count and to mask:
+- S1-S3, per cell and constant arm, in `arms`: `clipped_fitted` and
+  `clipped_true`, the test points with a coordinate outside, at the
+  margins' and at the truth's transforms (`clipped_true` missing where the
+  true transforms are not known);
+- S1-S3, per test point, in the constant arms' `pointwise` rows: `clipped`
+  and `clipped_true`, the same flags by `test_index` (a recalibrated arm's
+  flags are those of `V`);
+- A1, per test day, in `constant_log_scores`: `clipped`; per cell, in
+  `constant_checks`: `clipped_test_days`. A density of zero or one that is not finite is
 counted (`nonfinite_*`) and enters the scores as it is, never floored.
 
 - **The constant vine** (`constant-vine`, main tables): the equal-weight
@@ -825,7 +834,9 @@ root `npcc-summary --pseudo-obs` wrote (and leaves out a cell it lacks, or
 one written from another run folder); `--d` keeps some dimensions.
 
 The jobs, in `scripts/paper/constant_copulas/`:
-- `baobab.sbatch SRC OUT COMMIT`: S1 at d = 5 and 10, then S2, from
+- `baobab.sbatch SRC OUT COMMIT [D]`: S1 at the dimensions `D` ("5 10"
+  by default; "20" for the d = 20 job, once their pseudo-observations are
+  written), then S2 when `D` holds 5, from
   `$R/pseudo-obs-20261225/{s1,s2}`, with the summaries' `--in`,
   `--supersede` and `--adopt` (shared-cpu, 16 CPUs, 32 GB). vm2's cells,
   whose transforms stayed on vm2, are left out and listed in

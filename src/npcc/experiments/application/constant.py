@@ -108,7 +108,7 @@ from npcc.experiments.constant import (
 )
 from npcc.experiments.scores import joint_nll
 from npcc.experiments.study._timing import StepTimer
-from npcc.experiments.study.constant import clipped_points
+from npcc.experiments.study.constant import clipped_flags, clipped_points
 from npcc.experiments.study.runner import _draw_structures
 
 if TYPE_CHECKING:
@@ -282,8 +282,10 @@ class ConstantCell:
   Attributes
   ----------
   log_scores : pandas.DataFrame
-      Per test day and constant copula: ``copula_logpdf`` and
-      ``joint_nll``.
+      Per test day and constant copula: ``clipped`` (the day's PITs have
+      a coordinate every copula clamps,
+      :func:`~npcc.experiments.study.constant.clipped_flags`),
+      ``copula_logpdf`` and ``joint_nll``.
   draw_scores : pandas.DataFrame
       Per scored day and sampled arm (the constant copulas', then the
       stored arms'): ``margins`` (``"own"`` or ``"independence"``), the
@@ -429,6 +431,7 @@ def constant_cell(
         {
           **case,
           "arm": ARM_NAMES[arm],
+          "clipped": clipped_flags(u[tests]),
           "copula_logpdf": values,
           "joint_nll": joint_nll(values, logpdf[tests]),
         }
