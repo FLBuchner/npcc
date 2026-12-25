@@ -260,7 +260,7 @@ def cell_pseudo_obs(
   if data is None:
     return None, row
   try:
-    fitted = runner._refit_inputs(  # noqa: SLF001 - the stored cell, read back
+    fitted = runner._refit_inputs(
       cell, config, base_seed, torch.device("cpu"), truths, data
     )
   except ValueError as error:
@@ -270,8 +270,8 @@ def cell_pseudo_obs(
   check = _truth_check(fitted.test, points)
   test = data["u_test"].astype(np.float64)
   stored = _stored_u(points, cell.d)
-  check["u_test_diff"] = float("nan") if stored is None else _largest(
-    stored, test
+  check["u_test_diff"] = (
+    float("nan") if stored is None else _largest(stored, test)
   )
   rows = _train_rows(data["u"], data["test_rows"])
   train = data["u"][rows].astype(np.float64)
@@ -299,7 +299,7 @@ def cell_pseudo_obs(
     "n_train": int(train.shape[0]),
     "n_test": int(test.shape[0]),
     "train_rows": _runs(rows),
-    "clip": runner._TRIM,  # noqa: SLF001 - the runner's clamp, recorded
+    "clip": runner._TRIM,
     "truth_check": check,
   }
   test_true = fitted.test.u_true.numpy().astype(np.float64)

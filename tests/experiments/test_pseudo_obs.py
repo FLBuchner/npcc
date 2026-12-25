@@ -112,7 +112,9 @@ def test_the_file_holds_the_three_arrays_and_their_provenance(
   for cell in _cells(tmp_path / "run"):
     obs = pseudo_obs.read_pseudo_obs(tmp_path / "obs" / "cells" / cell.name)
     assert obs is not None
-    with np.load(tmp_path / "obs" / "cells" / cell.name / "pseudo_obs.npz") as f:
+    with np.load(
+      tmp_path / "obs" / "cells" / cell.name / "pseudo_obs.npz"
+    ) as f:
       assert sorted(f.files) == ["meta", "test", "test_true", "train"]
     assert obs.train.shape == (60, 3)
     assert obs.test.shape == obs.test_true.shape == (32, 3)
@@ -187,9 +189,7 @@ def test_train_is_what_every_copula_estimator_received(
     np.testing.assert_array_equal(data, obs.train)
   np.testing.assert_array_equal(truths[0], obs.test_true)
   (spec,) = runner.resolve_cells(config, 317, TRUTHS)
-  fitted = runner._fit_margins(
-    spec, config, 317, torch.device("cpu"), TRUTHS
-  )
+  fitted = runner._fit_margins(spec, config, 317, torch.device("cpu"), TRUTHS)
   np.testing.assert_array_equal(fitted.u.numpy(), obs.train)
   in_sample = torch.stack(
     [m.cdf(fitted.y[:, j], x=fitted.x) for j, m in enumerate(fitted.margins)],
@@ -270,7 +270,9 @@ def test_each_cell_is_read_from_the_copy_the_summary_reports(
   obs = pseudo_obs.read_pseudo_obs(tmp_path / "obs" / "cells" / new.name)
   assert obs is not None
   assert obs.meta["source_dir"] == str(tmp_path / "rerun")
-  assert pseudo_obs.read_pseudo_obs(tmp_path / "obs" / "cells" / old.name) is None
+  assert (
+    pseudo_obs.read_pseudo_obs(tmp_path / "obs" / "cells" / old.name) is None
+  )
   _run(config, tmp_path / "again")
   shutil.copytree(
     tmp_path / "again" / "cells" / old.name,
@@ -405,9 +407,7 @@ def test_another_studys_run_is_refused(tmp_path: Path) -> None:
 def _flags(command: str, names: tuple[str, ...]) -> list[tuple[str, str]]:
   """The ``(flag, value)`` pairs of ``names`` in a README command."""
   words = command.split()
-  return [
-    (word, words[i + 1]) for i, word in enumerate(words) if word in names
-  ]
+  return [(word, words[i + 1]) for i, word in enumerate(words) if word in names]
 
 
 def _commands(study: str) -> list[str]:
