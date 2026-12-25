@@ -947,14 +947,27 @@ npcc-summary a1 --in <A1 run, one per backend> --out summaries/a1 \
 
 The A1 run stores its cells' tables as CSV, hence `--format csv`.
 
-- **Table A1-a**: `table_a1a.csv`, per L, score and arm (vine and chain
-  mixtures, their member 0, independence): the mean over station means
-  (`joint_nll` on every test day; `energy`, `variogram`, their `_all`
-  versions over the five variables, and the derived
-  variables' `crps_*` on the scored days), with `diff_mean` against the
-  vine mixture, paired by station. The uncertainty is A1's own date-block
-  bootstrap, resampled jointly over the stations: `npcc-application` writes
-  it in its `summary_*` tables, which come through as `a1_<name>.csv`.
+- **Table A1-a** (main text at L = 730 alone; L = 365 in the supplement,
+  fixed on December 25 before L = 730 was read): `table_a1a.csv`, per
+  score and arm at L = 730, the mean over station means, with `diff_mean`
+  against the vine mixture and `diff_chain_mean` against the chain
+  mixture, each paired by station (`pairs`, `chain_pairs`). It holds the
+  log score (`joint_nll`, every test day) of the one-direction vine
+  mixture and vine member 0 (`vine-mixture-onedir`, `vine-onedir`), the
+  chain mixture, chain member 0, both constant copulas
+  (`constant-mixture`, `constant-gaussian`), recal and independence; and
+  the draw scores on the scored days (`energy`, `variogram_centered`,
+  `crps_dew_point_temperature`, `crps_water_vapor_mixing_ratio`) of the
+  vine and chain mixtures, the constant copulas and independence. An arm
+  another workstream adds (the constant copulas, WS-CONST; the
+  one-direction vines, WS-A1ONEDIR) has an empty row naming it in `slot`
+  until its rows are in the cells. `table_a1a_supplement.csv`: every other
+  entry in the same columns, L = 365 whole and, at L = 730, the averaged
+  vines' log score (`ranked = False`, at either L), the uncentered
+  `variogram`, the `_all` versions over the five variables and the
+  margins' `crps_*`. The uncertainty is A1's own date-block bootstrap,
+  resampled jointly over the stations: `npcc-application` writes it in
+  its `summary_*` tables, which come through as `a1_<name>.csv`.
 - **Figure A1-b**: `figure_a1b.csv`, per station and L, the log-score gain
   of the vine and chain mixtures over independence.
 - **Supplement**: `a1_margins.csv` (per L and variable: CRPS, log score
@@ -983,7 +996,8 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   `variogram`, divided only, is the version fixed first and goes to the
   supplement. The levels of `variogram_centered` come in `table_a1a.csv`
   (rows with `added_after_l365` true, from the application's
-  `summary_added_after_l365_station_scores`) and in `a1_scores.csv`.
+  `summary_added_after_l365_station_scores`; L = 365's in
+  `table_a1a_supplement.csv`) and in `a1_scores.csv`.
   `a1_paired_recal.csv` holds every arm less recalibrated independence on
   the log score.
 - **Case counts**: `a1_case_counts.csv`, per L, one `part = station` row

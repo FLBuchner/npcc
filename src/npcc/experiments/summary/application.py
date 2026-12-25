@@ -35,8 +35,16 @@ from npcc.experiments.summary.collect import Collected
 from npcc.experiments.summary.simulation import describe
 
 __all__ = [
+  "A1_DRAWN_ARMS",
+  "A1_LOG_ARMS",
+  "A1_LOG_SCORE",
+  "A1_MAIN_DRAW_SCORES",
+  "A1_MAIN_LENGTH",
+  "A1_SLOTS",
   "A1_TABLES",
+  "A1_UNRANKED_LOG",
   "AVERAGED",
+  "CHAIN_MIXTURE",
   "DRAW_SCORES",
   "ONEDIR_ARMS",
   "PRIMARY",
@@ -204,11 +212,20 @@ def a1_tables(
   Returns
   -------
   dict of str to pandas.DataFrame
-      ``table_a1a``: each score's mean over stations per ``L`` and arm, with
-      ``units`` stations, and ``diff_mean``, the arm less the vine mixture,
-      paired by station; ``added_after_l365`` marks the scores added after
-      the results at L = 365, ``variogram_centered`` from the application's
-      ``summary_added_after_l365_station_scores``. ``a1_<name>``: each ``summary_<name>`` table the
+      ``table_a1a``: the main table, at :data:`A1_MAIN_LENGTH` alone: each
+      score's mean over stations per arm, with ``units`` stations,
+      ``diff_mean``, the arm less the vine mixture, and ``diff_chain_mean``,
+      the arm less the chain mixture, each paired by station (``pairs``,
+      ``chain_pairs``); the log score of :data:`A1_LOG_ARMS` and the draw
+      scores :data:`A1_MAIN_DRAW_SCORES` of :data:`A1_DRAWN_ARMS`, and an
+      empty row, named in ``slot``, for each arm of :data:`A1_SLOTS` not in
+      yet. ``added_after_l365`` marks the scores added after the results at
+      L = 365, ``variogram_centered`` from the application's
+      ``summary_added_after_l365_station_scores``.
+      ``table_a1a_supplement``: the same columns for every other entry,
+      every other ``L`` whole, with ``ranked`` false for the averaged
+      vines' log score (:data:`A1_UNRANKED_LOG`). ``a1_<name>``: each
+      ``summary_<name>`` table the
       application wrote in an input directory, with its ``source``: the
       paired differences' intervals among them. ``figure_a1b``: per station
       and ``L``, the log-score gain of the vine and chain mixtures over
@@ -252,8 +269,13 @@ def a1_tables(
   )
   diffs = diffs.drop(columns="se")
   table = means.merge(diffs, on=["context_length", "score", "arm"], how="left")
+  table = table.merge(
+    _paired_with(station, CHAIN_MIXTURE),
+    on=["context_length", "score", "arm"],
+    how="left",
+  )
   table["added_after_l365"] = table["score"].isin(set(added["score"]))
-  out["table_a1a"] = table
+  out["table_a1a"], out["table_a1a_supplement"] = _route_a1a(table)
   nll = station[station["score"] == "joint_nll"]
   wide = nll.pivot_table(
     index=["station", "context_length"], columns="arm", values="value"
@@ -287,6 +309,119 @@ def a1_tables(
 #: Appended to the name of an application table passed through whose name
 #: a table computed here already takes, as ``a1_margins_application``.
 _APPLICATION_SUFFIX = "_application"
+
+
+def _paired_with(station: pd.DataFrame, reference: str) -> pd.DataFrame:
+  """Each arm less ``reference``, paired by station, per ``L`` and score."""
+  keys = ["station", "context_length", "score"]
+  other = station[station["arm"] == reference][[*keys, "value"]]
+  paired = station.merge(other.rename(columns={"value": "other"}), on=keys)
+  paired["diff"] = paired["value"] - paired["other"]
+  out = describe(paired, ("context_length", "score", "arm"), "diff")
+  return out.drop(columns="se").rename(
+    columns={"units": "chain_pairs", "mean": "diff_chain_mean"}
+  )
+
+
+#: The chain mixture, every arm's second reference in Table A1-a.
+CHAIN_MIXTURE = "chain-mixture"
+#: The context length of the main Table A1-a; every other is the
+#: supplement's.
+A1_MAIN_LENGTH = 730
+#: The main table's log score, on every test day.
+A1_LOG_SCORE = "joint_nll"
+#: The main table's draw scores, on the scored days: the variogram score
+#: is the centered one, the uncentered staying in the supplement.
+A1_MAIN_DRAW_SCORES: tuple[str, ...] = (
+  "energy",
+  "variogram_centered",
+  "crps_dew_point_temperature",
+  "crps_water_vapor_mixing_ratio",
+)
+#: The arms the main table has a log score for. The vines' are their
+#: one-direction densities, the averaged vines' going to the supplement.
+A1_LOG_ARMS: tuple[str, ...] = (
+  "vine-mixture-onedir",
+  "chain-mixture",
+  "vine-onedir",
+  "chain",
+  "constant-mixture",
+  "constant-gaussian",
+  "recal",
+  "independence",
+)
+#: The arms the main table has draw scores for: the mixtures, the constant
+#: copulas and independence.
+A1_DRAWN_ARMS: tuple[str, ...] = (
+  "vine-mixture",
+  "chain-mixture",
+  "constant-mixture",
+  "constant-gaussian",
+  "independence",
+)
+#: The main table's arms another workstream adds, by the workstream; until
+#: their rows are in, the main table holds an empty row for each, named in
+#: ``slot``.
+A1_SLOTS: dict[str, str] = {
+  "vine-mixture-onedir": "WS-A1ONEDIR",
+  "vine-onedir": "WS-A1ONEDIR",
+  "constant-mixture": "WS-CONST",
+  "constant-gaussian": "WS-CONST",
+}
+#: The averaged vines, whose log scores are given in the supplement and not
+#: ranked.
+A1_UNRANKED_LOG: tuple[str, ...] = ("vine-mixture", "vine")
+
+
+def _route_a1a(table: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+  """Table A1-a's main entries at :data:`A1_MAIN_LENGTH`, and the rest.
+
+  The main table holds the log score of :data:`A1_LOG_ARMS` and the
+  draw scores (:data:`A1_MAIN_DRAW_SCORES`) of :data:`A1_DRAWN_ARMS`, at
+  :data:`A1_MAIN_LENGTH`, with an empty row where one of :data:`A1_SLOTS`
+  is not in yet. Every other row goes to the supplement, every ``L`` but
+  the main one whole, with ``ranked`` false for the averaged vines' log
+  score (:data:`A1_UNRANKED_LOG`).
+  """
+  main_cells = {(arm, A1_LOG_SCORE) for arm in A1_LOG_ARMS} | {
+    (arm, score) for arm in A1_DRAWN_ARMS for score in A1_MAIN_DRAW_SCORES
+  }
+  cell = list(zip(table["arm"], table["score"], strict=True))
+  in_main = (table["context_length"] == A1_MAIN_LENGTH).to_numpy() & np.array(
+    [c in main_cells for c in cell], dtype=bool
+  )
+  main = table[in_main].assign(slot="")
+  held = set(zip(main["arm"], main["score"], strict=True))
+  order = [*dict.fromkeys([*A1_LOG_ARMS, *A1_DRAWN_ARMS])]
+  scores = [A1_LOG_SCORE, *A1_MAIN_DRAW_SCORES]
+  slots = [
+    {
+      "context_length": A1_MAIN_LENGTH,
+      "score": score,
+      "arm": arm,
+      "units": 0,
+      "added_after_l365": True,
+      "slot": A1_SLOTS[arm],
+    }
+    for arm in order
+    for score in scores
+    if arm in A1_SLOTS
+    and (arm, score) in main_cells
+    and (arm, score) not in held
+  ]
+  if slots:
+    main = pd.concat([main, pd.DataFrame(slots)], ignore_index=True)
+  main = main.assign(
+    arm_order=main["arm"].map({a: i for i, a in enumerate(order)}),
+    score_order=main["score"].map({c: i for i, c in enumerate(scores)}),
+  ).sort_values(["arm_order", "score_order"])
+  main = main.drop(columns=["arm_order", "score_order"]).reset_index(drop=True)
+  supplement = table[~in_main].copy()
+  supplement["ranked"] = ~(
+    supplement["arm"].isin(A1_UNRANKED_LOG)
+    & (supplement["score"] == A1_LOG_SCORE)
+  )
+  return cast("pd.DataFrame", main), cast("pd.DataFrame", supplement)
 
 
 def _margin_rows(margins: pd.DataFrame) -> pd.DataFrame:

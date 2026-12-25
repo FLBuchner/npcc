@@ -1260,7 +1260,9 @@ def test_the_centered_variogram_score_has_levels_in_both_tables(
       assert np.isnan(scores.loc[arm, CENTERED])
   summary = tmp_path / "a1"
   assert summary_cli.main(["a1", "--in", str(out), "--out", str(summary)]) == 0
-  table = pd.read_csv(summary / "table_a1a.csv")
+  # The run's context lengths are not the main table's, so every entry is
+  # in the supplement.
+  table = pd.read_csv(summary / "table_a1a_supplement.csv")
   centered = table[table["score"] == CENTERED].set_index("arm")
   assert set(centered.index) == set(SAMPLED)
   assert centered["added_after_l365"].all()

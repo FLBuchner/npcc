@@ -1063,6 +1063,112 @@ def test_a1_pairs_by_station_and_passes_the_bootstrap_through(
   assert (gains["vine-mixture"] > 0).all()
 
 
+def test_a1a_puts_l730_in_the_main_table_and_the_rest_in_the_supplement(
+  tmp_path: Path,
+) -> None:
+  """Table A1-a's main entries are fixed before L = 730 is read: at L = 730,
+  the log score of the one-direction vines, the chain, its first order,
+  the constant copulas, recal and independence, and the draw scores of the
+  mixtures, the constant copulas and independence, the variogram score
+  centered. A main table that mixed L = 365 in, ranked the averaged vine's
+  log score, or dropped an arm another workstream has yet to add would
+  read as final with the wrong entries; each awaited arm keeps a named
+  empty row, and every other entry stays in the supplement."""
+  rng = np.random.default_rng(5)
+  logs, draws = [], []
+  log_arms = ("vine-mixture", "chain-mixture", "vine", "chain", "recal")
+  drawn = ("vine-mixture", "chain-mixture", "independence")
+  for length in (365, 730):
+    for station in range(4):
+      for issue in range(6):
+        case = {"station": station, "context_length": length, "issue": issue}
+        for arm in (*log_arms, "independence"):
+          shift = 0.2 if arm == "chain-mixture" else 0.0
+          value = 1.0 + shift + 0.1 * rng.standard_normal()
+          logs.append({**case, "arm": arm, "joint_nll": value})
+        for arm in drawn:
+          draws.append(
+            {
+              **case,
+              "arm": arm,
+              **{
+                score: 1.0 + 0.1 * rng.standard_normal()
+                for score in (
+                  *application.DRAW_SCORES,
+                  "crps_dew_point_temperature",
+                  "crps_water_vapor_mixing_ratio",
+                )
+              },
+            }
+          )
+  folder = tmp_path / "cells" / "s0"
+  folder.mkdir(parents=True)
+  pd.DataFrame(logs).to_parquet(folder / "log_scores.parquet")
+  pd.DataFrame(draws).to_parquet(folder / "draw_scores.parquet")
+  (folder / "DONE").write_text("")
+  centered = pd.DataFrame(
+    [
+      {
+        "station": station,
+        "context_length": length,
+        "arm": arm,
+        "score": "variogram_centered",
+        "value": 0.5,
+      }
+      for length in (365, 730)
+      for station in range(4)
+      for arm in drawn
+    ]
+  )
+  centered.to_parquet(
+    tmp_path / "summary_added_after_l365_station_scores.parquet"
+  )
+  tables = application.a1_tables(collect([tmp_path], application.A1_TABLES))
+  main = tables["table_a1a"]
+  assert set(main["context_length"]) == {730}
+  held = main[main["slot"] == ""]
+  expected = {
+    (arm, "joint_nll") for arm in ("chain-mixture", "chain", "recal")
+  } | {("independence", "joint_nll")}
+  expected |= {
+    (arm, score) for arm in drawn for score in application.A1_MAIN_DRAW_SCORES
+  }
+  assert set(zip(held["arm"], held["score"], strict=True)) == expected
+  slots = main[main["slot"] != ""]
+  assert set(zip(slots["arm"], slots["slot"], strict=True)) == {
+    ("vine-mixture-onedir", "WS-A1ONEDIR"),
+    ("vine-onedir", "WS-A1ONEDIR"),
+    ("constant-mixture", "WS-CONST"),
+    ("constant-gaussian", "WS-CONST"),
+  }
+  assert set(slots.loc[slots["arm"] == "vine-onedir", "score"]) == {"joint_nll"}
+  assert slots["mean"].isna().all()
+  assert slots["added_after_l365"].all()
+  supplement = tables["table_a1a_supplement"]
+  at365 = supplement[supplement["context_length"] == 365]
+  # Every entry at L = 365: six log scores, seven draw scores of three arms.
+  assert len(at365) == 6 + 3 * 7
+  assert set(at365["arm"]) == {*log_arms, "independence"}
+  unranked = supplement[~supplement["ranked"]]
+  assert set(zip(unranked["arm"], unranked["score"], strict=True)) == {
+    ("vine-mixture", "joint_nll"),
+    ("vine", "joint_nll"),
+  }
+  assert set(unranked["context_length"]) == {365, 730}
+  at730 = supplement[supplement["context_length"] == 730]
+  assert "variogram" in set(at730["score"])
+  assert "variogram_centered" not in set(at730["score"])
+  station = pd.DataFrame(logs)
+  station = station[station["context_length"] == 730]
+  means = station.groupby(["station", "arm"])["joint_nll"].mean()
+  diff = means.xs("independence", level="arm") - means.xs(
+    "chain-mixture", level="arm"
+  )
+  row = held[(held["arm"] == "independence") & (held["score"] == "joint_nll")]
+  assert row["diff_chain_mean"].iloc[0] == pytest.approx(diff.mean())
+  assert row["chain_pairs"].iloc[0] == 4
+
+
 def test_the_command_writes_its_tables_and_progress_outside_the_inputs(
   tmp_path: Path,
 ) -> None:
