@@ -531,11 +531,12 @@ def _variogram_pairs(
 
 def _station_scores(own: pd.DataFrame) -> pd.DataFrame:
   """Each station's mean centered variogram score, per ``L`` and arm."""
-  means = (
+  means = cast(
+    "pd.DataFrame",
     own.groupby(["station", "context_length", "arm"])[CENTERED]
     .mean()
     .rename("value")
-    .reset_index()
+    .reset_index(),
   )
   means.insert(3, "score", CENTERED)
   means.insert(0, ADDED_MARKER, True)
