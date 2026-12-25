@@ -302,7 +302,7 @@ def test_s4d_refuses_or_names_the_replicates_s1_lacks(
   assert "S1 lacks 1" in capsys.readouterr().err
   out = tmp_path / "partial"
   assert cli.main([*argv, str(out), "--allow-partial-s1"]) == 0
-  reps = pd.read_csv(out / "s4d_reps.csv", keep_default_na=False)
+  reps = pd.read_csv(out / "s4d_reps.csv", keep_default_na=False, dtype=str)
   assert reps["s1_lacking"].tolist() == ["2"]
   table = pd.read_csv(out / "table_s4d.csv")
   assert set(table["units"]) == {2}
