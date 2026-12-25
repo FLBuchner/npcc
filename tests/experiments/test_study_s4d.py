@@ -17,7 +17,13 @@ import pytest
 import torch
 
 from npcc.experiments.dgps import VineDGP, draw_dgp, sobol_test_points
-from npcc.experiments.study.config import Cell, DgpSpec, load_study
+from npcc.experiments.study import runner
+from npcc.experiments.study.config import (
+  Cell,
+  DgpSpec,
+  StudyConfig,
+  load_study,
+)
 from npcc.experiments.study.runner import DGPS, cell_seeds, member_seed
 from npcc.experiments.summary import cli, simulation
 from npcc.experiments.summary.collect import Adopted, collect
@@ -322,3 +328,41 @@ def test_s4d_refuses_a_cell_drawn_with_other_seeds(tmp_path: Path) -> None:
   collected = collect([s1, s4d], labels=["s1", "s4d"])
   with pytest.raises(ValueError, match="seeds"):
     simulation.s4d_tables(collected)
+
+
+def test_a_cell_with_seeds_from_runs_on_its_twins_draws(
+  register_linear_gaussian_backend: None,
+) -> None:
+  """The runner must read seeds_from wherever it derives a seed; one site
+  left on the cell's own key would give the S4-d cell another test design
+  or sample than its S1 twin while the configs still looked paired."""
+  vine = DgpSpec("vine", "vine")
+  cvine = DgpSpec(
+    "cvine", "vine", params={"constant_dependence": True}, seeds_from=vine
+  )
+  base = StudyConfig(
+    name="unit",
+    settings=("iid",),
+    dims=(3,),
+    ns=(60,),
+    reps=1,
+    backends=("linear-gaussian",),
+    copula_backends=("linear-gaussian",),
+    dgps=(vine,),
+    k_max=1,
+    test_points=16,
+    device="cpu",
+  )
+  ours_config = replace(base, name="s4d", seed_name="unit", dgps=(cvine,))
+  fitted = [
+    runner.fit_cell(config.cells()[0], config, base_seed=5, device="cpu")
+    for config in (ours_config, base)
+  ]
+  ours, theirs = fitted
+  assert ours.seeds | {"torch": 0} == theirs.seeds | {"torch": 0}
+  torch.testing.assert_close(ours.test.x, theirs.test.x, rtol=0.0, atol=0.0)
+  assert not torch.equal(ours.test.y, theirs.test.y)
+  assert isinstance(ours.truth, VineDGP)
+  assert isinstance(theirs.truth, VineDGP)
+  assert ours.truth.margins == theirs.truth.margins
+  assert all(e.shape == "constant" for row in ours.truth.edges for e in row)
