@@ -26,8 +26,10 @@ that holds the vine, the vine is rebuilt and written beside it as
 ``vine-<training>-refit``. A ``--resume`` without ``--skip-arms`` adds every
 pending arm the same way before computing the cells not yet finished.
 A cell computed before arms could be added stored no margins, and
-``--add-arm`` refuses it unless ``--refit-margins`` fits them again. None of
-these flags enters the study's signature.
+``--add-arm`` refuses it unless ``--refit-margins`` fits them again, within
+``--refit-tolerance``. ``--into DIR`` writes the added arms into a new root
+of the same cell keys and leaves ``--out`` as it is. None of these flags
+enters the study's signature.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from npcc.experiments._study import (
@@ -45,6 +48,7 @@ from npcc.experiments._study import (
 )
 from npcc.experiments.study.config import DECOMPOSITIONS, load_study
 from npcc.experiments.study.runner import (
+  REFIT_TOLERANCE,
   add_arms,
   parse_arm,
   pending_arms,
@@ -226,9 +230,33 @@ def main(argv: list[str] | None = None) -> int:
       "refit is checked against the stored margin log densities first."
     ),
   )
+  parser.add_argument(
+    "--into",
+    type=Path,
+    default=None,
+    metavar="DIR",
+    help=(
+      "With --add-arm: write every cell's added arms into DIR/cells/<key>, "
+      "a new root of the same keys, and nothing under --out. An arm is "
+      "fitted unless DIR's folder holds it; one --out's cell holds already "
+      "is fitted again and checked against it. Refit margins beyond the "
+      "tolerance leave the cell out, with a REFUSED file, and go on."
+    ),
+  )
+  parser.add_argument(
+    "--refit-tolerance",
+    type=float,
+    default=REFIT_TOLERANCE,
+    help=(
+      "With --refit-margins: the largest change in the summed margin KL "
+      f"refit margins may make; {REFIT_TOLERANCE} by default."
+    ),
+  )
   args = parser.parse_args(argv)
   if args.refit_margins and not args.add_arm:
     parser.error("--refit-margins applies to --add-arm alone")
+  if args.into is not None and not args.add_arm:
+    parser.error("--into applies to --add-arm alone")
   config = load_study(args.config)
   if args.list_cells:
     for line in list_cells(config, args):
@@ -243,6 +271,8 @@ def main(argv: list[str] | None = None) -> int:
       skip=args.skip_arms,
       reps=args.reps,
       refit_margins=args.refit_margins,
+      into=args.into,
+      refit_tolerance=args.refit_tolerance,
     )
     logger.info(
       "Added %d arms; run again with --resume and without --add-arm to "

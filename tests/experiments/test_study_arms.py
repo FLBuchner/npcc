@@ -1398,3 +1398,131 @@ def test_an_arm_added_to_a_cell_with_no_arm_is_the_one_beside_a_chain(
   done = arms[arms["decomposition"] == spec.label]
   assert set(done["status"]) == {"done"}
   assert set(arms["status"]) == ({"done", "pending"} if variant else {"done"})
+
+
+def _series_config() -> StudyConfig:
+  return StudyConfig(
+    name="arms-s3",
+    settings=("forecasting",),
+    dims=(3,),
+    ns=(60,),
+    reps=1,
+    backends=("ar-forecaster",),
+    copula_backends=("noisy-forecaster",),
+    dgps=(DgpSpec("ar", "ar"),),
+    decompositions=("chain", "vine", "recal"),
+    k_max=2,
+    forecasting=ForecastingSpec(context_lengths=(8,), test_steps=20),
+    device="cpu",
+  )
+
+
+def _digest(root: Path) -> dict[str, str]:
+  """Every file under ``root`` by its relative path, as a content hash."""
+  return {
+    str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+    for p in sorted(root.rglob("*"))
+    if p.is_file()
+  }
+
+
+@pytest.mark.usefixtures("forecasters")
+def test_arms_added_into_a_new_root_leave_the_source_whole(
+  tmp_path: Path,
+) -> None:
+  """A refit pass into a new root must write nothing under the source.
+
+  S3's d = 3 cells are read by finished summaries; the vine's onedir
+  output, the training PITs and the recal PITs added to them must land in a
+  root of their own, keyed alike. A cell that stored no margins has them
+  refitted and checked, and its new folder must hold the refit's PITs, the
+  check, the rebuilt vine and its output, the recal arm refitted with its
+  PITs, each rebuild checked against the source's stored arm. A second
+  call must find every cell done and fit nothing.
+  """
+  config = _series_config()
+  source = tmp_path / "source"
+  _run(config, source)
+  (cell,) = _cells(source)
+  (cell / runner.COPULA_DATA).unlink()
+  before = _digest(source)
+  into = tmp_path / "into"
+  run = RunConfig(out=source, device="cpu", fmt="csv")
+  arms = [runner.ArmSpec("vine", output="onedir"), runner.ArmSpec("recal")]
+
+  def add() -> int:
+    return runner.add_arms(
+      config,
+      run,
+      arms,
+      truths=TRUTHS,
+      refit_margins=True,
+      into=into,
+      refit_tolerance=1e-3,
+    )
+
+  assert add() == 3
+  assert _digest(source) == before
+  manifest = json.loads((into / "manifest.json").read_text())
+  assert manifest["source"] == str(source)
+  new = into / "cells" / cell.name
+  assert (new / "DONE").exists()
+  for name in (runner.COPULA_DATA, runner.RECAL_PITS, "margin_refit.csv"):
+    assert (new / name).exists(), name
+  data = runner.read_copula_data(new)
+  assert data is not None
+  assert np.isnan(data["u"]).any()
+  table = pd.read_csv(new / "arms.csv")
+  assert set(table["decomposition"]) == {"vine-refit", "vine-onedir", "recal"}
+  assert set(table["margins"]) == {"refit"}
+  assert set(table["rebuild_of"]) == {"vine", "recal"}
+  assert set(table["rebuild_check"]) == {"pass"}
+  scores = pd.read_csv(new / "scores.csv")
+  assert "chain" not in set(scores["decomposition"])
+  assert add() == 0
+  assert _digest(source) == before
+
+
+@pytest.mark.usefixtures("forecasters")
+def test_a_refit_beyond_the_tolerance_leaves_the_cell_out_of_the_new_root(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """Margins refitted past the tolerance must not stop the pass.
+
+  A batch over sixty cells must go on to the next cell, and the one left
+  out must say why, keep its check for a look, and hold no ``DONE`` that a
+  summary would read as finished. Called again, the pass must not refit it.
+  """
+  config = _series_config()
+  source = tmp_path / "source"
+  _run(config, source, skip=("vine",))
+  (cell,) = _cells(source)
+  (cell / runner.COPULA_DATA).unlink()
+  fit = runner._fit_margins
+  calls: list[int] = []
+
+  def moved(*args: Any, **kwargs: Any) -> runner.FittedCell:
+    calls.append(1)
+    fitted = fit(*args, **kwargs)
+    fitted.margin_logs = fitted.margin_logs - 0.01
+    return fitted
+
+  monkeypatch.setattr(runner, "_fit_margins", moved)
+  run = RunConfig(out=source, device="cpu", fmt="csv")
+  into = tmp_path / "into"
+  for _ in range(2):
+    added = runner.add_arms(
+      config,
+      run,
+      [runner.ArmSpec("vine", output="onedir")],
+      truths=TRUTHS,
+      refit_margins=True,
+      into=into,
+      refit_tolerance=1e-3,
+    )
+    assert added == 0
+  assert len(calls) == 1
+  new = into / "cells" / cell.name
+  assert "summed KL is within" in (new / "REFUSED").read_text()
+  assert (new / "margin_refit.csv").exists()
+  assert not (new / "DONE").exists()

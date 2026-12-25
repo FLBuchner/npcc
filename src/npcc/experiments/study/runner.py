@@ -68,6 +68,7 @@ import json
 import logging
 import math
 import os
+import shutil
 from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -106,6 +107,7 @@ from npcc.experiments._study import (
   guard_manifest,
   read_table,
   release_gpu,
+  replace_text,
   sorted_frame,
   summary_stats,
   sweep,
@@ -1285,12 +1287,6 @@ def _fit_members(
       regressions=regressions,
     ):
       member.fit(fitted.u, controls, x=x)
-  pits: dict[str, np.ndarray] | None = None
-  if spec.decomposition == RECAL and fitted.test_rows is not None:
-    with timer.step(
-      "recal_pits", decomposition=decomposition, copula_backend=backend
-    ):
-      pits = recal_pits(fitted, cast("RecalibratedIndependence", members[0]))
   x_test = fitted.on_device(fitted.test.x)
   u_true = fitted.test.u_true.to(device)
   rows = fitted.test_rows
@@ -1351,6 +1347,14 @@ def _fit_members(
         with forecast_at(rows):
           values = evaluate(member, u_true)
       at_truth.append([v.detach().cpu() for v in values])
+  pits: dict[str, np.ndarray] | None = None
+  if spec.decomposition == RECAL and rows is not None:
+    # After the arm's own evaluation, which these extra forecasts then
+    # cannot reach through any state a backend keeps.
+    with timer.step(
+      "recal_pits", decomposition=decomposition, copula_backend=backend
+    ):
+      pits = recal_pits(fitted, cast("RecalibratedIndependence", members[0]))
   specs = [spec, *(replace(spec, output=name) for name in outputs)]
   return [
     Arm(
@@ -2468,13 +2472,16 @@ def _check_refit(
   cell_dir: Path,
   fmt: str,
   tolerance: float = REFIT_TOLERANCE,
+  out_dir: Path | None = None,
 ) -> None:
   """Write the stored and refitted margin log densities; refuse a far refit.
 
   Each margin's KL is the mean of its true less its fitted log density over
   the test points, so the refit moves the summed margin KL by the mean of
   the stored less the refitted sum. That needs the sum alone, which is what
-  a cell's ``points`` hold where they hold no log density per margin.
+  a cell's ``points`` hold where they hold no log density per margin. The
+  stored values are read from ``cell_dir`` and the table written to
+  ``out_dir``, ``cell_dir`` itself by default.
   """
   d = fitted.cell.d
   points = read_table(cell_dir / "points", fmt).sort_values("test_index")
@@ -2500,12 +2507,17 @@ def _check_refit(
   for j, name in enumerate(names):
     frame[name] = stored[:, j]
     frame[f"refit_{name}"] = refit[:, j]
-  _write_whole(frame, cell_dir / MARGIN_REFIT, fmt)
+  target = cell_dir if out_dir is None else out_dir
+  target.mkdir(parents=True, exist_ok=True)
+  _write_whole(frame, target / MARGIN_REFIT, fmt)
   moved = float(np.mean(stored.sum(axis=1) - refit.sum(axis=1)))
+  largest = float(np.abs(stored - refit).max())
   logger.info(
-    "cell %s: refitted margins move the summed margin KL by %+.5f",
+    "cell %s: refitted margins move the summed margin KL by %+.5f, and one "
+    "test point's margin log density by at most %.5f",
     fitted.cell.key,
     moved,
+    largest,
   )
   if not abs(moved) <= tolerance:
     raise ValueError(
@@ -2585,6 +2597,7 @@ def _add_arm(
   outputs: Sequence[str] = (),
   *,
   rebuild: bool = False,
+  source_dir: Path | None = None,
 ) -> list[str]:
   """Fit one arm on a finished cell and write its rows into the cell's tables.
 
@@ -2593,6 +2606,12 @@ def _add_arm(
   are, and the fit's are written as its ``refit`` output instead, beside
   ``outputs``, each recording how far the rebuild is from the stored arm.
   The fit's timing is then the ``refit`` arm's.
+
+  With ``source_dir``, the finished cell is there and its rows are written
+  to ``cell_dir``, another root's folder of the same key; the stored arm a
+  rebuild is checked against is read from ``source_dir``. An arm the
+  source holds and that is fitted again without outputs, such as
+  ``recal``, keeps its label there and records the same check.
 
   An earlier attempt's rows of the arms written are replaced, and the
   ``arms`` table is written last, so an interruption leaves them pending
@@ -2604,11 +2623,12 @@ def _add_arm(
     outputs = ["refit", *(o for o in outputs if o != "refit")]
   fitted.timer = StepTimer(fitted.device, fitted.cell.axes())
   arms = _fit_arm(fitted, config, base_seed, spec, outputs)
+  stored_dir = cell_dir if source_dir is None else source_dir
   if rebuild:
     refit_label = replace(spec, output="refit").label
     arms = [a for a in arms if a.spec != spec]
     records = {
-      a.copula_backend: _rebuild_record(fitted, a, spec.label, cell_dir, fmt)
+      a.copula_backend: _rebuild_record(fitted, a, spec.label, stored_dir, fmt)
       for a in arms
       if a.decomposition == refit_label
     }
@@ -2617,6 +2637,15 @@ def _add_arm(
     for row in fitted.timer.rows:
       if row["decomposition"] == spec.label:
         row["decomposition"] = refit_label
+  elif source_dir is not None and _holds(
+    _arm_records(source_dir, fmt),
+    spec,
+    fitted.cell.key,
+    config.copula_backends_for(fitted.cell.backend),
+  ):
+    for arm in arms:
+      if arm.spec == spec:
+        arm.rebuild = _rebuild_record(fitted, arm, spec.label, source_dir, fmt)
   fitted.arms = arms
   fitted.pending = []
   labels = list(dict.fromkeys(arm.decomposition for arm in arms))
@@ -2674,6 +2703,8 @@ def add_arms(
   truths: Truths = DGPS,
   reps: Collection[int] | None = None,
   refit_margins: bool = False,
+  into: Path | None = None,
+  refit_tolerance: float = REFIT_TOLERANCE,
 ) -> int:
   """Fit arms on finished cells, on their stored margins, and add their rows.
 
@@ -2721,8 +2752,23 @@ def add_arms(
   so it is checked first: each test point's stored margin log densities and
   the refit's are written side by side to :data:`MARGIN_REFIT`, and the
   cell is refused when the summed margin KL moves by more than
-  :data:`REFIT_TOLERANCE`. The ``arms`` table records the arm's margins as
+  ``refit_tolerance``. The ``arms`` table records the arm's margins as
   ``refit``, and its joint scores are on the refit margins.
+
+  **Into another root.** With ``into``, nothing under ``run.out`` is
+  written: each cell's rows go to ``into/cells/<key>``, a folder of the
+  same key, which holds the added arms alone, beside the cell's
+  :data:`COPULA_DATA` (copied, or written from the refit margins),
+  :data:`MARGIN_REFIT` and :data:`RECAL_PITS` where they apply, and a
+  ``DONE`` marker once every arm is written. An arm is then fitted unless
+  that folder holds it, whether the source cell does or not: a vine output
+  the source cell's vine lacks rebuilds it as above, and any other arm the
+  source holds is fitted again under its own label, its ``arms`` row
+  recording the rebuild check against the source's. A cell whose refit
+  margins fail the tolerance is not refused: its folder keeps
+  :data:`MARGIN_REFIT` and a ``REFUSED`` file with the reason, no
+  ``DONE``, and the next cell goes on. ``into/manifest.json`` records the
+  signature and the source root.
 
   Parameters
   ----------
@@ -2744,6 +2790,11 @@ def add_arms(
   refit_margins : bool, default=False
       Fit the margins again for a cell without stored ones, rather than
       refuse.
+  into : pathlib.Path, or None, default=None
+      Another root to write every cell's rows into; ``None`` writes them
+      into the cells themselves.
+  refit_tolerance : float, default=REFIT_TOLERANCE
+      The largest change in the summed margin KL refit margins may make.
 
   Returns
   -------
@@ -2761,9 +2812,10 @@ def add_arms(
   """
   if run.device is None and config.device is not None:
     run = replace(run, device=config.device)
-  guard_manifest(
-    run.out, config.signature(run.base_seed), study=config.name, resume=True
-  )
+  signature = config.signature(run.base_seed)
+  guard_manifest(run.out, signature, study=config.name, resume=True)
+  if into is not None:
+    _guard_into(into, signature, run.out, config.name)
   device = resolve_device(run.device)
   cells = resolve_cells(config, run.base_seed, truths, reps=reps)
   if run.shard is not None:
@@ -2774,13 +2826,21 @@ def add_arms(
     cell_dir = run.out / "cells" / cell.key
     if not (cell_dir / "DONE").exists():
       continue
-    records = _arm_records(cell_dir, run.fmt)
+    target = cell_dir if into is None else into / "cells" / cell.key
+    if into is not None and any(
+      (target / marker).exists() for marker in ("DONE", "REFUSED")
+    ):
+      continue
+    records = _arm_records(target, run.fmt)
     wanted = list(arms)
     pending = records.loc[records["status"] == "pending", "decomposition"]
     for label in dict.fromkeys(str(g) for g in pending):
       spec = ArmSpec.from_label(label)
       if spec.decomposition not in skip and spec not in wanted:
         wanted.append(spec)
+    if into is not None:
+      # The source's pending arms are the run's to add, not this root's.
+      wanted = list(arms)
     backends = config.copula_backends_for(cell.backend)
     todo = [s for s in wanted if not _holds(records, s, cell.key, backends)]
     if todo:
@@ -2796,14 +2856,31 @@ def add_arms(
     )
   added = 0
   for cell, cell_dir, todo in jobs:
+    target = cell_dir if into is None else into / "cells" / cell.key
     data = read_copula_data(cell_dir)
     if data is None:
       fitted = _refit_margins(cell, config, run.base_seed, device, truths)
-      _check_refit(fitted, cell_dir, run.fmt)
+      try:
+        _check_refit(
+          fitted, cell_dir, run.fmt, refit_tolerance, out_dir=target
+        )
+      except ValueError as refused:
+        if into is None:
+          raise
+        replace_text(target / "REFUSED", f"{refused}\n")
+        logger.warning("cell %s left out: %s", cell.key, refused)
+        del fitted
+        release_gpu()
+        continue
       margins = "refit"
+      if into is not None:
+        _write_copula_data(target, fitted)
     else:
       fitted = _refit_inputs(cell, config, run.base_seed, device, truths, data)
       margins = "stored"
+      if into is not None:
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(cell_dir / COPULA_DATA, target / COPULA_DATA)
     records = _arm_records(cell_dir, run.fmt)
     backends = config.copula_backends_for(cell.backend)
     # One fit per arm, its outputs read off it.
@@ -2819,11 +2896,12 @@ def add_arms(
         config,
         run.base_seed,
         spec,
-        cell_dir,
+        target,
         run.fmt,
         margins,
         outputs,
         rebuild=rebuild,
+        source_dir=None if into is None else cell_dir,
       )
       added += len(labels)
       logger.info(
@@ -2833,9 +2911,27 @@ def add_arms(
         margins,
         f", rebuilding {spec.label}" if rebuild else "",
       )
+    if into is not None:
+      replace_text(target / "DONE", "")
     del fitted
     release_gpu()
   return added
+
+
+def _guard_into(into: Path, signature: str, source: Path, study: str) -> None:
+  """Write, or check, the manifest of a root that arms are added into."""
+  path = into / "manifest.json"
+  if path.exists():
+    held = json.loads(path.read_text())
+    if held.get("signature") != signature:
+      raise ValueError(
+        f"the {study} study's signature must match the root arms are added "
+        f"into, {into}; got another. Use a fresh --into."
+      )
+    return
+  into.mkdir(parents=True, exist_ok=True)
+  record = {"signature": signature, "source": str(source)}
+  replace_text(path, json.dumps(record, indent=2))
 
 
 def _holds(
