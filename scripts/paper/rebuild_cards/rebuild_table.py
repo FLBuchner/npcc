@@ -35,6 +35,10 @@ from npcc import mixture_log_density
 #: The runner's tolerance on either mean difference.
 REBUILD_TOLERANCE = 1e-3
 
+#: The largest change at one point a same-card rebuild is expected to stay
+#: within; reported only, the check is on the means.
+POINT_TOLERANCE = 1e-6
+
 #: Display names of the backends.
 MODELS = {"tabpfn-quantiles": "TabPFN", "tabicl": "TabICL", "nori": "Nori"}
 
@@ -53,9 +57,10 @@ COLUMNS = [
   "joint_mean_diff",
   "copula_mean_diff",
   "copula_sd_diff",
-  "joint_max_abs_diff",
-  "copula_max_abs_diff",
+  "max_abs_joint",
+  "max_abs_copula",
   "max_abs_diff",
+  "point_change_above_1e6",
   "tolerance",
   "check",
   "members",
@@ -147,8 +152,8 @@ def rebuilds(source: str, cell: Path) -> list[dict[str, object]]:
       "joint_mean_diff": float(joint.mean()),
       "copula_mean_diff": float(copula.mean()),
       "copula_sd_diff": float(copula.std(ddof=1)),
-      "joint_max_abs_diff": float(np.abs(joint).max()),
-      "copula_max_abs_diff": float(np.abs(copula).max()),
+      "max_abs_joint": float(np.abs(joint).max()),
+      "max_abs_copula": float(np.abs(copula).max()),
       "tolerance": float(refit["rebuild_tolerance"]),
       "check": refit["rebuild_check"],
       "members": k,
@@ -158,9 +163,8 @@ def rebuilds(source: str, cell: Path) -> list[dict[str, object]]:
       "source": source,
       "cell": cell.name,
     }
-    row["max_abs_diff"] = max(
-      row["joint_max_abs_diff"], row["copula_max_abs_diff"]
-    )
+    row["max_abs_diff"] = max(row["max_abs_joint"], row["max_abs_copula"])
+    row["point_change_above_1e6"] = row["max_abs_diff"] > POINT_TOLERANCE
     for ours, theirs in (
       ("joint_mean_diff", "rebuild_joint_mean_diff"),
       ("copula_mean_diff", "rebuild_copula_mean_diff"),
