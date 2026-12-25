@@ -31,7 +31,7 @@ been read, and say so in their names and in a column.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pandas as pd
@@ -412,7 +412,7 @@ def _margin_gaps(same: pd.DataFrame) -> pd.Series:
     for arm in wide[column].columns
   ]
   worst = pd.concat(gaps, axis=1).max(axis=1)
-  return worst.groupby(level="context_length").max()
+  return cast("pd.Series", worst.groupby(level="context_length").max())
 
 
 def _stored_checks(
@@ -508,7 +508,8 @@ def _variogram_pairs(
     by_station["variogram"].groupby(level=["context_length", "arm"]).mean()
   )
   shares: list[dict[str, object]] = []
-  for (length, label), group in pairs.groupby(["context_length", "pair"]):
+  for key, group in pairs.groupby(["context_length", "pair"]):
+    length, label = cast("tuple[int, str]", key)
     row: dict[str, object] = {
       ADDED_MARKER: True,
       "context_length": length,
@@ -524,7 +525,7 @@ def _variogram_pairs(
       row[f"part_{short}"] = part
       row[f"share_{short}"] = part / float(whole.loc[(length, arm)])
     shares.append(row)
-  worst = gap.groupby(level="context_length").max()
+  worst = cast("pd.Series", gap.groupby(level="context_length").max())
   return pairs, pd.DataFrame(shares), worst
 
 

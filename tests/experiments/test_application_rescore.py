@@ -56,7 +56,9 @@ def _frames(
   """Rescored rows, training moments and stored scores of two stations."""
   rng = np.random.default_rng(7)
   issues = np.datetime64("2021-01-01") + 7 * np.arange(n)
-  rescored, training, stored = [], [], []
+  rescored: list[pd.DataFrame] = []
+  training: list[dict[str, object]] = []
+  stored: list[pd.DataFrame] = []
   for station in (3, 9):
     observed, draws = _cell(rng, n, vine_t_first=vine_t_first)
     mean = _CENTER + rng.standard_normal(3)
