@@ -16,18 +16,51 @@ PR #8 at 6eeb750) before the rerun was read:
 
 Writes ``truths.csv`` (per truth: stratum, difference), ``strata.csv``,
 ``groups.csv`` (the screen's 14 groups: each candidate's divergence and the
-winner) and ``rule.txt`` (estimate, SE, decision) to ``OUTDIR``.
+winner) and ``rule.txt`` (estimate, SE, decision) to ``OUTDIR``, and
+``reproduced.csv``: each group's values as the screen's logs printed them
+(``orch_const_a.log``, ``orch_const_b.log``, beside this script, three
+decimals), its ``bic`` read as the rerun's ``aic``, beside the rerun's, with
+the largest gap in ``rule.txt``. A gap above the logs' rounding means the
+rerun did not draw the screen's truths.
 """
 
 from __future__ import annotations
 
+import ast
 import math
+import re
 import sys
 from pathlib import Path
 
 import pandas as pd
 
 CANDIDATES = ("gauss", "tll1", "tll5", "aic1", "aic5", "bic1", "bic5")
+#: The screen's names in its logs, by the rerun's: its bic fits were AIC's.
+LOGGED = {
+  "indep": "indep",
+  "gauss": "gauss",
+  "tll1": "tll1",
+  "tll5": "tll5",
+  "aic1": "bic1",
+  "aic5": "bic5",
+}
+
+
+def logged_groups() -> pd.DataFrame:
+  """The screen's group means, as its two logs printed them."""
+  rows = []
+  for path in sorted(Path(__file__).parent.glob("orch_const_*.log")):
+    for line in path.read_text().splitlines():
+      if not line.startswith("("):
+        continue
+      head, _, rest = line.partition(")")
+      kind, d, n = ast.literal_eval(head + ")")
+      values = dict(re.findall(r"(\w+) ([-\d.]+)", rest))
+      rows.append(
+        {"kind": kind, "d": d, "n": n}
+        | {mine: float(values[theirs]) for mine, theirs in LOGGED.items()}
+      )
+  return pd.DataFrame(rows)
 
 
 def main(fits_path: str, out_dir: str) -> None:
@@ -62,12 +95,23 @@ def main(fits_path: str, out_dir: str) -> None:
   groups["winner"] = groups[list(CANDIDATES)].idxmin(axis=1)
   groups["bic5_minus_aic5"] = groups["bic5"] - groups["aic5"]
   groups.to_csv(out / "groups.csv", index=False)
+  logged = logged_groups()
+  both = logged.merge(groups, on=["kind", "d", "n"], suffixes=("_log", ""))
+  if len(both) != len(groups):
+    raise SystemExit(f"the logs hold {len(both)} of {len(groups)} groups")
+  for name in LOGGED:
+    both[f"{name}_gap"] = (both[name] - both[f"{name}_log"]).abs()
+  columns = ["kind", "d", "n"]
+  columns += [c for name in LOGGED for c in (f"{name}_log", name, f"{name}_gap")]
+  both[columns].to_csv(out / "reproduced.csv", index=False)
+  gap = float(both[[f"{name}_gap" for name in LOGGED]].to_numpy().max())
   text = (
     f"truths {len(truths)}, strata {len(strata)}, weight {total:g}\n"
     f"estimate (bic5 - aic5) {estimate:.6f}\n"
     f"se {se:.6f}\n"
     f"rule: bic if estimate < -2 se ({-2 * se:.6f}); else aic\n"
     f"decision {decision}\n"
+    f"largest gap from the screen's logs (aic read as its bic) {gap:.4f}\n"
   )
   (out / "rule.txt").write_text(text)
   print(text, end="")

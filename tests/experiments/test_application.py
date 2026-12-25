@@ -1166,7 +1166,7 @@ def test_the_constant_copulas_are_added_to_finished_cells(
   assert (checks["quantile_max_rel_diff"] <= 1e-9).all()
   assert (checks["independence_draw_max_excess"] <= 0.0).all()
   logs = pd.read_parquet(out / "constant_log_scores.parquet")
-  names = {"constant-mixture", "constant-gaussian", "constant-tll-vine"}
+  names = {"constant-vine", "constant-gaussian", "constant-tll-vine"}
   assert set(logs["arm"]) == names
   assert len(logs) == 2 * _N_TEST * len(names)
   for length, group in logs.groupby("context_length"):
@@ -1177,7 +1177,7 @@ def test_the_constant_copulas_are_added_to_finished_cells(
         arm["joint_nll"], -(arm["copula_logpdf"].to_numpy() + margin)
       )
   draws = pd.read_parquet(out / "constant_draw_scores.parquet")
-  sampled = {"constant-mixture", "constant-gaussian", *SAMPLED}
+  sampled = {"constant-vine", "constant-gaussian", *SAMPLED}
   for margins in ("own", "independence"):
     rows = draws[draws["margins"] == margins]
     assert set(rows["arm"]) == sampled
@@ -1293,3 +1293,37 @@ def test_wrong_knots_fail_the_check_against_the_stored_quantiles(
   with pytest.raises(ValueError, match="stored quantiles"):
     cli.main([*argv, "--out", str(out), "--knots", "0.1", "0.5", "0.9"])
   assert not out.exists()
+
+
+def test_a_cells_samplers_are_the_constant_stages_copulas(
+  config: Path,
+  calls: list[tuple[int, int, int]],
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  """The samplers of a cell must be fitted as the constant stage fits them.
+
+  The figure of Kendall's tau draws the constant copulas from its cell's
+  folder alone; fitted on other rows, or on other structures, its constant
+  panel would show copulas other than the ones the tables score.
+  """
+  del calls
+  run = _run(config, "--context-lengths", "8")
+  cfg = load_config(config)
+  cell = Cell(0, 8)
+  folder = run / "cells" / cell.key
+  with pytest.raises(ValueError, match=app_constant.CONFIG_VARIABLE):
+    app_constant.constant_samplers_at(folder)
+  monkeypatch.setenv(app_constant.CONFIG_VARIABLE, str(config))
+  samplers = app_constant.constant_samplers_at(folder)
+  series = load_series(cfg, cell)
+  with np.load(folder / "predictions.npz") as stored:
+    train = copula_data(stored["pits"])[series.training_rows()]
+  vine = samplers["constant-vine"].copulas
+  np.testing.assert_allclose(
+    vine.gaussian.correlation, GaussianCopula.from_data(train).correlation
+  )
+  structures = app_constant.vine_structures(cfg, cell, train)
+  assert [str(m.matrix.tolist()) for m in vine.members] == [
+    str(s.matrix.tolist()) for s in structures
+  ]
+  assert samplers["constant-gaussian"].n_uniforms == 3

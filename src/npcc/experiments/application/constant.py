@@ -51,9 +51,12 @@ results at ``L = 365`` (``added_after_l365``, and the name).
 from __future__ import annotations
 
 import logging
+import os
+import re
 import time
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -65,6 +68,7 @@ from npcc.core._quantile_table import QuantileTable
 from npcc.core._transform import resolve_transform
 from npcc.experiments import constant as const
 from npcc.experiments._study import read_table
+from npcc.experiments.application.config import load_config
 from npcc.experiments.application.derived import derive
 from npcc.experiments.application.forecast import (
   LEVELS,
@@ -81,7 +85,7 @@ from npcc.experiments.application.rescore import (
   same_margins,
   triple_scores,
 )
-from npcc.experiments.application.runner import load_series
+from npcc.experiments.application.runner import Cell, load_series
 from npcc.experiments.application.scores import (
   CASE,
   CENTERED,
@@ -94,39 +98,46 @@ from npcc.experiments.application.scores import (
 from npcc.experiments.application.series import DERIVED, MODELED
 from npcc.experiments.constant import (
   GAUSSIAN,
-  MIXTURE,
+  SELECTION_CRITERION,
   TLL_VINE,
+  VINE,
+  ConstantSampler,
+  constant_samplers,
   fit_constant,
   structure_json,
 )
 from npcc.experiments.scores import joint_nll
 from npcc.experiments.study._timing import StepTimer
+from npcc.experiments.study.constant import clipped_points
 from npcc.experiments.study.runner import _draw_structures
 
 if TYPE_CHECKING:
   from collections.abc import Sequence
-  from pathlib import Path
+
+  import pyvinecopulib as pv
 
   from npcc.experiments.application.config import ApplicationConfig
-  from npcc.experiments.application.runner import Cell
   from npcc.experiments.application.series import DailySeries
 
 __all__ = [
   "ARM_NAMES",
+  "CONFIG_VARIABLE",
   "QUANTILE_TOLERANCE",
   "ConstantCell",
   "constant_cell",
   "constant_cells",
+  "constant_samplers_at",
   "knot_levels",
   "margin_quantiles",
   "summarize_constant",
+  "vine_structures",
 ]
 
 logger = logging.getLogger(__name__)
 
 #: Each constant copula's arm name in A1's tables.
 ARM_NAMES: dict[str, str] = {
-  MIXTURE: "constant-mixture",
+  VINE: "constant-vine",
   GAUSSIAN: "constant-gaussian",
   TLL_VINE: "constant-tll-vine",
 }
@@ -283,8 +294,10 @@ class ConstantCell:
   structures : pandas.DataFrame
       Per member of each vine: its structure, and the mixture's criterion.
   checks : dict
-      The two checks' largest gaps, and the count of test days at which
-      each constant copula's density is zero or not finite.
+      The two checks' largest gaps, the count of test days at which
+      each constant copula's density is zero or not finite, and of those
+      whose PITs every copula clamps (``clipped_test_days``,
+      :func:`~npcc.experiments.study.constant.clipped_points`).
   seconds : float
       The cell's wall time.
   """
@@ -405,10 +418,7 @@ def constant_cell(
     )
   u = copula_data(pits)
   train = u[series.training_rows()]
-  timer = StepTimer(torch.device("cpu"), {"station": cell.station})
-  structures = _draw_structures(
-    torch.as_tensor(train), cfg.k, cfg.base_seed, timer, cfg.backend, "vine"
-  )
+  structures = vine_structures(cfg, cell, train)
   fitted = fit_constant(train, structures, criterion=criterion)
 
   logs = fitted.logpdf(u[tests])
@@ -491,7 +501,7 @@ def constant_cell(
     {
       "station": cell.station,
       "context_length": cell.context_length,
-      "arm": ARM_NAMES[MIXTURE],
+      "arm": ARM_NAMES[VINE],
       "member": j,
       "criterion": criterion,
       "structure": structure_json(s),
@@ -514,6 +524,7 @@ def constant_cell(
     "test_days": len(tests),
     "scored_days": n,
     "training_days": int(np.isfinite(train).all(axis=1).sum()),
+    "clipped_test_days": clipped_points(u[tests]),
     "structures": len(structures),
     "criterion": criterion,
     "quantile_max_abs_diff": quantile_gap,
@@ -531,6 +542,85 @@ def constant_cell(
     structures=pd.DataFrame(rows),
     checks=checks,
     seconds=time.perf_counter() - start,
+  )
+
+
+def vine_structures(
+  cfg: ApplicationConfig, cell: Cell, train: np.ndarray
+) -> list[pv.RVineStructure]:
+  """The vine mixture's structures, drawn again as the cell drew them.
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings the cell was computed under.
+  cell : Cell
+      The cell.
+  train : numpy.ndarray, shape (n, 3)
+      Its copula data at the training rows, incomplete rows all NaN.
+
+  Returns
+  -------
+  list of pyvinecopulib.RVineStructure
+      Dissmann's first, then the drawn ones, in the mixture's order.
+  """
+  timer = StepTimer(torch.device("cpu"), {"station": cell.station})
+  return _draw_structures(
+    torch.as_tensor(train), cfg.k, cfg.base_seed, timer, cfg.backend, "vine"
+  )
+
+
+#: The environment variable naming the A1 configuration for
+#: :func:`constant_samplers_at`, when none is given.
+CONFIG_VARIABLE = "NPCC_A1_CONFIG"
+
+
+def constant_samplers_at(
+  cell_dir: Path, config: Path | None = None
+) -> dict[str, ConstantSampler]:
+  """A finished A1 cell's sampled constant copulas, from its folder.
+
+  Fitted as the constant stage fits them, on the stored PITs of the
+  station's training rows, the vine on the structures the cell drew.
+
+  Parameters
+  ----------
+  cell_dir : pathlib.Path
+      The cell's folder, ``s<station>_L<L>``, holding ``predictions.npz``.
+  config : pathlib.Path, optional
+      The A1 configuration the run was computed under; by default the file
+      :data:`CONFIG_VARIABLE` names.
+
+  Returns
+  -------
+  dict of str to ConstantSampler
+      ``"constant-vine"`` and ``"constant-gaussian"``.
+
+  Raises
+  ------
+  ValueError
+      If no configuration is given or named, or the folder's name is not a
+      cell's.
+  """
+  path = config if config is not None else os.environ.get(CONFIG_VARIABLE)
+  if path is None:
+    raise ValueError(
+      f"constant_samplers_at must be given the A1 configuration, or "
+      f"{CONFIG_VARIABLE} must name it; got neither"
+    )
+  match = re.fullmatch(r"s(\d+)_L(\d+)", cell_dir.name)
+  if match is None:
+    raise ValueError(
+      f"cell_dir must be a cell's folder, s<station>_L<L>; got {cell_dir}"
+    )
+  cfg = load_config(Path(path))
+  cell = Cell(int(match[1]), int(match[2]))
+  series = load_series(cfg, cell)
+  with np.load(cell_dir / "predictions.npz") as stored:
+    pits = stored["pits"]
+  train = copula_data(pits)[series.training_rows()]
+  return constant_samplers(
+    train, vine_structures(cfg, cell, train), criterion=SELECTION_CRITERION
   )
 
 
@@ -623,8 +713,8 @@ def _pairs(
   means = wide.groupby(level="station").mean().mean()
   constants = [a for a in ARM_NAMES.values() if a in wide.columns]
   pairs = [(c, r) for c in constants for r in _REFERENCES if r in wide.columns]
-  if {ARM_NAMES[MIXTURE], ARM_NAMES[GAUSSIAN]} <= set(constants):
-    pairs.append((ARM_NAMES[MIXTURE], ARM_NAMES[GAUSSIAN]))
+  if {ARM_NAMES[VINE], ARM_NAMES[GAUSSIAN]} <= set(constants):
+    pairs.append((ARM_NAMES[VINE], ARM_NAMES[GAUSSIAN]))
   rows: list[dict[str, object]] = []
   for minuend, subtrahend in pairs:
     diff = (wide[minuend] - wide[subtrahend]).to_numpy(dtype=np.float64)
@@ -772,6 +862,7 @@ def summarize_constant(
       cells=("station", "size"),
       test_days=("test_days", "sum"),
       scored_days=("scored_days", "sum"),
+      clipped_test_days=("clipped_test_days", "sum"),
       quantile_max_abs_diff=("quantile_max_abs_diff", "max"),
       quantile_max_rel_diff=("quantile_max_rel_diff", "max"),
       independence_draw_max_abs_diff=("independence_draw_max_abs_diff", "max"),

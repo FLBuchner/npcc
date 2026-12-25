@@ -41,16 +41,19 @@ size the cell scores (the mixture at every ``k``, as the vine mixture),
 ``pointwise``, ``members``, ``timing`` and ``arms``, under the
 decomposition :data:`DECOMPOSITION` and the copula backends
 :data:`BACKENDS` and :data:`RECAL_BACKENDS`, so that ``npcc-summary``
-names them ``constant-mixture``, ``constant-gaussian``,
-``constant-tll-vine``, ``constant-recal-mixture`` and
+names them ``constant-vine``, ``constant-gaussian``,
+``constant-tll-vine``, ``constant-recal-vine`` and
 ``constant-recal-gaussian``, and reads them with ``--arm constant``. The
 ``arms`` rows record the criterion in ``settings`` and count each arm's
 test points whose density is zero or not finite (``nonfinite_fitted``,
 ``nonfinite_true``): such a point enters the scores as it is, never
-floored. ``--out NEW`` writes a copy of every cell's tables, the constant
-rows merged in and ``DONE`` last, under ``NEW/cells/<key>``, for the
-summary to read with ``--supersede DIR=NEW`` for each input ``DIR``;
-``--in-place`` merges them into the input cells. Either replaces an
+floored; and they count the test points with a transform outside
+``[EPS, 1 - EPS]``, where every copula of the cell clamps it, the chain's
+and the vine's as well (``clipped_fitted``, ``clipped_true``;
+:func:`clipped_points`). ``--out NEW`` writes a copy of every cell's
+tables, the constant rows merged in and ``DONE`` last, under
+``NEW/cells/<key>``, for the summary to read with ``--supersede DIR=NEW``
+for each input ``DIR``; ``--in-place`` merges them into the input cells. Either replaces an
 earlier attempt's constant rows and writes ``arms`` last.
 ``NEW/constant.json`` lists the cells written and those left out, with the
 reason, and the criterion.
@@ -77,10 +80,11 @@ import torch
 from npcc.experiments._study import code_provenance, read_table, write_table
 from npcc.experiments.constant import (
   CRITERIA,
+  EPS,
   GAUSSIAN,
-  MIXTURE,
   SELECTION_CRITERION,
   TLL_VINE,
+  VINE,
   ConstantCopulas,
   GaussianCopula,
   fit_constant,
@@ -111,6 +115,7 @@ __all__ = [
   "add_constant",
   "cell_rows",
   "cell_transforms",
+  "clipped_points",
   "main",
   "read_transforms",
   "true_design",
@@ -123,13 +128,13 @@ logger = logging.getLogger(__name__)
 DECOMPOSITION = "constant"
 #: The copula backend of each constant copula on the margins' transforms.
 BACKENDS: dict[str, str] = {
-  MIXTURE: "mixture",
+  VINE: "vine",
   GAUSSIAN: "gaussian",
   TLL_VINE: "tll-vine",
 }
 #: The copula backend of each constant copula on the recalibrated transforms.
 RECAL_BACKENDS: dict[str, str] = {
-  MIXTURE: "recal-mixture",
+  VINE: "recal-vine",
   GAUSSIAN: "recal-gaussian",
 }
 #: The file of a cell's training and test pseudo-observations.
@@ -422,6 +427,27 @@ def _pointwise_rows(
   )
 
 
+def clipped_points(u: np.ndarray) -> int:
+  """The points with a coordinate outside ``[EPS, 1 - EPS]``.
+
+  Every copula of the cell, constant or not, clamps its arguments there
+  (:data:`~npcc.experiments.constant.EPS`), so these are the points whose
+  density is read at a moved argument.
+
+  Parameters
+  ----------
+  u : numpy.ndarray, shape (n, d)
+      Copula arguments.
+
+  Returns
+  -------
+  int
+      The number of rows with a coordinate below ``EPS`` or above
+      ``1 - EPS``.
+  """
+  return int(((u < EPS) | (u > 1.0 - EPS)).any(axis=1).sum())
+
+
 def _nonfinite(logs: np.ndarray) -> int:
   """The test points at which some member's density is zero or not finite."""
   return int((~np.isfinite(logs)).any(axis=0).sum())
@@ -448,14 +474,14 @@ def _ratios(
   copulas: ConstantCopulas, arm: str, u: np.ndarray, base: np.ndarray
 ) -> np.ndarray:
   """One arm's ``(k, n)`` log densities at ``u``, ``base`` added."""
-  if arm == MIXTURE:
+  if arm == VINE:
     return copulas.member_logpdf(u) + base
   return (copulas.logpdf(u)[arm] + base)[None]
 
 
 def _described(copulas: ConstantCopulas, arm: str) -> list[str | None]:
   """Each member's structure as JSON, ``None`` for the Gaussian copula."""
-  if arm == MIXTURE:
+  if arm == VINE:
     return [structure_json(m) for m in copulas.members]
   if arm == TLL_VINE:
     return [structure_json(copulas.tll_vine)]
@@ -543,6 +569,7 @@ def cell_rows(
     copula: np.ndarray | None,
     described: list[str | None],
     source: str,
+    points: tuple[np.ndarray, np.ndarray | None],
   ) -> None:
     out["scores"].append(
       pd.DataFrame(_score_rows(labels, backend, joint, copula, sizes))
@@ -561,7 +588,7 @@ def cell_rows(
       )
     )
     settings = {
-      "criterion": criterion if arm == MIXTURE else None,
+      "criterion": criterion if arm == VINE else None,
       "transforms": source,
     }
     row = {
@@ -581,6 +608,8 @@ def cell_rows(
       "finished": finished,
       "nonfinite_fitted": _nonfinite(joint),
       "nonfinite_true": None if copula is None else _nonfinite(copula),
+      "clipped_fitted": clipped_points(points[0]),
+      "clipped_true": None if points[1] is None else clipped_points(points[1]),
     }
     out["arms"].append(pd.DataFrame([row]))
 
@@ -595,7 +624,15 @@ def cell_rows(
       copula = (
         None if u_true is None else _ratios(fitted, arm, u_true, -true_copula)
       )
-    record(arm, backend, joint, copula, _described(fitted, arm), stored.source)
+    record(
+      arm,
+      backend,
+      joint,
+      copula,
+      _described(fitted, arm),
+      stored.source,
+      (stored.test, u_true),
+    )
 
   if (cell_dir / RECAL_PITS).is_file():
     recal = read_transforms(cell_dir / RECAL_PITS)
@@ -632,6 +669,7 @@ def cell_rows(
         copula,
         _described(on_v, arm),
         RECAL_PITS,
+        (recal.test, recal.test_true),
       )
   frames = {
     name: pd.concat(parts, ignore_index=True)

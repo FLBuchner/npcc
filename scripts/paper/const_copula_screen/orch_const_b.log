@@ -1,0 +1,9 @@
+truth, d, n | worth of the dependence (= independence's divergence) | divergence of each constant copula
+('mixture', 10, 500) indep 2.025 | gauss 0.845  tll1 1.557  tll5 1.026  bic1 0.765  bic5 0.695
+('mixture', 10, 2000) indep 1.971 | gauss 0.791  tll1 0.960  tll5 0.724  bic1 0.657  bic5 0.619
+('vine', 10, 500) indep 3.633 | gauss 1.671  tll1 2.283  tll5 1.683  bic1 1.291  bic5 1.296
+('vine', 10, 2000) indep 3.583 | gauss 1.581  tll1 1.484  tll5 1.269  bic1 1.156  bic5 1.169
+('nsvine', 10, 500) indep 3.532 | gauss 1.663  tll1 2.415  tll5 1.656  bic1 1.278  bic5 1.252
+('nsvine', 10, 2000) indep 3.480 | gauss 1.582  tll1 1.412  tll5 1.199  bic1 1.106  bic5 1.101
+('series', 5, 1460) indep 1.179 | gauss 0.505  tll1 0.422  tll5 0.359  bic1 0.355  bic5 0.323
+seconds 376

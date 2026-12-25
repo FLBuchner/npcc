@@ -715,6 +715,149 @@ the chain.
   leaves their parsed programs unchanged;
   they are not held to the library's lint rules.
 
+## Constant copulas: the references and their criterion (main text and supplement)
+
+Constant (unconditional) copulas test whether the copula has to be
+conditional (npcc-paper PR #8, "Constant copulas"). The three are in
+`npcc.experiments.constant`, fitted once per cell on the training
+pseudo-observations the other arms get (S1 and S2: the n cross-fitted
+PITs; S3 and A1: every step before the test period with all d PITs, after
+the warm-up). Nothing is refitted within the test period. Every argument
+they are fitted on or evaluated at is clipped into `[1e-6, 1 - 1e-6]`
+(`EPS`, the default `eps` of `FitControlsRosenblattBicop`), the clamp of
+the chain's and the vine's pair copulas, on the recalibrated PITs as well;
+the uniforms a draw is made from are not clipped. The test points with a
+transform outside that interval are counted (`clipped_fitted`,
+`clipped_true` in S1-S3, `clipped_test_days` in A1), the same points for
+every copula of the cell. A density of zero or one that is not finite is
+counted (`nonfinite_*`) and enters the scores as it is, never floored.
+
+- **The constant vine** (`constant-vine`, main tables): the equal-weight
+  mixture of simplified vines on the cell's vine-arm structures, at most
+  five (all three at d = 3), without covariates. Each pair family is
+  selected among pyvinecopulib's default families, parametric and TLL, by
+  `SELECTION_CRITERION`. The criterion is an explicit argument everywhere,
+  and every output records it.
+- **The Gaussian copula** (`constant-gaussian`, main tables): the
+  correlation of the normal scores.
+- **The TLL vine** (`constant-tll-vine`, supplement, densities only): TLL
+  pairs on the first (Dissmann's) structure. S2's table uses it, so every
+  study shares one implementation; its clip at `1e-6` is the one the S2
+  runner's own TLL vine used.
+
+**The criterion.** The screen
+(`scripts/paper/const_copula_screen/const_copulas.py`, committed as it ran
+on 2026-12-25, with its logs `orch_const_a.log` and `orch_const_b.log`)
+compared the candidates on 30 synthetic truths, by divergence at the true
+PITs. Its `bic1` and `bic5` candidates set no `selection_criterion`, so they
+used pyvinecopulib 1.0.0's default, `"aic"`: the screen compared AIC vine
+fits with the TLL vine and the Gaussian copula, not BIC ones.
+`screen_criteria.py` reruns it with the same truths and seeds, every
+criterion named: `aic1`/`aic5` are the screen's `bic1`/`bic5`, and
+`bic1`/`bic5` are true BIC fits. `rule.py` applies the plan's rule (PR #8
+at 6eeb750), fixed before the rerun was read:
+- per truth, `bic5 - aic5`, averaged over n for the i.i.d. truths;
+- per stratum (process x d), the mean over truths, with weights 2 for each
+  of the six i.i.d. strata and 1 for each of the two series strata;
+- the estimate `sum w mean / 14`, with SE `sqrt(sum w^2 s^2 / m) / 14`;
+- BIC only if the estimate is below -2 SE, AIC otherwise.
+
+**Result: AIC** (`rule.txt`). BIC - AIC = +0.0043, SE 0.0027, against a
+threshold of -0.0055; the mean difference is positive in all eight strata.
+The rerun's `aic1`/`aic5` give back the screen's logged `bic1`/`bic5` in
+all 14 groups within 0.0005, the logs' rounding (`reproduced.csv`), which
+confirms that the screen's "bic" was AIC. No training or test point of the
+screen's truths lies outside `[1e-6, 1 - 1e-6]`, so its clip at `1e-10`
+does not bear on the rule. `SELECTION_CRITERION = "aic"` in
+`npcc.experiments.constant` writes the result out, so that no change of
+pyvinecopulib's default can change it. The per-truth differences are also
+in `scripts/paper/const_copula_screen/truths.csv`.
+
+`summaries/const_copula_screen_2026-12-25/` holds:
+- `fits.csv`: one row per fit;
+- `truths.csv`, `strata.csv`, `groups.csv`: the 14 groups, with each group's
+  winner;
+- `rule.txt`;
+- `reproduced.csv`: the rerun's AIC beside the screen's logged "bic";
+- `mass.txt`;
+- `COMMIT`.
+
+Commands (CPU):
+
+```bash
+# the rerun: one shared-cpu job, 8 cores ($R/wsconst-screen-20261225/screen.sbatch)
+CUDA_VISIBLE_DEVICES="" python scripts/paper/const_copula_screen/screen_criteria.py fits.csv 8
+python scripts/paper/const_copula_screen/rule.py fits.csv summaries/const_copula_screen_2026-12-25
+python scripts/paper/const_copula_screen/mass.py summaries/const_copula_screen_2026-12-25/mass.txt
+```
+
+**Mass.** `mass.py` fits the constant copulas on the screen's first d = 3
+series truth. It integrates them over the cube by Gauss-Hermite in normal
+scores (60^3 nodes) and by the midpoint rule (100^3), the TLL vine's TLL
+pairs included. The Gauss-Hermite masses are 1.000006 for the BIC vine,
+1.000028 for the AIC vine, 1.000032 for the TLL vine and 1.000000 for the
+Gaussian copula. The midpoint rule misses the corners and
+gives 1.0002-1.0028. `tests/experiments/test_constant.py` checks the same
+on every test run.
+
+**S1, S2, S3.** The constant arms are added to finished cells, never
+writing into the run, from each cell's `pseudo_obs.npz` (`train`, `test`
+and, where known, `test_true`) or else its `copula_data.npz`. The cells
+are chosen as `npcc-summary` chooses them:
+
+```bash
+python -m npcc.experiments.study.constant --in $R/<run> [--in $R/<rerun> \
+  --supersede $R/<run>=$R/<rerun> --adopt vine-folds10] \
+  --config configs/<study>.toml --base-seed 317 --out $R/<run>-constant
+npcc-summary <study> ... --in $R/<run>-constant --supersede $R/<run>=$R/<run>-constant --arm constant
+```
+
+`--config` and `--base-seed` draw the true test PITs again, checked against
+the truth's copula log density stored in `points`, where a cell did not
+store them. Without them a cell gets the joint divergence alone. In S3 a
+cell holding `recal_pits.npz` (`train`, `test`, `test_true`: `V = F(U | Z)`
+under recalibrated independence) and the `recal` arm also gets
+`constant-recal-vine` and `constant-recal-gaussian`, whose density is
+recal's times `c(V)`. The arms are `constant-*` (decomposition
+`constant`); `constant.json` lists the cells written, those left out and
+the criterion.
+
+**A1.** `npcc-application constant` adds the constant copulas to the
+finished cells, from `predictions.npz` and `draws.npz`, writing only into
+`--out`:
+- the log score on every test day (`constant_log_scores`);
+- 100 draws at each of the 52 scored dates from `common_uniforms`, for the
+  constant vine and the Gaussian copula: the choice picks the vine's member, the levels go through the copula's
+  inverse Rosenblatt transform, and the draw goes through the margins'
+  quantile function. The draws are scored as the other arms are (energy,
+  both variogram scores, the derived CRPS), with their own margins and
+  under the independence arm's (`constant_draw_scores`, `margins`);
+- `summary_added_after_l365_constant_{paired,station_scores,checks}`, which
+  `npcc-summary a1` passes through as `a1_added_after_l365_constant_*`.
+
+The margins' quantile function is the read-out's `QuantileTable`, rebuilt
+from the stored quantiles at TimesFM's knots (0.1 to 0.9, `--knots`) with
+no smoothing and no slope floor. Two checks refuse a cell before any
+score: the rebuilt table must give back all 239 stored quantiles of every
+test day within `1e-9 (1 + |q|)`, and the independence copula sent through
+the same path must give back the independence arm's stored float32 draws
+within `1e-5 (1 + |x|)`. The final both-L job,
+`scripts/paper/a1_additions/job.sbatch`, runs the stage after `collect`:
+
+```bash
+npcc-application constant --config $R/a1-prepared/application_a1.toml \
+  --backend timesfm --format csv --run $R/a1-timesfm-20261224 \
+  --out OUT/constant --require-complete \
+  --knots 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 --workers 4
+```
+
+**Samplers.** `constant_samplers(u_train, structures)` (S1, S3) and
+`npcc.experiments.application.constant.constant_samplers_at(cell_dir)` (A1;
+the configuration from `NPCC_A1_CONFIG`) give `constant-vine` and
+`constant-gaussian` as maps from rows of uniforms to draws (`n_uniforms`,
+`simulate(n, uniforms)`: the `d` levels, then, for the vine, the member's
+choice), for the figure of Kendall's tau.
+
 ## TabICL's reproducibility on one card (supplement)
 
 `summaries/tabicl_repro_2026-12-24/` (`pairs.csv`, `runs.csv`, `runs.tsv`,

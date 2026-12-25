@@ -11,12 +11,16 @@ import pytest
 import pyvinecopulib as pv
 from scipy import special, stats
 
+from npcc.core import FitControlsRosenblattBicop
 from npcc.experiments.constant import (
+  EPS,
   GAUSSIAN,
-  MIXTURE,
   SELECTION_CRITERION,
   TLL_VINE,
+  VINE,
+  ConstantSampler,
   GaussianCopula,
+  constant_samplers,
   fit_constant,
   fit_mixture,
   fit_tll_vine,
@@ -100,13 +104,13 @@ def test_the_mixture_is_the_mean_of_its_members_densities() -> None:
   """
   _, u = _known(400)
   fitted = fit_constant(u, _structures(), criterion="bic")
-  assert fitted.arms == (MIXTURE, GAUSSIAN, TLL_VINE)
+  assert fitted.arms == (VINE, GAUSSIAN, TLL_VINE)
   rng = np.random.default_rng(1)
   at = rng.uniform(0.01, 0.99, (50, _D))
   densities = np.stack([m.pdf(at) for m in fitted.members])
   logs = fitted.logpdf(at)
   np.testing.assert_allclose(
-    logs[MIXTURE], np.log(densities.mean(axis=0)), rtol=1e-10
+    logs[VINE], np.log(densities.mean(axis=0)), rtol=1e-10
   )
   np.testing.assert_allclose(
     log_mean_exp(np.log(densities)), np.log(densities.mean(axis=0))
@@ -128,7 +132,7 @@ def test_no_criterion_fits_no_mixture() -> None:
   assert fitted.arms == (GAUSSIAN, TLL_VINE)
   assert set(fitted.logpdf(u[:5])) == {GAUSSIAN, TLL_VINE}
   with pytest.raises(ValueError, match="arm must be one of"):
-    fitted.sample(MIXTURE, np.zeros(5, dtype=int), u[:5])
+    fitted.sample(VINE, np.zeros(5, dtype=int), u[:5])
 
 
 def test_the_tll_vine_is_tll_on_the_first_structure() -> None:
@@ -193,7 +197,7 @@ def test_the_mixture_draws_from_the_member_each_choice_picks() -> None:
   rng = np.random.default_rng(3)
   levels = rng.uniform(size=(30, _D))
   members = rng.integers(0, 3, 30)
-  draws = fitted.sample(MIXTURE, members, levels)
+  draws = fitted.sample(VINE, members, levels)
   for j, member in enumerate(fitted.members):
     pick = members == j
     np.testing.assert_allclose(
@@ -204,7 +208,50 @@ def test_the_mixture_draws_from_the_member_each_choice_picks() -> None:
     fitted.gaussian.inverse_rosenblatt(levels),
   )
   with pytest.raises(ValueError, match="members must give one index"):
-    fitted.sample(MIXTURE, members + 3, levels)
+    fitted.sample(VINE, members + 3, levels)
+
+
+def test_the_clip_is_the_chains_and_the_vines() -> None:
+  """Every argument must be clamped at the pair copulas' own ``eps``.
+
+  The chain and the vine clamp theirs at ``1e-6``; a constant copula read
+  closer to the boundary pays, at a PIT near 0 or 1, several units of log
+  density the estimators it is compared with do not.
+  """
+  assert EPS == FitControlsRosenblattBicop().eps == 1e-6
+  _, u = _known(300)
+  fitted = fit_constant(u, _structures(), criterion="aic")
+  near = np.array([[1e-9, 0.3, 1.0 - 1e-12], [EPS, 0.3, 1.0 - EPS]])
+  for arm, logs in fitted.logpdf(near).items():
+    assert logs[0] == pytest.approx(logs[1], rel=1e-12), arm
+
+
+def test_the_samplers_read_their_uniforms_as_the_mixtures_do() -> None:
+  """A sampler's draw must be its copula's from the first ``d`` uniforms.
+
+  The vine's last column picks the member as A1 picks the vine mixture's,
+  ``floor(k v)``; reading the member from another column, or clipping the
+  uniforms, would draw other scenarios than the arms they are paired with.
+  """
+  _, u = _known(300)
+  samplers = constant_samplers(u, _structures())
+  assert set(samplers) == {"constant-vine", "constant-gaussian"}
+  vine, gaussian = samplers["constant-vine"], samplers["constant-gaussian"]
+  assert isinstance(vine, ConstantSampler)
+  assert (vine.n_uniforms, gaussian.n_uniforms) == (_D + 1, _D)
+  assert vine.copulas.criterion == "aic"
+  rng = np.random.default_rng(6)
+  w = rng.uniform(size=(40, _D + 1))
+  members = np.minimum((w[:, -1] * 3).astype(int), 2)
+  np.testing.assert_array_equal(
+    vine.simulate(40, w), vine.copulas.sample(VINE, members, w[:, :_D])
+  )
+  np.testing.assert_array_equal(
+    gaussian.simulate(40, w[:, :_D]),
+    gaussian.copulas.gaussian.inverse_rosenblatt(w[:, :_D]),
+  )
+  with pytest.raises(ValueError, match="uniforms must have shape"):
+    gaussian.simulate(40, w)
 
 
 @pytest.mark.parametrize("criterion", ["bic", None])
@@ -247,6 +294,9 @@ def _cell(
   test = np.clip(
     test_true + 0.01 * rng.standard_normal(test_true.shape), 0.001, 0.999
   )
+  # One point beyond the clamp at the fitted transforms, two at the true.
+  test[0, 0] = 1e-8
+  test_true[[1, 2], 1] = 1.0 - 1e-9
   margin = rng.normal(-1.0, 0.1, 40)
   true_joint = rng.normal(-1.2, 0.1, 40)
   ratios = (rng.normal(0, 0.1, (3, 40)), rng.normal(0, 0.1, (3, 40)))
@@ -337,17 +387,19 @@ def test_a_cells_constant_arms_are_scored_as_its_other_arms(
     assert top["kl"] == pytest.approx(-(logs + base).mean(), rel=1e-9)
     assert top["copula_kl"] == pytest.approx(-copula.mean(), rel=1e-9)
   mixture = scores[
-    (scores["copula_backend"] == "mixture") & (scores["n_test"] == 40)
+    (scores["copula_backend"] == "vine") & (scores["n_test"] == 40)
   ]
   assert sorted(mixture["k"].unique()) == [1, 2, 3]
   assert set(scores["n_test"]) == {20, 40}
   arms = new["arms"].set_index("copula_backend")
-  assert json.loads(arms.loc["mixture", "settings"])["criterion"] == "bic"
+  assert json.loads(arms.loc["vine", "settings"])["criterion"] == "bic"
   assert (arms["nonfinite_fitted"] == 0).all()
+  assert (arms["clipped_fitted"] == 1).all()
+  assert (arms["clipped_true"] == 2).all()
   assert set(new["pointwise"]["decomposition"]) == {"constant"}
   described = new["members"]
   assert list(
-    described.loc[described["copula_backend"] == "mixture", "structure"]
+    described.loc[described["copula_backend"] == "vine", "structure"]
   ) == [structure_json(s) for s in _structures()]
   assert structure_from_json(described["structure"].iloc[0]).dim == _D
 
@@ -387,7 +439,7 @@ def test_the_recalibrated_references_add_log_c_of_v(tmp_path: Path) -> None:
   np.testing.assert_allclose(
     mine["log_ratio"], data["recal_joint"] + gaussian.logpdf(v_test)
   )
-  assert set(rows["copula_backend"]) >= {"recal-mixture", "recal-gaussian"}
+  assert set(rows["copula_backend"]) >= {"recal-vine", "recal-gaussian"}
 
 
 def test_the_entry_point_writes_a_new_folder_and_leaves_the_run(
