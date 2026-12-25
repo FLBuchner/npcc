@@ -6,6 +6,8 @@
 # Stage 2, Nori diagnosis cell: vine DGP, d = 10, rep 10, without the vine,
 # then vine and vine-folds10 added on the stored margins.
 set -euo pipefail
+# Every model is read from the local cache: a job never asks the hub.
+export HF_HUB_OFFLINE=1
 S=/srv/beegfs/scratch/users/v/vattert
 SRC=$S/npcc-vd-src-d394204
 PY=$S/npcc-s1-gpu-venv-142b632/bin/python

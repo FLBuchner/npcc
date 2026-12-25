@@ -16,6 +16,8 @@
 #SBATCH --time=06:00:00
 #SBATCH --output=%x-%j.out
 set -euo pipefail
+# Every model is read from the local cache: a job never asks the hub.
+export HF_HUB_OFFLINE=1
 SRC=${1:?the unpacked source}
 OUT=${2:?a new output folder}
 COMMIT=${3:?the commit SRC was archived from}

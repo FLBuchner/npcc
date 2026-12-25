@@ -5,6 +5,8 @@
 #SBATCH --nice=0
 # diag.py on the stage-2 code (d394204), one argument string per call.
 set -euo pipefail
+# Every model is read from the local cache: a job never asks the hub.
+export HF_HUB_OFFLINE=1
 S=/srv/beegfs/scratch/users/v/vattert
 export PYTHONPATH=$S/npcc-vd-src-d394204/src
 cd $S/vine-d20-check

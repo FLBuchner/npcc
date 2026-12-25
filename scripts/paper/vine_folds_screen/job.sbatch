@@ -7,6 +7,8 @@
 #SBATCH --mem=48G
 #SBATCH --nice=100
 set -euo pipefail
+# Every model is read from the local cache: a job never asks the hub.
+export HF_HUB_OFFLINE=1
 S=/srv/beegfs/scratch/users/v/vattert
 cd $S/vine-d20-check
 echo "start $(date -Is) $(hostname)"; nvidia-smi --query-gpu=name,memory.total --format=csv,noheader

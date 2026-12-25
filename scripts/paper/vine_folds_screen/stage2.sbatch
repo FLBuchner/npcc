@@ -6,6 +6,8 @@
 # Stage 2 of the vine-fold check, one shard: cells without the vine, then the
 # vine and vine-folds10 added on the stored margins. Args: backend-short shard
 set -euo pipefail
+# Every model is read from the local cache: a job never asks the hub.
+export HF_HUB_OFFLINE=1
 b=$1 i=$2
 S=/srv/beegfs/scratch/users/v/vattert
 SRC=$S/npcc-vd-src-d394204
