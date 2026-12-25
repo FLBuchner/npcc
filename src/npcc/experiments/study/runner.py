@@ -133,6 +133,7 @@ __all__ = [
   "COPULA_DATA",
   "DGPS",
   "INDEPENDENCE",
+  "MARGIN_MATCH_TOLERANCE",
   "MARGIN_REFIT",
   "MARGIN_SOURCES",
   "NO_BACKEND",
@@ -149,6 +150,7 @@ __all__ = [
   "DrawDgp",
   "DrawSeries",
   "FittedCell",
+  "RebuiltCell",
   "SeriesLaw",
   "SeriesTruth",
   "TestDesign",
@@ -157,12 +159,14 @@ __all__ = [
   "add_arms",
   "cell_seeds",
   "check_dgps",
+  "check_rebuildable",
   "check_trainings",
   "compute_cell",
   "copula_controls",
   "draw_series",
   "draw_truth",
   "fit_cell",
+  "margin_match",
   "member_seed",
   "mixture_arms",
   "paired_summary",
@@ -171,6 +175,7 @@ __all__ = [
   "prefix_summary",
   "read_cell_tables",
   "read_copula_data",
+  "rebuild_arms",
   "regression_kwargs",
   "resolve_cells",
   "run_study",
@@ -289,6 +294,12 @@ VINES: tuple[str, ...] = ("vine", "svine")
 #: at the true ones, and still read as the stored arm's fit; see
 #: :func:`add_arms`.
 REBUILD_TOLERANCE = 1e-3
+
+#: The largest change a refit of a cell's margins may make in the mean over
+#: the test points of each margin's log density, and of their sum, for the
+#: copulas rebuilt on it to read as the stored cell's; see
+#: :func:`rebuild_arms`.
+MARGIN_MATCH_TOLERANCE = 1e-3
 
 #: Clamp of the true transforms the copulas are evaluated at, as
 #: :meth:`~npcc.core.RosenblattDist.fitted_copula_data` clamps its own.
@@ -2333,18 +2344,14 @@ def _refit_margins(
   return fitted
 
 
-def _check_refit(
-  fitted: FittedCell,
-  cell_dir: Path,
-  fmt: str,
-  tolerance: float = REFIT_TOLERANCE,
-) -> None:
-  """Write the stored and refitted margin log densities; refuse a far refit.
+def _stored_and_refit_margins(
+  fitted: FittedCell, cell_dir: Path, fmt: str
+) -> tuple[pd.DataFrame, list[str], np.ndarray, np.ndarray]:
+  """A cell's stored margin log densities beside a refit's, by test point.
 
-  Each margin's KL is the mean of its true less its fitted log density over
-  the test points, so the refit moves the summed margin KL by the mean of
-  the stored less the refitted sum. That needs the sum alone, which is what
-  a cell's ``points`` hold where they hold no log density per margin.
+  Returns the ``points`` table in test order, the stored columns read --
+  one per margin, or their sum where the table holds no other -- and the
+  stored and refitted values, each ``(n_test, len(names))``.
   """
   d = fitted.cell.d
   points = read_table(cell_dir / "points", fmt).sort_values("test_index")
@@ -2366,6 +2373,25 @@ def _check_refit(
       f"one; got {refit.shape} against {stored.shape}. Compute the cell "
       "afresh."
     )
+  return points, names, stored, refit
+
+
+def _check_refit(
+  fitted: FittedCell,
+  cell_dir: Path,
+  fmt: str,
+  tolerance: float = REFIT_TOLERANCE,
+) -> None:
+  """Write the stored and refitted margin log densities; refuse a far refit.
+
+  Each margin's KL is the mean of its true less its fitted log density over
+  the test points, so the refit moves the summed margin KL by the mean of
+  the stored less the refitted sum. That needs the sum alone, which is what
+  a cell's ``points`` hold where they hold no log density per margin.
+  """
+  points, names, stored, refit = _stored_and_refit_margins(
+    fitted, cell_dir, fmt
+  )
   frame = pd.DataFrame({"test_index": points["test_index"].to_numpy()})
   for j, name in enumerate(names):
     frame[name] = stored[:, j]
@@ -2732,6 +2758,278 @@ def _holds(
       f"{spec.key}). Name the new training differently."
     )
   return True
+
+
+@dataclass
+class RebuiltCell:
+  """A finished cell's arms fitted again from what the cell stored.
+
+  Attributes
+  ----------
+  fitted : FittedCell
+      The cell's data, truth and test design, drawn again from its seeds,
+      with the rebuilt arms; its margins' models are released.
+  arms : dict of str to list of Arm
+      The rebuilt arms by label, one per copula backend; each arm's
+      :attr:`Arm.rebuild` says how far it is from the stored arm.
+  margins : str
+      ``"stored"``, read back from :data:`COPULA_DATA`, or ``"refit"``,
+      fitted again for a cell that stored none.
+  margin_check : dict of str to object, or None
+      For refitted margins, how far their test log densities are from the
+      stored ones (:func:`rebuild_arms`); ``None`` for stored margins.
+  """
+
+  fitted: FittedCell
+  arms: dict[str, list[Arm]]
+  margins: str
+  margin_check: dict[str, object] | None = None
+
+  @property
+  def passed(self) -> bool:
+    """Whether the margins and every rebuilt arm pass their checks."""
+    margins = self.margin_check is None or self.margin_check["check"] == "pass"
+    return margins and all(
+      arm.rebuild is not None and arm.rebuild["rebuild_check"] == "pass"
+      for arms in self.arms.values()
+      for arm in arms
+    )
+
+  def checks(self) -> list[dict[str, object]]:
+    """Every check as a flat record: the margins first, then each arm.
+
+    Returns
+    -------
+    list of dict
+        One record per check, with ``cell``, ``what`` (``margins`` or the
+        arm's label) and ``copula_backend``.
+    """
+    key = self.fitted.cell.key
+    out: list[dict[str, object]] = []
+    if self.margin_check is not None:
+      out.append({"cell": key, "what": "margins", **self.margin_check})
+    for label, arms in self.arms.items():
+      for arm in arms:
+        out.append(
+          {
+            "cell": key,
+            "what": label,
+            "copula_backend": arm.copula_backend,
+            **(arm.rebuild or {}),
+          }
+        )
+    return out
+
+
+def margin_match(
+  fitted: FittedCell,
+  cell_dir: Path,
+  fmt: str = "parquet",
+  tolerance: float = MARGIN_MATCH_TOLERANCE,
+) -> dict[str, object]:
+  """How far a refit's margin log densities are from the stored ones.
+
+  Writes nothing. The change is the refit less the stored value at each
+  test point, per margin and summed over margins.
+
+  Parameters
+  ----------
+  fitted : FittedCell
+      The cell, its margins fitted again.
+  cell_dir : pathlib.Path
+      The stored cell's directory.
+  fmt : str, default="parquet"
+      Its tables' format.
+  tolerance : float, default=MARGIN_MATCH_TOLERANCE
+      The largest change of a mean, per margin or summed, that passes.
+
+  Returns
+  -------
+  dict of str to object
+      ``mean_diff_<name>`` per stored column, ``mean_diff_sum``,
+      ``max_abs_diff``, the largest change at one point and margin,
+      ``max_abs_diff_sum``, the same of the sum, ``tolerance``, and
+      ``check``, ``pass`` when every mean moves by at most ``tolerance``.
+  """
+  _, names, stored, refit = _stored_and_refit_margins(fitted, cell_dir, fmt)
+  diff = refit - stored
+  total = diff.sum(axis=1)
+  means = {
+    f"mean_diff_{n}": float(diff[:, j].mean()) for j, n in enumerate(names)
+  }
+  means["mean_diff_sum"] = float(total.mean())
+  passed = all(abs(m) <= tolerance for m in means.values())
+  return {
+    **means,
+    "max_abs_diff": float(np.abs(diff).max()),
+    "max_abs_diff_sum": float(np.abs(total).max()),
+    "tolerance": tolerance,
+    "check": "pass" if passed else "fail",
+  }
+
+
+def check_rebuildable(
+  config: StudyConfig,
+  out: Path,
+  key: str,
+  specs: Sequence[ArmSpec],
+  *,
+  base_seed: int = 317,
+  fmt: str = "parquet",
+  truths: Truths = DGPS,
+) -> Cell:
+  """Check, fitting nothing, that :func:`rebuild_arms` can rebuild a cell.
+
+  Parameters
+  ----------
+  config : StudyConfig
+      The study the cell was computed under.
+  out : pathlib.Path
+      The run's output directory, only read.
+  key : str
+      The cell's key.
+  specs : sequence of ArmSpec
+      The arms to rebuild.
+  base_seed : int, default=317
+      The run's base seed.
+  fmt : str, default="parquet"
+      The cell's tables' format.
+  truths : Truths, optional
+      The DGP factory and test design.
+
+  Returns
+  -------
+  Cell
+      The cell, its truth's digest set.
+
+  Raises
+  ------
+  ValueError
+      If the output directory was written under another signature, the
+      cell is not one of the study's or is unfinished, or it does not hold
+      an arm of ``specs``.
+  """
+  manifest = out / "manifest.json"
+  signature = config.signature(base_seed)
+  found = (
+    json.loads(manifest.read_text()).get("signature")
+    if manifest.exists()
+    else None
+  )
+  if found != signature:
+    raise ValueError(
+      f"the {config.name} study's signature must match {manifest} to "
+      f"rebuild its cells; got {found!r}, expected {signature!r}"
+    )
+  matches = [
+    c for c in resolve_cells(config, base_seed, truths) if c.key == key
+  ]
+  if not matches:
+    raise ValueError(
+      f"cell {key} must be one of the {config.name} study's cells; it is "
+      "not. Check the config and the base seed."
+    )
+  cell = matches[0]
+  cell_dir = out / "cells" / key
+  if not (cell_dir / "DONE").exists():
+    raise ValueError(f"cell {key} must be finished to rebuild; no DONE")
+  records = _arm_records(cell_dir, fmt)
+  backends = config.copula_backends_for(cell.backend)
+  for spec in specs:
+    if not _holds(records, spec, key, backends):
+      raise ValueError(
+        f"cell {key} must hold arm {spec.label!r} to rebuild it; it does not"
+      )
+  return cell
+
+
+def rebuild_arms(
+  config: StudyConfig,
+  out: Path,
+  key: str,
+  specs: Sequence[ArmSpec],
+  *,
+  base_seed: int = 317,
+  device: str | torch.device | None = None,
+  fmt: str = "parquet",
+  truths: Truths = DGPS,
+  margin_tolerance: float = MARGIN_MATCH_TOLERANCE,
+) -> RebuiltCell:
+  """Fit a finished cell's arms again, to use them; write nothing.
+
+  Fitted copulas are not stored, so a use of one beyond its scores -- draws
+  at covariates of one's own -- rebuilds it, as :func:`add_arms` rebuilds an
+  arm to add an output: from the cell's stored transforms, covariates and
+  random state (:func:`read_copula_data`), with the members
+  :func:`member_seed` draws. Each rebuilt arm is compared with the stored
+  one point by point, and :attr:`Arm.rebuild` records how far it moved
+  the mean log density of the full mixture, which passes within
+  :data:`REBUILD_TOLERANCE`.
+
+  A cell that stored no transforms has its margins fitted again from its
+  seeds. They are then compared with the stored margins first
+  (:func:`margin_match`): each margin's mean test log density, and their
+  sum, must move by at most ``margin_tolerance``. The arms are rebuilt on
+  them either way, and :attr:`RebuiltCell.passed` says whether all checks
+  passed.
+
+  Parameters
+  ----------
+  config : StudyConfig
+      The study the cell was computed under; its signature must match the
+      output directory's.
+  out : pathlib.Path
+      The run's output directory, only read.
+  key : str
+      The cell's key, its folder under ``out/cells``.
+  specs : sequence of ArmSpec
+      The arms to rebuild, each one the cell holds.
+  base_seed : int, default=317
+      The run's base seed.
+  device : str, torch.device, or None, optional
+      The device; ``None`` picks CUDA where there is one.
+  fmt : str, default="parquet"
+      The cell's tables' format.
+  truths : Truths, optional
+      The DGP factory and test design.
+  margin_tolerance : float, default=MARGIN_MATCH_TOLERANCE
+      The margins' check, for a cell whose margins are fitted again.
+
+  Returns
+  -------
+  RebuiltCell
+      The cell and its rebuilt arms, with every check.
+
+  Raises
+  ------
+  ValueError
+      If the output directory was written under another signature, the
+      cell is not one of the study's or is unfinished, it does not hold an
+      arm of ``specs``, or it no longer draws its covariates.
+  """
+  cell = check_rebuildable(
+    config, out, key, specs, base_seed=base_seed, fmt=fmt, truths=truths
+  )
+  cell_dir = out / "cells" / key
+  dev = resolve_device(device)
+  data = read_copula_data(cell_dir)
+  margin_check: dict[str, object] | None = None
+  if data is None:
+    fitted = _refit_margins(cell, config, base_seed, dev, truths)
+    margin_check = margin_match(fitted, cell_dir, fmt, margin_tolerance)
+    margins = "refit"
+  else:
+    fitted = _refit_inputs(cell, config, base_seed, dev, truths, data)
+    margins = "stored"
+  arms: dict[str, list[Arm]] = {}
+  for spec in specs:
+    fitted.timer = StepTimer(dev, cell.axes())
+    rebuilt = _fit_arm(fitted, config, base_seed, spec)
+    for arm in rebuilt:
+      arm.rebuild = _rebuild_record(fitted, arm, spec.label, cell_dir, fmt)
+    arms[spec.label] = rebuilt
+  fitted.arms = [arm for group in arms.values() for arm in group]
+  return RebuiltCell(fitted, arms, margins, margin_check)
 
 
 def run_study(

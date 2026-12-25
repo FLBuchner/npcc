@@ -1,0 +1,1275 @@
+"""Kendall's tau against Z: how the dependence of two variables moves with Z.
+
+The figure sets the truth, the chain, the one-direction vine and both
+constant copulas side by side, in three panels. Each tau is the
+unconditional Kendall's tau of two variables given Z, computed from joint
+draws at that Z, not the parameter of a pair copula. Kendall's tau does not
+depend on the margins, so every estimator's draws are taken on the copula
+scale.
+
+- **(a) S1** (:func:`panel_s1`): a cell of the vine process, along the
+  covariate path ``x = (1/2, s, s, 1/2)``, where ``s`` moves the dependence
+  alone (:data:`S_GRID`). Every point draws from the same uniforms, so the
+  curves move with ``s`` and not with the draws.
+- **(b) S3** (:func:`panel_s3`): a series' test days, the estimators on
+  every ``stride``-th day from the first, as A1 draws, and the truth on
+  every day.
+- **(c) A1** (:func:`panel_a1`): temperature and relative humidity by month,
+  from the draws the application stored. A tau is computed within a station
+  and day, then averaged over the days of the month and over the stations;
+  draws of different days are never pooled, since the changes of the
+  forecast from day to day would enter as dependence. There is no truth: in
+  its place, the tau of the observed fitted PITs within a station and month,
+  averaged over stations.
+
+**The pair.** In panels (a) and (b), the pair shown is the one whose true
+tau varies most over the points shown, by its standard deviation
+(:func:`choose_pair`). It is chosen from the truth alone, so no estimator
+can pick the pair on which it looks best.
+
+**Draws.** A mixture draws as A1's draws do: each draw picks a member with
+its own uniform choice and inverts its levels through that member's inverse
+Rosenblatt transform (:func:`mixture_draws`). A vine member's inverse
+Rosenblatt transform is the vine's sampler, so its draws are the
+one-direction vine's by construction. A constant copula does not depend on
+Z and has a single tau per fit, written once with no point.
+
+**Fits.** The chain and the vine are rebuilt from a stored cell
+(:func:`~npcc.experiments.study.runner.rebuild_arms`), under the refit
+rule: each rebuilt mixture's mean test log density must be within
+:data:`~npcc.experiments.study.runner.REBUILD_TOLERANCE` of the stored one,
+and refitted margins within
+:data:`~npcc.experiments.study.runner.MARGIN_MATCH_TOLERANCE`. The command
+line (:func:`main`) draws nothing from a rebuild that fails.
+
+**Constant copulas** come through :class:`ConstantCopula`, an object with
+``n_uniforms`` and ``simulate(n, uniforms)``. In S1 and S3 a
+:data:`ConstantFactory` fits them from the cell's training
+pseudo-observations and its vine's structures; in A1 an
+:data:`A1ConstantSource` gives them per station.
+
+**A1 at L = 730.** Its results are not read before the final A1 summary
+covers both context lengths and the constant copulas: :func:`panel_a1`
+refuses a context length outside :data:`A1_READ_BEFORE_RULES` until that
+summary's ``table_a1a`` holds every length of :data:`A1_CONTEXT_LENGTHS`
+with every constant arm (:func:`check_a1_summary`).
+
+Every panel is a tidy table of :data:`TAU_COLUMNS`. Run as::
+
+    python -m npcc.experiments.tau_figure s1 --config C --in RUN --cell KEY \\
+      --out OUT
+    python -m npcc.experiments.tau_figure s3 --config C --in RUN --cell KEY \\
+      --out OUT --fmt csv
+    python -m npcc.experiments.tau_figure a1 --in RUN --context-length 365 \\
+      --out OUT
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import itertools
+import json
+import logging
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol, cast
+
+import numpy as np
+import pandas as pd
+import torch
+from pyvinecopulib.utils import wdm
+
+from npcc import RosenblattVinecop, forecast_at
+from npcc.experiments._study import code_provenance
+from npcc.experiments.application.derived import (
+  RELATIVE_HUMIDITY,
+  TEMPERATURE,
+)
+from npcc.experiments.application.forecast import member_index
+from npcc.experiments.application.series import MODELED
+
+if TYPE_CHECKING:
+  from pyvinecopulib import RVineStructure
+
+  from npcc.experiments.study.runner import RebuiltCell
+
+__all__ = [
+  "A1_ARMS",
+  "A1_CONTEXT_LENGTHS",
+  "A1_READ_BEFORE_RULES",
+  "CONSTANT_ARMS",
+  "S_GRID",
+  "TAU_COLUMNS",
+  "A1ConstantSource",
+  "ConstantCopula",
+  "ConstantFactory",
+  "InverseRosenblatt",
+  "OneStepSampler",
+  "TauPanel",
+  "TruthSampler",
+  "a1_day_taus",
+  "a1_pit_taus",
+  "check_a1_summary",
+  "choose_pair",
+  "kendall_tau",
+  "main",
+  "mixture_draws",
+  "pair_taus",
+  "pairs",
+  "panel_a1",
+  "panel_s1",
+  "panel_s3",
+  "s1_path",
+]
+
+logger = logging.getLogger(__name__)
+
+#: The columns of every panel's table: the panel, the estimator, the pair's
+#: label, the point -- ``z`` (S1's ``s``), ``day`` (S3's test day, from 0)
+#: or ``month`` (A1's, 1 to 12), empty where unused and for a constant
+#: copula -- its tau, the draws per point, and ``units``, the stations a
+#: tau of A1 averages over (1 elsewhere).
+TAU_COLUMNS: tuple[str, ...] = (
+  "panel",
+  "estimator",
+  "pair",
+  "z",
+  "day",
+  "month",
+  "tau",
+  "n_draws",
+  "units",
+)
+
+#: S1's points: ``s = 0.05, 0.10, ..., 0.95``.
+S_GRID: np.ndarray = np.round(np.arange(1, 20) * 0.05, 2)
+
+#: The constant copulas' estimator names, as the figure labels them.
+CONSTANT_ARMS: tuple[str, ...] = ("constant-vine", "constant-gaussian")
+
+#: A1's stored arms the figure reads, by the estimator they show: both
+#: mixtures draw from their members' samplers, so the vine's draws are the
+#: one-direction vine's.
+A1_ARMS: dict[str, str] = {"chain-mixture": "chain", "vine-mixture": "vine"}
+
+#: Every context length of A1.
+A1_CONTEXT_LENGTHS: tuple[int, ...] = (365, 730)
+
+#: The context lengths whose results had been read before the rules of the
+#: figure were fixed; any other is read only after the final A1 summary.
+A1_READ_BEFORE_RULES: tuple[int, ...] = (365,)
+
+#: Levels are kept this far inside the unit interval, as A1 keeps them.
+_LEVEL_EPS = 1e-10
+
+#: Draws per call of a member's inverse Rosenblatt transform, at most: the
+#: block A1 draws in.
+_BLOCK = 4096
+
+
+class InverseRosenblatt(Protocol):
+  """A fitted member of a mixture: its inverse Rosenblatt transform."""
+
+  def inverse_rosenblatt(
+    self, w: torch.Tensor, /, *, x: torch.Tensor | None = None
+  ) -> torch.Tensor:
+    """Map independent uniforms ``(m, d)`` to copula-scale draws ``(m, d)``."""
+    ...
+
+
+class ConstantCopula(Protocol):
+  """A fitted copula that does not depend on Z.
+
+  ``simulate(n, uniforms)`` maps ``n`` rows of ``n_uniforms`` independent
+  uniforms to ``n`` draws on the copula scale, ``(n, d)``. A mixture reads
+  the member it draws from off its extra uniform columns.
+  """
+
+  n_uniforms: int
+
+  def simulate(self, n: int, uniforms: np.ndarray) -> np.ndarray:
+    """Map uniforms ``(n, n_uniforms)`` to copula-scale draws ``(n, d)``."""
+    ...
+
+
+class TruthSampler(Protocol):
+  """An i.i.d. truth as a map from uniforms to draws given covariates."""
+
+  d: int
+  p: int
+  n_uniforms: int
+
+  def from_uniforms(self, w: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    """Map uniforms ``(n, n_uniforms)`` to draws of ``Y | X = x``, ``(n, d)``."""
+    ...
+
+
+class OneStepSampler(Protocol):
+  """A series' exact one-step laws, as S3's truth gives them."""
+
+  def sample(
+    self, generator: torch.Generator, t: int | None = None, n: int = 1
+  ) -> torch.Tensor:
+    """Draw ``n`` times from day ``t``'s one-step law, ``(n, d)``."""
+    ...
+
+
+#: Fits the constant copulas of an S1 or S3 cell: from its training
+#: pseudo-observations ``(n, d)`` and its vine mixture's structures, to the
+#: fitted copulas by estimator name (:data:`CONSTANT_ARMS`).
+ConstantFactory = Callable[
+  [np.ndarray, "Sequence[RVineStructure]"], Mapping[str, ConstantCopula]
+]
+
+#: The constant copulas of an A1 cell, from its folder, by estimator name.
+A1ConstantSource = Callable[[Path], Mapping[str, ConstantCopula]]
+
+
+@dataclass
+class TauPanel:
+  """One panel of the figure.
+
+  Attributes
+  ----------
+  frame : pandas.DataFrame
+      The panel's taus, one row per estimator and point, in
+      :data:`TAU_COLUMNS`.
+  pair : tuple of int
+      The two variables shown, zero-based.
+  pair_sd : pandas.DataFrame
+      How the pair was chosen: per pair, ``pair`` and the standard
+      deviation ``truth_sd`` of the true tau over the points shown; empty
+      where the pair is fixed, as in A1.
+  """
+
+  frame: pd.DataFrame
+  pair: tuple[int, int]
+  pair_sd: pd.DataFrame
+
+
+def kendall_tau(a: np.ndarray, b: np.ndarray) -> float:
+  """Kendall's tau of two samples, by vinecopulib's ``wdm``.
+
+  Parameters
+  ----------
+  a, b : numpy.ndarray, shape (m,)
+      Paired draws.
+
+  Returns
+  -------
+  float
+      Kendall's tau, with ties handled as ``wdm`` handles them.
+  """
+  x = np.ascontiguousarray(a, dtype=np.float64)
+  y = np.ascontiguousarray(b, dtype=np.float64)
+  return float(wdm(x, y, "tau"))
+
+
+def pairs(d: int) -> list[tuple[int, int]]:
+  """Every pair of ``d`` variables, zero-based, in lexicographic order.
+
+  Parameters
+  ----------
+  d : int
+      The number of variables.
+
+  Returns
+  -------
+  list of tuple of int
+      ``(i, j)`` with ``i < j``.
+  """
+  return list(itertools.combinations(range(d), 2))
+
+
+def pair_taus(draws: np.ndarray) -> np.ndarray:
+  """Kendall's tau of every pair of columns of joint draws.
+
+  Parameters
+  ----------
+  draws : numpy.ndarray, shape (m, d)
+      Joint draws at one point.
+
+  Returns
+  -------
+  numpy.ndarray, shape (d (d - 1) / 2,)
+      One tau per pair, in the order of :func:`pairs`.
+  """
+  return np.array(
+    [kendall_tau(draws[:, i], draws[:, j]) for i, j in pairs(draws.shape[1])]
+  )
+
+
+def choose_pair(truth_taus: np.ndarray) -> int:
+  """The pair whose true tau varies most over the points shown.
+
+  Parameters
+  ----------
+  truth_taus : numpy.ndarray, shape (n_points, n_pairs)
+      The truth's tau of every pair at every point.
+
+  Returns
+  -------
+  int
+      The index of the pair with the largest standard deviation over the
+      points; the first of several equal ones.
+
+  Raises
+  ------
+  ValueError
+      If there are fewer than two points, over which nothing varies.
+  """
+  if truth_taus.ndim != 2 or truth_taus.shape[0] < 2:
+    raise ValueError(
+      "choose_pair must be given the truth's taus at two points or more, "
+      f"(n_points, n_pairs); got shape {truth_taus.shape}"
+    )
+  return int(np.argmax(truth_taus.std(axis=0)))
+
+
+def mixture_draws(
+  members: Sequence[InverseRosenblatt],
+  levels: torch.Tensor,
+  choices: np.ndarray,
+  x: torch.Tensor | None = None,
+  rows: torch.Tensor | None = None,
+) -> torch.Tensor:
+  """Draws from an equal-weight mixture, from given random numbers.
+
+  Draw ``i`` is the inverse Rosenblatt transform of ``levels[i]`` through
+  the member ``choices[i]`` picks (:func:`~npcc.experiments.application.
+  forecast.member_index`), at covariates ``x[i]``, and, for a member of
+  one-step forecasters, as the forecast of fitted row ``rows[i]``.
+
+  Parameters
+  ----------
+  members : sequence of InverseRosenblatt
+      The mixture's fitted members.
+  levels : torch.Tensor, shape (m, d)
+      Independent uniforms.
+  choices : numpy.ndarray, shape (m,)
+      Each draw's uniform choice of a member, in ``[0, 1)``.
+  x : torch.Tensor, shape (m, p), or None, optional
+      Each draw's covariates; ``None`` unconditionally.
+  rows : torch.Tensor, shape (m,), or None, optional
+      Each draw's fitted row, read under :func:`~npcc.forecast_at`.
+
+  Returns
+  -------
+  torch.Tensor, shape (m, d)
+      Copula-scale draws, on the CPU.
+
+  Raises
+  ------
+  ValueError
+      If there is no member, or the inputs do not hold one row per draw.
+  """
+  m = int(levels.shape[0])
+  if not members:
+    raise ValueError("mixture_draws must be given at least one member; got 0")
+  sizes = {"choices": len(choices)}
+  if x is not None:
+    sizes["x"] = int(x.shape[0])
+  if rows is not None:
+    sizes["rows"] = int(rows.shape[0])
+  wrong = {name: size for name, size in sizes.items() if size != m}
+  if wrong:
+    raise ValueError(
+      f"mixture_draws must be given one row per draw, {m}; got {wrong}"
+    )
+  out = torch.empty(levels.shape, dtype=torch.float64)
+  picks = member_index(np.asarray(choices), len(members))
+  for j, member in enumerate(members):
+    chosen = torch.as_tensor(np.flatnonzero(picks == j))
+    if chosen.numel() == 0:
+      continue
+    at = None if x is None else x[chosen]
+    with torch.no_grad():
+      if rows is None:
+        u = member.inverse_rosenblatt(levels[chosen], x=at)
+      else:
+        with forecast_at(rows[chosen]):
+          u = member.inverse_rosenblatt(levels[chosen], x=at)
+    out[chosen] = u.detach().to("cpu", torch.float64)
+  return out
+
+
+def _uniforms(seed: int, role: int, shape: tuple[int, ...]) -> np.ndarray:
+  """Uniforms of one role, the same for every point they are used at."""
+  rng = np.random.default_rng([seed, role])
+  return np.clip(rng.random(shape), _LEVEL_EPS, 1.0 - _LEVEL_EPS)
+
+
+def _point_draws(
+  members: Sequence[InverseRosenblatt],
+  levels: np.ndarray,
+  choices: np.ndarray,
+  x: torch.Tensor | None,
+  rows: torch.Tensor | None,
+  n_points: int,
+) -> np.ndarray:
+  """Draws at every point from the same levels and choices, ``(P, m, d)``.
+
+  Point ``k`` reads ``x[k]`` and ``rows[k]``; points are drawn in blocks
+  of at most :data:`_BLOCK` draws per call.
+  """
+  m, d = levels.shape
+  out = np.empty((n_points, m, d))
+  block = max(1, _BLOCK // m)
+  for start in range(0, n_points, block):
+    span = range(start, min(start + block, n_points))
+    k = len(span)
+    index = torch.as_tensor(list(span)).repeat_interleave(m)
+    draws = mixture_draws(
+      members,
+      torch.as_tensor(np.tile(levels, (k, 1))),
+      np.tile(choices, k),
+      x=None if x is None else x[index],
+      rows=None if rows is None else rows[index],
+    )
+    out[start : start + k] = draws.numpy().reshape(k, m, d)
+  return out
+
+
+def _pair_label(pair: tuple[int, int], names: Sequence[str] | None) -> str:
+  if names is None:
+    return f"Y{pair[0] + 1}-Y{pair[1] + 1}"
+  return f"{names[pair[0]]}-{names[pair[1]]}"
+
+
+def _rows(panel: str, records: list[dict[str, object]]) -> pd.DataFrame:
+  frame = pd.DataFrame(records)
+  frame.insert(0, "panel", panel)
+  for column in TAU_COLUMNS:
+    if column not in frame.columns:
+      frame[column] = np.nan
+  return cast("pd.DataFrame", frame[list(TAU_COLUMNS)])
+
+
+def _constant_taus(
+  constants: Mapping[str, ConstantCopula],
+  pair: tuple[int, int],
+  n: int,
+  seed: int,
+) -> dict[str, float]:
+  """Each constant copula's tau of ``pair``, from ``n`` draws."""
+  taus: dict[str, float] = {}
+  for role, (name, copula) in enumerate(sorted(constants.items()), start=10):
+    w = _uniforms(seed, role, (n, copula.n_uniforms))
+    draws = np.asarray(copula.simulate(n, w))
+    taus[name] = kendall_tau(draws[:, pair[0]], draws[:, pair[1]])
+  return taus
+
+
+def _constant_rows(
+  constants: Mapping[str, ConstantCopula],
+  pair: tuple[int, int],
+  label: str,
+  n: int,
+  seed: int,
+) -> list[dict[str, object]]:
+  """One row per constant copula, with no point."""
+  return [
+    {"estimator": name, "pair": label, "tau": tau, "n_draws": n, "units": 1}
+    for name, tau in _constant_taus(constants, pair, n, seed).items()
+  ]
+
+
+def _pair_sd(
+  truth_taus: np.ndarray, d: int, names: Sequence[str] | None
+) -> pd.DataFrame:
+  return pd.DataFrame(
+    {
+      "pair": [_pair_label(p, names) for p in pairs(d)],
+      "truth_sd": truth_taus.std(axis=0),
+    }
+  )
+
+
+def s1_path(s: np.ndarray = S_GRID) -> torch.Tensor:
+  """S1's covariate path, ``x = (1/2, s, s, 1/2)``.
+
+  Parameters
+  ----------
+  s : numpy.ndarray, shape (P,), default=S_GRID
+      The dependence index at each point.
+
+  Returns
+  -------
+  torch.Tensor, shape (P, 4)
+      One covariate row per point: ``x1`` and ``x4``, which do not move the
+      dependence, at one half, and ``x2 = x3 = s``, so that
+      ``s_x = (x2 + x3) / 2 = s``.
+  """
+  s_t = torch.as_tensor(np.asarray(s, dtype=np.float64))
+  half = torch.full_like(s_t, 0.5)
+  return torch.stack([half, s_t, s_t, half], dim=1)
+
+
+def panel_s1(
+  truth: TruthSampler,
+  mixtures: Mapping[str, Sequence[InverseRosenblatt]],
+  constants: Mapping[str, ConstantCopula],
+  *,
+  s: np.ndarray = S_GRID,
+  n_draws: int = 1000,
+  n_truth: int = 20000,
+  seed: int = 0,
+) -> TauPanel:
+  """Panel (a): every estimator's tau along S1's covariate path.
+
+  The truth draws ``n_truth`` times at each point and every mixture
+  ``n_draws`` times, each from one set of uniforms used at every point
+  (and one set of member choices). The pair is the truth's most variable
+  over the path; each constant copula draws ``n_truth`` times, once.
+
+  Parameters
+  ----------
+  truth : TruthSampler
+      The cell's truth, with four covariates: a ``ConditionalDGP``.
+  mixtures : mapping of str to sequence of InverseRosenblatt
+      The fitted members of each mixture, by estimator name: ``chain`` and
+      ``vine``.
+  constants : mapping of str to ConstantCopula
+      The constant copulas, by estimator name; may be empty.
+  s : numpy.ndarray, default=S_GRID
+      The points of the path.
+  n_draws : int, default=1000
+      Draws per point of each mixture.
+  n_truth : int, default=20000
+      Draws per point of the truth, and of each constant copula.
+  seed : int, default=0
+      Seeds every uniform.
+
+  Returns
+  -------
+  TauPanel
+      Panel ``a``; ``z`` is ``s``.
+
+  Raises
+  ------
+  ValueError
+      If the truth does not take four covariates.
+  """
+  x = s1_path(s)
+  if truth.p != x.shape[1]:
+    raise ValueError(
+      f"panel_s1 reads a truth with {x.shape[1]} covariates, as S1's; got "
+      f"p = {truth.p}"
+    )
+  d = truth.d
+  w_truth = torch.as_tensor(_uniforms(seed, 0, (n_truth, truth.n_uniforms)))
+  truth_taus = np.stack(
+    [
+      pair_taus(truth.from_uniforms(w_truth, row.expand(n_truth, -1)).numpy())
+      for row in x
+    ]
+  )
+  index = choose_pair(truth_taus)
+  pair = pairs(d)[index]
+  label = _pair_label(pair, None)
+  records: list[dict[str, object]] = [
+    {
+      "estimator": "truth",
+      "pair": label,
+      "z": float(z),
+      "tau": float(t),
+      "n_draws": n_truth,
+      "units": 1,
+    }
+    for z, t in zip(s, truth_taus[:, index], strict=True)
+  ]
+  levels = _uniforms(seed, 1, (n_draws, d))
+  choices = _uniforms(seed, 2, (n_draws,))
+  for name, members in mixtures.items():
+    draws = _point_draws(members, levels, choices, x, None, len(s))
+    for z, at in zip(s, draws, strict=True):
+      records.append(
+        {
+          "estimator": name,
+          "pair": label,
+          "z": float(z),
+          "tau": kendall_tau(at[:, pair[0]], at[:, pair[1]]),
+          "n_draws": n_draws,
+          "units": 1,
+        }
+      )
+  records.extend(_constant_rows(constants, pair, label, n_truth, seed))
+  return TauPanel(_rows("a", records), pair, _pair_sd(truth_taus, d, None))
+
+
+def panel_s3(
+  law: OneStepSampler,
+  mixtures: Mapping[str, Sequence[InverseRosenblatt]],
+  constants: Mapping[str, ConstantCopula],
+  *,
+  x: torch.Tensor,
+  test_rows: np.ndarray,
+  stride: int = 7,
+  n_draws: int = 500,
+  n_truth: int = 20000,
+  seed: int = 0,
+) -> TauPanel:
+  """Panel (b): every estimator's tau on a series' test days.
+
+  The truth draws ``n_truth`` times on every test day, and the pair is its
+  most variable over them. Every mixture draws ``n_draws`` times on the
+  first test day and every ``stride``-th day after it, each draw read as
+  the one-step forecast of its day (:func:`~npcc.forecast_at`). Every day
+  draws from the same uniforms, the truth's and the mixtures' alike.
+
+  Parameters
+  ----------
+  law : OneStepSampler
+      The truth's one-step laws, row ``t`` the law of day ``t``.
+  mixtures : mapping of str to sequence of InverseRosenblatt
+      The fitted members of each mixture, by estimator name.
+  constants : mapping of str to ConstantCopula
+      The constant copulas, by estimator name; may be empty.
+  x : torch.Tensor, shape (T, p)
+      The covariates every regression conditions on, a row per day.
+  test_rows : numpy.ndarray of int
+      The test days' rows, consecutive.
+  stride : int, default=7
+      Draw the mixtures every ``stride``-th test day.
+  n_draws : int, default=500
+      Draws per day of each mixture.
+  n_truth : int, default=20000
+      Draws per day of the truth, and of each constant copula.
+  seed : int, default=0
+      Seeds every uniform.
+
+  Returns
+  -------
+  TauPanel
+      Panel ``b``; ``day`` counts test days from 0.
+
+  Raises
+  ------
+  ValueError
+      If ``stride`` is not positive.
+  """
+  if stride < 1:
+    raise ValueError(f"stride must be >= 1; got {stride}")
+  rows = np.asarray(test_rows, dtype=np.int64)
+  first = int(rows[0])
+  taus: list[np.ndarray] = []
+  d = 0
+  for t in rows:
+    # A fresh generator per day: every day reads the same uniforms.
+    generator = torch.Generator().manual_seed(seed)
+    drawn_truth = law.sample(generator, t=int(t), n=n_truth).numpy()
+    d = drawn_truth.shape[1]
+    taus.append(pair_taus(drawn_truth))
+  truth_taus = np.stack(taus)
+  index = choose_pair(truth_taus)
+  pair = pairs(d)[index]
+  label = _pair_label(pair, None)
+  records: list[dict[str, object]] = [
+    {
+      "estimator": "truth",
+      "pair": label,
+      "day": int(t) - first,
+      "tau": float(tau),
+      "n_draws": n_truth,
+      "units": 1,
+    }
+    for t, tau in zip(rows, truth_taus[:, index], strict=True)
+  ]
+  drawn = rows[(rows - first) % stride == 0]
+  at = torch.as_tensor(drawn)
+  levels = _uniforms(seed, 1, (n_draws, d))
+  choices = _uniforms(seed, 2, (n_draws,))
+  for name, members in mixtures.items():
+    draws = _point_draws(members, levels, choices, x[at], at, len(drawn))
+    for t, day in zip(drawn, draws, strict=True):
+      records.append(
+        {
+          "estimator": name,
+          "pair": label,
+          "day": int(t) - first,
+          "tau": kendall_tau(day[:, pair[0]], day[:, pair[1]]),
+          "n_draws": n_draws,
+          "units": 1,
+        }
+      )
+  records.extend(_constant_rows(constants, pair, label, n_truth, seed))
+  return TauPanel(_rows("b", records), pair, _pair_sd(truth_taus, d, None))
+
+
+def _months(issue: np.ndarray) -> np.ndarray:
+  """The calendar month of each issue, 1 to 12."""
+  months = np.asarray(issue).astype("datetime64[M]").astype(np.int64)
+  return months % 12 + 1
+
+
+def a1_day_taus(
+  draws: Mapping[str, np.ndarray],
+  issue: np.ndarray,
+  columns: tuple[int, int],
+) -> pd.DataFrame:
+  """One station's tau within each day, per arm.
+
+  Parameters
+  ----------
+  draws : mapping of str to numpy.ndarray, shape (n_issues, m, v)
+      Each arm's draws, ``m`` per issue, on any monotone scale.
+  issue : numpy.ndarray of datetime64, shape (n_issues,)
+      Each issue's time.
+  columns : tuple of int
+      The two variables' columns.
+
+  Returns
+  -------
+  pandas.DataFrame
+      ``arm``, ``issue``, ``month``, ``tau`` and ``n_draws``, one row per
+      arm and issue; each tau reads that issue's draws alone.
+  """
+  months = _months(issue)
+  records: list[dict[str, object]] = []
+  for arm, values in draws.items():
+    for i in range(values.shape[0]):
+      records.append(
+        {
+          "arm": arm,
+          "issue": issue[i],
+          "month": int(months[i]),
+          "tau": kendall_tau(
+            values[i, :, columns[0]], values[i, :, columns[1]]
+          ),
+          "n_draws": int(values.shape[1]),
+        }
+      )
+  return pd.DataFrame(records)
+
+
+def a1_pit_taus(
+  pits: np.ndarray,
+  issue: np.ndarray,
+  test: np.ndarray,
+  columns: tuple[int, int],
+) -> pd.DataFrame:
+  """One station's tau of its observed fitted PITs within each test month.
+
+  Parameters
+  ----------
+  pits : numpy.ndarray, shape (n_rows, 3)
+      The margins' PITs of the observations, NaN where none.
+  issue : numpy.ndarray of datetime64, shape (n_rows,)
+      Each row's issue time.
+  test : numpy.ndarray of bool, shape (n_rows,)
+      The test rows.
+  columns : tuple of int
+      The two variables' columns.
+
+  Returns
+  -------
+  pandas.DataFrame
+      ``month``, ``tau`` and ``days``, the test days of the month with both
+      PITs; a month with fewer than two such days has no row.
+  """
+  months = _months(issue)
+  a, b = pits[:, columns[0]], pits[:, columns[1]]
+  seen = np.asarray(test, dtype=bool) & np.isfinite(a) & np.isfinite(b)
+  records: list[dict[str, object]] = []
+  for month in np.unique(months[seen]):
+    rows = seen & (months == month)
+    if rows.sum() < 2:
+      continue
+    records.append(
+      {
+        "month": int(month),
+        "tau": kendall_tau(a[rows], b[rows]),
+        "days": int(rows.sum()),
+      }
+    )
+  return pd.DataFrame(records, columns=["month", "tau", "days"])
+
+
+def check_a1_summary(
+  summary: Path | None,
+  context_length: int,
+  constant_arms: Sequence[str] = CONSTANT_ARMS,
+) -> None:
+  """Refuse to read A1 at a context length its final summary does not allow.
+
+  A context length of :data:`A1_READ_BEFORE_RULES` may be read at any time.
+  Any other is read only once the final A1 summary exists: its
+  ``table_a1a`` must hold every length of :data:`A1_CONTEXT_LENGTHS` and,
+  at each, every arm of ``constant_arms``.
+
+  Parameters
+  ----------
+  summary : pathlib.Path, or None
+      The final A1 summary's folder, holding ``table_a1a.csv`` or
+      ``table_a1a.parquet``.
+  context_length : int
+      The context length to read.
+  constant_arms : sequence of str, default=CONSTANT_ARMS
+      The constant copulas' arm names in that table.
+
+  Raises
+  ------
+  ValueError
+      If the summary is missing or does not cover both context lengths and
+      the constant copulas.
+  """
+  if context_length in A1_READ_BEFORE_RULES:
+    return
+  if summary is None:
+    raise ValueError(
+      f"panel (c) at L = {context_length} must wait for the final A1 "
+      "summary, which covers both context lengths and the constant copulas; "
+      "got no summary. Pass its folder with --summary."
+    )
+  table: pd.DataFrame | None = None
+  for suffix, read in ((".csv", pd.read_csv), (".parquet", pd.read_parquet)):
+    path = summary / f"table_a1a{suffix}"
+    if path.exists():
+      table = read(path)
+      break
+  if table is None:
+    raise ValueError(
+      f"the A1 summary {summary} must hold table_a1a.csv or "
+      "table_a1a.parquet; it holds neither"
+    )
+  missing = [
+    (length, arm)
+    for length in A1_CONTEXT_LENGTHS
+    for arm in constant_arms
+    if not ((table["context_length"] == length) & (table["arm"] == arm)).any()
+  ]
+  if missing:
+    raise ValueError(
+      f"panel (c) at L = {context_length} must wait until the A1 summary "
+      f"covers both context lengths and the constant copulas; {summary} "
+      f"lacks (L, arm) = {missing}"
+    )
+
+
+def _a1_columns(names: Sequence[str]) -> tuple[int, int]:
+  """The columns of temperature and relative humidity among ``names``."""
+  listed = [str(n) for n in names]
+  return listed.index(TEMPERATURE), listed.index(RELATIVE_HUMIDITY)
+
+
+def panel_a1(
+  cell_dirs: Sequence[Path],
+  *,
+  context_length: int,
+  summary: Path | None = None,
+  constants_for: A1ConstantSource | None = None,
+  constant_arms: Sequence[str] = CONSTANT_ARMS,
+  n_constant: int = 20000,
+  seed: int = 0,
+) -> TauPanel:
+  """Panel (c): temperature and relative humidity by month, from A1's draws.
+
+  Each stored arm's tau is computed within a station and day
+  (:func:`a1_day_taus`), averaged over the days of each month within the
+  station, then over the stations. In place of a truth, the observed fitted
+  PITs' tau within each station and month (:func:`a1_pit_taus`), averaged
+  over the stations, as ``pits``. Each constant copula's tau is the mean
+  over the stations of its tau from ``n_constant`` draws.
+
+  Nothing is read before :func:`check_a1_summary` allows the context
+  length.
+
+  Parameters
+  ----------
+  cell_dirs : sequence of pathlib.Path
+      The application's finished cells at ``context_length``, one per
+      station, each holding ``draws.npz`` and ``predictions.npz``.
+  context_length : int
+      Their ``L``.
+  summary : pathlib.Path, or None, optional
+      The final A1 summary's folder; see :func:`check_a1_summary`.
+  constants_for : A1ConstantSource, or None, optional
+      Each cell's constant copulas; ``None`` leaves them out.
+  constant_arms : sequence of str, default=CONSTANT_ARMS
+      The constant copulas' names in the summary.
+  n_constant : int, default=20000
+      Draws of each constant copula, per station.
+  seed : int, default=0
+      Seeds the constant copulas' uniforms.
+
+  Returns
+  -------
+  TauPanel
+      Panel ``c``; ``units`` counts the stations each tau averages over.
+
+  Raises
+  ------
+  ValueError
+      If the summary does not allow the context length, there is no cell,
+      or a cell's folder name is not at ``context_length``.
+  """
+  check_a1_summary(summary, context_length, constant_arms)
+  if not cell_dirs:
+    raise ValueError("panel_a1 must be given at least one cell; got none")
+  suffix = f"_L{context_length}"
+  wrong = [p.name for p in cell_dirs if not p.name.endswith(suffix)]
+  if wrong:
+    raise ValueError(
+      f"panel_a1 at L = {context_length} must read cells named *{suffix}; "
+      f"got {wrong}"
+    )
+  station_draws: list[pd.DataFrame] = []
+  station_pits: list[pd.DataFrame] = []
+  constant_taus: dict[str, list[float]] = {}
+  pair = _a1_columns(MODELED)
+  for cell_dir in cell_dirs:
+    with np.load(cell_dir / "draws.npz", allow_pickle=False) as stored:
+      columns = _a1_columns(stored["variables"])
+      arms = {A1_ARMS[a]: stored[a] for a in A1_ARMS if a in stored.files}
+      days = a1_day_taus(arms, stored["issue"], columns)
+    monthly = days.groupby(["arm", "month"], as_index=False).agg(
+      tau=("tau", "mean"), n_draws=("n_draws", "first")
+    )
+    station_draws.append(monthly.assign(station=cell_dir.name))
+    with np.load(cell_dir / "predictions.npz", allow_pickle=False) as stored:
+      pits = a1_pit_taus(stored["pits"], stored["issue"], stored["test"], pair)
+    station_pits.append(pits.assign(station=cell_dir.name))
+    if constants_for is not None:
+      taus = _constant_taus(constants_for(cell_dir), pair, n_constant, seed)
+      for name, tau in taus.items():
+        constant_taus.setdefault(name, []).append(tau)
+  label = f"{TEMPERATURE}-{RELATIVE_HUMIDITY}"
+  records: list[dict[str, object]] = []
+  by_arm = pd.concat(station_draws, ignore_index=True)
+  for key, group in by_arm.groupby(["arm", "month"]):
+    arm, month = cast("tuple[str, int]", key)
+    records.append(
+      {
+        "estimator": arm,
+        "pair": label,
+        "month": int(month),
+        "tau": float(group["tau"].mean()),
+        "n_draws": int(group["n_draws"].iloc[0]),
+        "units": int(group["station"].nunique()),
+      }
+    )
+  by_pits = pd.concat(station_pits, ignore_index=True)
+  for month, group in by_pits.groupby("month"):
+    records.append(
+      {
+        "estimator": "pits",
+        "pair": label,
+        "month": int(cast("int", month)),
+        "tau": float(group["tau"].mean()),
+        "units": int(group["station"].nunique()),
+      }
+    )
+  for name, taus in constant_taus.items():
+    records.append(
+      {
+        "estimator": name,
+        "pair": label,
+        "tau": float(np.mean(taus)),
+        "n_draws": n_constant,
+        "units": len(taus),
+      }
+    )
+  return TauPanel(_rows("c", records), pair, pd.DataFrame())
+
+
+# -- command line -------------------------------------------------------------
+
+
+def _factory(spec: str | None) -> Callable[..., Mapping[str, ConstantCopula]]:
+  """The callable ``module:attribute`` names, or one giving no copula."""
+  if spec is None:
+    logger.warning("no --constants given: the constant copulas are left out")
+    return lambda *args: {}
+  module, _, attribute = spec.partition(":")
+  if not attribute:
+    raise ValueError(f"--constants must read module:attribute; got {spec!r}")
+  return getattr(importlib.import_module(module), attribute)
+
+
+def _fresh(out: Path) -> None:
+  if out.exists() and any(out.iterdir()):
+    raise ValueError(f"--out must be a new or empty folder; {out} holds files")
+  out.mkdir(parents=True, exist_ok=True)
+
+
+def _write(out: Path, panel: TauPanel, meta: dict[str, object]) -> None:
+  name = str(panel.frame["panel"].iloc[0])
+  panel.frame.to_csv(out / f"panel_{name}.csv", index=False)
+  if not panel.pair_sd.empty:
+    panel.pair_sd.to_csv(out / f"panel_{name}_pairs.csv", index=False)
+  record = {**meta, "pair": list(panel.pair), **code_provenance()}
+  (out / f"panel_{name}.json").write_text(json.dumps(record, indent=2))
+
+
+#: The stored steps a rebuild repeats, and those of a margins' refit.
+_REBUILD_STEPS = ("structure", "copula_fit", "copula_eval", "copula_eval_true")
+_MARGIN_STEPS = ("data", "margin_fit", "copula_data", "margin_eval")
+
+
+def _plan(
+  args: argparse.Namespace, cell_dir: Path, labels: Sequence[str]
+) -> list[str]:
+  """What a run would do, and its cost from the stored cell's timing.
+
+  The rebuild repeats the stored arms' fits and evaluations, and the
+  margins' fits where none are stored. A draw costs about what a member's
+  evaluation at one test point costs, so the draws are projected from the
+  stored evaluation at the true transforms, which reads every test point
+  as the figure's draws read theirs.
+  """
+  from npcc.experiments._study import read_table
+
+  timing = read_table(cell_dir / "timing", args.fmt)
+  n_test = len(read_table(cell_dir / "points", args.fmt))
+  stored = (cell_dir / "copula_data.npz").exists()
+  mine = timing["decomposition"].isin(labels)
+  steps = timing["step"].isin(_REBUILD_STEPS)
+  rebuild = float(timing.loc[mine & steps, "seconds"].sum())
+  margins = 0.0
+  if not stored:
+    margins = float(
+      timing.loc[timing["step"].isin(_MARGIN_STEPS), "seconds"].sum()
+    )
+  points = len(S_GRID) if args.study == "s1" else -(-365 // args.stride)
+  draws = 0.0
+  for label in labels:
+    evals = timing[mine & (timing["decomposition"] == label)]
+    evals = evals[evals["step"] == "copula_eval_true"]["seconds"]
+    if len(evals):
+      draws += float(evals.mean()) / n_test * points * args.n_draws
+  devices = sorted(set(timing["device_name"].dropna().astype(str)))
+  return [
+    f"  margins: {'stored' if stored else 'fitted again (checked)'}",
+    f"  stored on: {devices}",
+    f"  rebuild: {(margins + rebuild) / 60:.1f} min as stored",
+    f"  draws: about {draws / 60:.1f} min ({points} points x "
+    f"{args.n_draws} draws per mixture)",
+  ]
+
+
+def _rebuild(args: argparse.Namespace) -> RebuiltCell | None:
+  """Rebuild the chain and vine of ``--cell``, or plan it under --dry-run."""
+  from npcc.experiments.study import load_study
+  from npcc.experiments.study.runner import (
+    ArmSpec,
+    check_rebuildable,
+    rebuild_arms,
+  )
+
+  config = load_study(args.config)
+  specs = [ArmSpec.from_label(args.chain), ArmSpec.from_label(args.vine)]
+  if args.dry_run:
+    check_rebuildable(
+      config,
+      args.input,
+      args.cell,
+      specs,
+      base_seed=args.base_seed,
+      fmt=args.fmt,
+    )
+    labels = [spec.label for spec in specs]
+    print(f"study {config.name}, cell {args.cell}: rebuild {labels}")
+    for line in _plan(args, args.input / "cells" / args.cell, labels):
+      print(line)
+    return None
+  return rebuild_arms(
+    config,
+    args.input,
+    args.cell,
+    specs,
+    base_seed=args.base_seed,
+    device=args.device,
+    fmt=args.fmt,
+  )
+
+
+def _structures(rebuilt: RebuiltCell, label: str) -> list[RVineStructure]:
+  members = rebuilt.arms[label][0].members
+  return [m.structure for m in members if isinstance(m, RosenblattVinecop)]
+
+
+def _run_series(args: argparse.Namespace, out: Path) -> int:
+  rebuilt = _rebuild(args)
+  if rebuilt is None:
+    return 0
+  checks = rebuilt.checks()
+  (out / "checks.json").write_text(json.dumps(checks, indent=2, default=str))
+  if not rebuilt.passed:
+    logger.error(
+      "the rebuild fails the refit rule; see %s", out / "checks.json"
+    )
+    return 3
+  fitted = rebuilt.fitted
+  mixtures = {
+    "chain": rebuilt.arms[args.chain][0].members,
+    "vine": rebuilt.arms[args.vine][0].members,
+  }
+  start = time.perf_counter()
+  factory = _factory(args.constants)
+  meta: dict[str, object] = {
+    "cell": fitted.cell.key,
+    "chain": args.chain,
+    "vine": args.vine,
+    "margins": rebuilt.margins,
+    "device": str(fitted.device),
+    "seed": args.seed,
+    "n_draws": args.n_draws,
+    "n_truth": args.n_truth,
+    "constants": args.constants,
+  }
+  if args.study == "s1":
+    u_train = fitted.u.detach().cpu().numpy()
+    constants = factory(u_train, _structures(rebuilt, args.vine))
+    panel = panel_s1(
+      cast("TruthSampler", fitted.truth),
+      mixtures,
+      constants,
+      n_draws=args.n_draws,
+      n_truth=args.n_truth,
+      seed=args.seed,
+    )
+  else:
+    from npcc.experiments.dgps import SeasonalRegimeSeries
+
+    truth = cast("SeasonalRegimeSeries", fitted.truth)
+    rows = fitted.test_rows
+    if rows is None:
+      raise ValueError(f"cell {fitted.cell.key} must be a forecasting cell")
+    generator = torch.Generator().manual_seed(fitted.seeds["series"])
+    y, known = truth.simulate(int(fitted.y.shape[0]), generator)
+    if not torch.equal(y, fitted.y):
+      raise ValueError(
+        f"cell {fitted.cell.key} must simulate its series again; it differs"
+      )
+    first = int(rows[0])
+    u = fitted.u[:first].detach().cpu().numpy()
+    u_train = u[np.isfinite(u).all(axis=1)]
+    constants = factory(u_train, _structures(rebuilt, args.vine))
+    panel = panel_s3(
+      truth.one_step_law(y, known),
+      mixtures,
+      constants,
+      x=fitted.x,
+      test_rows=rows.numpy(),
+      stride=args.stride,
+      n_draws=args.n_draws,
+      n_truth=args.n_truth,
+      seed=args.seed,
+    )
+    meta["stride"] = args.stride
+  meta["draw_seconds"] = time.perf_counter() - start
+  _write(out, panel, meta)
+  return 0
+
+
+def _run_a1(args: argparse.Namespace, out: Path) -> int:
+  suffix = f"_L{args.context_length}"
+  # Nothing under a run is listed before the summary allows its L.
+  check_a1_summary(args.summary, args.context_length)
+  cells = sorted(
+    cell
+    for run in args.input
+    for cell in (run / "cells").glob(f"s*{suffix}")
+    if (cell / "DONE").exists()
+  )
+  source = _factory(args.constants) if args.constants else None
+  if args.dry_run:
+    print(f"A1 at L = {args.context_length}: {len(cells)} finished cells")
+    return 0
+  panel = panel_a1(
+    cells,
+    context_length=args.context_length,
+    summary=args.summary,
+    constants_for=source,
+    n_constant=args.n_truth,
+    seed=args.seed,
+  )
+  meta: dict[str, object] = {
+    "context_length": args.context_length,
+    "cells": [str(c) for c in cells],
+    "summary": None if args.summary is None else str(args.summary),
+    "constants": args.constants,
+  }
+  _write(out, panel, meta)
+  return 0
+
+
+def _parser() -> argparse.ArgumentParser:
+  parser = argparse.ArgumentParser(
+    prog="python -m npcc.experiments.tau_figure",
+    description="Write one panel of the figure of Kendall's tau against Z.",
+  )
+  sub = parser.add_subparsers(dest="study", required=True)
+  for name, draws, help_text in (
+    ("s1", 1000, "panel (a): an S1 cell along x = (1/2, s, s, 1/2)"),
+    ("s3", 500, "panel (b): an S3 cell on its test days"),
+  ):
+    p = sub.add_parser(name, help=help_text)
+    p.add_argument("--config", type=Path, required=True)
+    p.add_argument("--in", dest="input", type=Path, required=True)
+    p.add_argument("--cell", required=True, help="the cell's key")
+    p.add_argument("--chain", default="chain", help="the chain arm's label")
+    p.add_argument(
+      "--vine",
+      default="vine-folds10" if name == "s1" else "vine",
+      help="the vine arm's label",
+    )
+    p.add_argument("--n-draws", type=int, default=draws)
+    p.add_argument("--stride", type=int, default=7)
+    p.add_argument("--fmt", default="parquet", choices=("parquet", "csv"))
+  a1 = sub.add_parser("a1", help="panel (c): A1's stored draws by month")
+  a1.add_argument(
+    "--in", dest="input", type=Path, action="append", required=True
+  )
+  a1.add_argument("--context-length", type=int, required=True)
+  a1.add_argument("--summary", type=Path, default=None)
+  for p in sub.choices.values():
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--n-truth", type=int, default=20000)
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--base-seed", type=int, default=317)
+    p.add_argument("--device", default=None)
+    p.add_argument(
+      "--constants",
+      default=None,
+      metavar="MODULE:ATTRIBUTE",
+      help="the constant copulas' factory (S1, S3) or source (A1)",
+    )
+    p.add_argument(
+      "--dry-run",
+      action="store_true",
+      help="check the inputs and print the plan; fit and draw nothing",
+    )
+  return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+  """Write one panel from the command line.
+
+  Parameters
+  ----------
+  argv : list of str, optional
+      The arguments; ``None`` reads them from ``sys.argv``.
+
+  Returns
+  -------
+  int
+      The exit status: 3 when a rebuild fails the refit rule.
+  """
+  logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+  )
+  args = _parser().parse_args(argv)
+  out: Path = args.out
+  if not args.dry_run:
+    _fresh(out)
+  if args.study == "a1":
+    return _run_a1(args, out)
+  return _run_series(args, out)
+
+
+if __name__ == "__main__":
+  raise SystemExit(main())

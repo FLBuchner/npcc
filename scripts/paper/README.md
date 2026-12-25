@@ -1021,6 +1021,42 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   python $SRC/scripts/paper/a1_additions/check.py OUT/a1
   ```
 
+## Figure: Kendall's tau against Z (main text)
+
+The plan's "Figure: Kendall's tau against Z": for the truth, the chain, the
+one-direction vine and both constant copulas, the Kendall's tau of two
+variables given Z, from joint draws. `python -m npcc.experiments.tau_figure`
+writes one panel per call as a tidy `panel_<a|b|c>.csv` (panel, estimator,
+pair, z, day, month, tau, n_draws, units), beside `panel_<x>.json` (the
+pair, seeds, commit) and, in panels (a) and (b), `panel_<x>_pairs.csv`, the
+truth's standard deviation over the points of every pair, from which the
+pair shown is chosen. `scripts/paper/tau_figure/plot.py --a --b --c --out`
+draws the figure from the three tables. The constant copulas come through
+`--constants module:attribute` (a `ConstantFactory` in S1 and S3, an
+`A1ConstantSource` in A1); without it they are left out.
+
+- **(a)** `scripts/paper/tau_figure/s1_vm2.sh SRC OUT`, on
+  text-analytics-vm2, the card of the cell's vine, once the S1 loop has
+  released the GPU. It rebuilds the chain and `vine-folds10` of
+  `iid__vine-b30df83c.8e98e99c__d5__n1000__tabpfn-quantiles__pf5__r0` on
+  its stored transforms (`npcc.experiments.study.runner.rebuild_arms`,
+  which writes nothing into the run) and draws only if both rebuilt
+  mixtures' mean test log densities are within 0.001 of the stored ones
+  (`checks.json` holds both means and the largest change at a point).
+- **(b)** `sbatch scripts/paper/tau_figure/s3.sbatch SRC OUT COMMIT` on
+  Baobab, an RTX 3080 like the cell's chain and vine: series 3, TimesFM,
+  L = 730 of `$R/s3-d3-20261223-probit`. That cell stored no transforms, so
+  its margins are fitted again and must match the stored test log densities
+  within 0.001 on the mean, per margin and summed, before the chain and the
+  vine are rebuilt under the same check.
+- **(c)** `scripts/paper/tau_figure/a1.sh SRC OUT L [SUMMARY]`, CPU only,
+  from the draws `$R/a1-timesfm-20261224` stored. L = 365 runs at any time;
+  L = 730 is refused until the final A1 summary (its `table_a1a`) holds
+  both context lengths and both constant copulas.
+
+Every script takes `--dry-run`, which checks the inputs and prints the
+cost projected from the stored cell's timing, and fits nothing.
+
 ## Earlier results kept here
 
 - `summaries/qnorm_screen_2026-11-11/` (`pairs.csv`, `groups.csv`,
