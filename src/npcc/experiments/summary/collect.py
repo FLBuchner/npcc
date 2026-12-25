@@ -82,6 +82,12 @@ STUDY_TABLES: tuple[str, ...] = (
   "arms",
 )
 
+#: The row tables :func:`collect` chooses a study's cells by: ``cells`` for
+#: the replicates, ``scores`` and ``arms`` for an adopted training. The
+#: others decide no cell's copy, so a caller that needs the choice alone
+#: reads these, and keeps the cells the full tables give.
+SELECTION_TABLES: tuple[str, ...] = ("cells", "scores", "arms")
+
 #: The decompositions a study may adopt a training of.
 ADOPTABLE: tuple[str, ...] = ("vine", "svine")
 

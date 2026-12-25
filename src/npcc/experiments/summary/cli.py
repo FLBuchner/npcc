@@ -7,6 +7,12 @@ against the study's configurations where they are given, and a
 ``manifest.json`` naming the inputs. It runs on a CPU and on a partial set
 of cells, and every entry says how many units it holds, so it can be run as
 often as cells finish.
+
+``--pseudo-obs`` writes, in place of the tables, each cell's
+pseudo-observations under ``OUT``
+(:func:`~npcc.experiments.summary.pseudo_obs.write_pseudo_obs`): the cells
+are chosen by the same ``--in``, ``--supersede``, ``--adopt`` and
+``--reps``, so each is read from the copy whose scores the summary reports.
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ from npcc.experiments.study.cli import parse_reps
 from npcc.experiments.study.config import load_study
 from npcc.experiments.summary.application import A1_TABLES, a1_tables
 from npcc.experiments.summary.collect import (
+  SELECTION_TABLES,
   STUDY_TABLES,
   Adopted,
   Collected,
@@ -32,6 +39,7 @@ from npcc.experiments.summary.collect import (
   collect,
   pending_arms,
 )
+from npcc.experiments.summary.pseudo_obs import write_pseudo_obs
 from npcc.experiments.summary.sanity import CHECK_AXES, check_cells
 from npcc.experiments.summary.simulation import (
   cell_costs,
@@ -321,6 +329,23 @@ def main(argv: list[str] | None = None) -> int:
       "both one-direction tables. Each key is recorded in the manifest."
     ),
   )
+  parser.add_argument(
+    "--pseudo-obs",
+    action="store_true",
+    help=(
+      "Write each cell's pseudo-observations -- training, test and true "
+      "test transforms -- under --out instead of the tables, from the cells "
+      "the same --in, --supersede, --adopt and --reps choose. Needs every "
+      "part's --config; fits nothing. Exits with an error if a cell's truth "
+      "drawn again differs from the stored one."
+    ),
+  )
+  parser.add_argument(
+    "--base-seed",
+    type=int,
+    default=317,
+    help="With --pseudo-obs: the runs' base seed (default 317).",
+  )
   parser.add_argument("--format", dest="fmt", default="parquet")
   parser.add_argument(
     "--log-level",
@@ -341,10 +366,16 @@ def main(argv: list[str] | None = None) -> int:
   application = args.study == "a1"
   if application and args.reps is not None:
     parser.error("--reps must be left out for a1, whose units are stations")
+  if args.pseudo_obs and (application or not args.configs):
+    parser.error("--pseudo-obs needs a simulation study and its --config")
+  if args.pseudo_obs:
+    tables_read = SELECTION_TABLES
+  else:
+    tables_read = A1_TABLES if application else STUDY_TABLES
   try:
     collected = collect(
       inputs,
-      A1_TABLES if application else STUDY_TABLES,
+      tables_read,
       args.fmt,
       labels,
       arms=args.arms,
@@ -361,6 +392,29 @@ def main(argv: list[str] | None = None) -> int:
     len(collected.sources),
     len(inputs),
   )
+  if args.pseudo_obs:
+    checks = write_pseudo_obs(
+      collected,
+      [load_study(path) for path in args.configs],
+      args.out,
+      base_seed=args.base_seed,
+    )
+    failed = checks[checks["status"] == "fail"]
+    logger.info(
+      "Pseudo-observations of %d cells under %s: %s",
+      len(checks),
+      args.out,
+      checks["status"].value_counts().to_dict(),
+    )
+    if not failed.empty:
+      logger.error(
+        "%d cells failed their check, listed in %s: %s",
+        len(failed),
+        args.out / "pseudo_obs_check.csv",
+        ", ".join(failed["cell"].astype(str)),
+      )
+      return 1
+    return 0
   if args.allow_partial_s1 and args.study != "s4":
     parser.error("--allow-partial-s1 is for s4 alone")
   if args.accept_refits and args.study != "s1":

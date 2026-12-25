@@ -237,6 +237,57 @@ npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
   DGP x n, with `diff_mean` and `diff_se` against the TLL vine on the same
   backend's transforms; `chain_vine*.csv` and `mass.csv` as above.
 
+## Pseudo-observations for the constant copulas (S1, S2)
+
+The constant copulas are fitted on the training transforms the other
+copula estimators of a cell got, and evaluated at the cell's test
+transforms, the margins' and the truth's. `npcc-summary <study> --pseudo-obs`
+writes all three for every cell the study's summary reads, into a root of
+its own: the same `--in`, `--supersede`, `--adopt` and `--config`, so each
+cell comes from the copy whose scores are reported (the rerun's, where
+one supersedes the first run). It fits nothing and runs on a CPU. The
+training and test transforms are the cell's `copula_data.npz`; the true
+test transforms are drawn again from the cell's seeds, and checked against
+the truth's log densities the cell stored. A cell without
+`copula_data.npz` is listed as `unstored`, and one whose check fails is
+written under `failed/`, never under `cells/`, and the command exits with
+an error. Run it again into the same root once a rerun has finished.
+`tests/experiments/test_pseudo_obs.py` checks that these commands read the
+summaries' inputs:
+
+```bash
+npcc-summary s1 --pseudo-obs --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
+  --in $R/s1-vm2moved-nori-d10 --in $R/s1-vm2-folds10-rerun \
+  --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+  --adopt vine-folds10 --adopt 20=vine-folds20 --out $R/pseudo-obs-20261225/s1 \
+  --config configs/study_s1_tabicl.toml --config configs/study_s1_d20.toml \
+  --config configs/study_s1_tabpfn_nori.toml
+npcc-summary s2 --pseudo-obs --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
+  --supersede $R/s2-8192=$R/s2-8192-folds10-rerun --adopt vine-folds10 \
+  --out $R/pseudo-obs-20261225/s2 \
+  --config configs/study_s2_tabicl.toml --config configs/study_s2_tabpfn_nori.toml
+```
+
+- `<root>/cells/<key>/pseudo_obs.npz`: `train`, `(n, d)`, the cell's
+  out-of-fold training transforms exactly as every copula estimator got
+  them; `test` and `test_true`, `(8192, d)`, the margins' and the truth's
+  transforms of the test points; `meta`, JSON, with the run folder the cell
+  was read from, the commit and device of its margins, `pit_folds` and
+  `clip`. Every value is stored as the estimators got it, already clamped
+  into `[1e-10, 1 - 1e-10]` by the runner (`clip`), so clamping there again
+  changes nothing.
+- `<root>/pseudo_obs_check.csv`: one row per cell, `status` (`pass`,
+  `fail`, `unstored`), and the largest differences between the truth drawn
+  again and the stored one (`true_copula_logpdf_diff`, `true_logpdf_diff`,
+  `x_diff`), and between `test` and the stored `u_<j>` where the cell has
+  them (`u_test_diff`); a cell passes when each is at most 1e-8.
+  `pseudo_obs_check.json` counts the cells per status.
+
+A forecasting cell (S3) is read the same way; its `train` holds the days
+before the test year with all `d` transforms, after the margins' warm-up.
+
 ## S3, forecasting (main text, Section 3)
 
 Cells: `$R/s3-d3-20261223-probit` (d = 3) and `$R/s3-d5-20261224-probit`
