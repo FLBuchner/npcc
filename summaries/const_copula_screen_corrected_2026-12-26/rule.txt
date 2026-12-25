@@ -1,0 +1,5 @@
+fits 48, truths 30
+rule 1: estimate (aic5 - bb_aic5) 0.000754, se 0.000928; the BB families stay only if the estimate > 2 se (0.001856)
+rule 1 decision: leave the BB families out
+rule 2 on that list: estimate (bic5 - aic5) 0.005941, se 0.002563; bic if estimate < -2 se (-0.005127)
+rule 2 decision: aic

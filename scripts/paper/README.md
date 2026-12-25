@@ -901,6 +901,60 @@ does not bear on the rule. `SELECTION_CRITERION = "aic"` in
 pyvinecopulib's default can change it. The per-truth differences are also
 in `scripts/paper/const_copula_screen/truths.csv`.
 
+**The corrected evaluation (2026-12-26).** The first S1 pass
+(`$R/constant-20261225`, job 15430491) gave the constant vine non-finite
+log densities in a quarter of the cells. Every one was NaN. All came from
+pyvinecopulib 1.0.0's BB1, rotated by 270 degrees, with its first
+parameter at about 0, at arguments inside `[1e-6, 1 - 1e-6]`. Its density
+there is NaN, and `Bicop.select` skips a point whose density is NaN, so
+the broken family won the selection. Experiments found more such cases in
+BB1, BB6, BB7 and BB8: NaN, a density at the floor of `float64`, wrong
+finite values, and a BB8 h-function of 1 where the exact one is `1e-5`.
+`reproducer.py` prints each case beside its exact value (`exact_bb.py`,
+300-digit arithmetic), for upstream. That pass is superseded and is not
+read.
+
+The coordinator fixed the rules before the corrected screen ran:
+1. The four BB families leave the candidates in every study, unless the
+   averaged constant vine without them is worse by more than 2 SE than
+   with them, under AIC.
+2. Then AIC against BIC on the remaining list, by the plan's rule.
+
+`screen_corrected.py` draws the screen's 30 truths (48 fits) again and
+fits and evaluates every vine with `TreeVine`. "With the BB families"
+means pyvinecopulib's fits as they are, with a BB pair's library value
+replaced by its exact one wherever the library's is broken: a density
+that is not finite or at the floor, or an h-function that is not finite
+or at 0 or 1. `rule_corrected.py` applies both rules (job 15430883, 16
+CPUs, 11 min):
+- **Rule 1, BB out.** Without minus with = +0.0008, SE 0.0009, against a
+  threshold of +0.0019.
+- **Rule 2, AIC.** BIC - AIC = +0.0059, SE 0.0026, against a threshold of
+  -0.0051.
+- **Counts.**
+  - Without the BB families: no training or test point has a pair log
+    density that is not finite or at the floor.
+  - With them: one NaN training row (one fit). The AIC fits hold 824 BB
+    pairs (46 of 48 fits), the BIC fits 241 (37 fits). One h-function value
+    was replaced, and it was wrong, in one AIC fit; no density was.
+  - A finite library value away from the floor was kept, so a wrong one is
+    not counted.
+
+`summaries/const_copula_screen_corrected_2026-12-26/` holds:
+- `fits.csv`, `truths.csv` (per truth, both differences), `strata.csv`,
+  `groups.csv`, `counts.csv`, `rule.txt`;
+- `pairs_parametric.csv`: the distinct parametric pair copulas of the
+  final list's AIC and BIC fits;
+- `pairs_parametric_aic.csv`: the AIC fits' alone, for the exact-density
+  check;
+- `COMMIT`.
+
+```bash
+CUDA_VISIBLE_DEVICES="" python scripts/paper/const_copula_screen/screen_corrected.py SCREEN 16
+python scripts/paper/const_copula_screen/rule_corrected.py SCREEN summaries/const_copula_screen_corrected_2026-12-26
+python scripts/paper/const_copula_screen/reproducer.py
+```
+
 `summaries/const_copula_screen_2026-12-25/` holds:
 - `fits.csv`: one row per fit;
 - `truths.csv`, `strata.csv`, `groups.csv`: the 14 groups, with each group's
@@ -970,6 +1024,9 @@ The jobs, in `scripts/paper/constant_copulas/`:
   folders do, as in the pseudo-observations job: before vm2's copies
   reach Baobab, the job reads Baobab's folders alone instead of failing
   (job 15430484 failed so; 15430491 ran guarded).
+  After the corrected evaluation, the pass is run again in full into
+  `$R/constant-20261226` (S1 at d = 5 and 10, and S2), at the commit that
+  holds it; `$R/constant-20261225` is superseded and not read.
 - `s1_vm2.sh OUT EXCLUDED`: vm2's S1 cells on vm2, inside the agents'
   slice, with the true transforms drawn again from
   `configs/study_s1_tabpfn_nori.toml`. `EXCLUDED` lists the keys Baobab

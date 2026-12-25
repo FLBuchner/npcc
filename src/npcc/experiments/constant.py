@@ -113,11 +113,13 @@ CRITERIA: tuple[str, ...] = ("bic", "aic")
 #: The criterion every study's constant vine is fitted with, fixed by the
 #: rule of the experiment plan (npcc-paper PR #8 at 6eeb750, "Constant
 #: copulas"): BIC only if its divergence is below AIC's by more than two SE
-#: on the screen's 30 truths, AIC otherwise. The rerun gave BIC - AIC =
-#: +0.0043 (SE 0.0027): AIC. ``scripts/paper/const_copula_screen/rule.py``
-#: computes it, and ``summaries/const_copula_screen_2026-12-25/rule.txt``
-#: records it. Written out here so that no change of pyvinecopulib's default
-#: can change it.
+#: on the screen's 30 truths, AIC otherwise. On the corrected evaluation
+#: (:class:`TreeVine`, :data:`FAMILIES`) the screen gave BIC - AIC =
+#: +0.0059 (SE 0.0026): AIC.
+#: ``scripts/paper/const_copula_screen/rule_corrected.py`` computes it, and
+#: ``summaries/const_copula_screen_corrected_2026-12-26/rule.txt`` records
+#: it. Written out here so that no change of pyvinecopulib's default can
+#: change it.
 SELECTION_CRITERION = "aic"
 #: How far inside the unit interval every argument is kept: the clamp of
 #: the chain's and the vine's pair copulas, their controls' default.
@@ -125,7 +127,10 @@ EPS: float = FitControlsRosenblattBicop.eps
 _F = pv.BicopFamily
 #: The families left out of pyvinecopulib's default set: their densities or
 #: h-functions are wrong inside ``[EPS, 1 - EPS]`` in pyvinecopulib 1.0.0
-#: (``scripts/paper/const_copula_screen/reproducer.py``).
+#: (``scripts/paper/const_copula_screen/reproducer.py``). Leaving them out
+#: costs the averaged vine 0.0008 (SE 0.0009) of divergence on the screen's
+#: 30 truths, within the two SE the coordinator's rule allowed
+#: (``summaries/const_copula_screen_corrected_2026-12-26/rule.txt``).
 EXCLUDED_FAMILIES: tuple[pv.BicopFamily, ...] = (_F.bb1, _F.bb6, _F.bb7, _F.bb8)
 #: The constant vine's candidate families: pyvinecopulib 1.0.0's default set
 #: without :data:`EXCLUDED_FAMILIES`, written out so that no change of the
