@@ -281,7 +281,7 @@ def test_s5_reads_the_vine_trained_by_d(tmp_path: Path) -> None:
   runs, out = tmp_path / "R", tmp_path / "s5"
   for d, vine in ((5, "vine-folds10"), (20, "vine-folds20")):
     write_cell(
-      runs / "s5",
+      runs / "s5-6e1ffd2",
       {**_arms("chain", value=0.5), **_arms(vine)},
       d=d,
       n=1000,
