@@ -149,16 +149,15 @@ def test_train_is_what_every_copula_estimator_received(
   seen: list[np.ndarray] = []
   truths: list[np.ndarray] = []
 
-  def spy(cls: type, data: torch.Tensor, *args: Any, **kw: Any) -> Any:
-    seen.append(data.detach().cpu().numpy().copy())
-    return fits[cls](cls, data, *args, **kw)
+  def spying(fit: Any) -> Any:
+    def spy(self: object, data: torch.Tensor, *args: Any, **kw: Any) -> Any:
+      seen.append(data.detach().cpu().numpy().copy())
+      return fit(self, data, *args, **kw)
 
-  fits = {
-    RosenblattChaincop: RosenblattChaincop.fit,
-    RosenblattVinecop: RosenblattVinecop.fit,
-  }
-  monkeypatch.setattr(RosenblattChaincop, "fit", spy)
-  monkeypatch.setattr(RosenblattVinecop, "fit", spy)
+    return spy
+
+  for cls in (RosenblattChaincop, RosenblattVinecop):
+    monkeypatch.setattr(cls, "fit", spying(cls.fit))
   from_data = pv.Vinecop.from_data
 
   def tll(data: np.ndarray, *args: Any, **kw: Any) -> Any:
