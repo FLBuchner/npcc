@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pyvinecopulib as pv
@@ -154,7 +154,7 @@ def structure_from_json(text: str) -> pv.RVineStructure:
       The structure.
   """
   matrix = np.asarray(json.loads(text), dtype=np.uint64)
-  return cast("pv.RVineStructure", pv.RVineStructure.from_matrix(matrix))
+  return pv.RVineStructure.from_matrix(matrix)
 
 
 def log_mean_exp(member_logs: np.ndarray) -> np.ndarray:

@@ -67,6 +67,7 @@ __all__ = [
   "rescore_draws",
   "same_margins",
   "summarize_rescored",
+  "triple_scores",
 ]
 
 #: The column, and the table-name part, marking a summary added to A1 after
@@ -160,13 +161,29 @@ def same_margins(ranked: np.ndarray, margins: np.ndarray) -> np.ndarray:
   return out
 
 
-def _triple_scores(
+def triple_scores(
   triple: np.ndarray,
   observed: np.ndarray,
   mean: np.ndarray,
   scale: np.ndarray,
 ) -> dict[str, np.ndarray]:
-  """Every rescored column of one arm's draws of (T, RH, p)."""
+  """Every rescored column of one arm's draws of (T, RH, p).
+
+  Parameters
+  ----------
+  triple : numpy.ndarray, shape (n, m, 3)
+      The draws of T, RH and p.
+  observed : numpy.ndarray, shape (n, 5)
+      The observations, in the order of
+      :data:`~npcc.experiments.application.scores.VARIABLES`.
+  mean, scale : numpy.ndarray, shape (3,)
+      The training mean and standard deviation of T, RH and p.
+
+  Returns
+  -------
+  dict of str to numpy.ndarray, shape (n,)
+      The columns :func:`rescore_draws` describes.
+  """
   measured = len(MODELED)
   y = observed[:, :measured]
   x, seen = triple / scale, y / scale
@@ -261,7 +278,7 @@ def rescore_draws(
     for arm, triple in triples.items():
       if margins == INDEPENDENCE and arm != INDEPENDENCE:
         triple = same_margins(triple, reference)
-      frame = pd.DataFrame(_triple_scores(triple, observed, mean, scale))
+      frame = pd.DataFrame(triple_scores(triple, observed, mean, scale))
       frame.insert(0, "margins", margins)
       frame.insert(0, "arm", arm)
       frames.append(frame)

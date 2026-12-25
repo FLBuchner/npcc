@@ -21,6 +21,7 @@ from npcc import RosenblattMixture, RosenblattVinecop, forecast_at
 from npcc.core import registry
 from npcc.core.mixture import _structure_key
 from npcc.experiments.application import cli
+from npcc.experiments.application import constant as app_constant
 from npcc.experiments.application.config import load_config
 from npcc.experiments.application.data import load_station, write_synthetic
 from npcc.experiments.application.derived import (
@@ -48,8 +49,10 @@ from npcc.experiments.application.scores import (
   CENTERED,
   CHAIN_PAIRED,
   DRAW_PAIRED,
+  crps_column,
   score_draws,
 )
+from npcc.experiments.application.scores import INDEPENDENCE as INDEPENDENCE_ARM
 from npcc.experiments.application.series import (
   DERIVED,
   HUMIDITY_CAP,
@@ -58,6 +61,7 @@ from npcc.experiments.application.series import (
   cap_humidity,
   daily_series,
 )
+from npcc.experiments.constant import GaussianCopula
 from npcc.experiments.scores import joint_nll
 from npcc.experiments.study import runner as study_runner
 from npcc.experiments.study._recal import RecalibratedIndependence
@@ -1102,3 +1106,172 @@ def test_a_summary_with_recal_missing_in_one_cell_is_refused(
   assert not out.exists()
   _run(config, "--context-lengths", "8", "--add-arm", RECAL)
   assert _ready(config, run) == 0
+
+
+# The constant copulas, added to finished cells from their stored arrays.
+
+
+def _constant(config: Path, run: Path, *extra: str) -> Path:
+  out = config.parent / "constant"
+  argv = ["constant", "--config", str(config), "--run", str(run)]
+  assert cli.main([*argv, "--out", str(out), *extra]) == 0
+  return out
+
+
+def test_the_rebuilt_read_out_is_the_margins_quantile_function(
+  fitted: tuple[DailySeries, Margins, dict[str, RosenblattMixture]],
+) -> None:
+  """The table rebuilt from the stored quantiles must invert as the margin.
+
+  The constant copulas' draws go through it in place of the fitted margins,
+  which the cells did not keep; a table that interpolated the stored
+  levels, or smoothed or floored the stored knots again, would give the
+  constant arms other margins than the arms they are compared with, tails
+  first.
+  """
+  series, margins, _ = fitted
+  rows = scored_issues(series)
+  tests = np.flatnonzero(series.test)
+  rng = np.random.default_rng(5)
+  uniforms = rng.uniform(1e-7, 1.0 - 1e-7, size=(len(rows), 9, 3))
+  uniforms[:, 0] = [1e-7, 0.5, 1.0 - 1e-7]
+  uniforms[:, 1] = [0.03, 0.1, 0.9]
+  knots = app_constant.knot_levels(series.cfg, series.context_length)
+  rebuilt = app_constant.margin_quantiles(
+    margins.quantiles[np.searchsorted(tests, rows)], knots
+  )
+  expected = inverse_margins(series, margins, uniforms, rows, "cpu")[..., :3]
+  np.testing.assert_allclose(rebuilt.icdf(uniforms), expected, rtol=1e-9)
+
+
+def test_the_constant_copulas_are_added_to_finished_cells(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """The constant arms must be scored as the others, outside the run folder.
+
+  Their log score is the copula at the stored PITs plus the stored margins'
+  log densities; their tables carry the criterion, ``L`` and the mark of a
+  table added after the L = 365 results, and the run folder must not
+  change by a byte.
+  """
+  del calls
+  run = _run(config)
+  before = _snapshot(run)
+  out = _constant(config, run, "--require-complete", "--criterion", "bic")
+  assert _snapshot(run) == before
+  record = json.loads((out / "constant.json").read_text())
+  assert record["criterion"] == "bic"
+  checks = pd.read_parquet(out / "constant_checks.parquet")
+  assert len(checks) == 2
+  assert (checks["quantile_max_rel_diff"] <= 1e-9).all()
+  assert (checks["independence_draw_max_excess"] <= 0.0).all()
+  logs = pd.read_parquet(out / "constant_log_scores.parquet")
+  names = {"constant-mixture", "constant-gaussian", "constant-tll-vine"}
+  assert set(logs["arm"]) == names
+  assert len(logs) == 2 * _N_TEST * len(names)
+  for length, group in logs.groupby("context_length"):
+    with np.load(run / "cells" / f"s000_L{length}" / "predictions.npz") as a:
+      margin = a["logpdf"][a["test"]].sum(axis=1)
+    for _, arm in group.groupby("arm"):
+      np.testing.assert_allclose(
+        arm["joint_nll"], -(arm["copula_logpdf"].to_numpy() + margin)
+      )
+  draws = pd.read_parquet(out / "constant_draw_scores.parquet")
+  sampled = {"constant-mixture", "constant-gaussian", *SAMPLED}
+  for margins in ("own", "independence"):
+    rows = draws[draws["margins"] == margins]
+    assert set(rows["arm"]) == sampled
+    assert rows.groupby("arm").size().eq(2 * _N_SCORED).all()
+  paired = pd.read_parquet(
+    out / "summary_added_after_l365_constant_paired.parquet"
+  )
+  assert paired["added_after_l365"].all()
+  assert set(paired["context_length"]) == {6, 8}
+  main = paired[paired["subtrahend"] == "chain-mixture"]
+  assert set(main["minuend"]) == names
+  assert {"joint_nll", "energy", CENTERED} <= set(main["score"])
+  for name in ("station_scores", "checks"):
+    table = pd.read_parquet(
+      out / f"summary_added_after_l365_constant_{name}.parquet"
+    )
+    assert table["added_after_l365"].all()
+
+
+def test_the_constant_draws_come_from_the_common_random_numbers(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """A constant arm's draws must be the shared uniforms through its sampler.
+
+  Draws from fresh random numbers, or from the uniforms of another day,
+  would compare the constant copula with the other arms on other scenarios,
+  and the paired differences would carry the sampling noise the shared
+  numbers remove.
+  """
+  del calls
+  run = _run(config, "--context-lengths", "8")
+  cfg = load_config(config)
+  cell = Cell(0, 8)
+  series = load_series(cfg, cell)
+  knots = app_constant.knot_levels(cfg, 8)
+  done = app_constant.constant_cell(
+    cfg, cell, run / "cells" / cell.key, "parquet", criterion="bic", knots=knots
+  )
+  with np.load(run / "cells" / cell.key / "predictions.npz") as stored:
+    pits, quantiles = stored["pits"], stored["quantiles"]
+  rows = scored_issues(series)
+  tests = np.flatnonzero(series.test)
+  train = copula_data(pits)[series.training_rows()]
+  _, levels = common_uniforms(series, rows)
+  n, m, d = levels.shape
+  copula = GaussianCopula.from_data(train)
+  uniforms = copula.inverse_rosenblatt(levels.reshape(-1, d)).reshape(n, m, d)
+  measured = app_constant.margin_quantiles(
+    quantiles[np.searchsorted(tests, rows)], knots
+  ).icdf(uniforms)
+  full = np.concatenate([measured, derive(measured, MODELED, DERIVED)], -1)
+  scale = np.nanstd(series.y[series.training_rows()], axis=0)
+  expected = score_draws(series.y[rows], full, scale)
+  got = done.draw_scores[
+    (done.draw_scores["arm"] == "constant-gaussian")
+    & (done.draw_scores["margins"] == "own")
+  ]
+  for column in ("energy", "variogram", crps_column(DERIVED[0])):
+    np.testing.assert_allclose(got[column], expected[column], rtol=1e-12)
+  again = app_constant.constant_cell(
+    cfg, cell, run / "cells" / cell.key, "parquet", criterion="bic", knots=knots
+  )
+  pd.testing.assert_frame_equal(again.draw_scores, done.draw_scores)
+
+
+@pytest.mark.parametrize("broken", ["quantiles", "independence"])
+def test_a_failed_check_stops_the_constant_stage(
+  config: Path, calls: list[tuple[int, int, int]], broken: str
+) -> None:
+  """A rebuilt read-out that misses a stored value must refuse the cell.
+
+  Either check failing means the constant arms' margins are not the cell's,
+  and their draw scores would be compared with the other arms' on other
+  margins; nothing may be scored.
+  """
+  del calls
+  run = _run(config, "--context-lengths", "8")
+  cfg = load_config(config)
+  cell = Cell(0, 8)
+  folder = run / "cells" / cell.key
+  if broken == "quantiles":
+    with np.load(folder / "predictions.npz") as stored:
+      arrays = dict(stored)
+    arrays["quantiles"][0, 50, 0] += 0.5
+    np.savez(folder / "predictions.npz", **arrays)
+    match = "stored quantiles"
+  else:
+    with np.load(folder / "draws.npz") as stored:
+      arrays = dict(stored)
+    arrays[INDEPENDENCE_ARM][0, 0, 1] += 1.0
+    np.savez(folder / "draws.npz", **arrays)
+    match = "stored draws"
+  knots = app_constant.knot_levels(cfg, 8)
+  with pytest.raises(ValueError, match=match):
+    app_constant.constant_cell(
+      cfg, cell, folder, "parquet", criterion="bic", knots=knots
+    )

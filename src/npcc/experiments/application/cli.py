@@ -32,6 +32,15 @@ in ``RUN``, never computes a cell done in ``OUT`` again, and ``--shard``
 splits the cells. ``collect --onedir OUT`` then gives the vine arms the
 one-direction log scores, the averaged vine's going to ``*-averaged`` arms.
 
+``constant --run RUN --out OUT`` adds the constant copulas to the finished
+cells of a selection, from the arrays they stored, on a CPU
+(:mod:`npcc.experiments.application.constant`), and writes their tables and
+summaries into ``OUT``, writing nothing in ``RUN``; ``--criterion`` is the
+vine's selection criterion, recorded in ``OUT/constant.json``, and
+``--knots`` the margins' knot levels where the backend's package is not
+installed. With ``--require-complete`` it refuses, before any fit, unless
+every selected cell is finished.
+
 ``ready --run RUN`` computes nothing: it checks the run's signature against
 the configuration and counts, per context length, the selected cells that
 are finished and hold every added arm, and exits with status 1 unless all
@@ -48,6 +57,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+import numpy as np
+
 from npcc.experiments._study import (
   _shard,
   code_provenance,
@@ -56,6 +67,10 @@ from npcc.experiments._study import (
   write_tables,
 )
 from npcc.experiments.application.config import load_config
+from npcc.experiments.application.constant import (
+  constant_cells,
+  summarize_constant,
+)
 from npcc.experiments.application.data import fetch_data
 from npcc.experiments.application.onedir import (
   add_onedir,
@@ -79,6 +94,7 @@ from npcc.experiments.application.runner import (
   summarize_timing,
 )
 from npcc.experiments.application.scores import summarize, summarize_recal
+from npcc.experiments.constant import CRITERIA, SELECTION_CRITERION
 
 if TYPE_CHECKING:
   from collections.abc import Sequence
@@ -132,7 +148,10 @@ def build_parser() -> argparse.ArgumentParser:
     "onedir",
     help="write the one-direction vine's log scores of a run's cells elsewhere",
   )
-  for sub in (fetch, check, run, gather, ready, onedir):
+  constant = stages.add_parser(
+    "constant", help="add the constant copulas to a run's finished cells"
+  )
+  for sub in (fetch, check, run, gather, ready, onedir, constant):
     sub.add_argument(
       "--config", required=True, type=Path, help="The application TOML."
     )
@@ -146,7 +165,7 @@ def build_parser() -> argparse.ArgumentParser:
     action="store_true",
     help="Check the files already in the data folder; download nothing.",
   )
-  for sub in (check, run, gather, ready, onedir):
+  for sub in (check, run, gather, ready, onedir, constant):
     sub.add_argument(
       "--backend",
       default=None,
@@ -165,7 +184,7 @@ def build_parser() -> argparse.ArgumentParser:
       help="Context lengths L, over the configured ones.",
     )
   run.add_argument("--out", required=True, type=Path, help="The run folder.")
-  for sub in (gather, ready, onedir):
+  for sub in (gather, ready, onedir, constant):
     sub.add_argument(
       "--run",
       dest="run_dir",
@@ -208,6 +227,43 @@ def build_parser() -> argparse.ArgumentParser:
     required=True,
     type=Path,
     help="The folder the one-direction cells go to, outside the run folder.",
+  )
+  constant.add_argument(
+    "--out",
+    required=True,
+    type=Path,
+    help="The folder the tables go to, outside the run folder.",
+  )
+  constant.add_argument(
+    "--require-complete",
+    action="store_true",
+    help="Refuse, before any fit, unless every selected cell is finished.",
+  )
+  constant.add_argument(
+    "--criterion",
+    default=SELECTION_CRITERION,
+    choices=[*CRITERIA, "none"],
+    help=(
+      "The constant vine's selection criterion; 'none' fits the Gaussian "
+      f"copula and the TLL vine alone. Default: {SELECTION_CRITERION}."
+    ),
+  )
+  constant.add_argument(
+    "--knots",
+    nargs="+",
+    type=float,
+    default=None,
+    help=(
+      "The margins' quantile-table knot levels, such as TimesFM's 0.1 ... "
+      "0.9; by default the backend's own, which needs its package. A wrong "
+      "one fails the check against the stored quantiles."
+    ),
+  )
+  constant.add_argument(
+    "--workers",
+    type=int,
+    default=1,
+    help="Cells computed at once, one process each.",
   )
   for sub in (run, onedir):
     sub.add_argument(
@@ -310,6 +366,8 @@ def main(argv: list[str] | None = None) -> int:
     return _ready(args, cfg, stations)
   if args.stage == "onedir":
     return _onedir(args, cfg, stations)
+  if args.stage == "constant":
+    return _constant(args, cfg, stations)
   args.base_seed = cfg.base_seed
   run = start(args)
   if args.add_arm:
@@ -494,6 +552,65 @@ def _onedir(
   run = start(args)
   computed = add_onedir(cfg, args.run_dir.resolve(), run, stations=stations)
   logger.info("Computed %d one-direction cells into %s", computed, run.out)
+  return 0
+
+
+def _constant(
+  args: argparse.Namespace,
+  cfg: ApplicationConfig,
+  stations: tuple[int, ...] | None,
+) -> int:
+  """Add the constant copulas to a selection's finished cells, in ``--out``."""
+  logging.basicConfig(
+    level=args.log_level,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+  )
+  check_outside(args.out, args.run_dir)
+  run_dir, out = args.run_dir.resolve(), args.out.resolve()
+  tables, selection = collect_cells(
+    cfg, run_dir, stations=stations, fmt=args.fmt
+  )
+  unfinished = cast("list[str]", selection["cells_unfinished"])
+  if args.require_complete and unfinished:
+    print(
+      f"npcc-application constant: every selected cell must be finished; "
+      f"got {len(unfinished)} unfinished, such as {unfinished[:3]}. Nothing "
+      "was written.",
+      file=sys.stderr,
+    )
+    return 1
+  read = set(cast("list[str]", selection["cells_read"]))
+  cells = [c for c in application_cells(cfg, stations) if c.key in read]
+  criterion = None if args.criterion == "none" else args.criterion
+  added = constant_cells(
+    cfg,
+    run_dir / "cells",
+    cells,
+    args.fmt,
+    criterion=criterion,
+    knots=None if args.knots is None else np.asarray(args.knots),
+    workers=args.workers,
+  )
+  summaries = summarize_constant(added, tables["log_scores"])
+  out.mkdir(parents=True, exist_ok=True)
+  write_tables(added, out, args.fmt)
+  write_tables(summaries, out, args.fmt)
+  record = {
+    "written": datetime.now().astimezone().isoformat(timespec="seconds"),
+    "criterion": criterion,
+    "knots": None if args.knots is None else list(args.knots),
+    **selection,
+    "stations": None if stations is None else list(stations),
+    "backend": cfg.backend,
+    **code_provenance(),
+  }
+  replace_text(out / "constant.json", json.dumps(record, indent=2))
+  logger.info(
+    "Wrote the constant copulas of %d cells to %s, criterion %s",
+    len(cells),
+    out,
+    criterion,
+  )
   return 0
 
 

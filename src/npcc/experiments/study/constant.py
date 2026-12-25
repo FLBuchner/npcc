@@ -68,7 +68,7 @@ from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pandas as pd
@@ -96,6 +96,7 @@ if TYPE_CHECKING:
 
   import pyvinecopulib as pv
 
+  from npcc.experiments.dgps import ConditionalDGP
   from npcc.experiments.study.config import Cell, StudyConfig
   from npcc.experiments.summary.collect import Adopted
 
@@ -351,7 +352,7 @@ def true_design(
   if cell.setting == "forecasting":
     test = _series_design(cell, config, seeds, timer, DGPS)[4]
   else:
-    truth = draw_truth(cell, seeds["truth"], DGPS)
+    truth = cast("ConditionalDGP", draw_truth(cell, seeds["truth"], DGPS))
     test = _test_design(truth, config, seeds["test"], timer, DGPS.test_points)
   return test.u_true.numpy(), test.true_copula_logpdf.numpy()
 
