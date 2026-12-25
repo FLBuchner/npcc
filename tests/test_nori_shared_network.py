@@ -109,18 +109,17 @@ def hub_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
   tests: huggingface_hub 2 fetches its agent registry from the hub the
   first time a process builds request headers, unless a copy of the last
   day sits in ``HF_HOME``. Reset here, any header built during a test asks
-  the hub, whatever ran before it in the same worker.
+  the hub, whatever ran before it in the same worker. Version 1 reads its
+  agent from the environment alone, and has no registry to reset.
   """
   monkeypatch.setattr(hub_constants, "HF_HUB_CACHE", str(tmp_path))
   monkeypatch.setattr(hub_constants, "HF_HUB_OFFLINE", False)
-  try:
-    agent = importlib.import_module("huggingface_hub.utils._detect_agent")
-  except ModuleNotFoundError:
-    return tmp_path
-  monkeypatch.setattr(agent, "_registry", None)
-  monkeypatch.setattr(
-    hub_constants, "AGENT_HARNESSES_PATH", str(tmp_path / "agents.json")
-  )
+  agent = importlib.import_module("huggingface_hub.utils._detect_agent")
+  if hasattr(agent, "_registry"):
+    monkeypatch.setattr(agent, "_registry", None)
+    monkeypatch.setattr(
+      hub_constants, "AGENT_HARNESSES_PATH", str(tmp_path / "agents.json")
+    )
   return tmp_path
 
 
