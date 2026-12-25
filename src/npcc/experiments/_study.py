@@ -634,7 +634,9 @@ def study_parser(prog: str, description: str) -> argparse.ArgumentParser:
   return p
 
 
-def start(args: argparse.Namespace) -> RunConfig:
+def start(
+  args: argparse.Namespace, record_in: Path | None = None
+) -> RunConfig:
   """Configure the process for a parsed study command line.
 
   The CUDA allocator is left at torch's default. Expandable segments would
@@ -653,6 +655,9 @@ def start(args: argparse.Namespace) -> RunConfig:
   ----------
   args : argparse.Namespace
       Parsed by a :func:`study_parser`.
+  record_in : pathlib.Path, or None, optional
+      Where to append the provenance line instead, created if need be: the
+      root a command writes into when it only reads the output directory.
 
   Returns
   -------
@@ -673,12 +678,14 @@ def start(args: argparse.Namespace) -> RunConfig:
     shard=args.shard,
   )
   run.out.mkdir(parents=True, exist_ok=True)
+  target = run.out if record_in is None else record_in
+  target.mkdir(parents=True, exist_ok=True)
   record = {
     "started": datetime.now().astimezone().isoformat(timespec="seconds"),
     "options": vars(args),
     **code_provenance(),
   }
-  with (run.out / "provenance.jsonl").open("a") as f:
+  with (target / "provenance.jsonl").open("a") as f:
     f.write(json.dumps(record, default=str) + "\n")
   return run
 

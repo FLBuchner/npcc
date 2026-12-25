@@ -1526,3 +1526,42 @@ def test_a_refit_beyond_the_tolerance_leaves_the_cell_out_of_the_new_root(
   assert "summed KL is within" in (new / "REFUSED").read_text()
   assert (new / "margin_refit.csv").exists()
   assert not (new / "DONE").exists()
+
+
+@pytest.mark.usefixtures("noisy")
+def test_the_cli_adds_into_a_new_root_and_records_its_run_there(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """``--into`` must reach the runner and leave ``--out`` byte for byte.
+
+  The source root is a finished run that summaries read; even the
+  provenance line every process appends must go to the new root, and a
+  refit tolerance given on the command line must be the one applied.
+  """
+  monkeypatch.setattr(
+    cli, "run_study", partial(runner.run_study, truths=TRUTHS)
+  )
+  seen: dict[str, object] = {}
+
+  def add(*args: Any, **kwargs: Any) -> int:
+    seen.update(kwargs)
+    return runner.add_arms(*args, truths=TRUTHS, **kwargs)
+
+  monkeypatch.setattr(cli, "add_arms", add)
+  path = tmp_path / "study.toml"
+  path.write_text(_TOML)
+  out, into = tmp_path / "out", tmp_path / "into"
+  common = ["--config", str(path), "--out", str(out), "--format", "csv"]
+  assert cli.main(common) == 0
+  before = _digest(out)
+  flags = ["--add-arm", "vine:onedir", "--into", str(into)]
+  assert cli.main([*common, *flags, "--refit-tolerance", "0.001"]) == 0
+  assert _digest(out) == before
+  assert seen["into"] == into
+  assert seen["refit_tolerance"] == pytest.approx(0.001)
+  assert (into / "provenance.jsonl").exists()
+  (cell,) = _cells(into)
+  arms = pd.read_csv(cell / "arms.csv")
+  assert set(arms["decomposition"]) == {"vine-refit", "vine-onedir"}
+  with pytest.raises(SystemExit):
+    cli.main([*common, "--into", str(into)])
