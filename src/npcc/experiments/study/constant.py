@@ -269,9 +269,7 @@ def read_recal_pits(path: Path) -> Transforms:
     names = set(stored.files)
     need = {"v_fitted", "v_true", "test_rows"}
     if not need <= names:
-      raise ValueError(
-        f"{path} must hold {sorted(need)}; got {sorted(names)}"
-      )
+      raise ValueError(f"{path} must hold {sorted(need)}; got {sorted(names)}")
     v_fitted = np.asarray(stored["v_fitted"], dtype=np.float64)
     v_true = np.asarray(stored["v_true"], dtype=np.float64)
     test_rows = np.asarray(stored["test_rows"], dtype=np.int64)
