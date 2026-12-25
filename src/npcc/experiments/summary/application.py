@@ -12,21 +12,38 @@ The cells' log scores come from a ``log_scores`` table (one row per issue
 and arm, ``joint_nll``) and their draw-based scores from ``draw_scores``
 (the scored issues alone); cells that hold both in one ``scores`` table are
 read as well.
+
+The vine arms' log scores may come from the one-direction pass instead
+(:func:`a1_with_onedir`): the normalized density of the vine's draws takes
+the names ``vine-mixture`` and ``vine``, and the averaged vine's scores are
+kept as ``vine-mixture-averaged`` and ``vine-averaged``, for the supplement.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
 import numpy as np
 import pandas as pd
 
+from npcc.experiments._study import read_table
 from npcc.experiments.summary.collect import Collected
 from npcc.experiments.summary.simulation import describe
 
-__all__ = ["A1_TABLES", "DRAW_SCORES", "PRIMARY", "a1_tables"]
+__all__ = [
+  "A1_TABLES",
+  "AVERAGED",
+  "DRAW_SCORES",
+  "ONEDIR_ARMS",
+  "PRIMARY",
+  "a1_tables",
+  "a1_with_onedir",
+  "onedir_as_vine",
+]
 
 #: The row tables an application cell may hold.
 A1_TABLES: tuple[str, ...] = (
@@ -38,6 +55,14 @@ A1_TABLES: tuple[str, ...] = (
 )
 #: The arm every other is paired with.
 PRIMARY = "vine-mixture"
+#: The one-direction pass's arms, each by the averaged arm whose name it
+#: takes once read as the vine (:func:`onedir_as_vine`).
+ONEDIR_ARMS: dict[str, str] = {
+  "vine-mixture-onedir": "vine-mixture",
+  "vine-onedir": "vine",
+}
+#: The suffix the averaged vine arms take beside the one-direction arms.
+AVERAGED = "-averaged"
 #: The scores of Table A1-a besides the log score, where a cell has them.
 DRAW_SCORES: tuple[str, ...] = (
   "energy",
@@ -67,13 +92,114 @@ def _long(frame: pd.DataFrame, scores: Sequence[str]) -> pd.DataFrame:
   return cast("pd.DataFrame", long)
 
 
-def a1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
+def onedir_as_vine(logs: pd.DataFrame, onedir: pd.DataFrame) -> pd.DataFrame:
+  """Log scores whose vine arms are the one-direction vines.
+
+  The one-direction arms take the names of the averaged arms they pair with
+  (:data:`ONEDIR_ARMS`), so every table that pairs with the vine mixture
+  reads the normalized density, the density of the draws ``draw_scores``
+  scores; the averaged arms are kept under :data:`AVERAGED` names.
+
+  Parameters
+  ----------
+  logs : pandas.DataFrame
+      The run's log scores, one row per case and arm.
+  onedir : pandas.DataFrame
+      The one-direction pass's log scores of the same cells.
+
+  Returns
+  -------
+  pandas.DataFrame
+      ``logs`` with its vine arms renamed, and ``onedir``'s rows under the
+      vine arms' names, its issues of ``logs``' type.
+  """
+  averaged = {arm: arm + AVERAGED for arm in ONEDIR_ARMS.values()}
+  mine = onedir.assign(
+    arm=onedir["arm"].map(ONEDIR_ARMS),
+    # A CSV table reads its issues back as text, a parquet one as dates;
+    # both tables were written from the same dates, so their texts agree.
+    issue=onedir["issue"].astype(logs["issue"].dtype),
+  )
+  return pd.concat(
+    [logs.assign(arm=logs["arm"].replace(averaged)), mine], ignore_index=True
+  )
+
+
+def a1_with_onedir(collected: Collected, onedir_dir: Path) -> Collected:
+  """The application's cells, their vine log scores the one-direction ones.
+
+  Parameters
+  ----------
+  collected : Collected
+      The application's cells, read with :data:`A1_TABLES`.
+  onedir_dir : pathlib.Path
+      The one-direction pass's output folder for the same run.
+
+  Returns
+  -------
+  Collected
+      ``collected`` with its ``log_scores`` read through
+      :func:`onedir_as_vine`.
+
+  Raises
+  ------
+  ValueError
+      If ``onedir_dir``'s manifest does not hold the signature of every
+      input directory's run, or a cell read is not done there.
+  """
+  path = onedir_dir / "manifest.json"
+  signature = (
+    json.loads(path.read_text()).get("signature") if path.is_file() else None
+  )
+  for source in collected.sources["source"].unique():
+    manifest = Path(str(source)) / "manifest.json"
+    held = json.loads(manifest.read_text()).get("signature")
+    if held != signature:
+      raise ValueError(
+        f"the one-direction folder {onedir_dir} must hold the signature of "
+        f"the run in {source}; got {signature}. Pass the folder the "
+        "one-direction pass wrote for this run."
+      )
+  cells = [str(c) for c in collected.sources["cell"]]
+  missing = [
+    c for c in cells if not (onedir_dir / "cells" / c / "DONE").exists()
+  ]
+  if missing:
+    raise ValueError(
+      f"every cell read must hold its one-direction log scores in "
+      f"{onedir_dir}; got {len(missing)} without them, such as {missing[0]}"
+    )
+  parts = dict(zip(cells, collected.sources["part"], strict=True))
+  onedir = pd.concat(
+    [
+      read_table(onedir_dir / "cells" / c / "log_scores", collected.fmt).assign(
+        part=parts[c]
+      )
+      for c in cells
+    ],
+    ignore_index=True,
+  ).infer_objects()
+  logs = collected.tables["log_scores"]
+  return replace(
+    collected,
+    tables={**collected.tables, "log_scores": onedir_as_vine(logs, onedir)},
+  )
+
+
+def a1_tables(
+  collected: Collected, *, summaries: bool = True
+) -> dict[str, pd.DataFrame]:
   """Table A1-a, Figure A1-b and the supplement's margin diagnostics.
 
   Parameters
   ----------
   collected : Collected
       The application's cells, read with :data:`A1_TABLES`.
+  summaries : bool, default=True
+      Pass through the ``summary_*`` tables of the input directories. Their
+      vine arms are the run's own, so a summary whose vine arms come from
+      :func:`a1_with_onedir` leaves them out; ``npcc-application collect
+      --onedir`` writes them with the one-direction vine.
 
   Returns
   -------
@@ -101,8 +227,8 @@ def a1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   if draws.empty and not combined.empty:
     draws = combined
   crps = [c for c in draws.columns if c.startswith("crps_")]
-  summaries = _application_summaries(collected)
-  added = _added_station_scores(summaries)
+  passed = _application_summaries(collected) if summaries else {}
+  added = _added_station_scores(passed)
   parts = [_long(logs, ["joint_nll"]), _long(draws, [*DRAW_SCORES, *crps])]
   station = pd.concat(
     [p for p in [*parts, added] if not p.empty] or parts, ignore_index=True
@@ -143,7 +269,7 @@ def a1_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   margins = tables.get("margins", pd.DataFrame())
   if not margins.empty:
     out["a1_margins"] = _margin_rows(margins)
-  out.update(summaries)
+  out.update(passed)
   violations = [c for c in draws.columns if c.startswith("violation_")]
   if violations:
     out["a1_violations"] = (

@@ -29,7 +29,11 @@ import pandas as pd
 from npcc.experiments._study import code_provenance
 from npcc.experiments.study.cli import parse_reps
 from npcc.experiments.study.config import load_study
-from npcc.experiments.summary.application import A1_TABLES, a1_tables
+from npcc.experiments.summary.application import (
+  A1_TABLES,
+  a1_tables,
+  a1_with_onedir,
+)
 from npcc.experiments.summary.collect import (
   SELECTION_TABLES,
   STUDY_TABLES,
@@ -348,6 +352,16 @@ def main(argv: list[str] | None = None) -> int:
     default=317,
     help="With --pseudo-obs: the runs' base seed (default 317).",
   )
+  parser.add_argument(
+    "--onedir",
+    type=Path,
+    default=None,
+    help=(
+      "a1 only: the one-direction pass's folder for the run read; the vine "
+      "arms take its log scores, the averaged vine's going to *-averaged "
+      "arms, and the runs' summary_* tables are left out."
+    ),
+  )
   parser.add_argument("--format", dest="fmt", default="parquet")
   parser.add_argument(
     "--log-level",
@@ -421,8 +435,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.error("--allow-partial-s1 is for s4 and s4d alone")
   if args.accept_refits and args.study != "s1":
     parser.error("--accept-refit is for s1 alone")
+  if args.onedir is not None and not application:
+    parser.error("--onedir is for a1 alone")
   try:
-    if args.study == "s4":
+    if args.onedir is not None:
+      logger.warning(
+        "the vine arms are the one-direction vines of %s; the runs' "
+        "summary_* tables are left out, npcc-application collect --onedir "
+        "writes them",
+        args.onedir,
+      )
+      tables = a1_tables(
+        a1_with_onedir(collected, args.onedir.resolve()), summaries=False
+      )
+    elif args.study == "s4":
       tables = s4_tables(collected, partial_s1=args.allow_partial_s1)
     elif args.study == "s4d":
       tables = s4d_tables(collected, partial_s1=args.allow_partial_s1)
@@ -492,6 +518,11 @@ def main(argv: list[str] | None = None) -> int:
       else {}
     ),
     **({"accept_refit": args.accept_refits} if args.study == "s1" else {}),
+    **(
+      {"onedir": None if args.onedir is None else str(args.onedir.resolve())}
+      if application
+      else {}
+    ),
     **(
       {
         "allow_partial_s1": args.allow_partial_s1,

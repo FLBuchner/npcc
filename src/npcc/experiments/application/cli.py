@@ -24,6 +24,14 @@ is left out, with a warning, where only some do; with ``--require-complete``
 the command refuses, before computing any summary, unless every selected
 cell is finished and holds it.
 
+``onedir --run RUN --out OUT`` writes the vine mixture's one-direction log
+score, the normalized density of its draws, for every finished cell of
+``RUN`` into ``OUT``, which mirrors the run's cell names, from the PITs the
+cells stored (:mod:`npcc.experiments.application.onedir`); it writes nothing
+in ``RUN``, never computes a cell done in ``OUT`` again, and ``--shard``
+splits the cells. ``collect --onedir OUT`` then gives the vine arms the
+one-direction log scores, the averaged vine's going to ``*-averaged`` arms.
+
 ``ready --run RUN`` computes nothing: it checks the run's signature against
 the configuration and counts, per context length, the selected cells that
 are finished and hold every added arm, and exits with status 1 unless all
@@ -49,6 +57,11 @@ from npcc.experiments._study import (
 )
 from npcc.experiments.application.config import load_config
 from npcc.experiments.application.data import fetch_data
+from npcc.experiments.application.onedir import (
+  add_onedir,
+  check_outside,
+  with_onedir,
+)
 from npcc.experiments.application.rescore import (
   rescore_cells,
   summarize_rescored,
@@ -115,7 +128,11 @@ def build_parser() -> argparse.ArgumentParser:
   ready = stages.add_parser(
     "ready", help="check that every cell of a run is finished; score nothing"
   )
-  for sub in (fetch, check, run, gather, ready):
+  onedir = stages.add_parser(
+    "onedir",
+    help="write the one-direction vine's log scores of a run's cells elsewhere",
+  )
+  for sub in (fetch, check, run, gather, ready, onedir):
     sub.add_argument(
       "--config", required=True, type=Path, help="The application TOML."
     )
@@ -129,7 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
     action="store_true",
     help="Check the files already in the data folder; download nothing.",
   )
-  for sub in (check, run, gather, ready):
+  for sub in (check, run, gather, ready, onedir):
     sub.add_argument(
       "--backend",
       default=None,
@@ -148,7 +165,7 @@ def build_parser() -> argparse.ArgumentParser:
       help="Context lengths L, over the configured ones.",
     )
   run.add_argument("--out", required=True, type=Path, help="The run folder.")
-  for sub in (gather, ready):
+  for sub in (gather, ready, onedir):
     sub.add_argument(
       "--run",
       dest="run_dir",
@@ -177,24 +194,46 @@ def build_parser() -> argparse.ArgumentParser:
     type=Path,
     help="The folder the tables go to, outside the run folder.",
   )
-  run.add_argument(
-    "--device", default=None, help="The device, over the configuration's."
+  gather.add_argument(
+    "--onedir",
+    type=Path,
+    default=None,
+    help=(
+      "The one-direction pass's folder for this run: the vine arms take its "
+      "log scores, and the averaged vine's go to *-averaged arms."
+    ),
   )
+  onedir.add_argument(
+    "--out",
+    required=True,
+    type=Path,
+    help="The folder the one-direction cells go to, outside the run folder.",
+  )
+  for sub in (run, onedir):
+    sub.add_argument(
+      "--device", default=None, help="The device, over the configuration's."
+    )
+    sub.add_argument(
+      "--shard",
+      type=_shard,
+      default=None,
+      metavar="I/K",
+      help=(
+        "Compute only every K-th cell, from the I-th, and stop before the "
+        "tables; the same command without --shard then collects them."
+      ),
+    )
+    sub.add_argument(
+      "--gpu-mem-fraction",
+      type=float,
+      default=None,
+      help="Cap this process's CUDA memory to a fraction of total VRAM.",
+    )
   run.add_argument(
     "--workers",
     type=int,
     default=1,
     help="Cells run concurrently (threads).",
-  )
-  run.add_argument(
-    "--shard",
-    type=_shard,
-    default=None,
-    metavar="I/K",
-    help=(
-      "Compute only every K-th cell, from the I-th, and stop before the "
-      "tables; the same command without --shard then collects them."
-    ),
   )
   run.add_argument(
     "--resume",
@@ -213,12 +252,6 @@ def build_parser() -> argparse.ArgumentParser:
       "other cell. Run again with --resume and without this flag to write "
       "the tables."
     ),
-  )
-  run.add_argument(
-    "--gpu-mem-fraction",
-    type=float,
-    default=None,
-    help="Cap this process's CUDA memory to a fraction of total VRAM.",
   )
   run.add_argument(
     "--format",
@@ -275,6 +308,8 @@ def main(argv: list[str] | None = None) -> int:
     return _collect(args, cfg, stations)
   if args.stage == "ready":
     return _ready(args, cfg, stations)
+  if args.stage == "onedir":
+    return _onedir(args, cfg, stations)
   args.base_seed = cfg.base_seed
   run = start(args)
   if args.add_arm:
@@ -414,6 +449,18 @@ def _collect(
     return 1
   read = set(cast("list[str]", selection["cells_read"]))
   cells = [c for c in application_cells(cfg, stations) if c.key in read]
+  selection["vine_log_score"] = "averaged"
+  if args.onedir is not None:
+    tables = with_onedir(
+      tables,
+      args.onedir.resolve(),
+      cells,
+      signature=cast("str", selection["signature"]),
+      fmt=args.fmt,
+    )
+    selection["vine_log_score"] = "one-direction"
+    selection["onedir"] = str(args.onedir.resolve())
+    selection["arms"] = [str(a) for a in tables["log_scores"]["arm"].unique()]
   summaries = _summaries(tables, cfg, run_dir / "cells", cells)
   out.mkdir(parents=True, exist_ok=True)
   write_tables(tables, out, args.fmt)
@@ -432,6 +479,21 @@ def _collect(
     out,
     selection["recal"],
   )
+  return 0
+
+
+def _onedir(
+  args: argparse.Namespace,
+  cfg: ApplicationConfig,
+  stations: tuple[int, ...] | None,
+) -> int:
+  """Write the one-direction log scores of a run's cells to ``--out``."""
+  check_outside(args.out, args.run_dir)
+  args.base_seed = cfg.base_seed
+  args.workers = 1
+  run = start(args)
+  computed = add_onedir(cfg, args.run_dir.resolve(), run, stations=stations)
+  logger.info("Computed %d one-direction cells into %s", computed, run.out)
   return 0
 
 
