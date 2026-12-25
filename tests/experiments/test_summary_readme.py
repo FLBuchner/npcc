@@ -216,9 +216,10 @@ def test_s2_reads_the_ten_fold_vine_and_keeps_the_tll_reference(
 def test_s4_reads_each_ablation_with_its_own_training(tmp_path: Path) -> None:
   """S4 reads S1's and the slice's vine on 10 folds (Figure S4-b), the
   simplified vine on 10 folds against S1's (Table S4-c), and S4-a's three
-  trainings side by side: adopting the 10-fold vine everywhere would drop
-  the in-sample and 5-fold vines S4-a compares, and adopting it nowhere
-  would leave S4-b and S4-c without a vine."""
+  trainings side by side, of the vine and of the chain: adopting the
+  10-fold vine everywhere would drop the in-sample and 5-fold vines S4-a
+  compares, adopting it nowhere would leave S4-b and S4-c without a vine,
+  and a chain read from the wrong part would compare it with itself."""
   runs, out = tmp_path / "R", tmp_path / "s4"
   _s1(runs)
   for rep in (0, 1, 2):
@@ -255,13 +256,18 @@ def test_s4_reads_each_ablation_with_its_own_training(tmp_path: Path) -> None:
     )
   assert cli.main(_command("s4", runs, out)) == 0
   s4a = pd.read_csv(out / "table_s4a.csv")
-  s4a = s4a[s4a["metric"] == "kl"].set_index("comparison")
+  s4a = s4a[s4a["metric"] == "kl"].set_index(["decomposition", "comparison"])
   assert set(s4a["units"]) == {3}
-  assert s4a.loc["insample-folds10", "mean"] == pytest.approx(0.25)
-  assert s4a.loc["insample-folds5", "mean"] == pytest.approx(0.15)
-  assert s4a.loc["folds10-folds5", "mean"] == pytest.approx(-0.1)
+  vine, chain = s4a.loc["vine"], s4a.loc["chain"]
+  assert vine.loc["insample-folds10", "mean"] == pytest.approx(0.25)
+  assert vine.loc["insample-folds5", "mean"] == pytest.approx(0.15)
+  assert vine.loc["folds10-folds5", "mean"] == pytest.approx(-0.1)
+  assert chain.loc["insample-folds10", "mean"] == pytest.approx(0.2)
+  assert chain.loc["insample-folds5", "mean"] == pytest.approx(0.2)
+  assert chain.loc["folds10-folds5", "mean"] == pytest.approx(0.0)
   levels = pd.read_csv(out / "table_s4a_trainings.csv")
   assert set(levels["training"]) == {"insample", "folds10", "folds5"}
+  assert set(levels["decomposition"]) == {"vine", "chain"}
   curve = pd.read_csv(out / "figure_s4b.csv")
   vine = curve[(curve["arm"] == "vine") & (curve["metric"] == "kl")]
   assert sorted(set(vine["k"])) == [1, 2, 3, 4, 5, 6, 7]

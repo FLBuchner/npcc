@@ -65,6 +65,7 @@ __all__ = [
   "full_scores",
   "mass_reporting",
   "mass_tables",
+  "onedir_cv_tables",
   "pool",
   "s1_tables",
   "s2_tables",
@@ -786,7 +787,9 @@ def s1_tables(
       vine, ``rebuilt`` counting those units. A cell whose refit failed
       its rebuild check, unless in ``accept_refits``, is left out of both
       one-direction tables, with a warning, and counted in each as
-      ``refit_failed``.
+      ``refit_failed``. ``table_s1_onedir_cv`` and
+      ``table_s1_onedir_cv_pooled``: the corrected comparison by entry and
+      pooled by backend and ``d``, see :func:`onedir_cv_tables`.
   """
   scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
   if scores.empty:
@@ -809,6 +812,7 @@ def s1_tables(
     failed = _failed_refits(arms, accept_refits)
     out["table_s1b_onedir"] = _s1b_onedir(scores, failed)
     out["table_s1b_onedir_vine"] = _onedir_vine(scores, masses, failed)
+    out.update(onedir_cv_tables(scores, masses, failed))
   versus = against(scores, REFERENCES["iid"], _pairing("pit_folds"))
   out["table_s1c"] = _per_dgp_and_all(
     versus, ("d", "backend", "arm", "metric"), "diff"
@@ -936,20 +940,21 @@ def _failed_refits(
   return cast("pd.DataFrame", failed.reset_index(drop=True))
 
 
-def _onedir_vine(
+def _onedir_vine_pairs(
   scores: pd.DataFrame,
   masses: Mapping[str, pd.DataFrame],
   failed: pd.DataFrame,
 ) -> pd.DataFrame:
-  """The one-direction vine less the averaged vine, raw and CV-corrected.
+  """Each replicate's one-direction vine less its averaged vine, as ``diff``.
 
   The averaged vine is the cell's refit-averaged vine where it holds one,
   so a rebuilt cell compares two vines of one rebuild, and the adopted vine
   otherwise. A refit in ``failed`` (:func:`_failed_refits`) is left out,
   its cell then having no pair, never read against the stored vine.
-  Corrected, the averaged vine's divergence is on its density renormalized
-  by its control-variate mass (:func:`mass_tables`), the one-direction
-  vine's as scored.
+  Corrected (``version = "cv"``), the averaged vine's divergence is on its
+  density renormalized by its control-variate mass (:func:`mass_tables`),
+  on the replicates where that mass is estimable, the one-direction vine's
+  as scored; ``version = "raw"`` reads both as scored.
   """
   cells = scores["cell"].drop_duplicates().to_numpy()
   averaged = pd.Series("vine", index=cells, dtype=object)
@@ -978,10 +983,25 @@ def _onedir_vine(
       paired["averaged"].astype(str).str.endswith(REFIT_SUFFIX)
     )
     frames.append(paired.assign(version=version))
-  by = (*_ONEDIR_BY, "version")
   if not frames:
+    return pd.DataFrame()
+  return cast("pd.DataFrame", pd.concat(frames, ignore_index=True))
+
+
+def _onedir_vine(
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  failed: pd.DataFrame,
+) -> pd.DataFrame:
+  """The one-direction vine less the averaged vine, raw and CV-corrected.
+
+  The pairs are :func:`_onedir_vine_pairs`'; a corrected entry is withheld
+  as in every mass-corrected table.
+  """
+  by = (*_ONEDIR_BY, "version")
+  paired = _onedir_vine_pairs(scores, masses, failed)
+  if paired.empty:
     return pd.DataFrame(columns=[*by, "units", "mean", "se"])
-  paired = pd.concat(frames, ignore_index=True)
   table = describe(paired, by, "diff")
   groups = _present(paired, by)
   rebuilt = paired.groupby(groups, as_index=False, dropna=False)[
@@ -990,6 +1010,114 @@ def _onedir_vine(
   table = table.merge(rebuilt, on=groups, how="left")
   table = _count_failed(table, scores, failed)
   return _withhold(table, _ONEDIR_BY)
+
+
+#: The entries of the one-direction against corrected vine comparison,
+#: pooled over DGPs and ``n`` in ``table_s1_onedir_cv_pooled``.
+_ONEDIR_POOLED_BY: tuple[str, ...] = (
+  "backend",
+  "copula_backend",
+  "d",
+  "arm",
+  "metric",
+)
+
+
+def onedir_cv_tables(
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  failed: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+  """The one-direction vine less the mass-corrected averaged vine.
+
+  Each replicate's one-direction vine less its averaged vine renormalized
+  by the control-variate mass (:func:`_onedir_vine_pairs`, ``version =
+  "cv"``), paired within the replicate: positive where averaging the two
+  directions helps. An entry (DGP, ``d``, ``n``, backend) passes the mass
+  rule where at least :data:`MIN_REPORTED_SHARE` of its replicates have
+  the pair; only the replicates that have it count. The corrected KL is an
+  upper bound, which favors the one-direction vine.
+
+  Parameters
+  ----------
+  scores : pandas.DataFrame
+      :func:`full_scores` of S1's cells.
+  masses : mapping of str to pandas.DataFrame
+      :func:`mass_tables` of the same cells.
+  failed : pandas.DataFrame
+      :func:`_failed_refits`, whose cells are left out.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``table_s1_onedir_cv``: per entry and metric, ``units``, the
+      replicates that have the pair, ``all_units``, those with the raw
+      pair, ``passes``, the mass rule, and ``mean`` and ``se`` over the
+      ``units``, withheld where the rule fails. ``table_s1_onedir_cv_pooled``:
+      per backend, ``d`` and metric, one row per DGP with an entry that
+      passes -- in each replicate the mean over the values of ``n`` that
+      pass, then its ``mean`` and ``se`` over the replicates (``reps``),
+      ``ns`` naming those values -- and one with ``dgp = "all"``, the mean
+      over those DGPs with their errors combined as independent,
+      ``reps`` the fewest of theirs, ``dgps`` naming them and
+      ``dgps_left_out`` those with no entry that passes. ``metric = "kl"`` is the joint divergence and ``copula_kl``
+      the copula's at the true PITs. Both empty without a corrected pair.
+  """
+  pairs = _onedir_vine_pairs(scores, masses, failed)
+  if pairs.empty or not (pairs["version"] == "cv").any():
+    return {}
+  entry = _present(pairs, _ONEDIR_BY)
+  raw = describe(pairs[pairs["version"] == "raw"], entry, "diff")
+  cv = pairs[pairs["version"] == "cv"]
+  table = _reported(describe(cv, entry, "diff"), raw, entry)
+  table["passes"] = table["units"] >= MIN_REPORTED_SHARE * table["all_units"]
+  table["passes"] = table["passes"] & (table["units"] > 0)
+  passing = table.loc[table["passes"], entry]
+  kept = cv.merge(passing, on=entry, how="inner")
+  pooled_by = _present(pairs, _ONEDIR_POOLED_BY)
+  per_rep = cast(
+    "pd.DataFrame",
+    kept.groupby([*pooled_by, "dgp", "rep"], as_index=False, dropna=False)[
+      "diff"
+    ].mean(),
+  )
+  per_dgp = describe(per_rep, (*pooled_by, "dgp"), "diff").rename(
+    columns={"units": "reps"}
+  )
+  ns = (
+    passing.groupby([*pooled_by, "dgp"], dropna=False)["n"]
+    .agg(lambda n: ",".join(str(int(v)) for v in sorted(set(n))))
+    .rename("ns")
+    .reset_index()
+  )
+  per_dgp = per_dgp.merge(ns, on=[*pooled_by, "dgp"], how="left")
+  every = table[[*pooled_by, "dgp"]].drop_duplicates()
+  rows: list[dict[str, object]] = []
+  for key, group in every.groupby(pooled_by, dropna=False):
+    values = dict(zip(pooled_by, key, strict=True))
+    mask = np.ones(len(per_dgp), dtype=bool)
+    for column, value in values.items():
+      mask &= (per_dgp[column] == value).to_numpy()
+    held = per_dgp[mask]
+    used = sorted(str(g) for g in held["dgp"])
+    left_out = sorted(set(map(str, group["dgp"])) - set(used))
+    k = len(held)
+    rows.append(
+      {
+        **values,
+        "dgp": "all",
+        "reps": int(held["reps"].min()) if k else 0,
+        "mean": float(held["mean"].mean()) if k else math.nan,
+        "se": float(np.sqrt((held["se"] ** 2).sum()) / k) if k else math.nan,
+        "dgps": ",".join(used),
+        "dgps_left_out": ",".join(left_out),
+      }
+    )
+  pooled = pd.concat([per_dgp, pd.DataFrame(rows)], ignore_index=True)
+  return {
+    "table_s1_onedir_cv": table,
+    "table_s1_onedir_cv_pooled": pooled,
+  }
 
 
 def _copula_per_term(arms: pd.DataFrame) -> pd.DataFrame:
@@ -1838,16 +1966,32 @@ def _seconds_per_row(
   return float(spent / rows) if rows else math.nan
 
 
-#: Table S4-a's three trainings of the vine at ``k = 1``, by name: the part
-#: they are read from, the arm's label and the cell's ``pit_folds``. The
-#: in-sample vine is the S4 cells' own; S1's ``vine-folds10`` fits its
-#: copula on 10 folds of transforms from margins fitted on 5; the extra run
-#: fits both on 5 folds.
-S4A_TRAININGS: dict[str, tuple[str, str, int]] = {
-  "insample": ("pit", "vine", 1),
-  "folds10": ("s1", "vine-folds10", 5),
-  "folds5": ("pit5", "vine", 5),
+#: Table S4-a's three trainings at ``k = 1`` of each decomposition, by
+#: decomposition and name: the part they are read from, the arm's label and
+#: the cell's ``pit_folds``. The in-sample vine is the S4 cells' own; S1's
+#: ``vine-folds10`` fits its copula on 10 folds of transforms from margins
+#: fitted on 5; the extra run fits both on 5 folds. The chain reads the
+#: margins' transforms alone, which the 10-fold training leaves at 5 folds,
+#: so its ``folds10`` is S1's own chain, from the cells the vine's is read
+#: from, and ``folds10 - folds5`` sets two fits of one training side by side.
+S4A_TRAININGS: dict[str, dict[str, tuple[str, str, int]]] = {
+  "vine": {
+    "insample": ("pit", "vine", 1),
+    "folds10": ("s1", "vine-folds10", 5),
+    "folds5": ("pit5", "vine", 5),
+  },
+  "chain": {
+    "insample": ("pit", "chain", 1),
+    "folds10": ("s1", "chain", 5),
+    "folds5": ("pit5", "chain", 5),
+  },
 }
+
+#: The names of S4-a's trainings, the same for every decomposition.
+_S4A_NAMES: tuple[str, ...] = ("insample", "folds10", "folds5")
+#: The trainings read from S4's own runs, whose units are S4-a's: S1's
+#: cells, at axes the runs do not cover too, are read where they match one.
+_S4A_OWN: tuple[str, ...] = ("insample", "folds5")
 
 #: Table S4-a's comparisons, each a training less another, paired by unit.
 S4A_COMPARISONS: tuple[tuple[str, str], ...] = (
@@ -1857,8 +2001,10 @@ S4A_COMPARISONS: tuple[tuple[str, str], ...] = (
 )
 
 #: What a training's row is matched on across S4-a's three sources: the
-#: cell's axes but its ``pit_folds``, its replicate and its test design.
+#: decomposition, the cell's axes but its ``pit_folds``, its replicate and
+#: its test design.
 _S4A_MATCH: tuple[str, ...] = (
+  "decomposition",
   "setting",
   "dgp",
   "d",
@@ -1884,29 +2030,33 @@ def _reads_as(collected: Collected, label: str, d: int) -> str | None:
 
 
 def _s4a_rows(parts: Mapping[str, Collected]) -> pd.DataFrame:
-  """Each training's ``k = 1`` rows of the vine on its own backend.
+  """Each training's ``k = 1`` rows of each decomposition on its backend.
 
   Each arm is picked by its label as read: S1's ``vine-folds10`` reads as
   ``vine`` where S1's part adopts it, and the in-sample and 5-fold parts'
   own ``vine`` as itself, so S4-a sets the three side by side whatever the
-  collection adopts.
+  collection adopts. Every row's ``decomposition`` is then the one of
+  :data:`S4A_TRAININGS` it was picked for.
   """
   frames: list[pd.DataFrame] = []
-  for training, (label, arm, folds) in S4A_TRAININGS.items():
-    part = parts.get(label)
-    if part is None:
-      continue
-    scores = _top(part.tables.get("scores", pd.DataFrame()))
-    if scores.empty:
-      continue
-    read = {d: _reads_as(part, arm, int(d)) for d in scores["d"].unique()}
-    picked = scores[
-      (scores["decomposition"] == scores["d"].map(read))
-      & (scores["copula_backend"] == scores["backend"])
-      & (scores["pit_folds"] == folds)
-      & (scores["k"] == 1)
-    ]
-    frames.append(picked.assign(training=training))
+  for decomposition, trainings in S4A_TRAININGS.items():
+    for training, (label, arm, folds) in trainings.items():
+      part = parts.get(label)
+      if part is None:
+        continue
+      scores = _top(part.tables.get("scores", pd.DataFrame()))
+      if scores.empty:
+        continue
+      read = {d: _reads_as(part, arm, int(d)) for d in scores["d"].unique()}
+      picked = scores[
+        (scores["decomposition"] == scores["d"].map(read))
+        & (scores["copula_backend"] == scores["backend"])
+        & (scores["pit_folds"] == folds)
+        & (scores["k"] == 1)
+      ]
+      frames.append(
+        picked.assign(decomposition=decomposition, training=training)
+      )
   if not frames:
     return pd.DataFrame()
   return pd.concat(frames, ignore_index=True)
@@ -1922,13 +2072,14 @@ HELD, MISSING, NOT_RUN = "held", "missing", "not run"
 
 
 def _s4a_units(rows: pd.DataFrame) -> pd.DataFrame:
-  """Each unit any training holds, with its state in every training."""
+  """Each unit an S4 run holds, with its state in every training."""
   match = list(_S4A_MATCH)
-  units = cast("pd.DataFrame", rows[match].drop_duplicates())
+  own = rows[rows["training"].isin(_S4A_OWN)]
+  units = cast("pd.DataFrame", own[match].drop_duplicates())
   units = units.reset_index(drop=True)
   limit = units["backend"].map(dict(S4A_FOLDS5_MAX_D))
   planned = limit.isna() | (units["d"] <= limit)
-  for training in S4A_TRAININGS:
+  for training in _S4A_NAMES:
     has = rows.loc[rows["training"] == training, match].drop_duplicates()
     units = units.merge(has.assign(**{training: HELD}), on=match, how="left")
     units[training] = units[training].fillna(MISSING)
@@ -1941,8 +2092,10 @@ def _s4a_units(rows: pd.DataFrame) -> pd.DataFrame:
 def _s4a_tables(parts: Mapping[str, Collected]) -> dict[str, pd.DataFrame]:
   """Table S4-a, each comparison on the units both of its trainings hold.
 
-  A comparison is paired over the units both its trainings hold, and the
-  levels set beside it are over those same units. The three-way levels are
+  A unit is one an S4 run holds (:data:`_S4A_OWN`); S1's cells enter
+  where they match one. A comparison is paired over the units both its
+  trainings hold, and the levels set beside it are over those same units.
+  The three-way levels are
   over the units all three hold, so a unit without a 5-fold run by design
   (:data:`S4A_FOLDS5_MAX_D`) is in the comparison of the other two alone.
   Each group counts the units a comparison lacks as ``not_run``, by design,
@@ -1952,8 +2105,10 @@ def _s4a_tables(parts: Mapping[str, Collected]) -> dict[str, pd.DataFrame]:
   if rows.empty:
     return {}
   match = list(_S4A_MATCH)
-  group = ["dgp", "d", "n", "backend"]
+  group = ["decomposition", "dgp", "d", "n", "backend"]
   units = _s4a_units(rows)
+  if units.empty:
+    return {}
   states = rows.merge(units, on=match, how="inner")
   value = [*match, "metric", "value"]
   tables: list[pd.DataFrame] = []
@@ -1990,13 +2145,13 @@ def _s4a_tables(parts: Mapping[str, Collected]) -> dict[str, pd.DataFrame]:
     tables.append(
       table.assign(comparison=f"{left}-{right}", left=left, right=right)
     )
-  complete = (units[list(S4A_TRAININGS)] == HELD).all(axis=1)
+  complete = (units[list(_S4A_NAMES)] == HELD).all(axis=1)
   three = states.merge(units.loc[complete, match], on=match, how="inner")
   levels = describe(three, (*group, "training", "metric"))
   lacking = units.loc[~complete]
   dropped = (
     lacking.assign(
-      not_run=(lacking[list(S4A_TRAININGS)] == NOT_RUN).any(axis=1),
+      not_run=(lacking[list(_S4A_NAMES)] == NOT_RUN).any(axis=1),
     )
     .groupby(group, as_index=False)["not_run"]
     .agg(not_run="sum", lacking="size")
@@ -2009,7 +2164,7 @@ def _s4a_tables(parts: Mapping[str, Collected]) -> dict[str, pd.DataFrame]:
     "table_s4a": pd.concat(tables, ignore_index=True),
     "table_s4a_trainings": levels,
     "table_s4a_units": units[
-      ~(units[list(S4A_TRAININGS)] == HELD).all(axis=1)
+      ~(units[list(_S4A_NAMES)] == HELD).all(axis=1)
     ].reset_index(drop=True),
   }
 
@@ -2115,12 +2270,13 @@ def s4_tables(
       ``s4_reps``: see :func:`s4_replicates`.
       ``table_s4_recal``: the recalibrated independence copula in S1's
       cells that hold it, see :func:`_s4_recal`.
-      ``table_s4a``: the vine's three trainings at ``k = 1``
-      (:data:`S4A_TRAININGS`; "10 folds" for the h-functions alone, the
-      margins at 5; "5 folds" for both; in-sample, 1 for both), each less
-      another (:data:`S4A_COMPARISONS`), paired over the units both hold,
-      with both levels (``left_mean``, ``right_mean``) on those units, by
-      DGP, ``d``, ``n``, backend and ``comparison``; ``not_run`` and
+      ``table_s4a``: three trainings at ``k = 1`` of the vine and of the
+      chain (:data:`S4A_TRAININGS`; "10 folds" for the h-functions alone,
+      the margins at 5, which for the chain is S1's own; "5 folds" for
+      both; in-sample, 1 for both), each less another
+      (:data:`S4A_COMPARISONS`), paired over the units both hold, with both
+      levels (``left_mean``, ``right_mean``) on those units, by
+      decomposition, DGP, ``d``, ``n``, backend and ``comparison``; ``not_run`` and
       ``missing`` count the group's units the comparison lacks by design
       and otherwise, and ``status`` reads ``not run`` where it has none by
       design. ``table_s4a_trainings``: the three levels on the units all

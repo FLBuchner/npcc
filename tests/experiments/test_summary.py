@@ -1485,7 +1485,8 @@ def test_s4a_pairs_each_comparison_on_the_units_both_trainings_hold(
   )
   tables = simulation.s4_tables(collected)
   s4a = tables["table_s4a"]
-  s4a = s4a[s4a["metric"] == "kl"].set_index(["backend", "comparison"])
+  s4a = s4a[(s4a["metric"] == "kl") & (s4a["decomposition"] == "vine")]
+  s4a = s4a.set_index(["backend", "comparison"])
   tab = s4a.loc[TABPFN]
   assert tab.loc["insample-folds10", "units"] == 3
   assert tab.loc["insample-folds10", "mean"] == pytest.approx(0.25)
@@ -1508,13 +1509,16 @@ def test_s4a_pairs_each_comparison_on_the_units_both_trainings_hold(
     assert nor.loc[comparison, "missing"] == 0
     assert nor.loc[comparison, "status"] == "not run"
   levels = tables["table_s4a_trainings"]
-  levels = levels[levels["metric"] == "kl"]
+  levels = levels[
+    (levels["metric"] == "kl") & (levels["decomposition"] == "vine")
+  ]
   assert set(levels["backend"]) == {TABPFN}
   assert set(levels["units"]) == {2}
   assert levels.set_index("training").loc["folds10", "mean"] == pytest.approx(
     0.25
   )
-  units = tables["table_s4a_units"].set_index(["backend", "rep"])
+  units = tables["table_s4a_units"]
+  units = units[units["decomposition"] == "vine"].set_index(["backend", "rep"])
   assert units.loc[(TABPFN, 2), "folds5"] == "missing"
   assert set(units.loc[nori, "folds5"]) == {"not run"}
   assert set(units.loc[nori, "folds10"]) == {"held"}
@@ -1523,6 +1527,83 @@ def test_s4a_pairs_each_comparison_on_the_units_both_trainings_hold(
   assert len(agreement) == 2
   assert agreement["cell"].is_unique
   assert agreement["max_abs_log_ratio"].max() == pytest.approx(0.0)
+
+
+def test_s4a_sets_the_chain_beside_the_vine_at_one_member(
+  tmp_path: Path,
+) -> None:
+  """S4-a's question, in-sample against out-of-fold transforms, is asked of
+  both decompositions. Read for the vine alone, the chain's rows were
+  missing, though every S4 cell fits it; read with one set of units, a
+  chain missing where the vine is held would drop the vine's unit or keep
+  a chain unit that is not there. Each decomposition is paired on its own
+  units, with the vine's columns, the chain's 10-fold training being S1's
+  own chain, and S1's cells entering only where an S4 run holds the unit."""
+  s1, pit, pit5 = (tmp_path / name for name in ("s1", "pit", "pit5"))
+  for rep in range(3):
+    base = 0.1 * rep
+    write_cell(
+      s1,
+      {
+        ("chain", TABPFN): (_const(0.5 + base, k=5), _const(0.2, k=5)),
+        ("vine-folds10", TABPFN): (_const(0.3 + base, k=5), _const(0.1, k=5)),
+      },
+      rep=rep,
+    )
+    write_cell(
+      pit,
+      {
+        ("chain", TABPFN): (_const(0.7 + base), _const(0.2)),
+        ("vine", TABPFN): (_const(0.45 + base), _const(0.1)),
+      },
+      rep=rep,
+      pit_folds=1,
+    )
+    five = {("vine", TABPFN): (_const(0.25 + base), _const(0.1))}
+    if rep < 2:
+      # Replicate 2's 5-fold chain failed; its vine is there.
+      five[("chain", TABPFN)] = (_const(0.4 + base), _const(0.2))
+    write_cell(pit5, five, rep=rep)
+  # An S1 cell at an n no S4 run covers is no unit of S4-a.
+  write_cell(
+    s1,
+    {
+      ("chain", TABPFN): (_const(0.5, k=5), _const(0.2, k=5)),
+      ("vine-folds10", TABPFN): (_const(0.3, k=5), _const(0.1, k=5)),
+    },
+    n=2000,
+  )
+  collected = collect(
+    [s1, pit, pit5], labels=["s1", "pit", "pit5"], arms=["vine-folds10"]
+  )
+  tables = simulation.s4_tables(collected)
+  s4a = tables["table_s4a"]
+  assert set(s4a["n"]) == {500}
+  s4a = s4a[s4a["metric"] == "kl"].set_index(["decomposition", "comparison"])
+  assert set(s4a.index.get_level_values("decomposition")) == {"vine", "chain"}
+  vine, chain = s4a.loc["vine"], s4a.loc["chain"]
+  assert set(vine.columns) == set(chain.columns)
+  assert set(vine["units"]) == {3}
+  assert vine.loc["insample-folds5", "mean"] == pytest.approx(0.2)
+  assert chain.loc["insample-folds10", "units"] == 3
+  assert chain.loc["insample-folds10", "mean"] == pytest.approx(0.2)
+  for comparison in ("insample-folds5", "folds10-folds5"):
+    assert chain.loc[comparison, "units"] == 2
+    assert chain.loc[comparison, "missing"] == 1
+  assert chain.loc["insample-folds5", "mean"] == pytest.approx(0.3)
+  assert chain.loc["folds10-folds5", "mean"] == pytest.approx(0.1)
+  assert chain.loc["folds10-folds5", "left_mean"] == pytest.approx(0.55)
+  levels = tables["table_s4a_trainings"]
+  levels = levels[levels["metric"] == "kl"].set_index(
+    ["decomposition", "training"]
+  )
+  assert levels.loc[("vine", "folds10"), "units"] == 3
+  assert levels.loc[("chain", "folds10"), "units"] == 2
+  assert levels.loc[("chain", "insample"), "mean"] == pytest.approx(0.75)
+  units = tables["table_s4a_units"]
+  assert units[["decomposition", "rep", "folds5"]].values.tolist() == [
+    ["chain", 2, "missing"]
+  ]
 
 
 def test_s4a_reads_the_five_fold_runs_design_from_its_config() -> None:
@@ -2095,6 +2176,84 @@ def test_onedir_reads_against_the_rebuilds_averaged_vine(
   cv = rows.loc["cv"]
   assert cv["units"] == cv["all_units"] == 2
   assert cv["mean"] == pytest.approx(np.mean([0.3 - 0.1, 0.3 - 0.1]))
+
+
+def _onedir_cv_cell(
+  root: Path, dgp: str, n: int, rep: int, onedir: float, *, passes: bool
+) -> None:
+  """A d = 5 cell whose averaged vine's mass passes the ESS rule or not.
+
+  The averaged vine's joint divergence is 0.2 and, where its mass passes,
+  its log mass -0.1, so its corrected divergence is 0.1; where it fails,
+  one of 32 test points carries the whole ratio and no mass is reported.
+  The one-direction vine's copula divergence is 0.2.
+  """
+  m = 32
+  vine_copula = _const(0.1, m=m)
+  if not passes:
+    vine_copula = np.zeros((1, m))
+    vine_copula[0, 0] = 30.0
+  arms = {
+    ("independence", "none"): (_const(0.9, m=m), _const(0.6, m=m)),
+    ("chain", TABPFN): (_const(0.5, m=m), _const(0.0, m=m)),
+    ("vine-folds10", TABPFN): (_const(0.2, m=m), vine_copula),
+    (ONEDIR, TABPFN): (_const(onedir, m=m), _const(0.2, m=m)),
+  }
+  write_cell(root, arms, dgp=dgp, d=5, n=n, rep=rep)
+
+
+def test_onedir_less_corrected_vine_pools_the_passing_entries(
+  tmp_path: Path,
+) -> None:
+  """S1's choice of estimator reads the one-direction vine less the
+  CV-corrected averaged vine, pooled by backend and d. An entry failing the
+  mass rule must not enter the pool, a replicate must average only the n
+  that pass, the DGPs' errors must combine as independent, and a DGP with
+  no passing entry must be named rather than silently pooled as zero or
+  dropped; the copula's version, at the true PITs, comes alike."""
+  for rep in range(5):
+    # vine: n = 500 passes on every replicate, n = 2000 on four of five.
+    _onedir_cv_cell(tmp_path, "vine", 500, rep, 0.3 + 0.01 * rep, passes=True)
+    _onedir_cv_cell(
+      tmp_path, "vine", 2000, rep, 0.32 + 0.01 * rep, passes=rep < 4
+    )
+    # mixture: three of five replicates pass at either n, below 80 %.
+    for n in (500, 2000):
+      _onedir_cv_cell(tmp_path, "mixture", n, rep, 0.3, passes=rep < 3)
+    _onedir_cv_cell(tmp_path, "nsvine", 500, rep, 0.2 + 0.01 * rep, passes=True)
+  collected = collect(
+    [tmp_path], arms=(ONEDIR,), adopt=[Adopted("vine-folds10")]
+  )
+  tables = simulation.s1_tables(collected)
+  entries = tables["table_s1_onedir_cv"]
+  entries = entries[entries["metric"] == "kl"].set_index(["dgp", "n"])
+  assert entries.loc[("vine", 2000), "units"] == 4
+  assert entries.loc[("vine", 2000), "all_units"] == 5
+  assert bool(entries.loc[("vine", 2000), "passes"])
+  assert entries.loc[("vine", 2000), "mean"] == pytest.approx(0.235)
+  assert entries.loc[("mixture", 500), "units"] == 3
+  assert not bool(entries.loc[("mixture", 500), "passes"])
+  assert np.isnan(entries.loc[("mixture", 500), "mean"])
+  pooled = tables["table_s1_onedir_cv_pooled"]
+  kl = pooled[pooled["metric"] == "kl"].set_index("dgp")
+  assert set(kl.index) == {"vine", "nsvine", "all"}
+  vine = np.array([0.21, 0.22, 0.23, 0.24, 0.24])
+  nsvine = np.array([0.10, 0.11, 0.12, 0.13, 0.14])
+  assert kl.loc["vine", "ns"] == "500,2000"
+  assert kl.loc["vine", "reps"] == 5
+  assert kl.loc["vine", "mean"] == pytest.approx(vine.mean())
+  se_vine = vine.std(ddof=1) / np.sqrt(5)
+  se_nsvine = nsvine.std(ddof=1) / np.sqrt(5)
+  assert kl.loc["vine", "se"] == pytest.approx(se_vine)
+  everything = kl.loc["all"]
+  assert everything["mean"] == pytest.approx((vine.mean() + nsvine.mean()) / 2)
+  assert everything["se"] == pytest.approx(
+    np.sqrt(se_vine**2 + se_nsvine**2) / 2
+  )
+  assert everything["dgps"] == "nsvine,vine"
+  assert everything["dgps_left_out"] == "mixture"
+  copula = pooled[(pooled["metric"] == "copula_kl") & (pooled["dgp"] == "all")]
+  assert copula["mean"].to_numpy() == pytest.approx([0.2])
 
 
 def _rebuilt_reps(root: Path, failing: int) -> str:

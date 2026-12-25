@@ -216,6 +216,19 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   failed refit all the same, in both tables, and `manifest.json` records
   each accepted key under `accept_refit`. The own-sampler mass
   (`sampler_mass`) enters no table.
+- **Which vine is the estimator** (first S1 read): the one-direction vine
+  less the averaged vine CV-corrected, paired within a replicate; positive
+  means averaging the two directions helps. The corrected KL is an upper
+  bound, which favors the one-direction vine. `table_s1_onedir_cv.csv`,
+  per DGP x d x n x backend and metric: `units`, the replicates that pass
+  the mass rule, `all_units`, `passes` (at least 80% of them), and `mean`
+  and `se` where it passes. `table_s1_onedir_cv_pooled.csv`, per backend,
+  d and metric: within a DGP, each replicate's mean over the n that pass
+  (`ns`), then its mean and SE over the replicates (`reps`), one row per
+  DGP; then `dgp = all`, the mean over those DGPs with their SEs combined
+  as independent, `dgps` naming them and `dgps_left_out` the DGPs with no
+  entry that passes. `metric = kl` is the joint KL, `copula_kl` the same
+  at the true PITs.
 
 ## S2, unconditional (supplement)
 
@@ -525,13 +538,18 @@ goes on with the replicates both hold; `s4_reps.csv` and the manifest's
 on fewer replicates without saying so. Run the committed summary without
 it, once S1 is complete.
 
-- **Table S4-a**: three trainings of the vine at k = 1, each complete,
-  margins and copula alike. "In-sample" is 1 fold for both (`insample`,
-  the `pit` cells' own vine, pit_folds 1); "10 folds" is 10 for the
-  h-functions alone, the margins kept at 5 (`folds10`, S1's
-  `vine-folds10` first member, from the copy of each cell collect reads,
-  so a rerun's where it supersedes); "5 folds" is 5 for both (`folds5`,
-  the `pit5` cells' vine). Arms are picked by label and pit_folds.
+- **Table S4-a**: three trainings at k = 1 of the vine and of the chain
+  (`decomposition`), each complete, margins and copula alike. "In-sample"
+  is 1 fold for both (`insample`, the `pit` cells' own vine or chain,
+  pit_folds 1); "10 folds" is 10 for the h-functions alone, the margins
+  kept at 5 (`folds10`, S1's `vine-folds10` first member, from the copy
+  of each cell collect reads, so a rerun's where it supersedes); "5 folds"
+  is 5 for both (`folds5`, the `pit5` cells' vine or chain). The chain
+  reads the margins' transforms alone, which the 10-fold training leaves
+  at 5 folds, so its `folds10` is S1's own chain (first order) and its
+  `folds10-folds5` sets two fits of one training side by side. Arms are
+  picked by label and pit_folds, and each decomposition is paired on its
+  own units, under the same columns.
   `table_s4a.csv`: each `comparison` (`insample-folds10`,
   `insample-folds5`, `folds10-folds5`) paired over the units both its
   trainings hold, with `units` per row and both levels (`left_mean`,
@@ -940,8 +958,13 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
 - **Figure A1-b**: `figure_a1b.csv`, per station and L, the log-score gain
   of the vine and chain mixtures over independence.
 - **Supplement**: `a1_margins.csv` (per L and variable: CRPS, log score
-  and the margins' test transforms in ten bins) and `a1_violations.csv`
-  (share of draws breaking each physical check, Td > T among them).
+  and the margins' test transforms in ten bins, `pit_bin_0` to
+  `pit_bin_9`), `a1_margins_application.csv` (the application's own
+  `summary_margins`: CRPS, log score, the transforms' mean, SD, central 50
+  % and outer 10 % shares and KS distance) and `a1_violations.csv` (share
+  of draws breaking each physical check, Td > T among them). An
+  application table whose name the summary's own takes comes through with
+  `_application` appended.
 - **Paired intervals**: `a1_paired.csv`, per L and score, `primary` less
   `reference` with its date-block interval (500 replicates, seed 2026).
   The vine mixture less every other arm comes first, with
@@ -972,7 +995,8 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   `added_after_l365 = True`.
 - **Added after the L = 365 results** (supplement; named
   `a1_added_after_l365_*.csv`, each row `added_after_l365 = True`), all
-  from the draws the cells stored, with no new fit or draw:
+  from what the cells stored (draws, members, log scores) and the
+  published data, with no new fit or draw:
   - `crps_margins`: the CRPS of T, RH and p from the draws (`crps_sample`,
     each in its own unit), chain − independence, vine − independence and
     vine − chain, with each side's mean.
@@ -987,6 +1011,22 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
     the uncentered variogram score) and `variogram_shares` (per L and
     pair: the distance's mean, minimum and maximum, and each arm's share of
     the score).
+  - `members`: per L, one `part = station` row per station with the
+    number of distinct members of each mixture, `vine_members` (the vine
+    mixture keeps distinct structures only, so it may hold fewer than k)
+    and `chain_members` (orders), counted in the cells' `members` tables
+    with no refit; one `part = overall` row with `stations`, each
+    decomposition's least and most members and the stations below k
+    (`*_members_below_k`), and `k`.
+  - `logscore_rh_lt100`: the log score's paired differences and date-block
+    intervals on the test days whose relative humidity, as the data
+    publishes it (read as for `a1_case_counts.csv`), is below 100.
+    `mirrors` names the table each row repeats: `paired` (the vine mixture
+    less every other arm, the chain mixture less independence and less its
+    first member) or `paired_recal` (each arm less recal, recal less
+    independence, under `primary` and `reference`). `n_cases` counts the
+    days kept and `n_cases_all` every test day, so their difference is
+    `test_rh100` of the case counts.
   - `checks`: per L, the energy score's largest change under centering,
     and each rescored score's largest gap from the stored one. The summary
     refuses to write when a T, RH or p CRPS differs between arms under the
@@ -1020,6 +1060,11 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   npcc-summary a1 --in OUT/stage --out OUT/a1 --format csv
   python $SRC/scripts/paper/a1_additions/check.py OUT/a1
   ```
+  `check.py` prints each added value beside the one stated for L = 365:
+  among them, the stations with fewer vine members than k (s005, s043 and
+  s110 with two at L = 365; at L = 730 a partial read had s003, s014 and
+  s043 below three, one of them at one), the chain's orders where they
+  vary, and each RH < 100 difference beside its value on every test day.
 
 ## Figure: Kendall's tau against Z (main text)
 

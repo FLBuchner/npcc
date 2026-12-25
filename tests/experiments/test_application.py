@@ -44,13 +44,21 @@ from npcc.experiments.application.forecast import (
   scored_issues,
   simulate,
 )
-from npcc.experiments.application.runner import Cell, case_counts, load_series
+from npcc.experiments.application.runner import (
+  Cell,
+  case_counts,
+  humidity_on_test_days,
+  load_series,
+  summarize_members,
+)
 from npcc.experiments.application.scores import (
   CENTERED,
   CHAIN_PAIRED,
   DRAW_PAIRED,
+  UNSATURATED,
   crps_column,
   score_draws,
+  summarize_unsaturated,
 )
 from npcc.experiments.application.scores import INDEPENDENCE as INDEPENDENCE_ARM
 from npcc.experiments.application.series import (
@@ -976,6 +984,226 @@ def test_case_counts_read_saturation_from_the_published_data(
   assert overall.loc[6, "scored_dates"] == _N_SCORED
   assert overall.loc[10, "test_chain_warmup_stations"] == 1
   assert overall.loc[6, "training_days_min"] == len(parts["training"])
+
+
+def test_a1_margins_keep_their_pit_bins_beside_the_applications(
+  config: Path, calls: list[tuple[int, int, int]], tmp_path: Path
+) -> None:
+  """The summary's margin table and the application's must both reach A1.
+
+  The application writes a ``summary_margins`` of its own, without the PIT
+  histogram, and passed through under the same name it replaced the
+  summary's table, so ``a1_margins.csv`` lost its ten bins. Both must be
+  written, the bins counting every test day of each variable.
+  """
+  del calls
+  out = _run(config, "--context-lengths", "6")
+  summary = tmp_path / "a1"
+  assert summary_cli.main(["a1", "--in", str(out), "--out", str(summary)]) == 0
+  margins = pd.read_csv(summary / "a1_margins.csv")
+  bins = [f"pit_bin_{i}" for i in range(10)]
+  assert set(bins) <= set(margins.columns)
+  assert set(margins["variable"]) == set(MODELED)
+  assert (margins[bins].sum(axis=1) == _N_TEST).all()
+  application = pd.read_csv(summary / "a1_margins_application.csv")
+  assert {"mean_pit", "ks"} <= set(application.columns)
+  assert set(application["variable"]) == set(MODELED)
+  np.testing.assert_allclose(
+    application.sort_values("variable")["crps"],
+    margins.sort_values("variable")["crps"],
+  )
+
+
+def test_the_members_table_counts_each_stations_structures(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """Each station's members must be counted from its cell, as it was fitted.
+
+  A1's vine mixture keeps distinct structures only, so a station may hold
+  fewer than k; read from the configuration instead, every station would
+  show k. At d = 3 and k = 3 the cell holds the three vines and three
+  chain orders, and the table must say so, marked as added after L = 365.
+  """
+  del calls
+  out = _run(config, "--context-lengths", "6")
+  members = pd.read_parquet(out / "members.parquet")
+  table = pd.read_parquet(out / "summary_added_after_l365_members.parquet")
+  assert table["added_after_l365"].all()
+  assert (table["k"] == 3).all()
+  station = table[table["part"] == "station"].iloc[0]
+  for decomposition in ("vine", "chain"):
+    held = members.loc[members["decomposition"] == decomposition, "member"]
+    assert station[f"{decomposition}_members"] == held.nunique() == 3
+  overall = table[table["part"] == "overall"].iloc[0]
+  assert overall["stations"] == 1
+  assert overall["vine_members_below_k"] == 0
+
+
+def test_a_station_with_fewer_structures_than_k_is_counted() -> None:
+  """A station whose vine mixture holds two structures at k = 3 must show 2.
+
+  The overall row must count it below k and give the least and most
+  members; counting rows rather than distinct members would multiply each
+  count by the test days.
+  """
+  rows = [
+    {
+      "station": station,
+      "context_length": 365,
+      "issue": issue,
+      "decomposition": decomposition,
+      "member": member,
+    }
+    for station, vines in ((5, 2), (7, 3))
+    for issue in range(4)
+    for decomposition, count in (("vine", vines), ("chain", 3))
+    for member in range(count)
+  ]
+  table = summarize_members(pd.DataFrame(rows), 3)
+  stations = table[table["part"] == "station"].set_index("station")
+  assert stations.loc[5, "vine_members"] == 2
+  assert stations.loc[7, "vine_members"] == 3
+  assert set(stations["chain_members"]) == {3}
+  overall = table[table["part"] == "overall"].iloc[0]
+  assert (overall["vine_members_min"], overall["vine_members_max"]) == (2, 3)
+  assert overall["vine_members_below_k"] == 1
+  assert overall["chain_members_below_k"] == 0
+  assert table["added_after_l365"].all()
+
+
+def _day(day: int) -> str:
+  """Test day ``day`` of :func:`_log_rows`, as a CSV cell writes it."""
+  return f"2021-01-{day + 1:02d}"
+
+
+def _log_rows(
+  saturated: dict[int, set[int]],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+  """Log scores of five arms at two stations, and their test days' humidity.
+
+  Each arm's score is a fixed offset plus noise, and a saturated day adds
+  10 to the vine mixture alone, so a pair that kept it would move.
+  """
+  rng = np.random.default_rng(11)
+  arms = {
+    "vine-mixture": 0.0,
+    "chain-mixture": 0.1,
+    "chain": 0.3,
+    "independence": 0.5,
+    RECAL: 0.4,
+  }
+  rows, days = [], []
+  for station in (0, 1):
+    for day in range(6):
+      issue = _day(day)
+      wet = day in saturated[station]
+      days.append(
+        {
+          "station": station,
+          "context_length": 365,
+          "issue": np.datetime64(issue),
+          "relative_humidity": 100.0 if wet else 80.0,
+          "saturated": wet,
+        }
+      )
+      for arm, shift in arms.items():
+        value = 1.0 + shift + 0.1 * rng.standard_normal()
+        if wet and arm == "vine-mixture":
+          value += 10.0
+        rows.append(
+          {
+            "station": station,
+            "context_length": 365,
+            # A CSV cell reads its issues back as text.
+            "issue": issue,
+            "arm": arm,
+            "joint_nll": value,
+          }
+        )
+  return pd.DataFrame(rows), pd.DataFrame(days)
+
+
+def test_the_log_score_without_saturated_days_pairs_the_rest() -> None:
+  """The RH < 100 rows must repeat the main log-score rows on the other days.
+
+  Each pair of ``summary_paired`` and ``summary_paired_recal`` on the log
+  score must come back, its mean the equal-station mean over the days
+  left, so a saturated day's score never enters; and a test issue with no
+  humidity must be refused rather than dropped or kept unread.
+  """
+  saturated = {0: {1}, 1: {2, 4}}
+  log_scores, humidity = _log_rows(saturated)
+  table = summarize_unsaturated(log_scores, humidity)[UNSATURATED]
+  assert table["added_after_l365"].all()
+  assert set(table["n_cases"]) == {9}
+  assert set(table["n_cases_all"]) == {12}
+  paired = table[table["mirrors"] == "paired"]
+  assert set(zip(paired["primary"], paired["reference"], strict=True)) == {
+    *(("vine-mixture", arm) for arm in ("chain-mixture", "chain")),
+    ("vine-mixture", "independence"),
+    ("vine-mixture", RECAL),
+    ("chain-mixture", "independence"),
+    ("chain-mixture", "chain"),
+  }
+  recal = table[table["mirrors"] == "paired_recal"]
+  assert set(zip(recal["primary"], recal["reference"], strict=True)) == {
+    *((arm, RECAL) for arm in ("vine-mixture", "chain-mixture", "chain")),
+    (RECAL, "independence"),
+  }
+  wide = log_scores.pivot_table(
+    index=["station", "issue"], columns="arm", values="joint_nll"
+  )
+  wet_days = {(s, _day(d)) for s, days in saturated.items() for d in days}
+  wet = np.array([key in wet_days for key in wide.index])
+  for row in table.to_dict("records"):
+    diff = (wide[row["primary"]] - wide[row["reference"]])[~wet]
+    expected = diff.groupby(level="station").mean().mean()
+    assert row["primary_minus_reference"] == pytest.approx(expected)
+    assert row["low"] <= row["primary_minus_reference"] <= row["high"]
+  assert (table["primary_minus_reference"].abs() < 1.0).all()
+  with pytest.raises(ValueError, match="humidity must hold every test issue"):
+    summarize_unsaturated(log_scores, humidity.iloc[1:])
+
+
+def test_the_run_reads_saturated_test_days_as_the_case_counts_do(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """The days left out of the RH < 100 log score are the saturated ones.
+
+  They must be the test days ``summary_case_counts`` counts at RH = 100,
+  read from the published data, and a run stored as CSV, whose issues
+  come back as text, must match them to its log scores rather than refuse
+  or match none.
+  """
+  del calls
+  # The synthetic test days are none saturated: saturate those verified on
+  # 2 January, at every lead.
+  path = config.parent / "y.nc"
+  with xr.open_dataset(path, engine="h5netcdf") as reader:
+    y = reader.load()
+  valid = y["forecast_reference_time"].values + y["t"].values.astype(
+    "timedelta64[h]"
+  )
+  day = valid.astype("datetime64[D]") == np.datetime64("2021-01-02")
+  y[MODELED[1]].values[day] = 100.0
+  y.to_netcdf(path, engine="h5netcdf")
+  out = _run(config, "--format", "csv")
+  cfg = load_config(config)
+  cells = [Cell(0, 6), Cell(0, 8)]
+  humidity = humidity_on_test_days(cfg, cells)
+  counts = case_counts(cfg, cells)
+  overall = counts[counts["part"] == "overall"].set_index("context_length")
+  wet = humidity.groupby("context_length")["saturated"].sum()
+  assert wet.to_dict() == overall["test_rh100"].to_dict() == {6: 1, 8: 1}
+  assert (humidity["relative_humidity"] <= 100.0).all()
+  table = pd.read_csv(out / f"{UNSATURATED}.csv")
+  assert table["added_after_l365"].all()
+  assert set(table["context_length"]) == {6, 8}
+  left_out = (table["n_cases_all"] - table["n_cases"]).groupby(
+    table["context_length"]
+  )
+  assert left_out.max().to_dict() == wet.to_dict()
+  assert (table["n_cases_all"] == _N_TEST).all()
 
 
 def test_the_chain_mixture_is_paired_with_its_first_member(

@@ -5,7 +5,8 @@ Usage: ``python scripts/paper/a1_additions/check.py DIR [DIR ...]``, each
 collect`` writes them (``summary_<name>.csv``) or as ``npcc-summary a1``
 passes them through (``a1_<name>.csv``). The expected values are those
 the Experiments session and the plan (npcc-paper PR #8) state for L = 365,
-from float32 draws; a value at L = 730 is printed with no expectation.
+from float32 draws; a value at L = 730 is printed with no expectation, but
+for the stations with fewer vine members than k, beside a partial read.
 Nothing is asserted here: the summary's own checks refuse to write when
 they fail, and this script only sets the numbers side by side.
 """
@@ -62,6 +63,11 @@ COUNTS = {
   "training_days_max": 1434,
   "training_rh100": 8230,
 }
+
+#: L -> station -> vine members, for the stations below k, at L = 365.
+MEMBERS_BELOW_K = {365: {5: 2, 43: 2, 110: 2}}
+#: What a partial read of L = 730 found, before every cell was in.
+MEMBERS_730_PARTIAL = "s003, s014, s043 below 3 in a partial read, one at 1"
 
 
 def _table(folders: list[Path], name: str) -> pd.DataFrame:
@@ -188,6 +194,91 @@ def _counts(folders: list[Path]) -> None:
       )
 
 
+def _members(folders: list[Path]) -> None:
+  print("Added after the L = 365 results: members (per station, no refit)")
+  members = _table(folders, "added_after_l365_members")
+  if members.empty:
+    return
+  stations = members[members["part"] == "station"]
+  for row in members[members["part"] == "overall"].to_dict("records"):
+    length, k = int(row["context_length"]), int(row["k"])
+    mine = stations[stations["context_length"] == length]
+    below = mine[mine["vine_members"] < k].sort_values("station")
+    got = ", ".join(
+      f"s{int(s):03d}: {int(m)}"
+      for s, m in zip(below["station"], below["vine_members"], strict=True)
+    )
+    expected = MEMBERS_BELOW_K.get(length)
+    if expected is not None:
+      want = ", ".join(f"s{s:03d}: {m}" for s, m in expected.items())
+      count = f"{len(expected)} below k"
+    else:
+      want = MEMBERS_730_PARTIAL if length == 730 else "(none)"
+      count = "(no value fixed)"
+    _line(
+      f"L={length} stations {int(row['stations'])}, vine members "
+      f"{int(row['vine_members_min'])}-{int(row['vine_members_max'])}",
+      f"{len(below)} below k = {k}",
+      count,
+    )
+    print(f"    below k: {got or '(none)'}")
+    print(f"    expected {want}")
+    low, high = int(row["chain_members_min"]), int(row["chain_members_max"])
+    if low != high:
+      counts = mine["chain_members"].value_counts().sort_index()
+      shown = ", ".join(f"{int(c)}: {int(n)}" for c, n in counts.items())
+      print(f"    chain orders vary: stations by orders {shown}")
+    else:
+      print(f"    chain orders: {low} at every station")
+
+
+def _unsaturated(folders: list[Path]) -> None:
+  print(
+    "Added after the L = 365 results: logscore_rh_lt100 "
+    "(beside the value on every test day)"
+  )
+  table = _table(folders, "added_after_l365_logscore_rh_lt100")
+  if table.empty:
+    return
+  paired = _table(folders, "paired")
+  recal = _table(folders, "paired_recal")
+  everyday: dict[tuple[int, str, str, str], tuple[float, float, float]] = {}
+  for row in paired.itertuples(index=False):
+    if row.score == "joint_nll":
+      everyday[(row.context_length, "paired", row.primary, row.reference)] = (
+        row.primary_minus_reference,
+        row.low,
+        row.high,
+      )
+  for row in recal.itertuples(index=False):
+    key = (row.context_length, "paired_recal", row.minuend, row.subtrahend)
+    everyday[key] = (row.mean, row.low, row.high)
+  counts = _table(folders, "case_counts")
+  overall = (
+    counts[counts["part"] == "overall"].set_index("context_length")
+    if not counts.empty
+    else pd.DataFrame()
+  )
+  for length, group in table.groupby("context_length"):
+    first = group.iloc[0]
+    left_out = int(first["n_cases_all"]) - int(first["n_cases"])
+    rh100 = (
+      f"{int(overall.loc[length, 'test_rh100']):,}"
+      if length in overall.index
+      else "(no case counts)"
+    )
+    _line(f"L={length} test days left out (RH = 100)", f"{left_out:,}", rh100)
+    for row in group.itertuples(index=False):
+      key = (row.context_length, row.mirrors, row.primary, row.reference)
+      every = everyday.get(key)
+      _line(
+        f"L={row.context_length} {row.mirrors}: {row.primary} - "
+        f"{row.reference}",
+        _interval(row.primary_minus_reference, row.low, row.high),
+        f"all days {_interval(*every)}" if every else "(no all-day row)",
+      )
+
+
 def _checks(folders: list[Path]) -> None:
   print("Built-in checks (summary_added_after_l365_checks)")
   checks = _table(folders, "added_after_l365_checks")
@@ -218,6 +309,8 @@ def main(argv: list[str]) -> int:
   _added(folders)
   _pairs(folders)
   _counts(folders)
+  _members(folders)
+  _unsaturated(folders)
   _checks(folders)
   return 0
 

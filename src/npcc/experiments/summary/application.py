@@ -216,7 +216,10 @@ def a1_tables(
       ``L`` and variable, the mean CRPS and log score over stations, and the
       counts of the margins' test transforms in ten equal bins.
       ``a1_violations``: the share of draws breaking each physical check,
-      per ``L`` and arm.
+      per ``L`` and arm. An application table whose name one of these
+      takes comes through with ``_application`` appended:
+      ``a1_margins_application``, the application's ``summary_margins``,
+      with the PITs' mean and uniformity in place of the bins.
   """
   tables = collected.tables
   logs = tables.get("log_scores", pd.DataFrame())
@@ -269,13 +272,21 @@ def a1_tables(
   margins = tables.get("margins", pd.DataFrame())
   if not margins.empty:
     out["a1_margins"] = _margin_rows(margins)
-  out.update(passed)
   violations = [c for c in draws.columns if c.startswith("violation_")]
   if violations:
     out["a1_violations"] = (
       draws.groupby(["context_length", "arm"])[violations].mean().reset_index()
     )
+  # The application writes a `summary_margins` of its own, without the PIT
+  # bins, so a pass-through may share the name of a table computed here.
+  for name, frame in passed.items():
+    out[f"{name}{_APPLICATION_SUFFIX}" if name in out else name] = frame
   return out
+
+
+#: Appended to the name of an application table passed through whose name
+#: a table computed here already takes, as ``a1_margins_application``.
+_APPLICATION_SUFFIX = "_application"
 
 
 def _margin_rows(margins: pd.DataFrame) -> pd.DataFrame:

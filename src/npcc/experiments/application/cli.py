@@ -88,12 +88,18 @@ from npcc.experiments.application.runner import (
   case_counts,
   check_signature,
   collect_cells,
+  humidity_on_test_days,
   preflight,
   readiness,
   run_application,
+  summarize_members,
   summarize_timing,
 )
-from npcc.experiments.application.scores import summarize, summarize_recal
+from npcc.experiments.application.scores import (
+  summarize,
+  summarize_recal,
+  summarize_unsaturated,
+)
 from npcc.experiments.constant import CRITERIA, SELECTION_CRITERION
 
 if TYPE_CHECKING:
@@ -418,7 +424,9 @@ def _summaries(
   """The summary tables of collected cells, and their rescored draws.
 
   The recal tables come where the arm is in; those read from the stored
-  draws, ``rescored_draws`` among them, where the cells stored them.
+  draws, ``rescored_draws`` among them, where the cells stored them. The
+  case counts and the log score without the saturated test days read the
+  published data.
   """
   rescored, training = rescore_cells(cfg, cells_root, cells)
   out = {
@@ -430,10 +438,18 @@ def _summaries(
     ),
     "summary_timing": summarize_timing(tables["timing"]),
     "summary_case_counts": case_counts(cfg, cells),
+    "summary_added_after_l365_members": summarize_members(
+      tables["members"], cfg.k
+    ),
   }
   for name, frame in summarize_recal(tables["log_scores"]).items():
     if not frame.empty:
       out[name] = frame
+  out.update(
+    summarize_unsaturated(
+      tables["log_scores"], humidity_on_test_days(cfg, cells)
+    )
+  )
   out.update(summarize_rescored(rescored, training, tables["draw_scores"]))
   if not rescored.empty:
     out["rescored_draws"] = rescored.assign(added_after_l365=True)

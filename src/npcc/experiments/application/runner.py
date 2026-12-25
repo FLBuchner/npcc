@@ -888,6 +888,65 @@ def summarize_timing(timing: pd.DataFrame) -> pd.DataFrame:
   return cast("pd.DataFrame", summary)
 
 
+def summarize_members(members: pd.DataFrame, k: int) -> pd.DataFrame:
+  """How many members each station's mixtures hold, per ``L``.
+
+  A vine mixture holds distinct structures only
+  (:func:`~npcc.experiments.application.forecast.fit_mixtures`), so a
+  station may have fewer vine members than ``k``; the chain mixture's
+  members are its orders. Each count is the
+  number of distinct ``member`` values of a cell's ``members`` table.
+
+  Parameters
+  ----------
+  members : pandas.DataFrame
+      The ``members`` table: one row per station, context length, test
+      issue, decomposition and member.
+  k : int
+      The mixture size the cells were fitted with.
+
+  Returns
+  -------
+  pandas.DataFrame
+      Per ``L``, one row with ``part = "station"`` per station:
+      ``<decomposition>_members`` for each decomposition, ``vine`` and
+      ``chain``. Then one row with ``part = "overall"``: ``stations``, and
+      per decomposition the least and most members of a station
+      (``*_members_min``, ``*_members_max``) and the stations with fewer
+      than ``k`` (``*_members_below_k``). Every row has ``k`` and
+      ``added_after_l365`` true: the table was added after the results at
+      ``L = 365`` were read, from the cells as they are, with no refit.
+  """
+  if members.empty:
+    return pd.DataFrame()
+  counts = (
+    members.groupby(["context_length", "station", "decomposition"])["member"]
+    .nunique()
+    .unstack("decomposition")
+  )
+  decompositions = [str(c) for c in counts.columns]
+  counts.columns = [f"{c}_members" for c in decompositions]
+  stations = counts.reset_index().assign(part="station")
+  overall: list[dict[str, object]] = []
+  for length, group in stations.groupby("context_length"):
+    summary: dict[str, object] = {
+      "part": "overall",
+      "context_length": length,
+      "stations": len(group),
+    }
+    for name in decompositions:
+      column = group[f"{name}_members"]
+      summary[f"{name}_members_min"] = int(column.min())
+      summary[f"{name}_members_max"] = int(column.max())
+      summary[f"{name}_members_below_k"] = int((column < k).sum())
+    overall.append(summary)
+  out = pd.concat([stations, pd.DataFrame(overall)], ignore_index=True)
+  out = out[["part", *[c for c in out.columns if c != "part"]]]
+  out.insert(0, "k", k)
+  out.insert(0, "added_after_l365", True)
+  return cast("pd.DataFrame", out)
+
+
 #: The relative humidity of a saturated observation, in percent.
 _SATURATED = 100.0
 #: The chain factors' level: they regress on the margins' PITs.
@@ -908,6 +967,61 @@ def _published_humidity(data: StationData, series: DailySeries) -> np.ndarray:
   at = np.searchsorted(times, series.valid).clip(max=len(times) - 1)
   found = times[at] == series.valid
   return np.where(found, values[at], np.nan)
+
+
+def humidity_on_test_days(
+  cfg: ApplicationConfig, cells: Sequence[Cell]
+) -> pd.DataFrame:
+  """Each test day's relative humidity as the data publishes it.
+
+  The value is read as :func:`case_counts` reads it, before the series
+  moves a saturated humidity to
+  :data:`~npcc.experiments.application.series.HUMIDITY_CAP`, and a day is
+  saturated where it equals 100 exactly; the cells do not store
+  observations.
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings the cells were computed under.
+  cells : sequence of Cell
+      The cells to read; no other station is read.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per cell and test day of ``series.test``: ``station``,
+      ``context_length``, ``issue`` (``datetime64[ns]``), the published
+      ``relative_humidity`` and ``saturated``.
+  """
+  frames: list[pd.DataFrame] = []
+  for cell in cells:
+    data = load_station(cfg.data_dir, cell.station, cfg.selection, sha256=None)
+    series = daily_series(data, cfg, cell.context_length)
+    humidity = _published_humidity(data, series)
+    tests = np.flatnonzero(series.test)
+    frames.append(
+      pd.DataFrame(
+        {
+          "station": cell.station,
+          "context_length": cell.context_length,
+          "issue": pd.to_datetime(series.issue[tests]).astype("datetime64[ns]"),
+          "relative_humidity": humidity[tests],
+          "saturated": humidity[tests] == _SATURATED,
+        }
+      )
+    )
+  if not frames:
+    return pd.DataFrame(
+      columns=[
+        "station",
+        "context_length",
+        "issue",
+        "relative_humidity",
+        "saturated",
+      ]
+    )
+  return pd.concat(frames, ignore_index=True)
 
 
 def case_counts(cfg: ApplicationConfig, cells: Sequence[Cell]) -> pd.DataFrame:

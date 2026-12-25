@@ -566,3 +566,102 @@ def summarize_recal(log_scores: pd.DataFrame) -> dict[str, pd.DataFrame]:
     "summary_paired_recal": pd.DataFrame(rows),
     "summary_station_recal": pd.concat(station_parts, ignore_index=True),
   }
+
+
+#: The table of :func:`summarize_unsaturated`.
+UNSATURATED = "summary_added_after_l365_logscore_rh_lt100"
+
+
+def summarize_unsaturated(
+  log_scores: pd.DataFrame,
+  humidity: pd.DataFrame,
+  *,
+  primary: str = "vine-mixture",
+) -> dict[str, pd.DataFrame]:
+  """The log score's paired differences without the saturated test days.
+
+  The rows are those of the log score in :func:`summarize` and
+  :func:`summarize_recal`, with the same date-block intervals, on the test
+  days whose relative humidity, as the data publishes it, is below 100: a
+  saturated day is the one case the series moves, to
+  :data:`~npcc.experiments.application.series.HUMIDITY_CAP`, and the
+  published humidity never exceeds 100.
+
+  Parameters
+  ----------
+  log_scores : pandas.DataFrame
+      One row per station, context length, test issue and arm, with its
+      ``joint_nll``.
+  humidity : pandas.DataFrame
+      One row per station, context length and test issue, with
+      ``saturated``
+      (:func:`~npcc.experiments.application.runner.humidity_on_test_days`).
+  primary : str, default="vine-mixture"
+      The arm every other arm is compared with, as in :func:`summarize`.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      :data:`UNSATURATED`: per context length, ``primary`` less
+      ``reference`` on ``joint_nll`` with ``n_cases``, the mean
+      (``primary_minus_reference``) and its interval (``low``, ``high``),
+      and ``n_cases_all``, the cases before the saturated days were left
+      out. ``mirrors`` names the table each row repeats: ``paired``, the
+      primary arm less every other and the chain mixture less independence
+      and less its first member, or ``paired_recal``, each arm less
+      :data:`RECAL` and :data:`RECAL` less independence. Every row has
+      ``added_after_l365`` true. Empty when there are no log scores.
+
+  Raises
+  ------
+  ValueError
+      If a test issue of ``log_scores`` has no row in ``humidity``.
+  """
+  if log_scores.empty:
+    return {UNSATURATED: pd.DataFrame()}
+  keyed = log_scores.assign(
+    issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]")
+  )
+  days = humidity[[*CASE, "saturated"]].assign(
+    issue=pd.to_datetime(humidity["issue"]).astype("datetime64[ns]")
+  )
+  merged = keyed.merge(days, on=CASE, how="left", validate="many_to_one")
+  unread = merged["saturated"].isna()
+  if unread.any():
+    first = merged.loc[unread, CASE].iloc[0].to_dict()
+    raise ValueError(
+      f"humidity must hold every test issue of log_scores; got "
+      f"{int(unread.sum())} rows without one, such as {first}"
+    )
+  kept = cast("pd.DataFrame", merged[~merged["saturated"].astype(bool)])
+  kept = kept.drop(columns="saturated")
+  pairs = _paired(kept, ("joint_nll",), primary)
+  pairs += _paired(kept, ("joint_nll",), CHAIN, (INDEPENDENCE,))
+  pairs += _paired(kept, ("joint_nll",), CHAIN, (CHAIN_MEMBER,))
+  columns = [
+    "context_length",
+    "score",
+    "primary",
+    "reference",
+    "n_cases",
+    "primary_minus_reference",
+    "low",
+    "high",
+  ]
+  paired = pd.DataFrame(pairs, columns=columns).assign(mirrors="paired")
+  recal = summarize_recal(kept)["summary_paired_recal"]
+  if not recal.empty:
+    recal = recal.rename(
+      columns={
+        "minuend": "primary",
+        "subtrahend": "reference",
+        "mean": "primary_minus_reference",
+      }
+    ).assign(score="joint_nll", mirrors="paired_recal")
+    paired = pd.concat(
+      [paired, recal[[*columns, "mirrors"]]], ignore_index=True
+    )
+  cases = keyed.drop_duplicates(CASE).groupby("context_length").size()
+  paired["n_cases_all"] = paired["context_length"].map(cases).astype(int)
+  paired.insert(0, "added_after_l365", True)
+  return {UNSATURATED: paired}
