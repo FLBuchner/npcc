@@ -637,17 +637,24 @@ stored vine was rebuilt on its stored margins when its one-direction output
 was added, for the three models: the card type of the stored vine and of
 the rebuild, the change in the mean of the full mixture's log density at
 the margins' and at the true transforms, the spread of the copula change
-across test points, the largest change at one point (joint and copula,
-and whether either exceeds 1e-6, which a same-card rebuild is expected to
-stay within; reported only), and the cell's `rebuild_check`. It includes vm2's rebuild of TabPFN mixture d = 5,
-n = 1000, rep 5. A cell whose rebuild failed its check has two rows, each
-with its `source` folder: the failed rebuild, read from `$R/s1` although
-the S1 summary never reads it, and the second rebuild on the card type of
-its stored vine, from `$R/s1-rebuild-samecard`; `same_card` says whether
-the two card types agree. The script recomputes each difference from
-`pointwise` and stops unless it matches the cell's `arms` row. Table:
-`python scripts/paper/rebuild_cards/rebuild_table.py --in $R/s1 --in
-$R/s1-folds10-rerun --in $R/s1-rebuild-samecard --in
+across test points, the largest change at one point (joint and copula),
+and the cell's `rebuild_check`, which is the acceptance for every model.
+`point_change_above_1e6` tests TabPFN and Nori only: the plan predicts that
+their same-card rebuilds move no point beyond 1e-6. TabICL sizes its
+batches from the free GPU memory, so its points move on one card too
+(`summaries/tabicl_repro_2026-12-24/`); its flag is reported, not tested.
+`by_model_d_n.csv` gives one row per model, d, n and `same_card`: the
+number of rebuilds, the largest absolute mean change and the largest change
+at one point, each joint and copula; its TabICL rows give the size of
+TabICL's changes over whole vines. The table includes vm2's rebuild of
+TabPFN mixture d = 5, n = 1000, rep 5. A cell whose rebuild failed its check
+has two rows, each with its `source` folder: the failed rebuild, read from
+`$R/s1` although the S1 summary never reads it, and the second rebuild on
+the card type of its stored vine, from `$R/s1-rebuild-samecard`;
+`same_card` says whether the two card types agree. The script recomputes
+each difference from `pointwise` and stops unless it matches the cell's
+`arms` row. Tables: `python scripts/paper/rebuild_cards/rebuild_table.py
+--in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-rebuild-samecard --in
 vm2-ws1d-rebuild=<copy of vm2's ~/ws1d-rebuild/out> --out
 summaries/rebuild_cards_<date>`.
 
