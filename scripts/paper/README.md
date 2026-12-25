@@ -169,6 +169,39 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   --config configs/study_s1_tabpfn_nori.toml
 ```
 
+**With the constant copulas.** The constant pass
+(`scripts/paper/constant_copulas/baobab.sbatch`) writes a copy of every
+cell it covers, its constant rows merged in, under a folder of its own:
+`$R/constant-20261225/s1` for d <= 10 (job 15430491, resubmitted from
+15430484). The d = 20 job and vm2's cells will each get a later folder of
+their own. Each such folder `C` joins the command above with `--in C`,
+`--supersede X=C` for every input folder `X`, and `--arm constant`.
+`--supersede C=$R/s1-rebuild-samecard` keeps the same-card rebuild's copy
+of its two cells: `C` copied the A100's, so read that way they have no
+constant arm until their own pass has run (see *Constant copulas*):
+
+```bash
+npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
+  --in $R/s1-vm2moved-nori-d10 --in $R/s1-vm2-folds10-rerun \
+  --in $R/s1-rebuild-samecard --in $R/constant-20261225/s1 \
+  --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1=$R/s1-rebuild-samecard \
+  --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+  --supersede $R/s1=$R/constant-20261225/s1 \
+  --supersede $R/s1-folds10-rerun=$R/constant-20261225/s1 \
+  --supersede $R/s1-vm2=$R/constant-20261225/s1 \
+  --supersede $R/s1-vm2moved-nori-d10=$R/constant-20261225/s1 \
+  --supersede $R/s1-vm2-folds10-rerun=$R/constant-20261225/s1 \
+  --supersede $R/constant-20261225/s1=$R/s1-rebuild-samecard \
+  --adopt vine-folds10 --adopt 20=vine-folds20 \
+  --arm vine-folds10-onedir --arm vine-folds20-onedir \
+  --arm vine-folds10-refit --arm vine-folds20-refit --arm constant \
+  --out summaries/s1 \
+  --config configs/study_s1_tabicl.toml --config configs/study_s1_d20.toml \
+  --config configs/study_s1_tabpfn_nori.toml
+```
+
 - **Figure S1-a** (KL against n, DGP x d panels, backend x decomposition and
   independence): `figure_s1a.csv`, `metric = kl`, with `lo` and `hi` at
   2 SE. Its `copula_kl` rows are the supplement's copula version, and the
@@ -268,10 +301,26 @@ npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
   --config configs/study_s2_tabicl.toml --config configs/study_s2_tabpfn_nori.toml
 ```
 
+S2's reference is the constant copulas' TLL vine, `constant-tll-vine`, so
+every study shares one implementation. Its arms come from the constant
+pass's folder, `$R/constant-20261225/s2` (job 15430491), read as in S1;
+the table is read with them, and without them its differences are blank:
+
+```bash
+npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
+  --in $R/constant-20261225/s2 \
+  --supersede $R/s2-8192=$R/s2-8192-folds10-rerun \
+  --supersede $R/s2-8192=$R/constant-20261225/s2 \
+  --supersede $R/s2-8192-folds10-rerun=$R/constant-20261225/s2 \
+  --adopt vine-folds10 --arm constant --out summaries/s2 \
+  --config configs/study_s2_tabicl.toml --config configs/study_s2_tabpfn_nori.toml
+```
+
 - **Table S2**: `table_s2.csv`, joint and copula KL per arm (chain and vine
-  per backend, `vine-tll` on each backend's transforms, independence) by
-  DGP x n, with `diff_mean` and `diff_se` against the TLL vine on the same
-  backend's transforms; `chain_vine*.csv` and `mass.csv` as above.
+  per backend, `vine-tll`, the runner's own TLL vine on each backend's
+  transforms, the constant copulas, independence) by DGP x n, with
+  `diff_mean` and `diff_se`: the arm less `constant-tll-vine` on the same
+  backend's transforms, paired. `chain_vine*.csv` and `mass.csv` as above.
 - **Without the clipped points**: `table_s2_unclipped.csv` and
   `s2_clip_share.csv`, as in S1. The comparisons are Table S2's paired
   columns and the chain less vine tables.
@@ -858,7 +907,12 @@ on every test run.
 **S1, S2, S3.** The constant arms are added to finished cells, never
 writing into the run, from each cell's `pseudo_obs.npz` (`train`, `test`
 and, where known, `test_true`) or else its `copula_data.npz`. The cells
-are chosen as `npcc-summary` chooses them:
+are chosen as `npcc-summary` chooses them. The summaries read each output
+folder with `--in`, a `--supersede X=OUT` for every input `X` and
+`--arm constant` (the S1 and S2 commands above); the constant arms are
+densities, so no mass of theirs is estimated or corrected for, and
+their pass's clip flags (`pointwise`'s `clipped`) mark the points the
+sensitivity check leaves out:
 
 ```bash
 python -m npcc.experiments.study.constant --in $R/<run> [--in $R/<rerun> \
@@ -886,11 +940,36 @@ The jobs, in `scripts/paper/constant_copulas/`:
   `$R/pseudo-obs-20261225/{s1,s2}`, with the summaries' `--in`,
   `--supersede` and `--adopt` (shared-cpu, 16 CPUs, 32 GB). vm2's cells,
   whose transforms stayed on vm2, are left out and listed in
-  `OUT/s1/constant.json`.
+  `OUT/s1/constant.json`. A vm2 folder (`$R/s1-vm2`,
+  `$R/s1-vm2moved-nori-d10`, `$R/s1-vm2-folds10-rerun`) is read only if
+  it holds a `cells` folder, and a `--supersede` pair only if both of its
+  folders do, as in the pseudo-observations job: before vm2's copies
+  reach Baobab, the job reads Baobab's folders alone instead of failing
+  (job 15430484 failed so; 15430491 ran guarded).
 - `s1_vm2.sh OUT EXCLUDED`: vm2's S1 cells on vm2, inside the agents'
   slice, with the true transforms drawn again from
   `configs/study_s1_tabpfn_nori.toml`. `EXCLUDED` lists the keys Baobab
   covers (its `written`, and `$R/s1-vm2moved-nori-d10`'s cells).
+
+**The same-card rebuild.** The constant pass reads each cell's transforms
+from the pseudo-observations, and leaves out a cell whose
+pseudo-observations were written from another run folder than the copy
+it chose. `$R/pseudo-obs-20261225/s1` was written without
+`$R/s1-rebuild-samecard`, so its two cells (mixture, d = 10, n = 1000,
+rep 5; TabPFN and Nori) hold the A100 copy's transforms. The official
+pass, which also leaves the rebuild out, fits the constant copulas on the
+A100 copy, consistently, and the S1 command above reads the rebuild in
+its place (`--supersede $R/constant-20261225/s1=$R/s1-rebuild-samecard`).
+The rebuild's margins were refitted on another card, so its transforms
+differ, and its two cells have no constant arm until both steps run again
+on it, into new folders. First the pseudo-observations (the README's
+pass, which reads the rebuild, into a new root). Then the constant pass,
+with the rebuild's `--in` and `--supersede` and `--pseudo-obs` on that
+root. The S1 command then reads that output folder with `--in` and
+`--supersede $R/s1-rebuild-samecard=<it>`. Adding the rebuild to the
+constant pass alone, without new pseudo-observations, would leave its
+cells out of the pass (listed in `constant.json`), with the same result as
+now.
 
 **A1.** `npcc-application constant` adds the constant copulas to the
 finished cells, from `predictions.npz` and `draws.npz`, writing only into
@@ -995,23 +1074,40 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   left as they are.
 - **Table A1-a** (main text at L = 730 alone; L = 365 in the supplement):
   `table_a1a.csv`, per score and arm at L = 730, the mean over station
-  means, with `diff_mean` against the vine mixture and `diff_chain_mean`
-  against the chain mixture, each paired by station (`pairs`,
-  `chain_pairs`). It holds the log score (`joint_nll`, every test day) of
-  the vine mixture, the chain mixture, vine and chain member 0, both
-  constant copulas (`constant-mixture`, `constant-gaussian`), recal and
-  independence; and the draw scores on the scored days (`energy`,
-  `variogram_centered`, `crps_dew_point_temperature`,
-  `crps_water_vapor_mixing_ratio`) of the vine and chain mixtures, the
-  constant copulas and independence. A blank entry keeps its row, with
-  the reason in `note`: `not computed`, or `awaiting WS-CONST` for the
-  constant copulas until their rows are in the cells.
-  `table_a1a_supplement.csv`: L = 365 in the same layout, then every
-  other entry at both L: the averaged vines' log scores, the uncentered
-  `variogram`, the `_all` versions over the five variables and the
-  margins' `crps_*`. The uncertainty is A1's own date-block bootstrap,
-  resampled jointly over the stations: `npcc-application` writes it in
-  its `summary_*` tables, which come through as `a1_<name>.csv`.
+  means, with `diff_chain_mean`, the arm less the chain mixture paired by
+  station (`chain_pairs`), and its 95% interval (`diff_chain_low`,
+  `diff_chain_high`). That is the paper's column. **Sign**: every
+  difference is the row's arm minus the reference, and every score is
+  negatively oriented, so a positive difference means worse than the
+  reference; each row says so in `sign`. It holds the log score
+  (`joint_nll`, every test day) of the vine mixture, the chain mixture,
+  vine and chain member 0, both constant copulas (`constant-vine`,
+  `constant-gaussian`), recal and independence; and the draw scores on the
+  scored days (`energy`, `variogram_centered`,
+  `crps_dew_point_temperature`, `crps_water_vapor_mixing_ratio`) of the
+  vine and chain mixtures, the constant copulas and independence. A blank
+  entry keeps its row, with `note = not computed`. The constant copulas'
+  levels are the constant stage's
+  `summary_added_after_l365_constant_station_scores`.
+  `table_a1a_supplement.csv`: the same layout at both L (`main` true for
+  the main table's rows), with `diff_mean`, the arm less the one-direction
+  vine mixture (`pairs`, `diff_low`, `diff_high`), beside the chain
+  mixture's; blank where the one-direction vine mixture has no score, so
+  for the log score at L = 365. Then every other entry at both L: the
+  averaged vines' log scores, the uncentered `variogram`, the `_all`
+  versions over the five variables, `constant-tll-vine` and the margins'
+  `crps_*`. The averaged vine is never a reference.
+  **Intervals**: the application's date-block bootstrap, resampled jointly
+  over the stations (`date_block_interval`), on the per-issue differences
+  of the issues both arms hold. They need per-issue scores beside the
+  summaries, and the A1 job stages them in its `stage` folder: the cells'
+  log and draw scores, collect's `rescored_draws` (`variogram_centered`)
+  and the constant stage's `constant_log_scores` and
+  `constant_draw_scores`. An entry without them has a blank interval. The
+  application's own intervals come through in its `summary_*` tables as
+  `a1_<name>.csv`. A constant copula's table is read with its vine log
+  score named `*-averaged`, since the constant stage pairs with the
+  cells' averaged vine whatever collect read.
 - **Figure A1-b**: `figure_a1b.csv`, per station and L, the log-score gain
   of the vine and chain mixtures over independence (the vine's blank where
   its one-direction log score is).

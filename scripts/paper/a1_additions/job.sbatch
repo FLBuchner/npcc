@@ -74,7 +74,11 @@ ln -s "$RUN/cells" "$OUT/stage/cells"
 # one-direction vine, which says how the summary_* tables name the vines.
 ln -s "$RUN/manifest.json" "$OUT/stage/manifest.json"
 ln -s "$OUT/collect/selection.json" "$OUT/stage/selection.json"
-for f in "$OUT"/collect/summary_*.csv "$OUT"/constant/summary_*.csv; do
+# The per-issue tables Table A1-a's intervals read: the centered variogram
+# score and the constant copulas' scores.
+for f in "$OUT"/collect/summary_*.csv "$OUT"/constant/summary_*.csv \
+  "$OUT"/collect/rescored_draws.csv "$OUT"/constant/constant_log_scores.csv \
+  "$OUT"/constant/constant_draw_scores.csv; do
   ln -s "$f" "$OUT/stage/"
 done
 $PY -m npcc.experiments.summary.cli a1 --in "$OUT/stage" --out "$OUT/a1" \

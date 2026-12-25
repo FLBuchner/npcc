@@ -30,19 +30,28 @@ def _const(value: float, k: int = 1, m: int = 8) -> np.ndarray:
   return np.full((k, m), -value)
 
 
-def _command(study: str, runs: Path, out: Path) -> list[str]:
-  """The README's ``npcc-summary STUDY`` command, on ``runs`` and ``out``."""
+def _command(
+  study: str, runs: Path, out: Path, *, constant: bool = False
+) -> list[str]:
+  """The README's ``npcc-summary STUDY`` command, on ``runs`` and ``out``.
+
+  The first one, or with ``constant`` the first that reads the constant
+  copulas (``--arm constant``).
+  """
   text = README.read_text()
   for block in text.split("```bash\n")[1:]:
     code = block.split("```", 1)[0].replace("\\\n", " ")
     for line in code.splitlines():
-      if line.startswith(f"npcc-summary {study} "):
-        line = line.replace("$R", str(runs))
-        line = line.replace("configs/", f"{ROOT / 'configs'}/")
-        argv = shlex.split(line)[1:]
-        at = argv.index("--out")
-        argv[at + 1] = str(out)
-        return argv
+      if not line.startswith(f"npcc-summary {study} "):
+        continue
+      if "--pseudo-obs" in line or ("--arm constant" in line) != constant:
+        continue
+      line = line.replace("$R", str(runs))
+      line = line.replace("configs/", f"{ROOT / 'configs'}/")
+      argv = shlex.split(line)[1:]
+      at = argv.index("--out")
+      argv[at + 1] = str(out)
+      return argv
   raise AssertionError(f"the README has no npcc-summary {study} command")
 
 
@@ -190,11 +199,50 @@ def test_s1_reads_one_vine_across_d_from_the_readme_command(
   assert len(manifest["superseded"]) == 4
 
 
+def test_s1_reads_the_constant_copulas_beside_the_same_card_rebuild(
+  tmp_path: Path,
+) -> None:
+  """The constant pass writes copies of the cells it covers. S1's README
+  command with the constant copulas must read those copies in place of
+  every input's, but not in place of the same-card rebuild, which the pass
+  did not see: its copy of that cell is the A100's, and reading it would
+  bring back the other card's one-direction vine. Without a supersede pair
+  for one input the summary would refuse a key held twice."""
+  runs, out = tmp_path / "R", tmp_path / "s1"
+  _s1(runs)
+  base = {**_arms("chain", value=0.5, k=5), **_arms("vine-folds10", k=5)}
+  constant = {("constant", "vine"): (_const(0.35), _const(0.1))}
+  for rep, onedir in ((0, None), (1, 0.9), (2, None)):
+    arms = {**base, **constant}
+    if onedir is not None:
+      arms.update(_arms("vine-folds10-onedir", value=onedir))
+    write_cell(
+      runs / "constant-20261225" / "s1",
+      arms,
+      pending=[("vine", TABPFN)],
+      rep=rep,
+      d=10,
+      n=1000,
+    )
+  assert cli.main(_command("s1", runs, out, constant=True)) == 0
+  figure = pd.read_csv(out / "figure_s1a.csv")
+  kl = figure[figure["metric"] == "kl"]
+  held = kl[kl["arm"] == "constant-vine"]
+  assert held["units"].tolist() == [2]
+  onedir = kl[kl["arm"] == "vine-folds10-onedir"]
+  assert onedir["mean"].tolist() == pytest.approx([0.3])
+  vine = kl[kl["arm"] == "vine"]
+  assert vine.groupby("d")["units"].max().to_dict() == {10: 6, 20: 2}
+
+
 def test_s2_reads_the_ten_fold_vine_and_keeps_the_tll_reference(
   tmp_path: Path,
 ) -> None:
-  """S2's cells hold the 10-fold vine beside the TLL reference, their own
-  vine pending; read without adopting it, Table S2 would have no vine."""
+  """S2's cells hold the 10-fold vine, their own vine pending; read without
+  adopting it, Table S2 would have no vine. Its reference is the constant
+  copulas' TLL vine from the constant pass's copies: read against the
+  runner's own TLL vine, S2 would use another implementation than every
+  other study, and read without the copies, its differences are blank."""
   runs, out = tmp_path / "R", tmp_path / "s2"
   for rep in (0, 1):
     arms = {
@@ -226,7 +274,28 @@ def test_s2_reads_the_ten_fold_vine_and_keeps_the_tll_reference(
   kl = table[table["metric"] == "kl"].set_index("arm")
   assert kl.loc["vine", "units"] == 3
   assert kl.loc["vine", "mean"] == pytest.approx(0.2)
-  assert kl.loc["vine", "diff_mean"] == pytest.approx(-0.1)
+  assert np.isnan(kl.loc["vine", "diff_mean"])
+  for rep in (0, 1, 2):
+    arms = {
+      **_arms("chain", value=0.5),
+      **_arms("vine-folds10"),
+      ("vine", "tll"): (_const(0.3), _const(0.15)),
+      ("constant", "tll-vine"): (_const(0.35), _const(0.15)),
+    }
+    write_cell(
+      runs / "constant-20261225" / "s2",
+      arms,
+      pending=[("vine", TABPFN)],
+      rep=rep,
+      setting="unconditional",
+    )
+  out = tmp_path / "s2-constant"
+  assert cli.main(_command("s2", runs, out, constant=True)) == 0
+  table = pd.read_csv(out / "table_s2.csv")
+  kl = table[table["metric"] == "kl"].set_index("arm")
+  assert kl.loc["vine", "units"] == 3
+  assert kl.loc["vine", "diff_mean"] == pytest.approx(0.2 - 0.35)
+  assert kl.loc["constant-tll-vine", "diff_mean"] == pytest.approx(0.0)
   assert kl.loc["vine-tll", "mean"] == pytest.approx(0.3)
 
 

@@ -58,6 +58,7 @@ __all__ = [
   "ADOPTABLE",
   "BASE_ARMS",
   "CLIP_EPS",
+  "CONSTANT",
   "MIN_ESS_SHARE",
   "SERIES_SE_LAG",
   "Adopted",
@@ -92,6 +93,11 @@ STUDY_TABLES: tuple[str, ...] = (
 #: others decide no cell's copy, so a caller that needs the choice alone
 #: reads these, and keeps the cells the full tables give.
 SELECTION_TABLES: tuple[str, ...] = ("cells", "scores", "arms")
+
+#: The decomposition of every constant copula's rows
+#: (:data:`~npcc.experiments.study.constant.DECOMPOSITION`): each is a
+#: density, so no mass of one is estimated.
+CONSTANT = "constant"
 
 #: The decompositions a study may adopt a training of.
 ADOPTABLE: tuple[str, ...] = ("vine", "svine")
@@ -1050,6 +1056,8 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
   chain is, and its mass is a control at 1. The mixture's mass is the mean
   of its members'.
 
+  A constant copula (:data:`CONSTANT`) is a density and gets no row.
+
   The same mass is also estimated with the cell's chain mixture on the same
   copula backend (any chain for the independence copula) as a control
   variate: ``mean(w - beta (w_chain - 1))``, ``beta`` the regression
@@ -1088,6 +1096,8 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
       ["decomposition", "copula_backend"], sort=True
     ):
       names = cast("tuple[str, str]", group)
+      if str(names[0]) == CONSTANT:
+        continue
       k = int(frame["member"].max()) + 1
       ratios = frame["copula_log_ratio"].to_numpy(dtype=float).reshape(k, -1)
       arms[(str(names[0]), str(names[1]))] = ratios
@@ -1131,23 +1141,64 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
 CLIP_EPS: float = FitControlsRosenblattBicop.eps
 
 
+#: The constant copulas' copula backends on the margins' transforms, whose
+#: ``pointwise`` rows flag the clipped test points; a recalibrated arm's
+#: flags are those of its own transforms.
+_FLAGGED_BACKENDS: tuple[str, ...] = ("vine", "gaussian", "tll-vine")
+
+
+def _constant_flags(pointwise: pd.DataFrame) -> np.ndarray | None:
+  """The constant copulas' ``clipped`` flags by ``test_index``, if stored."""
+  if pointwise.empty or "clipped" not in pointwise.columns:
+    return None
+  rows = pointwise[
+    (pointwise["decomposition"].astype(str) == CONSTANT)
+    & pointwise["copula_backend"].astype(str).isin(_FLAGGED_BACKENDS)
+    & (pointwise["member"] == 0)
+  ]
+  rows = rows.dropna(subset=["clipped"]).drop_duplicates("test_index")
+  if rows.empty:
+    return None
+  index = rows["test_index"].to_numpy(dtype=int)
+  flags = np.zeros(int(index.max()) + 1, dtype=bool)
+  flags[index] = rows["clipped"].to_numpy(dtype=bool)
+  return flags
+
+
 def _clipped_fitted(
-  source: Path, key: str, fmt: str, eps: float
+  source: Path,
+  key: str,
+  fmt: str,
+  eps: float,
+  pointwise: pd.DataFrame | None = None,
 ) -> np.ndarray | None:
   """Whether each test point's fitted transforms leave ``[eps, 1 - eps]``.
 
-  Indexed by ``test_index``, from the ``u_<j>`` columns of the cell's
-  ``points`` table; ``None`` for a cell whose table holds none.
+  Indexed by ``test_index``: at :data:`CLIP_EPS`, the constant copulas'
+  ``clipped`` flags in ``pointwise`` where the cell holds them, and
+  otherwise the ``u_<j>`` columns of the cell's ``points`` table; ``None``
+  for a cell with neither.
   """
+  if pointwise is None:
+    pointwise = read_table(source / "cells" / key / "pointwise", fmt)
+  flags = _constant_flags(pointwise) if eps == CLIP_EPS else None
   points = read_table(source / "cells" / key / "points", fmt)
   columns = [c for c in points.columns if re.fullmatch(r"u_\d+", str(c))]
   if points.empty or not columns:
-    return None
+    return flags
   u = points[columns].to_numpy(dtype=float)
   index = points["test_index"].to_numpy(dtype=int)
   clipped = np.zeros(int(index.max()) + 1, dtype=bool)
   clipped[index] = ((u < eps) | (u > 1.0 - eps)).any(axis=1)
-  return clipped
+  if flags is None:
+    return clipped
+  if not np.array_equal(flags, clipped):
+    logger.warning(
+      "cell %s: the constant copulas' clip flags and its points' "
+      "transforms disagree; the flags are read",
+      key,
+    )
+  return flags
 
 
 def clipped_points(collected: Collected, eps: float = CLIP_EPS) -> pd.DataFrame:
@@ -1164,9 +1215,10 @@ def clipped_points(collected: Collected, eps: float = CLIP_EPS) -> pd.DataFrame:
   Returns
   -------
   pandas.DataFrame
-      One row per cell (and ``part``) whose ``points`` table holds the
-      transforms (``u_<j>``): ``n_test`` and ``clipped_fitted``, the
-      number of its test points that are clipped.
+      One row per cell (and ``part``) whose constant copulas flag the
+      clipped points or whose ``points`` table holds the transforms
+      (``u_<j>``): ``n_test`` and ``clipped_fitted``, the number of its
+      test points that are clipped.
   """
   rows: list[dict[str, object]] = []
   for key, part, source in collected.sources[
@@ -1231,13 +1283,13 @@ def unclipped_divergences(
     ["cell", "part", "source"]
   ].itertuples(index=False):
     folder = Path(str(source))
-    clipped = _clipped_fitted(folder, str(key), collected.fmt, eps)
-    if clipped is None:
-      continue
-    pointwise = read_table(
+    stored = read_table(
       folder / "cells" / str(key) / "pointwise", collected.fmt
     )
-    pointwise = collected.select(pointwise, part=part)
+    clipped = _clipped_fitted(folder, str(key), collected.fmt, eps, stored)
+    if clipped is None:
+      continue
+    pointwise = collected.select(stored, part=part)
     if pointwise.empty:
       continue
     ordered = pointwise.sort_values(["member", "test_index"])

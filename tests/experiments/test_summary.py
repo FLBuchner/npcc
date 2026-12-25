@@ -1052,19 +1052,137 @@ def test_a1_pairs_by_station_and_passes_the_bootstrap_through(
   paired = pd.DataFrame({"score": ["joint_nll"], "low": [-0.2], "high": [0.0]})
   paired.to_parquet(tmp_path / "summary_paired.parquet")
   tables = application.a1_tables(collect([tmp_path], application.A1_TABLES))
-  main = tables["table_a1a"]
-  row = main[main["score"] == "joint_nll"].set_index("arm").loc["chain-mixture"]
+  supplement = tables["table_a1a_supplement"]
+  log = supplement[supplement["main"] & (supplement["score"] == "joint_nll")]
+  row = log.set_index("arm").loc["chain-mixture"]
   assert row["pairs"] == 5
   station = pd.DataFrame(rows).groupby(["station", "arm"])["joint_nll"].mean()
   diff = station.xs("chain-mixture", level="arm") - station.xs(
     "vine-mixture", level="arm"
   )
   assert row["diff_mean"] == pytest.approx(diff.mean())
-  assert "diff_se" not in tables["table_a1a"].columns
+  assert row["diff_low"] < row["diff_mean"] < row["diff_high"]
+  main = tables["table_a1a"]
+  vine = main[main["score"] == "joint_nll"].set_index("arm").loc["vine-mixture"]
+  assert vine["diff_chain_mean"] == pytest.approx(-diff.mean())
+  assert (
+    vine["diff_chain_low"] < vine["diff_chain_mean"] < vine["diff_chain_high"]
+  )
+  assert vine["sign"] == application.SIGN
+  assert "diff_se" not in main.columns
+  assert "diff_mean" not in main.columns
   assert tables["a1_paired"]["low"].tolist() == [-0.2]
   gains = tables["figure_a1b"]
   assert len(gains) == 5
   assert (gains["vine-mixture"] > 0).all()
+
+
+def _a1_logs(
+  root: Path, arms: dict[str, float], rng: np.random.Generator
+) -> pd.DataFrame:
+  """A cell of log scores at L = 730, four stations, eight issues."""
+  rows = [
+    {
+      "station": station,
+      "context_length": 730,
+      "issue": pd.Timestamp("2025-01-01") + pd.Timedelta(days=issue),
+      "arm": arm,
+      "joint_nll": 1.0 + shift + 0.2 * rng.standard_normal(),
+    }
+    for station in range(4)
+    for issue in range(8)
+    for arm, shift in arms.items()
+  ]
+  folder = root / "cells" / "s0"
+  folder.mkdir(parents=True)
+  frame = pd.DataFrame(rows)
+  frame.to_parquet(folder / "log_scores.parquet")
+  (folder / "DONE").write_text("")
+  return frame
+
+
+def test_a1a_never_reads_the_averaged_vine_as_a_reference(
+  tmp_path: Path,
+) -> None:
+  """Table A1-a's main difference is against the chain mixture and the
+  supplement's against the one-direction vine mixture; reading the
+  averaged vine as that reference would compare with a density no draw
+  follows. Without the one-direction pass the supplement's log-score
+  differences must stay blank, not fall back to the averaged vine. The
+  constant copulas enter from the application's station means, their
+  intervals from their per-issue log scores; and the constant pass's own
+  paired table, whose vine log score is the averaged one, must name it so
+  even beside a collect that read the one-direction vine."""
+  rng = np.random.default_rng(3)
+  arms = {
+    "vine-mixture": 0.0,
+    "vine-mixture-averaged": -0.3,
+    "chain-mixture": 0.1,
+    "independence": 0.5,
+  }
+  logs = _a1_logs(tmp_path, arms, rng)
+  constant = logs[logs["arm"] == "independence"].assign(
+    arm="constant-vine", joint_nll=lambda f: f["joint_nll"] - 0.2
+  )
+  constant.to_parquet(tmp_path / "constant_log_scores.parquet")
+  station = (
+    constant.groupby(["station", "context_length", "arm"])["joint_nll"]
+    .mean()
+    .reset_index()
+    .rename(columns={"joint_nll": "value"})
+    .assign(score="joint_nll")
+  )
+  station.to_parquet(
+    tmp_path / "summary_added_after_l365_constant_station_scores.parquet"
+  )
+  pd.DataFrame(
+    {
+      "context_length": [730],
+      "score": ["joint_nll"],
+      "minuend": ["constant-vine"],
+      "subtrahend": ["vine-mixture"],
+      "mean": [0.1],
+    }
+  ).to_parquet(tmp_path / "summary_added_after_l365_constant_paired.parquet")
+  (tmp_path / "selection.json").write_text(
+    json.dumps({"vine_log_score": "one-direction"})
+  )
+  tables = application.a1_tables(collect([tmp_path], application.A1_TABLES))
+  means = (
+    pd.concat([logs, constant])
+    .groupby(["arm", "station"])["joint_nll"]
+    .mean()
+    .groupby("arm")
+    .mean()
+  )
+  main = tables["table_a1a"]
+  row = main[main["score"] == "joint_nll"].set_index("arm").loc["constant-vine"]
+  assert row["mean"] == pytest.approx(means["constant-vine"])
+  assert row["diff_chain_mean"] == pytest.approx(
+    means["constant-vine"] - means["chain-mixture"]
+  )
+  assert row["diff_chain_low"] < row["diff_chain_mean"] < row["diff_chain_high"]
+  supplement = tables["table_a1a_supplement"]
+  log = supplement[supplement["score"] == "joint_nll"].set_index("arm")
+  assert log.loc["constant-vine", "diff_mean"] == pytest.approx(
+    means["constant-vine"] - means["vine-mixture"]
+  )
+  assert log.loc["vine-mixture-averaged", "diff_mean"] == pytest.approx(
+    means["vine-mixture-averaged"] - means["vine-mixture"]
+  )
+  passed = tables["a1_added_after_l365_constant_paired"]
+  assert passed["subtrahend"].tolist() == ["vine-mixture-averaged"]
+  # Without the pass, the cells' vine log score is the averaged one.
+  bare = tmp_path / "bare"
+  _a1_logs(
+    bare, {k: v for k, v in arms.items() if not k.endswith("averaged")}, rng
+  )
+  tables = application.a1_tables(collect([bare], application.A1_TABLES))
+  supplement = tables["table_a1a_supplement"]
+  log = supplement[supplement["score"] == "joint_nll"]
+  assert log[["diff_mean", "diff_low", "diff_high"]].isna().all(axis=None)
+  averaged = log[log["arm"] == "vine-mixture-averaged"]
+  assert averaged["diff_chain_mean"].notna().all()
 
 
 def test_a1a_puts_l730_in_the_main_table_and_the_rest_in_the_supplement(
@@ -1148,7 +1266,7 @@ def test_a1a_puts_l730_in_the_main_table_and_the_rest_in_the_supplement(
   assert notes[("vine", "joint_nll")] == application.NOT_COMPUTED
   constant = {k: v for k, v in notes.items() if k[0].startswith("constant")}
   assert len(constant) == 2 * (1 + len(application.A1_MAIN_DRAW_SCORES))
-  assert set(constant.values()) == {"awaiting WS-CONST"}
+  assert set(constant.values()) == {application.NOT_COMPUTED}
   supplement = tables["table_a1a_supplement"]
   at365 = supplement[supplement["context_length"] == 365]
   # L = 365 in the main table's layout -- eight log scores, four draw scores
@@ -1170,8 +1288,11 @@ def test_a1a_puts_l730_in_the_main_table_and_the_rest_in_the_supplement(
   assert set(unranked["context_length"]) == {365, 730}
   assert unranked["mean"].notna().all()
   at730 = supplement[supplement["context_length"] == 730]
-  assert "variogram" in set(at730["score"])
-  assert "variogram_centered" not in set(at730["score"])
+  # The main table's rows come again, with the one-direction vine's column.
+  assert at730["main"].sum() == len(main)
+  rest = at730[~at730["main"]]
+  assert "variogram" in set(rest["score"])
+  assert "variogram_centered" not in set(rest["score"])
   station = pd.DataFrame(logs)
   station = station[station["context_length"] == 730]
   means = station.groupby(["station", "arm"])["joint_nll"].mean()
@@ -2716,12 +2837,15 @@ def test_s2_repeats_its_comparisons_without_the_clipped_points(
     arms = {
       ("chain", TABPFN): (_noisy(rng, 0.3, m=M, sd=0.2), _noisy(rng, 0.0, m=M)),
       ("vine", TABPFN): (_noisy(rng, 0.2, m=M, sd=0.2), _noisy(rng, 0.1, m=M)),
-      ("vine", "tll"): (_noisy(rng, 0.4, m=M, sd=0.2), _noisy(rng, 0.1, m=M)),
+      ("constant", "tll-vine"): (
+        _noisy(rng, 0.4, m=M, sd=0.2),
+        _noisy(rng, 0.1, m=M),
+      ),
     }
     cells.append(
       _clipped_cell(tmp_path, rep, rng, clipped=5 - rep, arms=arms, dgp="gauss")
     )
-  tables = simulation.s2_tables(collect([tmp_path]))
+  tables = simulation.s2_tables(collect([tmp_path], arms=["constant"]))
   unclipped = tables["table_s2_unclipped"]
   rows = unclipped[
     (unclipped["table"] == "table_s2") & (unclipped["arm"] == "chain")
@@ -2729,7 +2853,7 @@ def test_s2_repeats_its_comparisons_without_the_clipped_points(
   expected = np.mean(
     [
       _trimmed(c[1][("chain", TABPFN)][0], c[2])
-      - _trimmed(c[1][("vine", "tll")][0], c[2])
+      - _trimmed(c[1][("constant", "tll-vine")][0], c[2])
       for c in cells
     ]
   )
@@ -2738,6 +2862,46 @@ def test_s2_repeats_its_comparisons_without_the_clipped_points(
   assert tables["s2_clip_share"]["clipped_fitted"].tolist() == [2]
   bare = tmp_path / "bare"
   write_cell(bare, cells[0][1], dgp="gauss")
-  tables = simulation.s2_tables(collect([bare]))
+  tables = simulation.s2_tables(collect([bare], arms=["constant"]))
   assert tables["table_s2_unclipped"].empty
   assert tables["s2_clip_share"].empty
+
+
+def test_a_constant_copula_is_a_density_and_no_mass_is_estimated(
+  tmp_path: Path,
+) -> None:
+  """A constant copula integrates to one; estimating its mass from the test
+  points would move its divergence by sampling noise, or drop it where the
+  estimate fails the ESS rule or has no control. Every corrected table must
+  read it as scored, on every replicate, and the mass table must not list
+  it. Its constant pass also flags the clipped points, and the sensitivity
+  check must read those flags where the points table has no transforms."""
+  arms = {
+    ("chain", TABPFN): (_const(0.3), _const(0.0)),
+    ("vine", TABPFN): (_const(0.2), _const(0.25)),
+    ("constant", "vine"): (_const(0.4), _const(0.3)),
+    ("independence", "none"): (_const(0.6), _const(0.4)),
+  }
+  key = write_cell(tmp_path, arms)
+  folder = tmp_path / "cells" / key
+  pointwise = pd.read_parquet(folder / "pointwise.parquet")
+  clipped = pointwise["test_index"] == 0
+  pointwise["clipped"] = pd.array(
+    clipped.where(pointwise["decomposition"] == "constant"), dtype="boolean"
+  )
+  pointwise.loc[pointwise["decomposition"] == "chain", "log_ratio"] = np.where(
+    clipped[pointwise["decomposition"] == "chain"], -5.0, -0.3
+  )
+  pointwise.to_parquet(folder / "pointwise.parquet", index=False)
+  tables = simulation.s1_tables(collect([tmp_path], arms=["constant"]))
+  figure = tables["figure_s1a"].set_index(["arm", "metric"])
+  constant = figure.loc[("constant-vine", "kl")]
+  assert constant["cv_mean"] == pytest.approx(constant["mean"])
+  assert constant["cv_units"] == 1
+  assert "constant-vine" not in set(tables["mass"]["arm"])
+  unclipped = tables["table_s1_unclipped"]
+  s1b = unclipped[
+    (unclipped["table"] == "table_s1b") & (unclipped["metric"] == "kl")
+  ]
+  # Point 0 is dropped by the flags, so the chain's outlier there is too.
+  assert s1b["mean"].iloc[0] == pytest.approx(0.3 - 0.2)

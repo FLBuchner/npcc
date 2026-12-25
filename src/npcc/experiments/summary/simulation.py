@@ -41,6 +41,7 @@ from npcc.experiments.study.compare import member_agreement
 from npcc.experiments.summary.collect import (
   ADOPTABLE,
   CLIP_EPS,
+  CONSTANT,
   Collected,
   clipped_points,
   pointwise_masses,
@@ -57,6 +58,7 @@ __all__ = [
   "REFERENCES",
   "REFIT_SUFFIX",
   "S1_REPS",
+  "S2_REFERENCE",
   "S4A_COMPARISONS",
   "S4A_FOLDS5_MAX_D",
   "S4A_TRAININGS",
@@ -87,9 +89,20 @@ INDEPENDENCE = "independence"
 #: The arms whose fitted copula integrates to one: the chain's factors, the
 #: recalibrated independence copula's and the independence copula are each
 #: a density, so their mass is one and the control-variate correction leaves
-#: them as scored. Every other arm -- the vine in any training -- is
-#: corrected by its own.
-NORMALIZED: tuple[str, ...] = ("chain", "recal", INDEPENDENCE)
+#: them as scored. So are the constant copulas (decomposition
+#: :data:`~npcc.experiments.summary.collect.CONSTANT`: ``constant-vine``,
+#: ``constant-gaussian``, ``constant-tll-vine``, ``constant-recal-vine``,
+#: ``constant-recal-gaussian``), whose mass is not estimated at all: they
+#: are as scored on every replicate, in both corrections. Every other arm
+#: -- the vine in any training -- is corrected by its own.
+NORMALIZED: tuple[str, ...] = ("chain", "recal", INDEPENDENCE, CONSTANT)
+
+#: S2's reference: the constant copulas' TLL vine (``constant-tll-vine``),
+#: the one implementation every study shares, read with ``--arm constant``.
+S2_REFERENCE: Mapping[str, object] = {
+  "decomposition": CONSTANT,
+  "copula_backend": "tll-vine",
+}
 
 #: The suffix of a one-direction vine's label, such as
 #: ``vine-folds10-onedir``: one Rosenblatt direction of the vine, a density
@@ -141,6 +154,14 @@ def _normalized(decomposition: pd.Series) -> pd.Series:
   listed = decomposition.astype(str).isin(NORMALIZED).to_numpy(dtype=bool)
   onedir = _onedir(decomposition).to_numpy(dtype=bool)
   return pd.Series(listed | onedir, index=decomposition.index)
+
+
+def _constant(decomposition: pd.Series) -> pd.Series:
+  """Whether each arm is a constant copula, whose mass is exactly one."""
+  return pd.Series(
+    (decomposition.astype(str) == CONSTANT).to_numpy(dtype=bool),
+    index=decomposition.index,
+  )
 
 
 def _onedir(decomposition: pd.Series) -> pd.Series:
@@ -543,17 +564,23 @@ def _corrections(
     ok_mass_cv=lambda f: f["mass_cv"].where(f["cv_estimable"]),
   )
   on = ["cell", "decomposition", "copula_backend"]
-  plain = scores.merge(mixture[[*on, "ok_mass"]], on=on, how="inner")
-  onedir = _onedir(plain["decomposition"])
-  plain = plain[onedir | plain["ok_mass"].notna()].copy()
-  onedir = _onedir(plain["decomposition"])
-  plain["value"] = plain["value"] + np.log(plain["ok_mass"].where(~onedir, 1.0))
+  # A constant copula has no mass row: it joins as scored.
+  plain = scores.merge(
+    mixture[[*on, "ok_mass"]], on=on, how="left", indicator="held"
+  )
+  onedir = _onedir(plain["decomposition"]) & (plain["held"] == "both")
+  constant = _constant(plain["decomposition"])
+  plain = plain[constant | onedir | plain["ok_mass"].notna()].copy()
+  exact = _onedir(plain["decomposition"]) | _constant(plain["decomposition"])
+  plain["value"] = plain["value"] + np.log(plain["ok_mass"].where(~exact, 1.0))
+  plain = plain.drop(columns="held")
   controlled = scores.merge(
-    mixture[[*on, "ok_mass_cv", "control_ok"]], on=on, how="inner"
+    mixture[[*on, "ok_mass_cv", "control_ok"]], on=on, how="left"
   )
   normalized = _normalized(controlled["decomposition"])
-  keep = controlled["control_ok"].astype(bool) & (
-    normalized | controlled["ok_mass_cv"].notna()
+  keep = _constant(controlled["decomposition"]) | (
+    controlled["control_ok"].eq(True)
+    & (normalized | controlled["ok_mass_cv"].notna())
   )
   controlled = controlled[keep].copy()
   factor = controlled["ok_mass_cv"].where(~normalized[keep], 1.0)
@@ -1408,8 +1435,9 @@ def s2_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   -------
   dict of str to pandas.DataFrame
       ``table_s2``: each arm's divergence by DGP, ``n`` and margin backend,
-      with ``diff_mean`` and ``diff_se``, the arm less the TLL vine fitted
-      on the same backend's transforms, paired. ``mass``, ``mass_units``,
+      with ``diff_mean`` and ``diff_se``, the arm less the constant TLL vine
+      (:data:`S2_REFERENCE`) fitted on the same backend's transforms,
+      paired; without it in the cells, the differences are blank. ``mass``, ``mass_units``,
       ``chain_vine`` and ``chain_vine_mass_corrected``: as in S1.
       ``table_s2_unclipped`` and ``s2_clip_share``: as in S1, the
       comparisons being ``table_s2``'s paired columns and the chain less
@@ -1434,13 +1462,12 @@ def _s2_comparisons(
 ) -> dict[str, pd.DataFrame]:
   """S2's paired comparisons of ``scores``: see :func:`s2_tables`.
 
-  ``table_s2`` holds only the paired columns, each arm less the TLL vine;
+  ``table_s2`` holds only the paired columns, each arm less
+  :data:`S2_REFERENCE`;
   ``chain_vine`` and its corrected versions are as in :func:`s2_tables`.
   """
   by = ("dgp", "d", "n", "backend", "arm", "metric")
-  versus = against(
-    scores, {"copula_backend": "tll"}, _pairing("backend", "pit_folds")
-  )
+  versus = against(scores, S2_REFERENCE, _pairing("backend", "pit_folds"))
   out = {
     "table_s2": describe(versus, by, "diff").rename(
       columns={"units": "pairs", "mean": "diff_mean", "se": "diff_se"}

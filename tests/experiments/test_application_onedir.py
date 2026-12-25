@@ -396,12 +396,8 @@ def test_the_summary_reads_the_one_direction_vine_as_the_vine(
   summary = tmp_path / "a1"
   argv = ["a1", "--in", str(run), "--format", "csv", "--onedir", str(only8)]
   assert summary_cli.main([*argv, "--out", str(summary)]) == 0
-  table = pd.concat(
-    [
-      pd.read_csv(summary / "table_a1a.csv"),
-      pd.read_csv(summary / "table_a1a_supplement.csv"),
-    ]
-  )
+  # The supplement repeats the main table's rows, so it holds every entry.
+  table = pd.read_csv(summary / "table_a1a_supplement.csv")
   nll = table[table["score"] == "joint_nll"].set_index(
     ["context_length", "arm"]
   )

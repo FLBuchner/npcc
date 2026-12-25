@@ -4,9 +4,11 @@ A cell of ``npcc-application`` is one station at one context length ``L``.
 Every score is first averaged over a station's test issues and each entry
 is the mean of the station means; differences between arms are paired
 within a station. The uncertainty of A1's paired differences is the
-application's own -- a date-block bootstrap resampled jointly over the
-stations, in the ``summary_*`` tables ``npcc-application`` writes beside
-its cells -- and is passed through, not recomputed here.
+application's date-block bootstrap, resampled jointly over the stations
+(:func:`~npcc.experiments.application.scores.date_block_interval`):
+Table A1-a computes it from the scores of each test issue, and the
+``summary_*`` tables ``npcc-application`` writes beside its cells are
+passed through with theirs.
 
 The cells' log scores come from a ``log_scores`` table (one row per issue
 and arm, ``joint_nll``) and their draw-based scores from ``draw_scores``
@@ -32,11 +34,11 @@ import numpy as np
 import pandas as pd
 
 from npcc.experiments._study import read_table
+from npcc.experiments.application.scores import CENTERED, date_block_interval
 from npcc.experiments.summary.collect import Collected
 from npcc.experiments.summary.simulation import describe
 
 __all__ = [
-  "A1_BLANK_NOTES",
   "A1_DRAWN_ARMS",
   "A1_LOG_ARMS",
   "A1_LOG_SCORE",
@@ -49,6 +51,7 @@ __all__ = [
   "NOT_COMPUTED",
   "ONEDIR_ARMS",
   "PRIMARY",
+  "SIGN",
   "a1_tables",
   "a1_with_onedir",
   "onedir_as_vine",
@@ -227,25 +230,39 @@ def a1_tables(
   -------
   dict of str to pandas.DataFrame
       ``table_a1a``: the main table, at :data:`A1_MAIN_LENGTH` alone: each
-      score's mean over stations per arm, with ``units`` stations,
-      ``diff_mean``, the arm less the vine mixture, and ``diff_chain_mean``,
-      the arm less the chain mixture, each paired by station (``pairs``,
-      ``chain_pairs``); the log score of :data:`A1_LOG_ARMS` and the draw
-      scores :data:`A1_MAIN_DRAW_SCORES` of :data:`A1_DRAWN_ARMS`, a blank
-      entry giving its reason in ``note`` (:data:`A1_BLANK_NOTES`,
-      :data:`NOT_COMPUTED`). One row is one density: ``vine-mixture`` and
+      score's mean over stations per arm, with ``units`` stations, and
+      ``diff_chain_mean``, the arm less the chain mixture paired by
+      station (``chain_pairs``), with its 95% date-block interval
+      (``diff_chain_low``, ``diff_chain_high``) over the test issues both
+      hold; ``sign`` says how it reads (:data:`SIGN`). It holds the log
+      score of :data:`A1_LOG_ARMS` and the draw scores
+      :data:`A1_MAIN_DRAW_SCORES` of :data:`A1_DRAWN_ARMS`, a blank entry
+      giving its reason in ``note`` (:data:`NOT_COMPUTED`). The constant
+      copulas' levels are the application's
+      ``summary_added_after_l365_constant_station_scores``, its intervals
+      need their per-issue tables beside the summaries
+      (``constant_log_scores``, ``constant_draw_scores``), and those of
+      ``variogram_centered`` need ``rescored_draws``. The averaged vine is
+      never a reference. One row is one density: ``vine-mixture`` and
       ``vine`` are the one-direction vines, whose log score comes from
       :func:`a1_with_onedir` and is blank without it; the averaged vines'
       log scores are ``vine-mixture-averaged`` and ``vine-averaged``.
       ``added_after_l365`` marks the scores added after the results at
       L = 365, ``variogram_centered`` from the application's
       ``summary_added_after_l365_station_scores``.
-      ``table_a1a_supplement``: the same layout at every other ``L``, then
-      every other entry at every ``L``, ``ranked`` false for the averaged
-      vines (:func:`_route_a1a`). ``a1_<name>``: each
+      ``table_a1a_supplement``: the same layout at every ``L`` (``main``
+      true for the main table's rows), then every other entry at every
+      ``L``, ``ranked`` false for the averaged
+      vines (:func:`_route_a1a`), with ``diff_mean``, the arm less the
+      one-direction vine mixture (``pairs``, ``diff_low``, ``diff_high``),
+      beside the chain mixture's; blank where the one-direction vine
+      mixture has no score. ``a1_<name>``: each
       ``summary_<name>`` table the
       application wrote in an input directory, with its ``source``: the
-      paired differences' intervals among them. ``figure_a1b``: per station
+      paired differences' intervals among them; a constant copulas'
+      table, whose vine log score is always the averaged vine's, has its
+      vine arms renamed as :func:`_averaged_labels` renames them.
+      ``figure_a1b``: per station
       and ``L``, the log-score gain of the vine and chain mixtures over
       independence. ``a1_margins``: per
       ``L`` and variable, the mean CRPS and log score over stations, and the
@@ -272,8 +289,13 @@ def a1_tables(
     # the averaged densities: they take their own names, never the vine's.
     logs = logs.assign(arm=logs["arm"].replace(_AVERAGED_NAMES))
   passed = _application_summaries(collected) if summaries else {}
-  added = _added_station_scores(passed)
-  parts = [_long(logs, ["joint_nll"]), _long(draws, [*DRAW_SCORES, *crps])]
+  added = _added_station_scores(passed, _ADDED_STATION_SCORES)
+  constant = _added_station_scores(passed, _CONSTANT_STATION_SCORES)
+  parts = [
+    _long(logs, ["joint_nll"]),
+    _long(draws, [*DRAW_SCORES, *crps]),
+    constant,
+  ]
   station = pd.concat(
     [p for p in [*parts, added] if not p.empty] or parts, ignore_index=True
   )
@@ -298,7 +320,16 @@ def a1_tables(
     on=["context_length", "score", "arm"],
     how="left",
   )
-  table["added_after_l365"] = table["score"].isin(set(added["score"]))
+  daily = _daily(logs, draws, collected)
+  for reference, prefix in ((PRIMARY, "diff"), (CHAIN_MIXTURE, "diff_chain")):
+    table = table.merge(
+      _intervals(daily, reference, prefix),
+      on=["context_length", "score", "arm"],
+      how="left",
+    )
+  table["added_after_l365"] = table["score"].isin(set(added["score"])) | table[
+    "arm"
+  ].isin(set(constant["arm"]))
   out["table_a1a"], out["table_a1a_supplement"] = _route_a1a(table)
   nll = station[station["score"] == "joint_nll"]
   wide = nll.pivot_table(
@@ -373,7 +404,7 @@ A1_LOG_ARMS: tuple[str, ...] = (
   "chain-mixture",
   "vine",
   "chain",
-  "constant-mixture",
+  "constant-vine",
   "constant-gaussian",
   "recal",
   "independence",
@@ -383,20 +414,17 @@ A1_LOG_ARMS: tuple[str, ...] = (
 A1_DRAWN_ARMS: tuple[str, ...] = (
   "vine-mixture",
   "chain-mixture",
-  "constant-mixture",
+  "constant-vine",
   "constant-gaussian",
   "independence",
 )
-#: Why an entry of Table A1-a's layout is blank, by arm: the constant
-#: copulas, which another workstream adds, until their rows are in; and
-#: every other arm, the one-direction vines' log score at an ``L`` the
-#: one-direction pass did not reach among them.
-A1_BLANK_NOTES: dict[str, str] = {
-  "constant-mixture": "awaiting WS-CONST",
-  "constant-gaussian": "awaiting WS-CONST",
-}
-#: The note of a blank entry whose arm :data:`A1_BLANK_NOTES` does not name.
+#: The note of a blank entry of Table A1-a's layout: an arm whose scores are
+#: not in the inputs, such as the one-direction vines' log score at an
+#: ``L`` the one-direction pass did not reach.
 NOT_COMPUTED = "not computed"
+#: How Table A1-a's differences read, written beside them in ``sign``:
+#: every score is negatively oriented, so a positive difference is worse.
+SIGN = "arm minus reference; positive is worse than the reference"
 
 
 def _with_blanks(table: pd.DataFrame, length: object) -> pd.DataFrame:
@@ -420,7 +448,7 @@ def _with_blanks(table: pd.DataFrame, length: object) -> pd.DataFrame:
       "arm": arm,
       "units": 0,
       "added_after_l365": True,
-      "note": A1_BLANK_NOTES.get(arm, NOT_COMPUTED),
+      "note": NOT_COMPUTED,
     }
     for arm, score in layout
     if (arm, score) not in held
@@ -443,17 +471,23 @@ def _route_a1a(table: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
   """Table A1-a at :data:`A1_MAIN_LENGTH`, and the supplement's.
 
   Both hold Table A1-a's layout (:func:`_with_blanks`), the main table at
-  :data:`A1_MAIN_LENGTH` and the supplement at every other ``L``. Every
+  :data:`A1_MAIN_LENGTH`, against the chain mixture alone, and the
+  supplement at every ``L``, against the one-direction vine mixture as
+  well, ``main`` marking the main table's rows. Every
   other entry follows in the supplement at every ``L``: the averaged
   vines' log score (``*-averaged``, ``ranked`` false), the uncentered
   variogram score, the scores over five variables and the margins' CRPS.
   """
+  table = table.assign(sign=SIGN)
   lengths = sorted(set(table["context_length"]) | {A1_MAIN_LENGTH})
   layouts = {length: _with_blanks(table, length) for length in lengths}
-  main = layouts.pop(A1_MAIN_LENGTH)
+  main = layouts[A1_MAIN_LENGTH].drop(
+    columns=["pairs", "diff_mean", "diff_low", "diff_high"], errors="ignore"
+  )
+  main["sign"] = SIGN
   laid = {
     (length, arm, score)
-    for length, frame in [(A1_MAIN_LENGTH, main), *layouts.items()]
+    for length, frame in layouts.items()
     for arm, score in zip(frame["arm"], frame["score"], strict=True)
   }
   rest = table[
@@ -464,7 +498,17 @@ def _route_a1a(table: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
       )
     ]
   ].assign(note="")
-  supplement = pd.concat([*layouts.values(), rest], ignore_index=True)
+  supplement = pd.concat(
+    [
+      *(
+        frame.assign(main=length == A1_MAIN_LENGTH)
+        for length, frame in layouts.items()
+      ),
+      rest.assign(main=False),
+    ],
+    ignore_index=True,
+  )
+  supplement["sign"] = SIGN
   supplement["ranked"] = ~supplement["arm"].astype(str).str.endswith(AVERAGED)
   return main, cast("pd.DataFrame", supplement)
 
@@ -495,13 +539,121 @@ def _margin_rows(margins: pd.DataFrame) -> pd.DataFrame:
 _ADDED_STATION_SCORES = "a1_added_after_l365_station_scores"
 
 
-def _added_station_scores(summaries: dict[str, pd.DataFrame]) -> pd.DataFrame:
-  """The station means the application added after L = 365, long layout."""
+#: The constant copulas' station means, as they come through
+#: :func:`_application_summaries`.
+_CONSTANT_STATION_SCORES = "a1_added_after_l365_constant_station_scores"
+#: The prefix of the constant copulas' summary tables, whose vine log
+#: score is the averaged vine's whatever the collect read.
+_CONSTANT_SUMMARIES = "summary_added_after_l365_constant_"
+
+
+def _added_station_scores(
+  summaries: dict[str, pd.DataFrame], name: str
+) -> pd.DataFrame:
+  """The station means of a table added after L = 365, long layout."""
   columns = ["station", "context_length", "arm", "score", "value"]
-  frame = summaries.get(_ADDED_STATION_SCORES)
+  frame = summaries.get(name)
   if frame is None or frame.empty:
     return pd.DataFrame(columns=columns)
   return cast("pd.DataFrame", frame[columns])
+
+
+#: The per-issue tables beside the summaries that Table A1-a's intervals
+#: read: the application's rescored draws (``variogram_centered``) and the
+#: constant copulas' log and draw scores, each on its own margins.
+_DAILY_TABLES: tuple[str, ...] = (
+  "rescored_draws",
+  "constant_log_scores",
+  "constant_draw_scores",
+)
+_CASE_COLUMNS: list[str] = ["station", "context_length", "issue", "arm"]
+
+
+def _read_beside(source: Path, name: str) -> pd.DataFrame | None:
+  """The table ``name`` in ``source``, parquet or csv, if there is one."""
+  for suffix, read in ((".parquet", pd.read_parquet), (".csv", pd.read_csv)):
+    path = source / f"{name}{suffix}"
+    if path.is_file():
+      return read(path)
+  return None
+
+
+def _daily(
+  logs: pd.DataFrame, draws: pd.DataFrame, collected: Collected
+) -> pd.DataFrame:
+  """Every score per station, ``L``, test issue and arm, long layout.
+
+  The cells' log and draw scores, then the per-issue tables beside the
+  summaries (:data:`_DAILY_TABLES`), on their own margins; a score the
+  cells hold is read from them.
+  """
+  frames = [logs, draws]
+  for source in collected.sources["source"].unique():
+    for name in _DAILY_TABLES:
+      frame = _read_beside(Path(str(source)), name)
+      if frame is None:
+        continue
+      if "margins" in frame.columns:
+        frame = frame[frame["margins"] == "own"]
+      frames.append(frame)
+  scores = {A1_LOG_SCORE, *DRAW_SCORES, CENTERED}
+  long = []
+  for frame in frames:
+    present = [
+      c for c in frame.columns if c in scores or str(c).startswith("crps_")
+    ]
+    if frame.empty or not present or not set(_CASE_COLUMNS) <= set(frame):
+      continue
+    part = frame[[*_CASE_COLUMNS, *present]].melt(
+      id_vars=_CASE_COLUMNS, var_name="score", value_name="value"
+    )
+    long.append(part.assign(issue=pd.to_datetime(part["issue"])))
+  if not long:
+    return pd.DataFrame(columns=[*_CASE_COLUMNS, "score", "value"])
+  out = pd.concat(long, ignore_index=True).dropna(subset=["value"])
+  return cast(
+    "pd.DataFrame", out.drop_duplicates([*_CASE_COLUMNS, "score"], keep="first")
+  )
+
+
+def _intervals(
+  daily: pd.DataFrame, reference: str, prefix: str
+) -> pd.DataFrame:
+  """Each arm less ``reference``: its 95% date-block interval, per score.
+
+  Paired within a station and test issue, over the issues both hold
+  (:func:`~npcc.experiments.application.scores.date_block_interval`);
+  ``<prefix>_low`` and ``<prefix>_high`` per ``L``, score and arm.
+  """
+  keys = ["context_length", "score", "arm"]
+  columns = [*keys, f"{prefix}_low", f"{prefix}_high"]
+  rows: list[dict[str, object]] = []
+  for key, group in daily.groupby(["context_length", "score"]):
+    length, score = cast("tuple[object, str]", key)
+    wide = group.pivot(
+      index=["station", "issue"], columns="arm", values="value"
+    )
+    if reference not in wide.columns:
+      continue
+    for arm in wide.columns:
+      diff = (wide[arm] - wide[reference]).dropna()
+      if diff.empty:
+        continue
+      _, low, high = date_block_interval(
+        diff.index.get_level_values("station").to_numpy(),
+        diff.index.get_level_values("issue").to_numpy(),
+        diff.to_numpy(dtype=float),
+      )
+      rows.append(
+        {
+          "context_length": length,
+          "score": score,
+          "arm": arm,
+          f"{prefix}_low": low,
+          f"{prefix}_high": high,
+        }
+      )
+  return pd.DataFrame(rows, columns=columns)
 
 
 #: The averaged vine arms' names beside the one-direction ones.
@@ -574,7 +726,7 @@ def _application_summaries(collected: Collected) -> dict[str, pd.DataFrame]:
         frame = pd.read_csv(path)
       else:
         continue
-      if not onedir:
+      if not onedir or path.name.startswith(_CONSTANT_SUMMARIES):
         frame = _averaged_labels(frame)
       name = "a1_" + path.stem.removeprefix("summary_")
       found.setdefault(name, []).append(frame.assign(source=str(source)))

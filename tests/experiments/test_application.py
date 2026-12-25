@@ -1292,12 +1292,8 @@ def test_no_a1_table_reads_the_averaged_vine_as_the_vine(
   summary = tmp_path / "a1"
   assert summary_cli.main(["a1", "--in", str(out), "--out", str(summary)]) == 0
   vines = {"vine-mixture", "vine"}
-  table = pd.concat(
-    [
-      pd.read_csv(summary / "table_a1a.csv"),
-      pd.read_csv(summary / "table_a1a_supplement.csv"),
-    ]
-  )
+  # The supplement repeats the main table's rows, so it holds every entry.
+  table = pd.read_csv(summary / "table_a1a_supplement.csv")
   logs = table[table["score"] == "joint_nll"]
   vine = logs[logs["arm"].isin(vines)]
   assert len(vine) == 2 * 3  # both arms at L = 6, 8 and the main L
