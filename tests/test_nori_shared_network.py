@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import gc
+import importlib
 import socket
 import threading
 import time
@@ -102,8 +103,24 @@ def _cache_with(root: Path, revision: str) -> Path:
 
 @pytest.fixture
 def hub_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
-  """Point the Hugging Face cache at an empty directory of this test's."""
+  """Point the Hugging Face cache at an empty directory of this test's.
+
+  The client is left online, and with nothing it remembers from earlier
+  tests: huggingface_hub 2 fetches its agent registry from the hub the
+  first time a process builds request headers, unless a copy of the last
+  day sits in ``HF_HOME``. Reset here, any header built during a test asks
+  the hub, whatever ran before it in the same worker.
+  """
   monkeypatch.setattr(hub_constants, "HF_HUB_CACHE", str(tmp_path))
+  monkeypatch.setattr(hub_constants, "HF_HUB_OFFLINE", False)
+  try:
+    agent = importlib.import_module("huggingface_hub.utils._detect_agent")
+  except ModuleNotFoundError:
+    return tmp_path
+  monkeypatch.setattr(agent, "_registry", None)
+  monkeypatch.setattr(
+    hub_constants, "AGENT_HARNESSES_PATH", str(tmp_path / "agents.json")
+  )
   return tmp_path
 
 
@@ -114,27 +131,15 @@ def downloads(
   """Record every checkpoint lookup, made by the real hub client, offline."""
   _cache_with(hub_cache, NORI_REVISION)
   calls: list[dict[str, object]] = []
-  lookup = adapter.hf_hub_download
+  lookup = adapter.try_to_load_from_cache
 
-  def recorded(
-    *, repo_id: str, filename: str, revision: str, local_files_only: bool
-  ) -> str:
+  def recorded(repo_id: str, filename: str, *, revision: str) -> object:
     calls.append(
-      {
-        "repo_id": repo_id,
-        "filename": filename,
-        "revision": revision,
-        "local_files_only": local_files_only,
-      }
+      {"repo_id": repo_id, "filename": filename, "revision": revision}
     )
-    return lookup(
-      repo_id=repo_id,
-      filename=filename,
-      revision=revision,
-      local_files_only=local_files_only,
-    )
+    return lookup(repo_id, filename, revision=revision)
 
-  monkeypatch.setattr(adapter, "hf_hub_download", recorded)
+  monkeypatch.setattr(adapter, "try_to_load_from_cache", recorded)
   return calls
 
 
@@ -236,7 +241,6 @@ def test_a_vine_fit_loads_the_network_once(
       "repo_id": "Synthefy/Nori",
       "filename": "nori.pt",
       "revision": _STUDY_REVISION,
-      "local_files_only": True,
     }
   ]
   assert no_network == []
@@ -247,9 +251,9 @@ def test_a_missing_checkpoint_says_how_to_download_it(
 ) -> None:
   """An uncached revision is an error naming the command that fetches it.
 
-  Without ``local_files_only``, the client would go to the hub, and Nori's
-  own loader would fall back on ``main``; either way a job would run on
-  whatever the hub serves, or hang on it, rather than stop.
+  A download in its place would go to the hub, and Nori's own loader would
+  fall back on ``main``; either way a job would run on whatever the hub
+  serves, or hang on it, rather than stop.
   """
   _cache_with(hub_cache, "0" * 40)
   with pytest.raises(BackendError) as raised:

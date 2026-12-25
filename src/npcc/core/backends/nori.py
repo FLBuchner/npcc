@@ -54,8 +54,7 @@ from typing import TYPE_CHECKING, Any, Self, cast
 import numpy as np
 import torch
 from huggingface_hub import constants as hub_constants
-from huggingface_hub import hf_hub_download
-from huggingface_hub.errors import LocalEntryNotFoundError
+from huggingface_hub import try_to_load_from_cache
 from synthefy_nori import NoriRegressor
 from synthefy_nori.inference.predictor import NoriPredictor
 from synthefy_nori.utils.loading import load_model
@@ -99,21 +98,18 @@ def pinned_checkpoint(revision: str = NORI_REVISION) -> Path:
   BackendError
       If the cache holds no copy of that revision's checkpoint.
   """
-  try:
-    path = hf_hub_download(
-      repo_id=NORI_REPO,
-      filename=NORI_FILENAME,
-      revision=revision,
-      local_files_only=True,
-    )
-  except LocalEntryNotFoundError as exc:
+  # A cache lookup rather than ``hf_hub_download(local_files_only=True)``:
+  # that one builds the hub's request headers all the same, and
+  # huggingface_hub 2 asks the hub for its agent registry to build them.
+  path = try_to_load_from_cache(NORI_REPO, NORI_FILENAME, revision=revision)
+  if not isinstance(path, str):
     raise BackendError(
       f"NoriBackend's checkpoint must be in the Hugging Face cache at "
       f"revision {revision}; got no copy of {NORI_REPO}/{NORI_FILENAME} "
       f"under {hub_constants.HF_HUB_CACHE}. Download that revision once, on "
       f"a machine with network access and the same cache: hf download "
       f"{NORI_REPO} {NORI_FILENAME} --revision {revision}"
-    ) from exc
+    )
   return Path(path)
 
 
