@@ -637,8 +637,9 @@ stored vine was rebuilt on its stored margins when its one-direction output
 was added, for the three models: the card type of the stored vine and of
 the rebuild, the change in the mean of the full mixture's log density at
 the margins' and at the true transforms, the spread of the copula change
-across test points, the largest change at one point, and the cell's
-`rebuild_check`. It includes vm2's rebuild of TabPFN mixture d = 5,
+across test points, the largest change at one point (joint and copula,
+and whether either exceeds 1e-6, which a same-card rebuild is expected to
+stay within; reported only), and the cell's `rebuild_check`. It includes vm2's rebuild of TabPFN mixture d = 5,
 n = 1000, rep 5. A cell whose rebuild failed its check has two rows, each
 with its `source` folder: the failed rebuild, read from `$R/s1` although
 the S1 summary never reads it, and the second rebuild on the card type of
