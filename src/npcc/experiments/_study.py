@@ -683,6 +683,18 @@ def start(args: argparse.Namespace) -> RunConfig:
   return run
 
 
+def _copied_commit(root: Path) -> str | None:
+  """The commit a source tree copied out of a checkout says it holds."""
+  named = os.environ.get("NPCC_COMMIT")
+  if named:
+    return named
+  marker = root / "COMMIT"
+  if not marker.is_file():
+    return None
+  lines = marker.read_text().split()
+  return lines[0] if lines else None
+
+
 def code_provenance(
   module: Path = Path(__file__),
 ) -> dict[str, str | list[str] | None]:
@@ -693,7 +705,8 @@ def code_provenance(
   the commit of whatever repository happens to enclose it. A source tree
   copied out of a checkout, as a cluster job runs, has no history to ask: its
   commit is the ``NPCC_COMMIT`` environment variable, which the job that
-  copied it sets, and its uncommitted files are unknown.
+  copied it sets, or else the first line of the ``COMMIT`` file the copy
+  holds at its root, and its uncommitted files are unknown.
 
   Parameters
   ----------
@@ -703,7 +716,8 @@ def code_provenance(
   Returns
   -------
   dict
-      ``npcc_commit``, the checkout's ``HEAD`` or else ``NPCC_COMMIT``, and
+      ``npcc_commit``, the checkout's ``HEAD``, or else ``NPCC_COMMIT``, or
+      else the copy's ``COMMIT`` file, ``None`` without any of them; and
       ``uncommitted``, the tracked files under ``src``, ``configs`` and
       ``r_methods`` that differ from it.
   """
@@ -724,7 +738,7 @@ def code_provenance(
 
   top = git("rev-parse", "--show-toplevel")
   if top is None or Path(top.strip()).resolve() != root:
-    return {"npcc_commit": os.environ.get("NPCC_COMMIT"), "uncommitted": None}
+    return {"npcc_commit": _copied_commit(root), "uncommitted": None}
   # Each porcelain line is two status columns, a space and the path. The
   # first column is a space for a file changed but not staged, so the output
   # is split into lines without stripping it.

@@ -874,9 +874,28 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
         f"got {self.sinkhorn_iters}. The projection rescales the density on "
         "a grid, which the fitted rows do not provide."
       )
-    forward = self.v_given_ux_.fitted_logpdf()
-    reverse = self.u_given_vx_.fitted_logpdf()
+    forward, reverse = self.fitted_logpdf_by_direction()
     return torch.logaddexp(forward, reverse) - math.log(2.0)
+
+  def fitted_logpdf_by_direction(self) -> tuple[torch.Tensor, torch.Tensor]:
+    """Each direction's log density at each fitted row, out of fold.
+
+    The two values :meth:`fitted_logpdf` averages, as
+    :meth:`pdf_by_direction` gives the two :meth:`pdf` averages: each read
+    off a backend that did not have that row's response in its context,
+    and for a chronological backend each direction's one-step-ahead log
+    density.
+
+    Returns
+    -------
+    v_given_u : torch.Tensor, shape (n,)
+        ``log f_{V | U, X}(v_i | u_i, x_i)``; ``nan`` where the backend has
+        none.
+    u_given_v : torch.Tensor, shape (n,)
+        ``log f_{U | V, X}(u_i | v_i, x_i)``; ``nan`` where the backend has
+        none.
+    """
+    return self.v_given_ux_.fitted_logpdf(), self.u_given_vx_.fitted_logpdf()
 
   def _kept_inside(self, values: torch.Tensor) -> torch.Tensor:
     """Clamp ``eps`` inside ``(0, 1)``, as every h-function value is."""

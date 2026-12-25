@@ -600,6 +600,46 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
       )
     return torch.stack([pair.fitted_logpdf() for pair in pairs]).sum(dim=0)
 
+  def fitted_logpdf_by_direction(
+    self,
+  ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """The fitted log density, and every edge's two directional ones.
+
+    :meth:`fitted_logpdf`'s counterpart of :meth:`logpdf_by_direction`, at
+    the rows the vine was fitted on and out of fold. Every tree's
+    pseudo-observations are those the fit read, which do not depend on how
+    a pair's density is formed, so each edge's two directions are read at
+    the same inputs as the average :meth:`fitted_logpdf` sums. The product
+    of the directions the sampler inverts, ``u_given_v.sum(dim=0)``, is
+    then the one-direction density of the vine's own draws at each fitted
+    row; for a chronological backend, its one-step-ahead density.
+
+    Returns
+    -------
+    logpdf : torch.Tensor, shape (n,)
+        :meth:`fitted_logpdf`, bit for bit.
+    v_given_u : torch.Tensor, shape (n_edges, n)
+        Each edge's ``log f(second | first)``, the edges ordered as in
+        :meth:`logpdf_by_direction`.
+    u_given_v : torch.Tensor, shape (n_edges, n)
+        Each edge's ``log f(first | second)``.
+
+    Raises
+    ------
+    RuntimeError
+        If the vine has not been fitted.
+    """
+    pairs = [pair for row in self.pair_copulas for pair in row]
+    if not pairs:
+      raise RuntimeError(
+        "RosenblattVinecop must be fitted before it is evaluated; call fit."
+      )
+    logpdf = torch.stack([pair.fitted_logpdf() for pair in pairs]).sum(dim=0)
+    directions = [pair.fitted_logpdf_by_direction() for pair in pairs]
+    v_given_u = torch.stack([forward for forward, _ in directions])
+    u_given_v = torch.stack([reverse for _, reverse in directions])
+    return logpdf, v_given_u, u_given_v
+
   def logpdf_by_direction(
     self,
     u: torch.Tensor,

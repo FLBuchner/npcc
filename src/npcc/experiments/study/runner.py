@@ -230,6 +230,11 @@ NO_BACKEND = "none"
 #: margins; see :func:`read_copula_data`.
 COPULA_DATA = "copula_data.npz"
 
+#: The file in a forecasting cell's directory holding the recalibrated PITs
+#: of its ``recal`` arm, ``V = F(U | Z)``, at every row of the series; see
+#: :func:`read_recal_pits`.
+RECAL_PITS = "recal_pits.npz"
+
 #: The table an arm added on refitted margins leaves in its cell's directory:
 #: per test point, each margin's stored log density, ``margin_logpdf_<j>``,
 #: beside the refit's, ``refit_margin_logpdf_<j>``; see :func:`add_arms`. A
@@ -638,6 +643,9 @@ class Arm:
   rebuild : dict of str to object, or None
       For an arm read off a vine rebuilt to add an output, how far the
       rebuild is from the stored arm (:func:`add_arms`); ``None`` otherwise.
+  recal_pits : dict of str to numpy.ndarray, or None
+      For the ``recal`` arm of a forecasting cell, its recalibrated PITs
+      (:func:`recal_pits`); ``None`` otherwise.
   """
 
   decomposition: str
@@ -648,6 +656,7 @@ class Arm:
   vine: pv.Vinecop | None = None
   spec: ArmSpec | None = None
   rebuild: dict[str, object] | None = None
+  recal_pits: dict[str, np.ndarray] | None = None
 
 
 @dataclass
@@ -1287,14 +1296,22 @@ def _fit_members(
       regressions=regressions,
     ):
       member.fit(fitted.u, controls, x=x)
+  pits: dict[str, np.ndarray] | None = None
+  if spec.decomposition == RECAL and fitted.test_rows is not None:
+    with timer.step(
+      "recal_pits", decomposition=decomposition, copula_backend=backend
+    ):
+      pits = recal_pits(fitted, cast("RecalibratedIndependence", members[0]))
   x_test = fitted.on_device(fitted.test.x)
   u_true = fitted.test.u_true.to(device)
   rows = fitted.test_rows
-  if outputs and rows is not None:
-    raise ValueError(
-      f"an arm's outputs are read at the test points of a cell with no "
-      f"series; got {list(outputs)} for {spec.label} in a forecasting cell"
-    )
+
+  def with_outputs(
+    averaged: torch.Tensor, sampled: torch.Tensor
+  ) -> list[torch.Tensor]:
+    """The averaged log density, then each output's, from one evaluation."""
+    named = {"onedir": sampled.sum(dim=0), "refit": averaged}
+    return [averaged, *(named[name] for name in outputs)]
 
   def evaluate(member: Member, u: torch.Tensor) -> list[torch.Tensor]:
     """The member's log density at ``u``, then each output's."""
@@ -1302,8 +1319,20 @@ def _fit_members(
       return [member.logpdf(u, x=x_test)]
     vine = cast("RosenblattVinecop", member)
     averaged, _, sampled = vine.logpdf_by_direction(u, x=x_test)
-    read = {"onedir": sampled.sum(dim=0), "refit": averaged}
-    return [averaged, *(read[name] for name in outputs)]
+    return with_outputs(averaged, sampled)
+
+  def prequential(member: Member, at: torch.Tensor) -> list[torch.Tensor]:
+    """The member's forecast log density at fitted rows ``at``, and outputs'.
+
+    Read off the forecasts the fit made: every tree's inputs are the
+    pseudo-observations the fit read, whichever direction an edge's
+    density takes.
+    """
+    if not outputs:
+      return [member.fitted_logpdf()[at]]
+    vine = cast("RosenblattVinecop", member)
+    averaged, _, sampled = vine.fitted_logpdf_by_direction()
+    return with_outputs(averaged[at], sampled[:, at])
 
   logs: list[list[torch.Tensor]] = []
   at_truth: list[list[torch.Tensor]] = []
@@ -1318,7 +1347,7 @@ def _fit_members(
         values = evaluate(member, fitted.u_test)
       else:
         # The prequential density, read off the forecasts the fit made.
-        values = [member.fitted_logpdf()[rows.to(device)]]
+        values = prequential(member, rows.to(device))
       logs.append([v.detach().cpu() for v in values])
     with timer.step(
       "copula_eval_true",
@@ -1331,7 +1360,7 @@ def _fit_members(
       else:
         # Each test step's own forecast, at the true transforms.
         with forecast_at(rows):
-          values = [member.logpdf(u_true, x=x_test)]
+          values = evaluate(member, u_true)
       at_truth.append([v.detach().cpu() for v in values])
   specs = [spec, *(replace(spec, output=name) for name in outputs)]
   return [
@@ -1342,9 +1371,68 @@ def _fit_members(
       torch.stack([member[i] for member in at_truth]),
       members=members,
       spec=read,
+      recal_pits=pits if read == spec else None,
     )
     for i, read in enumerate(specs)
   ]
+
+
+def recal_pits(
+  fitted: FittedCell, recal: RecalibratedIndependence
+) -> dict[str, np.ndarray]:
+  """A forecasting cell's recalibrated PITs, ``V = F(U | Z)``, at every row.
+
+  Read off the ``recal`` arm's ``d`` fitted factors, without fitting them
+  again: at the margins' transforms, each factor's prequential
+  :meth:`~npcc.core.ConditionalMargin.fitted_cdf`, the value its fit read
+  off the forecast issued from the rows before; at the true transforms,
+  the factor's CDF under :func:`~npcc.forecast_at`, every row read off its
+  own one-step forecast. Both cover the training and the test rows.
+
+  Parameters
+  ----------
+  fitted : FittedCell
+      A forecasting cell, its series and truth drawn.
+  recal : RecalibratedIndependence
+      Its fitted ``recal`` member.
+
+  Returns
+  -------
+  dict of str to numpy.ndarray
+      ``v_fitted`` and ``v_true``, ``(T, d)``, the recalibrated PITs at the
+      margins' and at the true transforms, ``nan`` at a row whose margins'
+      transforms are not all finite (the warm-up); ``u_true``, ``(T, d)``,
+      the true transforms, clamped as the arms read them; ``rows``, the
+      rows ``v_true`` is read at; and ``test_rows``, the test steps' rows.
+
+  Raises
+  ------
+  ValueError
+      If the cell is not a forecasting cell.
+  """
+  if fitted.test_rows is None:
+    raise ValueError(
+      f"recal_pits must be given a forecasting cell; got {fitted.cell.key}"
+    )
+  truth = cast("SeriesTruth", fitted.truth)
+  known = fitted.x[:, : truth.p]
+  law = truth.one_step_law(fitted.y, known)
+  u_true = law.margin_cdf(fitted.y).clamp(_TRIM, 1.0 - _TRIM)
+  device = fitted.device
+  with torch.inference_mode():
+    v_fitted = torch.stack([f.fitted_cdf() for f in recal.factors_], dim=1)
+    rows = torch.nonzero(fitted.u.isfinite().all(dim=1).cpu()).flatten()
+    v_true = torch.full_like(u_true, float("nan"))
+    x = fitted.on_device(fitted.x[rows])
+    with forecast_at(rows):
+      v_true[rows] = recal.rosenblatt(u_true[rows].to(device), x=x).cpu()
+  return {
+    "v_fitted": v_fitted.detach().cpu().numpy(),
+    "v_true": v_true.numpy(),
+    "u_true": u_true.numpy(),
+    "rows": rows.numpy(),
+    "test_rows": fitted.test_rows.numpy(),
+  }
 
 
 def _fit_tll(fitted: FittedCell, eps: float) -> Arm:
@@ -2109,6 +2197,48 @@ def _write_copula_data(cell_dir: Path, fitted: FittedCell) -> None:
   os.replace(partial, cell_dir / COPULA_DATA)
 
 
+def read_recal_pits(cell_dir: Path) -> dict[str, np.ndarray] | None:
+  """Read a forecasting cell's recalibrated PITs, as they were written.
+
+  Parameters
+  ----------
+  cell_dir : pathlib.Path
+      The cell's directory, ``out/cells/<key>``.
+
+  Returns
+  -------
+  dict of str to numpy.ndarray, or None
+      ``None`` where the cell holds no ``recal`` arm fitted since the file
+      existed. Otherwise :func:`recal_pits`'s arrays, and
+      ``copula_backend``, the backend of the factors they were read off.
+  """
+  path = cell_dir / RECAL_PITS
+  if not path.exists():
+    return None
+  with np.load(path, allow_pickle=False) as stored:
+    return {name: stored[name] for name in stored.files}
+
+
+def _write_recal_pits(cell_dir: Path, arms: Sequence[Arm]) -> None:
+  """Write :data:`RECAL_PITS`, whole or not at all, if an arm holds them."""
+  held = [arm for arm in arms if arm.recal_pits is not None]
+  if not held:
+    return
+  if len(held) > 1:
+    raise ValueError(
+      f"a cell must hold one recal arm with recalibrated PITs to store "
+      f"them; got {len(held)}, on {[a.copula_backend for a in held]}"
+    )
+  (arm,) = held
+  arrays = {**cast("dict[str, np.ndarray]", arm.recal_pits)}
+  arrays["copula_backend"] = np.array(arm.copula_backend)
+  cell_dir.mkdir(parents=True, exist_ok=True)
+  partial = cell_dir / f".{RECAL_PITS}.partial"
+  with partial.open("wb") as f:
+    np.savez(f, allow_pickle=False, **arrays)
+  os.replace(partial, cell_dir / RECAL_PITS)
+
+
 def compute_cell(
   cell: Cell,
   config: StudyConfig,
@@ -2155,6 +2285,7 @@ def compute_cell(
   if cell_dir is not None:
     cell_dir.mkdir(parents=True, exist_ok=True)
     _write_copula_data(cell_dir, fitted)
+    _write_recal_pits(cell_dir, fitted.arms)
     for name, frame in zip(CELL_TABLES, cell_tables, strict=True):
       write_table(frame, cell_dir / name, fmt)
   del fitted
@@ -2525,6 +2656,9 @@ def _add_arm(
     "pointwise": _pointwise(fitted),
     "arms": pd.DataFrame(_arm_rows(fitted, config, margins=margins)),
   }
+  # Before the tables, whose `arms` is written last: an interrupted attempt
+  # leaves the arm pending, and the next writes the file again.
+  _write_recal_pits(cell_dir, arms)
   backends = set(config.copula_backends_for(fitted.cell.backend))
   order = _arm_order(config, fitted.cell)
   for name, rows in new.items():

@@ -817,12 +817,6 @@ class StudyConfig:
           f"got {list(names)!r}"
         )
       _distinct(name.removeprefix("study."), tuple(names))
-    if self.outputs and self.forecasting is not None:
-      raise ValueError(
-        "study.outputs must be empty in a forecasting study: an output is "
-        "read at test points, and a forecasting cell scores its series' "
-        f"test steps; got {dict(self.outputs)}"
-      )
 
   def training_at(self, decomposition: str, d: int) -> str | None:
     """The training a decomposition's mixture is fitted with at ``d``.

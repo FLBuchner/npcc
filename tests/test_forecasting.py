@@ -580,3 +580,50 @@ def test_one_step_margin_refuses_other_fold_counts(pit_folds: int) -> None:
   u = torch.rand(20, 2, generator=torch.Generator().manual_seed(0)).double()
   with pytest.raises(ValueError, match="pit_folds"):
     RosenblattBicop().fit(u, controls)
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+def test_one_direction_density_of_a_series_is_normalized() -> None:
+  """A chronological vine's fitted directions must give a normalized density.
+
+  The forecasting output reads each edge's two directions off the
+  prequential pass of the fit, at the pseudo-observations the fit read.
+  They must be the directions a query at the same fitted rows evaluates,
+  their average must be :meth:`RosenblattVinecop.fitted_logpdf` bit for
+  bit, so the averaged vine of a cell scored with the output pairs with one
+  scored without it, and at one forecast row the product of the sampler's
+  directions must integrate to one where the average does not. A product
+  read off other rows, other inputs, or the other direction of an edge
+  would fail one of the three.
+  """
+  y, x = _series(60, 3)
+  known = x[:, :1]
+  u = torch.special.ndtr((y - y.mean(0)) / y.std(0))
+  controls = _controls(0)
+  vine = RosenblattVinecop(None, pv.RVineStructure.from_order([1, 2, 3]))
+  vine.fit(u, controls, x=known)
+  averaged, v_given_u, u_given_v = vine.fitted_logpdf_by_direction()
+  assert torch.equal(averaged, vine.fitted_logpdf())
+  rows = [40, 47, 59]
+  with forecast_at(rows):
+    _, at_v, at_u = vine.logpdf_by_direction(u[rows], x=known[rows])
+  torch.testing.assert_close(at_v, v_given_u[:, rows])
+  torch.testing.assert_close(at_u, u_given_v[:, rows])
+  # The directions disagree, so the mass below can tell them apart.
+  assert (v_given_u[:, rows] - u_given_v[:, rows]).abs().max() > 0.1
+  m, limit = 40, 6.0
+  step = 2.0 * limit / m
+  axis = -limit + step * (torch.arange(m, dtype=torch.float64) + 0.5)
+  z = torch.cartesian_prod(axis, axis, axis)
+  log_weight = (
+    -0.5 * (z * z).sum(dim=1) - 1.5 * math.log(2.0 * math.pi) + 3 * math.log(step)
+  )
+  at = [rows[1]] * z.shape[0]
+  with forecast_at(at):
+    mean, _, sampled = vine.logpdf_by_direction(
+      torch.special.ndtr(z), x=known[at]
+    )
+  sampler = torch.exp(sampled.sum(dim=0) + log_weight).sum().item()
+  average = torch.exp(mean + log_weight).sum().item()
+  assert sampler == pytest.approx(1.0, abs=2e-3)
+  assert abs(average - 1.0) > 0.01

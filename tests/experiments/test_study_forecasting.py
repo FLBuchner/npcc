@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -22,11 +22,14 @@ from npcc.core import (
   RosenblattChaincop,
   RosenblattDist,
   RosenblattMixture,
+  RosenblattVinecop,
+  forecast_at,
   registry,
 )
 from npcc.experiments._study import RunConfig
 from npcc.experiments.dgps import sobol_test_points
 from npcc.experiments.study import runner
+from npcc.experiments.study._recal import RecalibratedIndependence
 from npcc.experiments.study.config import (
   NATIVE_LEVEL_PRESETS,
   DgpSpec,
@@ -344,3 +347,135 @@ def test_a_native_level_subset_reaches_every_regression() -> None:
     assert regression.quantile_table_config.native_levels == timesfm9
   native = _fit(_config())
   assert not torch.equal(fitted.margin_logs, native.margin_logs)
+
+
+def _arm(fitted: runner.FittedCell, label: str) -> runner.Arm:
+  (arm,) = [a for a in fitted.arms if a.decomposition == label]
+  return arm
+
+
+@pytest.mark.usefixtures("forecasters")
+def test_the_one_direction_output_is_read_off_the_series_fit() -> None:
+  """A forecasting cell's ``vine-onedir`` must be its members' sampler density.
+
+  At the margins' transforms it is each member's product of the sampler's
+  directions, read off the prequential pass at the test steps, and at the
+  true transforms the same product under each test step's own forecast.
+  Asking for it must leave every other arm as a cell without it scores
+  them, bit for bit, or the cells computed before it would no longer pair
+  with the cells computed after.
+  """
+  plain_config = _config(copula_backends=("ar-forecaster",))
+  config = replace(plain_config, outputs={"vine": ("onedir",)})
+  fitted = _fit(config)
+  plain = _fit(plain_config)
+  labels = [a.decomposition for a in fitted.arms]
+  assert labels == ["chain", "vine", "vine-onedir", "independence"]
+  for arm, old in zip(
+    [a for a in fitted.arms if a.decomposition != "vine-onedir"],
+    plain.arms,
+    strict=True,
+  ):
+    assert torch.equal(arm.member_logs, old.member_logs)
+    assert torch.equal(arm.true_pit_logs, old.true_pit_logs)
+  onedir = _arm(fitted, "vine-onedir")
+  rows = fitted.test_rows
+  assert rows is not None
+  x_test = fitted.test.x
+  for j, member in enumerate(onedir.members):
+    vine = cast("RosenblattVinecop", member)
+    _, _, sampled = vine.fitted_logpdf_by_direction()
+    assert torch.equal(onedir.member_logs[j], sampled.sum(dim=0)[rows])
+    with forecast_at(rows):
+      _, _, at_truth = vine.logpdf_by_direction(fitted.test.u_true, x=x_test)
+    assert torch.equal(onedir.true_pit_logs[j], at_truth.sum(dim=0))
+  vine_logs = _arm(fitted, "vine").member_logs
+  assert (onedir.member_logs - vine_logs).abs().max() > 1e-3
+  scores = _scores(fitted, config)
+  assert "vine-onedir" in set(scores["decomposition"])
+
+
+@pytest.mark.usefixtures("forecasters")
+def test_the_recal_arm_keeps_its_recalibrated_pits(tmp_path: Path) -> None:
+  """``recal_pits.npz`` must hold ``V = F(U | Z)`` off the recal factors.
+
+  The constant copulas on recalibrated PITs are fitted on the training
+  rows' ``V`` and scored at the test rows', at the fitted and at the true
+  transforms. Each must be the recal arm's own factor CDF: at the fitted
+  transforms the value its prequential pass read, at the true ones the
+  factor's forecast of that row. A ``V`` read off another regression, off a
+  forecast that saw its row, or on the test rows alone would not match.
+  """
+  config = _config(decompositions=("chain", "vine", "recal"))
+  cell = config.cells()[0]
+  cell_dir = tmp_path / cell.key
+  runner.compute_cell(
+    cell, config, base_seed=1, device="cpu", cell_dir=cell_dir, truths=TRUTHS
+  )
+  stored = runner.read_recal_pits(cell_dir)
+  assert stored is not None
+  fitted = _fit(config)
+  recal = cast("RecalibratedIndependence", _arm(fitted, "recal").members[0])
+  data = runner.read_copula_data(cell_dir)
+  assert data is not None
+  u = torch.from_numpy(data["u"])
+  finite = u.isfinite().all(dim=1)
+  rows = torch.nonzero(finite).flatten()
+  np.testing.assert_array_equal(stored["rows"], rows.numpy())
+  assert int(rows[0]) < N_TRAIN
+  np.testing.assert_array_equal(
+    stored["test_rows"], np.arange(N_TRAIN, N_TRAIN + TEST_STEPS)
+  )
+  truth = cast("Any", fitted.truth)
+  law = truth.one_step_law(fitted.y, fitted.x[:, : truth.p])
+  u_true = law.margin_cdf(fitted.y).clamp(1e-10, 1.0 - 1e-10)
+  np.testing.assert_array_equal(stored["u_true"], u_true.numpy())
+  torch.testing.assert_close(
+    torch.from_numpy(stored["u_true"])[N_TRAIN:], fitted.test.u_true
+  )
+  assert str(stored["copula_backend"]) == "normal-forecaster"
+  for j, factor in enumerate(recal.factors_):
+    fitted_v = torch.from_numpy(stored["v_fitted"][:, j])
+    torch.testing.assert_close(
+      fitted_v[finite], factor.fitted_cdf()[finite], rtol=0.0, atol=0.0
+    )
+    with forecast_at(rows):
+      want = factor.cdf(u_true[rows, j], x=fitted.x[rows])
+    true_v = torch.from_numpy(stored["v_true"][:, j])
+    torch.testing.assert_close(true_v[rows], want, rtol=0.0, atol=0.0)
+    assert true_v[~finite].isnan().all()
+
+
+@pytest.mark.usefixtures("forecasters")
+def test_the_stored_copula_data_are_the_pits_the_copulas_got(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """``copula_data.npz`` must hold the very PITs every copula was fitted on.
+
+  The constant copulas of S3 are fitted later on a cell's training PITs,
+  read back from this file. PITs read again from the margins, or a copy
+  that lost the warm-up rows' gaps, would hand them other data than the
+  chain and the vine got.
+  """
+  seen: list[torch.Tensor] = []
+  fit = runner.RosenblattVinecop.fit
+
+  def recording(self: Any, u: Any, *args: Any, **kwargs: Any) -> Any:
+    seen.append(torch.as_tensor(u).detach().cpu().clone())
+    return fit(self, u, *args, **kwargs)
+
+  monkeypatch.setattr(runner.RosenblattVinecop, "fit", recording)
+  config = _config()
+  cell = config.cells()[0]
+  cell_dir = tmp_path / cell.key
+  runner.compute_cell(
+    cell, config, base_seed=1, device="cpu", cell_dir=cell_dir, truths=TRUTHS
+  )
+  data = runner.read_copula_data(cell_dir)
+  assert data is not None
+  stored = torch.from_numpy(data["u"])
+  assert stored.shape == (N_TRAIN + TEST_STEPS, 3)
+  assert stored[:N_TRAIN].isnan().any()
+  assert len(seen) == 3
+  for u in seen:
+    torch.testing.assert_close(u, stored, rtol=0.0, atol=0.0, equal_nan=True)

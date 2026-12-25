@@ -132,3 +132,28 @@ def test_replace_text_leaves_no_temporary_file(tmp_path: Path) -> None:
     replace_text(tmp_path / "config.json", text)
   assert (tmp_path / "config.json").read_text() == "two"
   assert [p.name for p in tmp_path.iterdir()] == ["config.json"]
+
+
+def test_a_copied_source_tree_records_its_commit_file(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """A cell computed from a copied tree must record the commit it holds.
+
+  An array task runs a copy of the source without its history, and its
+  script cannot set ``NPCC_COMMIT``: without the ``COMMIT`` file the copy
+  holds, every cell's commit is empty and a summary cannot tell which code
+  wrote it. A commit named by the job still wins, and a tree with neither
+  records nothing rather than a guess.
+  """
+  module = tmp_path / "src" / "npcc" / "experiments" / "_study.py"
+  module.parent.mkdir(parents=True)
+  module.write_text("")
+  monkeypatch.delenv("NPCC_COMMIT", raising=False)
+  assert _study.code_provenance(module)["npcc_commit"] is None
+  (tmp_path / "COMMIT").write_text("0123abcd\n")
+  assert _study.code_provenance(module) == {
+    "npcc_commit": "0123abcd",
+    "uncommitted": None,
+  }
+  monkeypatch.setenv("NPCC_COMMIT", "feedbeef")
+  assert _study.code_provenance(module)["npcc_commit"] == "feedbeef"
