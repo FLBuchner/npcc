@@ -206,8 +206,9 @@ def test_s1_reads_the_constant_copulas_beside_the_same_card_rebuild(
   command with the constant copulas must read those copies in place of
   every input's, but not in place of the same-card rebuild, which the pass
   did not see: its copy of that cell is the A100's, and reading it would
-  bring back the other card's one-direction vine. Without a supersede pair
-  for one input the summary would refuse a key held twice."""
+  bring back the other card's one-direction vine. The rebuild's own
+  constant pass must win over the rebuild. Without a supersede pair for
+  one input the summary would refuse a key held twice."""
   runs, out = tmp_path / "R", tmp_path / "s1"
   _s1(runs)
   base = {**_arms("chain", value=0.5, k=5), **_arms("vine-folds10", k=5)}
@@ -224,11 +225,21 @@ def test_s1_reads_the_constant_copulas_beside_the_same_card_rebuild(
       d=10,
       n=1000,
     )
+  folder = runs / "constant-samecard-20261225-tabpfn" / "s1"
+  # The rebuild's own pass: its copy, with the rebuild's one-direction vine.
+  write_cell(
+    folder,
+    {**base, **constant, **_arms("vine-folds10-onedir", value=0.3)},
+    pending=[("vine", TABPFN)],
+    rep=1,
+    d=10,
+    n=1000,
+  )
   assert cli.main(_command("s1", runs, out, constant=True)) == 0
   figure = pd.read_csv(out / "figure_s1a.csv")
   kl = figure[figure["metric"] == "kl"]
   held = kl[kl["arm"] == "constant-vine"]
-  assert held["units"].tolist() == [2]
+  assert held["units"].tolist() == [3]
   onedir = kl[kl["arm"] == "vine-folds10-onedir"]
   assert onedir["mean"].tolist() == pytest.approx([0.3])
   vine = kl[kl["arm"] == "vine"]

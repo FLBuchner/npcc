@@ -177,13 +177,17 @@ cell it covers, its constant rows merged in, under a folder of its own:
 their own. Each such folder `C` joins the command above with `--in C`,
 `--supersede X=C` for every input folder `X`, and `--arm constant`.
 `--supersede C=$R/s1-rebuild-samecard` keeps the same-card rebuild's copy
-of its two cells: `C` copied the A100's, so read that way they have no
-constant arm until their own pass has run (see *Constant copulas*):
+of its two cells: `C` copied the A100's. Their own pass (see *Constant
+copulas*) writes the rebuild's copy with its constant arms into a folder
+of its own, read with `--in` and `--supersede $R/s1-rebuild-samecard=` it:
+TabPFN's in `$R/constant-samecard-20261225-tabpfn/s1`; Nori's, still to
+run, has no constant arm until it does:
 
 ```bash
 npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   --in $R/s1-vm2moved-nori-d10 --in $R/s1-vm2-folds10-rerun \
   --in $R/s1-rebuild-samecard --in $R/constant-20261225/s1 \
+  --in $R/constant-samecard-20261225-tabpfn/s1 \
   --supersede $R/s1=$R/s1-folds10-rerun \
   --supersede $R/s1=$R/s1-rebuild-samecard \
   --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
@@ -194,6 +198,7 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   --supersede $R/s1-vm2moved-nori-d10=$R/constant-20261225/s1 \
   --supersede $R/s1-vm2-folds10-rerun=$R/constant-20261225/s1 \
   --supersede $R/constant-20261225/s1=$R/s1-rebuild-samecard \
+  --supersede $R/s1-rebuild-samecard=$R/constant-samecard-20261225-tabpfn/s1 \
   --adopt vine-folds10 --adopt 20=vine-folds20 \
   --arm vine-folds10-onedir --arm vine-folds20-onedir \
   --arm vine-folds10-refit --arm vine-folds20-refit --arm constant \
@@ -960,16 +965,32 @@ rep 5; TabPFN and Nori) hold the A100 copy's transforms. The official
 pass, which also leaves the rebuild out, fits the constant copulas on the
 A100 copy, consistently, and the S1 command above reads the rebuild in
 its place (`--supersede $R/constant-20261225/s1=$R/s1-rebuild-samecard`).
-The rebuild's margins were refitted on another card, so its transforms
-differ, and its two cells have no constant arm until both steps run again
-on it, into new folders. First the pseudo-observations (the README's
-pass, which reads the rebuild, into a new root). Then the constant pass,
-with the rebuild's `--in` and `--supersede` and `--pseudo-obs` on that
-root. The S1 command then reads that output folder with `--in` and
-`--supersede $R/s1-rebuild-samecard=<it>`. Adding the rebuild to the
-constant pass alone, without new pseudo-observations, would leave its
-cells out of the pass (listed in `constant.json`), with the same result as
-now.
+The pseudo-observations must come from the copy the summary reads, so
+each rebuilt cell has no constant arm until both steps run again on it,
+into new folders. Adding the rebuild to the constant pass alone, without
+new pseudo-observations, would leave its cells out of the pass (listed in
+`constant.json`), with the same result as now. `samecard.sbatch` runs the
+two steps for one cell: the pseudo-observations of every finished cell
+of `$R/s1-rebuild-samecard` into `OUT/pseudo-obs/s1` (the pass's
+check must pass), then the constant pass on that root for `KEY` alone
+(`--cells`) into `OUT/s1`. Run it from an archive with its `COMMIT`
+(shared-cpu, 2 CPUs, under 30 minutes):
+
+```bash
+K=iid__mixture-4db11428.6b53d86b__d10__n1000
+cd $R/constant-samecard-logs
+# TabPFN (job 15430591, from fdcf14c: both cells' checks pass)
+sbatch $SRC/scripts/paper/constant_copulas/samecard.sbatch $SRC \
+  $R/constant-samecard-20261225-tabpfn COMMIT ${K}__tabpfn-quantiles__pf5__r5
+# Nori, once its rebuild (job 15424454) has finished
+sbatch $SRC/scripts/paper/constant_copulas/samecard.sbatch $SRC \
+  $R/constant-samecard-<date>-nori COMMIT ${K}__nori__pf5__r5
+```
+
+The S1 command with the constant copulas then reads each output folder
+`O` with `--in O/s1 --supersede $R/s1-rebuild-samecard=O/s1`: the cell is
+held by `$R/s1`, `$R/constant-20261225/s1`, the rebuild and `O/s1`, and
+each of the first three is superseded by the next one that holds it.
 
 **A1.** `npcc-application constant` adds the constant copulas to the
 finished cells, from `predictions.npz` and `draws.npz`, writing only into
