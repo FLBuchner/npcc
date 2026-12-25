@@ -923,6 +923,7 @@ def test_a_run_writes_the_pairs_and_tables_added_after_l365(
   assert (overall["test_days"], overall["scored_days"]) == (_N_TEST, _N_SCORED)
 
 
+@pytest.mark.usefixtures("register_ar_forecaster")
 def test_case_counts_read_saturation_from_the_published_data(
   config: Path,
 ) -> None:
