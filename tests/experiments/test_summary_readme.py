@@ -59,15 +59,18 @@ def _arms(
 
 
 def _s1(runs: Path) -> None:
-  """S1 at d = 10 and 20 in its five directories.
+  """S1 at d = 10 and 20 in its six directories.
 
-  Replicates 0 and 1 at both d in ``s1``; replicate 2 at d = 10 an
-  old-source cell rerun whole; vm2's replicates 3 to 5 at d = 10: one moved
-  to Baobab for its vine, one old-source cell rerun on vm2, one read from
-  vm2's copy as it is.
+  Replicates 0 and 1 at both d in ``s1``, replicate 1 at d = 10 rebuilt on
+  the stored vine's card; replicate 2 at d = 10 an old-source cell rerun
+  whole; vm2's replicates 3 to 5 at d = 10: one moved to Baobab for its
+  vine, one old-source cell rerun on vm2, one read from vm2's copy as it
+  is.
   """
   for rep in (0, 1):
     for d, vine in ((10, "vine-folds10"), (20, "vine-folds20")):
+      if (rep, d) == (1, 10):
+        continue
       write_cell(
         runs / "s1",
         {**_arms("chain", value=0.5, k=5), **_arms(vine, k=5)},
@@ -76,6 +79,18 @@ def _s1(runs: Path) -> None:
         d=d,
         n=1000,
       )
+  # Replicate 1 at d = 10: a one-direction vine from another card (here
+  # 0.9), rebuilt on the stored vine's card into a copy of the cell.
+  rebuilt = {**_arms("chain", value=0.5, k=5), **_arms("vine-folds10", k=5)}
+  for root, onedir in (("s1", 0.9), ("s1-rebuild-samecard", 0.3)):
+    write_cell(
+      runs / root,
+      {**rebuilt, **_arms("vine-folds10-onedir", value=onedir)},
+      pending=[("vine", TABPFN)],
+      rep=1,
+      d=10,
+      n=1000,
+    )
   # Replicate 2 at d = 10: computed by the old source with its own vine,
   # then rerun whole into the fresh directory.
   write_cell(
@@ -146,8 +161,9 @@ def test_s1_reads_one_vine_across_d_from_the_readme_command(
   tmp_path: Path,
 ) -> None:
   """S1's README command must read the 10-fold vine at d = 10 and the
-  20-fold one at d = 20 as one vine, each rerun or moved cell in place of
-  the copy it supersedes, and the one-direction vine as its own arm. Read
+  20-fold one at d = 20 as one vine, each rerun, moved or rebuilt cell in
+  place of the copy it supersedes, and the one-direction vine as its own
+  arm, the same-card rebuild's rather than the other card's. Read
   without the adoption, every S1 table would lack its vine; without a
   directory or its supersede pair, a replicate would be missing or the
   summary would refuse a key held twice."""
@@ -166,11 +182,12 @@ def test_s1_reads_one_vine_across_d_from_the_readme_command(
   onedir = figure[
     (figure["arm"] == "vine-folds10-onedir") & (figure["metric"] == "kl")
   ]
-  assert onedir["units"].tolist() == [1]
+  assert onedir["units"].tolist() == [2]
+  assert onedir["mean"].tolist() == pytest.approx([0.3])
   manifest = json.loads((out / "manifest.json").read_text())
   superseded = {Path(e["old"]).name for e in manifest["superseded"]}
   assert superseded == {"s1", "s1-vm2"}
-  assert len(manifest["superseded"]) == 3
+  assert len(manifest["superseded"]) == 4
 
 
 def test_s2_reads_the_ten_fold_vine_and_keeps_the_tll_reference(

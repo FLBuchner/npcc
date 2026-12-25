@@ -104,19 +104,24 @@ record, on a CPU node.
 
 ## S1, conditional i.i.d. (main text, Section 3)
 
-Cells, in five directories; four of them hold keys another one holds too,
+Cells, in six directories; five of them hold keys another one holds too,
 so each such pair is named by a `--supersede`:
 
 | directory | what it holds | superseded by |
 |---|---|---|
-| `$R/s1` | Baobab: TabICL, TabPFN at d = 20, TabPFN and Nori reps 5-9 | `$R/s1-folds10-rerun` |
+| `$R/s1` | Baobab: TabICL, TabPFN at d = 20, TabPFN and Nori reps 5-9 | `$R/s1-folds10-rerun`, `$R/s1-rebuild-samecard` |
 | `$R/s1-folds10-rerun` | Baobab's cells first computed on an older source, rerun whole under the release's code (the d = 20 reruns too) | |
 | `$R/s1-vm2` | a copy of text-analytics-vm2's `~/rx/npcc/results/s1`: TabPFN and Nori reps 0-4 | `$R/s1-vm2moved-nori-d10`, `$R/s1-vm2-folds10-rerun` |
 | `$R/s1-vm2moved-nori-d10` | the 45 Nori cells at d = 10 (reps 3-4: 18, reps 0-2: 27) whose chain vm2 computed, copied here with their vine added on Baobab; vm2's copies hold no `vine-folds10` | |
 | `$R/s1-vm2-folds10-rerun` | a copy of vm2's `~/rx/npcc/results/s1-folds10-rerun`: vm2's old-source cells, rerun whole | |
+| `$R/s1-rebuild-samecard` | copies of `$R/s1`'s two cells at mixture, d = 10, n = 1000, rep 5 (TabPFN, Nori) whose refit failed its rebuild check on an A100, rebuilt on the card type of the stored vine (TabPFN: RTX 3090, job 15423643, equal to the stored vine at every point) | |
 
 A superseded copy stays on disk and is listed in `manifest.json`; the rerun
-is read in its place, never beside it. vm2's two directories reach Baobab
+is read in its place, never beside it. So the same-card rebuild's
+one-direction and refit-averaged vines are the ones read for its cells,
+never the A100's failed ones; its Nori copy holds neither until its
+rebuild (job 15424454) has run, and its rep 5 is then missing from the
+one-direction tables rather than counted as `refit_failed`. vm2's two directories reach Baobab
 through the hub, which can pull from vm2 and push to Baobab (an upload to
 vm2 stalls, so nothing is sent there), once vm2's last add (the
 one-direction vine, `s1-vm2-onedir`) and its reruns have finished:
@@ -152,7 +157,9 @@ with another training. Every table with a `d` column carries
 ```bash
 npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   --in $R/s1-vm2moved-nori-d10 --in $R/s1-vm2-folds10-rerun \
+  --in $R/s1-rebuild-samecard \
   --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1=$R/s1-rebuild-samecard \
   --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
   --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
   --adopt vine-folds10 --adopt 20=vine-folds20 \
@@ -271,7 +278,9 @@ summaries' inputs:
 ```bash
 npcc-summary s1 --pseudo-obs --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   --in $R/s1-vm2moved-nori-d10 --in $R/s1-vm2-folds10-rerun \
+  --in $R/s1-rebuild-samecard \
   --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1=$R/s1-rebuild-samecard \
   --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
   --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
   --adopt vine-folds10 --adopt 20=vine-folds20 --out $R/pseudo-obs-20261225/s1 \
