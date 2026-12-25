@@ -31,7 +31,7 @@ from npcc.core import (
 from npcc.core.margin import MarginOptions
 from npcc.experiments._study import RunConfig, read_table
 from npcc.experiments.dgps import sobol_test_points
-from npcc.experiments.study import cli, runner
+from npcc.experiments.study import cli, overlay, runner
 from npcc.experiments.study.config import (
   DgpSpec,
   ForecastingSpec,
@@ -1565,3 +1565,93 @@ def test_the_cli_adds_into_a_new_root_and_records_its_run_there(
   assert set(arms["decomposition"]) == {"vine-refit", "vine-onedir"}
   with pytest.raises(SystemExit):
     cli.main([*common, "--into", str(into)])
+
+
+def _added(tmp_path: Path) -> tuple[StudyConfig, Path, Path, Path]:
+  """A finished series cell and the onedir and recal arms added elsewhere."""
+  config = _series_config()
+  source = tmp_path / "source"
+  _run(config, source)
+  into = tmp_path / "into"
+  runner.add_arms(
+    config,
+    RunConfig(out=source, device="cpu", fmt="csv"),
+    [runner.ArmSpec("vine", output="onedir"), runner.ArmSpec("recal")],
+    truths=TRUTHS,
+    into=into,
+  )
+  (cell,) = _cells(source)
+  return config, source, into, cell
+
+
+def _arm_rows(frame: pd.DataFrame, label: str) -> pd.DataFrame:
+  """One arm's rows, without the columns a summary adds."""
+  mine = frame[frame["decomposition"] == label]
+  return mine.drop(columns=["part"], errors="ignore").reset_index(drop=True)
+
+
+@pytest.mark.usefixtures("forecasters")
+def test_a_summary_reads_the_onedir_output_over_the_stored_arms(
+  tmp_path: Path,
+) -> None:
+  """The overlay must add onedir and the recal PITs and change nothing else.
+
+  S3 d = 3's onedir pass wrote its arms into a root of their own, beside a
+  rebuilt vine and a recal arm fitted again. Read through the overlay with
+  ``--supersede``, the averaged vine, the chain and recal must be the
+  source's stored rows, the onedir rows those of the added root, and the
+  cell folder a summary reads its recalibrated PITs from must hold the
+  added root's. Reading the added root's cells alone would lose the
+  stored arms; reading its recal or rebuilt vine would replace them.
+  """
+  _, source, into, cell = _added(tmp_path)
+  before = _digest(source)
+  out = tmp_path / "overlay"
+  done = overlay.overlay_added(source, into, out, "csv")
+  assert done.written == (cell.name,)
+  assert done.left_out == {}
+  assert _digest(source) == before
+  got = collect(
+    [source, out], fmt="csv", arms=("vine-onedir",), supersede=[(source, out)]
+  )
+  assert got.cell_dir(cell.name) == out / "cells" / cell.name
+  scores = got.tables["scores"]
+  stored = read_table(cell / "scores", "csv")
+  added = read_table(into / "cells" / cell.name / "scores", "csv")
+  for label in ("chain", "vine", "recal"):
+    pd.testing.assert_frame_equal(
+      _arm_rows(scores, label), _arm_rows(stored, label)
+    )
+  pd.testing.assert_frame_equal(
+    _arm_rows(scores, "vine-onedir"), _arm_rows(added, "vine-onedir")
+  )
+  assert "vine-refit" not in set(scores["decomposition"])
+  assert (
+    (got.cell_dir(cell.name) / runner.RECAL_PITS).read_bytes()
+    == (into / "cells" / cell.name / runner.RECAL_PITS).read_bytes()
+  )
+  assert (
+    (got.cell_dir(cell.name) / runner.COPULA_DATA).read_bytes()
+    == (cell / runner.COPULA_DATA).read_bytes()
+  )
+  again = overlay.overlay_added(source, into, out, "csv")
+  assert again.written == ()
+  assert again.kept == (cell.name,)
+
+
+@pytest.mark.usefixtures("forecasters")
+def test_a_cell_the_pass_refused_keeps_the_stored_copy(tmp_path: Path) -> None:
+  """A cell the added root did not finish must not be overlaid.
+
+  A refit refused by the tolerance leaves a REFUSED file and no DONE; the
+  overlay must leave it out, saying why, so the summary reads the stored
+  copy rather than a folder without the arm.
+  """
+  _, source, into, cell = _added(tmp_path)
+  (into / "cells" / cell.name / "DONE").unlink()
+  (into / "cells" / cell.name / "REFUSED").write_text("too far\n")
+  out = tmp_path / "overlay"
+  done = overlay.overlay_added(source, into, out, "csv")
+  assert done.written == ()
+  assert done.left_out[cell.name].startswith("refused")
+  assert not (out / "cells" / cell.name).exists()
