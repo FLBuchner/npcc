@@ -630,7 +630,7 @@ summaries/tabicl_repro_2026-12-24`.
 ## S5, cost (main text, Section 3)
 
 ```bash
-npcc-summary s5 --in $R/s5 --out summaries/s5 \
+npcc-summary s5 --in $R/s5-6e1ffd2 --out summaries/s5 \
   --config configs/study_s5.toml --adopt vine-folds10 --adopt 20=vine-folds20
 ```
 
@@ -641,9 +641,14 @@ npcc-summary s5 --in $R/s5 --out summaries/s5 \
   points the paper reports, at the fitted transforms (`copula_eval`); the
   cells also time an evaluation at the true transforms
   (`copula_eval_true`), a simulation's diagnostic, which is left out.
-  `device_name` names the GPU: every S5 cell runs on an NVIDIA RTX 3090
-  (24 GB) with the card to itself, though other jobs may share the node
-  (`$R/s5-prepared/`, first job 15422564, then the array 15422565). S5 fits the
+  `device_name` names the GPU: every S5 cell runs on one card type, an
+  NVIDIA RTX 3090 (24 GB), or the A100 80 GB for all 22 if the first cell
+  has not started by 2027-01-02 12:00, with the card to itself, though other
+  jobs may share the node. All 22 cells run at one commit, 6e1ffd2, from
+  `$R/s5-prepared-6e1ffd2/`; `$R/s5` (at f79e0f4) is not part of S5 and is
+  never passed to `--in`. A cell is always computed in one process from its
+  start; one that reaches its time limit is rerun with a longer one, and a
+  cell that reaches 12 hours is left out of the figure. S5 fits the
   vine with the training adopted at each d, `vine-folds10` at d <= 10 and
   `vine-folds20` at d = 20 in the cells; `--adopt` reads both as
   `decomposition = vine`, `training` naming which.
