@@ -8,7 +8,17 @@ reads every such cell under the ``--in`` folders (each holding ``cells/``)
 and writes ``rebuild.csv``, one row per rebuild, with the card the stored
 vine and the rebuild ran on, beside the differences of the full mixture's
 log density at each test point: at the margins' transforms (``joint``) and
-at the true transforms (``copula``).
+at the true transforms (``copula``). It also writes ``by_model_d_n.csv``,
+one row per model, d, n and ``same_card``: the number of rebuilds, the
+largest absolute mean change and the largest change at one point, each for
+the joint and the copula.
+
+``point_change_above_1e6`` flags a rebuild that moves any point by more than
+1e-6. It is a test for TabPFN and Nori only, whose same-card rebuilds the
+plan predicts move no point beyond that; TabICL sizes its batches from the
+free GPU memory, so its points move on one card too
+(``summaries/tabicl_repro_2026-12-24``), and its flag is reported, not
+tested. Acceptance is ``rebuild_check`` for every model, on the means.
 
 The differences are recomputed from ``pointwise`` as the runner computes
 them (equal-weight mixture over the members, refit minus stored, point by
@@ -35,8 +45,8 @@ from npcc import mixture_log_density
 #: The runner's tolerance on either mean difference.
 REBUILD_TOLERANCE = 1e-3
 
-#: The largest change at one point a same-card rebuild is expected to stay
-#: within; reported only, the check is on the means.
+#: The largest change at one point a same-card TabPFN or Nori rebuild is
+#: expected to stay within; reported only, the check is on the means.
 POINT_TOLERANCE = 1e-6
 
 #: Display names of the backends.
@@ -180,8 +190,27 @@ def rebuilds(source: str, cell: Path) -> list[dict[str, object]]:
   return rows
 
 
+def by_model_d_n(table: pd.DataFrame) -> pd.DataFrame:
+  """The rebuilds by model, d, n and card agreement, at their largest."""
+  absolute = table.assign(
+    abs_joint_mean=table["joint_mean_diff"].abs(),
+    abs_copula_mean=table["copula_mean_diff"].abs(),
+  )
+  return (
+    absolute.groupby(["model", "d", "n", "same_card"], as_index=False)
+    .agg(
+      rebuilds=("cell", "size"),
+      max_abs_joint_mean=("abs_joint_mean", "max"),
+      max_abs_copula_mean=("abs_copula_mean", "max"),
+      max_abs_joint=("max_abs_joint", "max"),
+      max_abs_copula=("max_abs_copula", "max"),
+    )
+    .sort_values(["model", "d", "n", "same_card"])
+  )
+
+
 def main() -> None:
-  """Read the rebuilt cells and write ``rebuild.csv``."""
+  """Read the rebuilt cells; write ``rebuild.csv`` and ``by_model_d_n.csv``."""
   parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
   parser.add_argument(
     "--in",
@@ -209,6 +238,11 @@ def main() -> None:
   with pd.option_context("display.width", 250, "display.max_columns", 40):
     print(table.drop(columns=["cell"]).to_string(index=False))
   print(f"{len(table)} rebuilds -> {target}")
+  grouped = by_model_d_n(table)
+  grouped.to_csv(
+    args.out / "by_model_d_n.csv", index=False, float_format="%.6g"
+  )
+  print(grouped.to_string(index=False))
 
 
 if __name__ == "__main__":
