@@ -40,7 +40,16 @@ import pandas as pd
 
 from npcc.experiments._study import read_table, replace_text, write_table
 
-__all__ = ["ARMS", "FILES", "TABLES", "Overlaid", "main", "overlay_added"]
+__all__ = [
+  "ARMS",
+  "FILES",
+  "RECORD",
+  "TABLES",
+  "Overlaid",
+  "main",
+  "overlay_added",
+  "runs_copied",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +57,8 @@ logger = logging.getLogger(__name__)
 ARMS: tuple[str, ...] = ("vine-onedir",)
 #: The files copied by default: the recalibrated PITs.
 FILES: tuple[str, ...] = ("recal_pits.npz",)
+#: The record an overlay root keeps of the roots it was written from.
+RECORD = "overlay.json"
 #: The tables an arm's rows are merged into, ``arms`` last.
 TABLES: tuple[str, ...] = ("pointwise", "members", "scores", "timing", "arms")
 
@@ -145,7 +156,7 @@ def overlay_added(
     raise ValueError(f"added must hold a cells folder; got {added}")
   (out / "cells").mkdir(parents=True, exist_ok=True)
   replace_text(
-    out / "overlay.json",
+    out / RECORD,
     json.dumps(
       {
         "source": str(source.resolve()),
@@ -181,6 +192,28 @@ def overlay_added(
   for key, reason in left_out.items():
     logger.warning("cell %s left out: %s", key, reason)
   return Overlaid(tuple(written), tuple(kept), left_out)
+
+
+def runs_copied(root: Path) -> set[Path]:
+  """The run folders the cells of ``root`` are copies of, resolved.
+
+  Parameters
+  ----------
+  root : pathlib.Path
+      An output directory.
+
+  Returns
+  -------
+  set of pathlib.Path
+      ``root`` itself and, where it is an overlay (:data:`RECORD`), the run
+      it copied the stored arms from: what was written from that run's
+      cells, such as their pseudo-observations, holds for its copies.
+  """
+  runs = {root.resolve()}
+  record = root / RECORD
+  if record.is_file():
+    runs.add(Path(str(json.loads(record.read_text())["source"])).resolve())
+  return runs
 
 
 def main(argv: Sequence[str] | None = None) -> int:

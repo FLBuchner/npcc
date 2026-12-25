@@ -16,7 +16,8 @@ none`` fits the Gaussian copula and the TLL vine alone.
 **Inputs, per cell** (:func:`cell_transforms`). With ``--pseudo-obs
 ROOT``, each cell's :data:`PSEUDO_OBS` is read from the root
 ``npcc-summary --pseudo-obs`` wrote it into, which must name the same run
-folder; otherwise from the cell itself. The training rows and the
+folder, or the run an overlay copied
+(:func:`~npcc.experiments.study.overlay.runs_copied`); otherwise from the cell itself. The training rows and the
 margins' test transforms come from :data:`PSEUDO_OBS` where the cell holds
 it (``train``, ``test`` and, where known, ``test_true``), and otherwise
 from the runner's ``copula_data.npz``: ``u``, every row in S1 and S2 (the
@@ -101,6 +102,7 @@ from npcc.experiments.constant import (
   structure_json,
 )
 from npcc.experiments.study._timing import StepTimer
+from npcc.experiments.study.overlay import runs_copied
 
 if TYPE_CHECKING:
   from collections.abc import Callable, Sequence
@@ -989,7 +991,7 @@ def _pseudo_obs_refusal(path: Path, source: Path) -> str | None:
   with np.load(path, allow_pickle=False) as stored:
     meta = json.loads(str(stored["meta"])) if "meta" in stored.files else {}
   written = meta.get("source_dir")
-  if written is None or Path(str(written)).resolve() != source.resolve():
+  if written is None or Path(str(written)).resolve() not in runs_copied(source):
     return f"{path} was written from {written}, not from {source}"
   return None
 

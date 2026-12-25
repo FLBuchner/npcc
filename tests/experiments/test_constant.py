@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -29,6 +30,7 @@ from npcc.experiments.constant import (
   structure_json,
 )
 from npcc.experiments.study import constant as study_constant
+from npcc.experiments.study import overlay
 from tests.experiments._study_cells import write_cell
 
 if TYPE_CHECKING:
@@ -534,6 +536,59 @@ def test_the_entry_point_reads_the_written_pseudo_observations(
       )
       assert result["written"] == []
       assert "was written from" in str(result["left_out"])
+
+
+def test_an_overlay_reads_the_pseudo_observations_of_its_run(
+  tmp_path: Path,
+) -> None:
+  """An overlay's cells must take the transforms written from their run.
+
+  S3 d = 3 reads the stored arms and the onedir pass's recalibrated PITs
+  through an overlay of the run; the stored arms are the run's, so are the
+  transforms the summary wrote from it. Refusing them would leave every
+  cell without stored margins out of the constant copulas; a root that is
+  no copy of the run must still be refused.
+  """
+  run = tmp_path / "run"
+  key, data = _cell(run, true=True, recal=True)
+  (run / "cells" / key / study_constant.PSEUDO_OBS).unlink()
+  added = tmp_path / "added" / "cells" / key
+  added.mkdir(parents=True)
+  shutil.copy2(run / "cells" / key / study_constant.RECAL_PITS, added)
+  (added / "DONE").touch()
+  out = tmp_path / "overlay"
+  overlay.overlay_added(run, tmp_path / "added", out, "parquet")
+  root = tmp_path / "pseudo"
+  (root / "cells" / key).mkdir(parents=True)
+  np.savez(
+    root / "cells" / key / study_constant.PSEUDO_OBS,
+    allow_pickle=False,
+    train=data["train"],
+    test=data["test"],
+    test_true=data["test_true"],
+    meta=np.array(json.dumps({"source_dir": str(run)})),
+  )
+
+  def add(name: str) -> dict[str, object]:
+    return study_constant.add_constant(
+      [run, out],
+      "parquet",
+      criterion="aic",
+      out=tmp_path / name,
+      supersede=[(run, out)],
+      pseudo_obs=root,
+    )
+
+  result = add("through-overlay")
+  assert result["written"] == [key]
+  pointwise = pd.read_parquet(
+    tmp_path / "through-overlay" / "cells" / key / "pointwise.parquet"
+  )
+  assert "recal-gaussian" in set(pointwise["copula_backend"])
+  (out / overlay.RECORD).unlink()
+  refused = add("no-record")
+  assert refused["written"] == []
+  assert "was written from" in str(refused["left_out"])
 
 
 def test_the_entry_point_writes_only_the_dimensions_asked(
