@@ -131,7 +131,9 @@ def test_the_file_holds_the_three_arrays_and_their_provenance(
   assert counts == {"pass": 2}
 
 
-@pytest.mark.usefixtures("register_linear_gaussian_backend")
+@pytest.mark.usefixtures(
+  "register_hermetic_backends", "register_linear_gaussian_backend"
+)
 def test_train_is_what_every_copula_estimator_received(
   tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
