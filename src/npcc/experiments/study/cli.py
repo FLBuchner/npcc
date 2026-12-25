@@ -262,7 +262,7 @@ def main(argv: list[str] | None = None) -> int:
     for line in list_cells(config, args):
       print(line)
     return 0
-  run = start(args)
+  run = start(args, record_in=args.into)
   if args.add_arm:
     added = add_arms(
       config,
