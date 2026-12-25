@@ -1275,3 +1275,21 @@ def test_a_failed_check_stops_the_constant_stage(
     app_constant.constant_cell(
       cfg, cell, folder, "parquet", criterion="bic", knots=knots
     )
+
+
+def test_wrong_knots_fail_the_check_against_the_stored_quantiles(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """Knot levels given by hand must be refused when they are not the read-out's.
+
+  ``--knots`` stands in for the backend's own levels where its package is
+  missing; a wrong list would rebuild other margins, and only the check
+  against the stored quantiles stands between it and the scores.
+  """
+  del calls
+  run = _run(config, "--context-lengths", "8")
+  out = config.parent / "constant"
+  argv = ["constant", "--config", str(config), "--run", str(run)]
+  with pytest.raises(ValueError, match="stored quantiles"):
+    cli.main([*argv, "--out", str(out), "--knots", "0.1", "0.5", "0.9"])
+  assert not out.exists()

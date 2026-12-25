@@ -1,6 +1,7 @@
 #!/bin/bash
 # A1's summary over both context lengths, with the tables added after the
-# L = 365 results: one CPU job, no fit and no draw.
+# L = 365 results: one CPU job. No margin or vine is fitted, and only the
+# constant copulas draw.
 #
 #   sbatch scripts/paper/a1_additions/job.sbatch SRC OUT COMMIT
 #
@@ -48,10 +49,20 @@ $PY "${APP[@]}" ready --config "$CONFIG" --backend timesfm --format csv \
 $PY "${APP[@]}" collect --config "$CONFIG" --backend timesfm --format csv \
   --run "$RUN" --out "$OUT/collect" --require-complete
 
+# The constant copulas, from the arrays every cell stored. The criterion is
+# npcc.experiments.constant.SELECTION_CRITERION, recorded in constant.json.
+# The venv lacks TimesFM's package, so its knots are given: the checkpoint's
+# config.json "quantiles"; a wrong list fails the check against the stored
+# quantiles before any score.
+$PY "${APP[@]}" constant --config "$CONFIG" --backend timesfm --format csv \
+  --run "$RUN" --out "$OUT/constant" --require-complete \
+  --knots 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 \
+  --workers "$SLURM_CPUS_PER_TASK"
+
 # npcc-summary a1 reads the summary_* files beside the cells it is given.
 mkdir -p "$OUT/stage"
 ln -s "$RUN/cells" "$OUT/stage/cells"
-for f in "$OUT"/collect/summary_*.csv; do
+for f in "$OUT"/collect/summary_*.csv "$OUT"/constant/summary_*.csv; do
   ln -s "$f" "$OUT/stage/"
 done
 $PY -m npcc.experiments.summary.cli a1 --in "$OUT/stage" --out "$OUT/a1" \

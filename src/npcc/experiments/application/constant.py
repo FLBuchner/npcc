@@ -552,6 +552,7 @@ def constant_cells(
   fmt: str,
   *,
   criterion: str | None,
+  knots: np.ndarray | None = None,
   workers: int = 1,
 ) -> dict[str, pd.DataFrame]:
   """Every selected cell's constant-copula rows, stacked.
@@ -568,6 +569,10 @@ def constant_cells(
       The format of the cells' tables.
   criterion : str or None
       The vine mixture's selection criterion.
+  knots : numpy.ndarray, optional
+      The margins' knot levels at every ``L``; by default the backend's
+      own (:func:`knot_levels`), which needs the backend's package. A
+      wrong one fails the first check.
   workers : int, default=1
       Cells computed at once, one process each.
 
@@ -578,12 +583,15 @@ def constant_cells(
       ``constant_structures`` and ``constant_checks`` (one row per cell,
       with its seconds).
   """
-  knots = {
+  lengths = sorted({c.context_length for c in cells})
+  levels = {
     length: knot_levels(cfg, length)
-    for length in sorted({c.context_length for c in cells})
+    if knots is None
+    else np.asarray(knots, dtype=np.float64)
+    for length in lengths
   }
   jobs = [
-    (cfg, c, cells_root / c.key, fmt, criterion, knots[c.context_length])
+    (cfg, c, cells_root / c.key, fmt, criterion, levels[c.context_length])
     for c in cells
   ]
   if workers <= 1:
