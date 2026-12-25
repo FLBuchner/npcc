@@ -1089,23 +1089,27 @@ def _rebuild(args: argparse.Namespace) -> RebuiltCell | None:
   from npcc.experiments.study import load_study
   from npcc.experiments.study.runner import (
     ArmSpec,
+    check_backends,
     check_rebuildable,
     rebuild_arms,
   )
 
   config = load_study(args.config)
   specs = [ArmSpec.from_label(args.chain), ArmSpec.from_label(args.vine)]
+  cell = check_rebuildable(
+    config,
+    args.input,
+    args.cell,
+    specs,
+    base_seed=args.base_seed,
+    fmt=args.fmt,
+  )
+  # Before any fit: a missing forecaster package fails here, on the CPU.
+  backends = check_backends(config, cell)
   if args.dry_run:
-    check_rebuildable(
-      config,
-      args.input,
-      args.cell,
-      specs,
-      base_seed=args.base_seed,
-      fmt=args.fmt,
-    )
     labels = [spec.label for spec in specs]
     print(f"study {config.name}, cell {args.cell}: rebuild {labels}")
+    print(f"  backends created on the CPU: {backends}")
     for line in _plan(args, args.input / "cells" / args.cell, labels):
       print(line)
     return None

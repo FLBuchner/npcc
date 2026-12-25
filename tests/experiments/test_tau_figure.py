@@ -12,15 +12,16 @@ import math
 import shutil
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import numpy as np
 import pandas as pd
 import pytest
 import torch
 
-from npcc.core import RosenblattVinecop, select_structure
+from npcc.core import RosenblattVinecop, registry, select_structure
 from npcc.core._forecast import active_rows
+from npcc.core.errors import MissingBackendDependencyError
 from npcc.experiments import tau_figure
 from npcc.experiments.application.scores import VARIABLES
 from npcc.experiments.application.series import MODELED
@@ -492,3 +493,45 @@ def test_a_rebuild_refuses_another_study_or_an_arm_the_cell_lacks(
       fmt="csv",
       truths=TRUTHS,
     )
+
+
+@pytest.mark.usefixtures("noisy")
+def test_backends_are_created_on_the_cpu_before_anything_is_fitted(
+  tmp_path: Path,
+) -> None:
+  """A missing forecaster package or model must fail before any fit.
+
+  A backend imports its package when it is created, which a rebuild does
+  only once it fits the margins, on a GPU and after a queue. Created first
+  on the CPU with the cell's own settings, a missing package, or a model
+  path that does not exist, must fail at once and name the backend.
+  """
+  config = _recal_config()
+  cell = runner.resolve_cells(config, 317, TRUTHS)[0]
+  assert runner.check_backends(config, cell) == ["noisy-gaussian"]
+  factory = registry._REGISTRY["noisy-gaussian"].factory
+
+  def absent(**kwargs: object) -> NoReturn:
+    raise MissingBackendDependencyError("install the forecaster")
+
+  registry.register_backend("absent", absent)
+  registry.register_backend("pathed", factory, kwarg_types={"model_path": str})
+  try:
+    missing = replace(config, backends=("absent",))
+    (cell,) = runner.resolve_cells(missing, 317, TRUTHS)
+    with pytest.raises(MissingBackendDependencyError, match="forecaster"):
+      runner.check_backends(missing, cell)
+    nowhere = str(tmp_path / "no-model")
+    pathed = replace(
+      config,
+      backends=("pathed",),
+      backend_kwargs={"pathed": {"model_path": nowhere}},
+    )
+    (cell,) = runner.resolve_cells(pathed, 317, TRUTHS)
+    with pytest.raises(FileNotFoundError, match="pathed"):
+      runner.check_backends(pathed, cell)
+    (tmp_path / "no-model").mkdir()
+    assert runner.check_backends(pathed, cell) == ["pathed"]
+  finally:
+    registry._REGISTRY.pop("absent", None)
+    registry._REGISTRY.pop("pathed", None)

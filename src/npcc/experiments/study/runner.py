@@ -160,6 +160,7 @@ __all__ = [
   "Truths",
   "add_arms",
   "cell_seeds",
+  "check_backends",
   "check_dgps",
   "check_rebuildable",
   "check_trainings",
@@ -3095,6 +3096,57 @@ def margin_match(
     "tolerance": tolerance,
     "check": "pass" if passed else "fail",
   }
+
+
+def check_backends(config: StudyConfig, cell: Cell) -> list[str]:
+  """Create every backend a cell fits, on the CPU, and fit nothing.
+
+  A backend's third-party package is imported when the backend is created,
+  so a process without it fails there, which is minutes into a GPU job
+  that fits the margins first. Creating each with the cell's own settings
+  fails at once instead, and a model path among them that does not exist
+  fails too.
+
+  Parameters
+  ----------
+  config : StudyConfig
+      The study.
+  cell : Cell
+      The cell.
+
+  Returns
+  -------
+  list of str
+      The backends created: the margins', then the copulas'.
+
+  Raises
+  ------
+  MissingBackendDependencyError
+      If a backend's optional package is not installed.
+  FileNotFoundError
+      If a backend's ``model_path`` does not exist.
+  """
+  names = list(
+    dict.fromkeys([cell.backend, *config.copula_backends_for(cell.backend)])
+  )
+  for name in names:
+    kwargs = regression_kwargs(config, cell, name)
+    path = kwargs.get("model_path")
+    if isinstance(path, str) and not Path(path).expanduser().exists():
+      raise FileNotFoundError(
+        f"backend {name!r} of cell {cell.key} must find its model_path; "
+        f"got {path}, which does not exist"
+      )
+    create_backend(
+      name,
+      transform=config.margin_transform,
+      quantile_table_config=native_table_config(cell.native_levels),
+      eps=config.eps,
+      device="cpu",
+      batch_size=config.batch_size,
+      backend_kwargs=kwargs,
+    )
+  return names
 
 
 def check_rebuildable(

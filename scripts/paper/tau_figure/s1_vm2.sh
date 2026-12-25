@@ -34,8 +34,15 @@ dry=0
 for arg in "$@"; do
   [ "$arg" = "--dry-run" ] && dry=1
 done
+cd "$SRC"
+ARGS=(s1 --config configs/study_s1_tabpfn_nori.toml --in "$RUN" --cell "$CELL"
+  --out "$OUT")
+# Every backend created on the CPU first: a missing package ends the run
+# before the GPU wait.
+CUDA_VISIBLE_DEVICES="" uv run python -m npcc.experiments.tau_figure \
+  "${ARGS[@]}" --dry-run
 if [ "$dry" = 1 ]; then
-  export CUDA_VISIBLE_DEVICES=""
+  exit 0
 else
   touch "$PAUSE"
   trap 'rm -f "$PAUSE"' EXIT
@@ -43,8 +50,5 @@ else
     sleep 60
   done
 fi
-cd "$SRC"
 echo "$(hostname) npcc $COMMIT"
-uv run python -m npcc.experiments.tau_figure s1 \
-  --config configs/study_s1_tabpfn_nori.toml --in "$RUN" --cell "$CELL" \
-  --out "$OUT" --device cuda "$@"
+uv run python -m npcc.experiments.tau_figure "${ARGS[@]}" --device cuda "$@"
