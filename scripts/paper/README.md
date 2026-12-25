@@ -1031,9 +1031,10 @@ pair, z, day, month, tau, n_draws, units), beside `panel_<x>.json` (the
 pair, seeds, commit) and, in panels (a) and (b), `panel_<x>_pairs.csv`, the
 truth's standard deviation over the points of every pair, from which the
 pair shown is chosen. `scripts/paper/tau_figure/plot.py --a --b --c --out`
-draws the figure from the three tables. The constant copulas come through
-`--constants module:attribute` (a `ConstantFactory` in S1 and S3, an
-`A1ConstantSource` in A1); without it they are left out.
+draws the figure from the three tables. The constant copulas are fitted
+by `constant_samplers` on the cell's training transforms and its vine's
+structures (S1, S3), and by `constant_samplers_at` per station (A1, on
+`--a1-config` or `NPCC_A1_CONFIG`); `--no-constants` leaves them out.
 
 - **(a)** `scripts/paper/tau_figure/s1_vm2.sh SRC OUT`, on
   text-analytics-vm2, the card of the cell's vine, once the S1 loop has
@@ -1051,7 +1052,8 @@ draws the figure from the three tables. The constant copulas come through
   vine are rebuilt under the same check.
 - **(c)** `scripts/paper/tau_figure/a1.sh SRC OUT L [SUMMARY]`, CPU only,
   from the draws `$R/a1-timesfm-20261224` stored. L = 365 runs at any time;
-  L = 730 is refused until the final A1 summary (its `table_a1a`) holds
+  L = 730 is refused until the final A1 summary (`npcc-summary a1`'s
+  `table_a1a` and `a1_added_after_l365_constant_station_scores`) covers
   both context lengths and both constant copulas.
 
 Every script takes `--dry-run`, which checks the inputs and prints the

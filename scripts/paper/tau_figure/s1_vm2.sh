@@ -10,8 +10,8 @@
 #
 # SRC: a checkout of npcc at the commit to run, with its own .venv (cu130);
 # OUT: a new folder, outside the run folder, which is only read.
-# CONSTANTS=module:attribute in the environment adds the constant copulas
-# (see npcc.experiments.tau_figure.ConstantFactory). A run that is not a dry
+# The constant copulas are fitted on the stored transforms
+# (npcc.experiments.constant.constant_samplers). A run that is not a dry
 # run pauses the S1 loop (~/s1-vm2-skip.pause) and waits for the GPU to be
 # free before it starts, and lifts the pause when it ends.
 set -euo pipefail
@@ -47,4 +47,4 @@ cd "$SRC"
 echo "$(hostname) npcc $COMMIT"
 uv run python -m npcc.experiments.tau_figure s1 \
   --config configs/study_s1_tabpfn_nori.toml --in "$RUN" --cell "$CELL" \
-  --out "$OUT" --device cuda ${CONSTANTS:+--constants "$CONSTANTS"} "$@"
+  --out "$OUT" --device cuda "$@"

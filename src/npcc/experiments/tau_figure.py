@@ -46,7 +46,10 @@ line (:func:`main`) draws nothing from a rebuild that fails.
 ``n_uniforms`` and ``simulate(n, uniforms)``. In S1 and S3 a
 :data:`ConstantFactory` fits them from the cell's training
 pseudo-observations and its vine's structures; in A1 an
-:data:`A1ConstantSource` gives them per station.
+:data:`A1ConstantSource` gives them per station. The command line uses
+:func:`npcc.experiments.constant.constant_samplers` and
+:func:`npcc.experiments.application.constant.constant_samplers_at`, the
+latter on the A1 configuration ``--a1-config`` or ``NPCC_A1_CONFIG`` names.
 
 **A1 at L = 730.** Its results are not read before the final A1 summary
 covers both context lengths and the constant copulas: :func:`panel_a1`
@@ -67,7 +70,6 @@ Every panel is a tidy table of :data:`TAU_COLUMNS`. Run as::
 from __future__ import annotations
 
 import argparse
-import importlib
 import itertools
 import json
 import logging
@@ -100,6 +102,7 @@ __all__ = [
   "A1_ARMS",
   "A1_CONTEXT_LENGTHS",
   "A1_READ_BEFORE_RULES",
+  "A1_SUMMARY_TABLES",
   "CONSTANT_ARMS",
   "S_GRID",
   "TAU_COLUMNS",
@@ -158,6 +161,13 @@ A1_ARMS: dict[str, str] = {"chain-mixture": "chain", "vine-mixture": "vine"}
 #: Every context length of A1.
 A1_CONTEXT_LENGTHS: tuple[int, ...] = (365, 730)
 
+#: The tables of ``npcc-summary a1`` that name an arm per context length:
+#: the main table, and the constant copulas' station means.
+A1_SUMMARY_TABLES: tuple[str, ...] = (
+  "table_a1a",
+  "a1_added_after_l365_constant_station_scores",
+)
+
 #: The context lengths whose results had been read before the rules of the
 #: figure were fixed; any other is read only after the final A1 summary.
 A1_READ_BEFORE_RULES: tuple[int, ...] = (365,)
@@ -185,10 +195,14 @@ class ConstantCopula(Protocol):
 
   ``simulate(n, uniforms)`` maps ``n`` rows of ``n_uniforms`` independent
   uniforms to ``n`` draws on the copula scale, ``(n, d)``. A mixture reads
-  the member it draws from off its extra uniform columns.
+  the member it draws from off its extra uniform columns, as
+  :class:`~npcc.experiments.constant.ConstantSampler` does.
   """
 
-  n_uniforms: int
+  @property
+  def n_uniforms(self) -> int:
+    """The uniforms one draw reads."""
+    ...
 
   def simulate(self, n: int, uniforms: np.ndarray) -> np.ndarray:
     """Map uniforms ``(n, n_uniforms)`` to copula-scale draws ``(n, d)``."""
@@ -796,19 +810,20 @@ def check_a1_summary(
   """Refuse to read A1 at a context length its final summary does not allow.
 
   A context length of :data:`A1_READ_BEFORE_RULES` may be read at any time.
-  Any other is read only once the final A1 summary exists: its
-  ``table_a1a`` must hold every length of :data:`A1_CONTEXT_LENGTHS` and,
-  at each, every arm of ``constant_arms``.
+  Any other is read only once the final A1 summary exists: the tables of
+  :data:`A1_SUMMARY_TABLES` it holds must, together, cover every length of
+  :data:`A1_CONTEXT_LENGTHS` and, at each, every arm of ``constant_arms``.
+  ``npcc-summary a1`` writes the constant copulas' station means into the
+  second of them, beside ``table_a1a``.
 
   Parameters
   ----------
   summary : pathlib.Path, or None
-      The final A1 summary's folder, holding ``table_a1a.csv`` or
-      ``table_a1a.parquet``.
+      The final A1 summary's folder, the output of ``npcc-summary a1``.
   context_length : int
       The context length to read.
   constant_arms : sequence of str, default=CONSTANT_ARMS
-      The constant copulas' arm names in that table.
+      The constant copulas' arm names in those tables.
 
   Raises
   ------
@@ -824,22 +839,31 @@ def check_a1_summary(
       "summary, which covers both context lengths and the constant copulas; "
       "got no summary. Pass its folder with --summary."
     )
-  table: pd.DataFrame | None = None
-  for suffix, read in ((".csv", pd.read_csv), (".parquet", pd.read_parquet)):
-    path = summary / f"table_a1a{suffix}"
-    if path.exists():
-      table = read(path)
-      break
-  if table is None:
+  covered: set[tuple[int, str]] = set()
+  read_any = False
+  for name in A1_SUMMARY_TABLES:
+    for suffix, read in ((".csv", pd.read_csv), (".parquet", pd.read_parquet)):
+      path = summary / f"{name}{suffix}"
+      if path.exists():
+        table = read(path)
+        read_any = True
+        covered |= {
+          (int(length), str(arm))
+          for length, arm in zip(
+            table["context_length"], table["arm"], strict=True
+          )
+        }
+        break
+  if not read_any:
     raise ValueError(
-      f"the A1 summary {summary} must hold table_a1a.csv or "
-      "table_a1a.parquet; it holds neither"
+      f"the A1 summary {summary} must hold one of {list(A1_SUMMARY_TABLES)} "
+      "as csv or parquet; it holds none"
     )
   missing = [
     (length, arm)
     for length in A1_CONTEXT_LENGTHS
     for arm in constant_arms
-    if not ((table["context_length"] == length) & (table["arm"] == arm)).any()
+    if (length, arm) not in covered
   ]
   if missing:
     raise ValueError(
@@ -978,15 +1002,25 @@ def panel_a1(
 # -- command line -------------------------------------------------------------
 
 
-def _factory(spec: str | None) -> Callable[..., Mapping[str, ConstantCopula]]:
-  """The callable ``module:attribute`` names, or one giving no copula."""
-  if spec is None:
-    logger.warning("no --constants given: the constant copulas are left out")
-    return lambda *args: {}
-  module, _, attribute = spec.partition(":")
-  if not attribute:
-    raise ValueError(f"--constants must read module:attribute; got {spec!r}")
-  return getattr(importlib.import_module(module), attribute)
+def _factory(args: argparse.Namespace) -> ConstantFactory:
+  """The constant copulas' factory of an S1 or S3 cell, unless left out."""
+  if args.no_constants:
+    logger.warning("--no-constants: the constant copulas are left out")
+    return lambda u, structures: {}
+  from npcc.experiments.constant import constant_samplers
+
+  return constant_samplers
+
+
+def _a1_source(args: argparse.Namespace) -> A1ConstantSource | None:
+  """The constant copulas of each A1 cell, unless left out."""
+  if args.no_constants:
+    logger.warning("--no-constants: the constant copulas are left out")
+    return None
+  from npcc.experiments.application.constant import constant_samplers_at
+
+  config = args.a1_config
+  return lambda cell_dir: constant_samplers_at(cell_dir, config)
 
 
 def _fresh(out: Path) -> None:
@@ -1108,7 +1142,7 @@ def _run_series(args: argparse.Namespace, out: Path) -> int:
     "vine": rebuilt.arms[args.vine][0].members,
   }
   start = time.perf_counter()
-  factory = _factory(args.constants)
+  factory = _factory(args)
   meta: dict[str, object] = {
     "cell": fitted.cell.key,
     "chain": args.chain,
@@ -1118,7 +1152,7 @@ def _run_series(args: argparse.Namespace, out: Path) -> int:
     "seed": args.seed,
     "n_draws": args.n_draws,
     "n_truth": args.n_truth,
-    "constants": args.constants,
+    "constants": not args.no_constants,
   }
   if args.study == "s1":
     u_train = fitted.u.detach().cpu().numpy()
@@ -1175,7 +1209,7 @@ def _run_a1(args: argparse.Namespace, out: Path) -> int:
     for cell in (run / "cells").glob(f"s*{suffix}")
     if (cell / "DONE").exists()
   )
-  source = _factory(args.constants) if args.constants else None
+  source = _a1_source(args)
   if args.dry_run:
     print(f"A1 at L = {args.context_length}: {len(cells)} finished cells")
     return 0
@@ -1191,7 +1225,8 @@ def _run_a1(args: argparse.Namespace, out: Path) -> int:
     "context_length": args.context_length,
     "cells": [str(c) for c in cells],
     "summary": None if args.summary is None else str(args.summary),
-    "constants": args.constants,
+    "constants": not args.no_constants,
+    "a1_config": None if args.a1_config is None else str(args.a1_config),
   }
   _write(out, panel, meta)
   return 0
@@ -1226,6 +1261,12 @@ def _parser() -> argparse.ArgumentParser:
   )
   a1.add_argument("--context-length", type=int, required=True)
   a1.add_argument("--summary", type=Path, default=None)
+  a1.add_argument(
+    "--a1-config",
+    type=Path,
+    default=None,
+    help="the A1 configuration the run used; NPCC_A1_CONFIG by default",
+  )
   for p in sub.choices.values():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--n-truth", type=int, default=20000)
@@ -1233,10 +1274,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--base-seed", type=int, default=317)
     p.add_argument("--device", default=None)
     p.add_argument(
-      "--constants",
-      default=None,
-      metavar="MODULE:ATTRIBUTE",
-      help="the constant copulas' factory (S1, S3) or source (A1)",
+      "--no-constants",
+      action="store_true",
+      help="leave the constant copulas out",
     )
     p.add_argument(
       "--dry-run",

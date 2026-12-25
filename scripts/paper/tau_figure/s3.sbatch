@@ -11,8 +11,8 @@
 #
 # SRC: a `git archive` of npcc at COMMIT, unpacked, with the full commit in
 # $SRC/COMMIT; OUT: a new folder, outside the run folder, which is only
-# read. CONSTANTS=module:attribute in the environment adds the constant
-# copulas (see npcc.experiments.tau_figure.ConstantFactory).
+# read. The constant copulas are fitted on the refitted margins' training
+# transforms (npcc.experiments.constant.constant_samplers).
 #SBATCH --job-name=tau-s3
 #SBATCH --partition=shared-gpu
 #SBATCH --gpus=1
@@ -50,4 +50,4 @@ $PY -c "import npcc, os, sys; sys.exit(0 if os.path.realpath(npcc.__file__).star
 echo "$(hostname) $(nvidia-smi --query-gpu=name --format=csv,noheader) npcc $COMMIT"
 exec $PY -m npcc.experiments.tau_figure s3 --config "$CONFIG" --in "$RUN" \
   --cell "$CELL" --fmt csv --out "$OUT" --device cuda \
-  ${CONSTANTS:+--constants "$CONSTANTS"} "$@"
+  "$@"

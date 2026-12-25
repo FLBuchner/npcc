@@ -19,11 +19,12 @@ import pandas as pd
 import pytest
 import torch
 
-from npcc.core import RosenblattVinecop
+from npcc.core import RosenblattVinecop, select_structure
 from npcc.core._forecast import active_rows
 from npcc.experiments import tau_figure
 from npcc.experiments.application.scores import VARIABLES
 from npcc.experiments.application.series import MODELED
+from npcc.experiments.constant import constant_samplers
 from npcc.experiments.study import runner
 from npcc.experiments.study.config import StudyConfig
 from tests.experiments.test_study_arms import (
@@ -175,6 +176,28 @@ def test_the_pair_is_chosen_from_the_truth_alone() -> None:
   constant = panel.frame[panel.frame["estimator"] == "constant-gaussian"]
   assert len(constant) == 1
   assert constant["z"].isna().all()
+
+
+def test_the_constant_samplers_tau_is_that_of_the_copula_they_fit() -> None:
+  """A constant copula's tau must be that of the data it was fitted on.
+
+  The figure reads the constant copulas through their ``simulate``; levels
+  and the vine's member choice read from the wrong columns, or draws read
+  on the wrong pair, would give each a tau that is not its fit's.
+  """
+  generator = torch.Generator().manual_seed(3)
+  w = torch.rand((800, 3), generator=generator, dtype=torch.float64)
+  u = _gaussian(w, torch.full((800,), 0.5, dtype=torch.float64), (0, 2))
+  samplers = constant_samplers(u.numpy(), [select_structure(u)])
+  assert set(samplers) == set(tau_figure.CONSTANT_ARMS)
+  assert samplers["constant-vine"].n_uniforms == 4
+  assert samplers["constant-gaussian"].n_uniforms == 3
+  panel = tau_figure.panel_s1(
+    PathTruth(pair=(0, 2)), {}, samplers, n_truth=5000
+  )
+  constant = panel.frame[panel.frame["estimator"].isin(samplers)]
+  expected = 2.0 / math.pi * math.asin(0.5)
+  assert constant["tau"].to_numpy() == pytest.approx([expected] * 2, abs=0.06)
 
 
 def test_a_mixture_draws_each_point_from_the_member_its_choice_picks() -> None:
@@ -336,10 +359,14 @@ def test_l730_waits_for_the_final_summary(tmp_path: Path) -> None:
     for length in tau_figure.A1_CONTEXT_LENGTHS
     for arm in ("vine-mixture", *tau_figure.CONSTANT_ARMS)
   ]
-  pd.DataFrame(rows[:-1]).to_csv(summary / "table_a1a.csv", index=False)
+  main = [r for r in rows if r["arm"] == "vine-mixture"]
+  constant = [r for r in rows if r["arm"] != "vine-mixture"]
+  pd.DataFrame(main).to_csv(summary / "table_a1a.csv", index=False)
+  stations = summary / f"{tau_figure.A1_SUMMARY_TABLES[1]}.csv"
+  pd.DataFrame(constant[:-1]).to_csv(stations, index=False)
   with pytest.raises(ValueError, match="constant-gaussian"):
     tau_figure.panel_a1(cells, context_length=730, summary=summary)
-  pd.DataFrame(rows).to_csv(summary / "table_a1a.csv", index=False)
+  pd.DataFrame(constant).to_csv(stations, index=False)
   panel = tau_figure.panel_a1(cells, context_length=730, summary=summary)
   assert not panel.frame.empty
   tau_figure.check_a1_summary(None, 365)

@@ -8,8 +8,9 @@
 #   bash $SRC/scripts/paper/tau_figure/a1.sh SRC OUT L [SUMMARY] [--dry-run]
 #
 # SRC: an unpacked `git archive` of npcc with the full commit in
-# $SRC/COMMIT; OUT: a new folder. CONSTANTS=module:attribute in the
-# environment adds the constant copulas (an A1ConstantSource).
+# $SRC/COMMIT; OUT: a new folder. The constant copulas are fitted per
+# station as the constant stage fits them (npcc.experiments.application.
+# constant.constant_samplers_at), on the run's configuration.
 set -euo pipefail
 SRC=${1:?the unpacked source}
 OUT=${2:?a new output folder}
@@ -22,9 +23,10 @@ if [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; then
 fi
 R=/srv/beegfs/scratch/users/v/vattert/npcc-runs
 RUN=$R/a1-timesfm-20261224
+CONFIG=$R/a1-prepared/application_a1.toml
 VENV=/srv/beegfs/scratch/users/v/vattert/npcc-prepared-gpu-venv-a763113
 export NPCC_COMMIT=$(cat "$SRC/COMMIT") PYTHONPATH=$SRC/src
 export CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1
 exec $VENV/bin/python -m npcc.experiments.tau_figure a1 --in "$RUN" \
-  --context-length "$L" --out "$OUT" "${SUMMARY[@]}" \
-  ${CONSTANTS:+--constants "$CONSTANTS"} "$@"
+  --context-length "$L" --a1-config "$CONFIG" --out "$OUT" "${SUMMARY[@]}" \
+  "$@"
