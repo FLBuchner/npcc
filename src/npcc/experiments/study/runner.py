@@ -2861,9 +2861,7 @@ def add_arms(
     if data is None:
       fitted = _refit_margins(cell, config, run.base_seed, device, truths)
       try:
-        _check_refit(
-          fitted, cell_dir, run.fmt, refit_tolerance, out_dir=target
-        )
+        _check_refit(fitted, cell_dir, run.fmt, refit_tolerance, out_dir=target)
       except ValueError as refused:
         if into is None:
           raise
