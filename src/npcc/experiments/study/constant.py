@@ -463,7 +463,7 @@ def clipped_flags(u: np.ndarray) -> np.ndarray:
   numpy.ndarray of bool, shape (n,)
       ``True`` where a coordinate is below ``EPS`` or above ``1 - EPS``.
   """
-  return ((u < EPS) | (u > 1.0 - EPS)).any(axis=1)
+  return np.any((u < EPS) | (u > 1.0 - EPS), axis=1, keepdims=False).reshape(-1)
 
 
 def clipped_points(u: np.ndarray) -> int:
