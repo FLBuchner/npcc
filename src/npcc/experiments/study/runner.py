@@ -1400,8 +1400,9 @@ def recal_pits(
   -------
   dict of str to numpy.ndarray
       ``v_fitted`` and ``v_true``, ``(T, d)``, the recalibrated PITs at the
-      margins' and at the true transforms, ``nan`` at a row whose margins'
-      transforms are not all finite (the warm-up); ``u_true``, ``(T, d)``,
+      margins' and at the true transforms, ``nan`` at a row some factor
+      forecasts nothing at (the margins' and the factors' warm-up, and any
+      gap); ``u_true``, ``(T, d)``,
       the true transforms, clamped as the arms read them; ``rows``, the
       rows ``v_true`` is read at; and ``test_rows``, the test steps' rows.
 
@@ -1421,7 +1422,7 @@ def recal_pits(
   device = fitted.device
   with torch.inference_mode():
     v_fitted = torch.stack([f.fitted_cdf() for f in recal.factors_], dim=1)
-    rows = torch.nonzero(fitted.u.isfinite().all(dim=1).cpu()).flatten()
+    rows = torch.nonzero(v_fitted.isfinite().all(dim=1).cpu()).flatten()
     v_true = torch.full_like(u_true, float("nan"))
     x = fitted.on_device(fitted.x[rows])
     with forecast_at(rows):

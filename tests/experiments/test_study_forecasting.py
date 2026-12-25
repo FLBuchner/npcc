@@ -419,10 +419,14 @@ def test_the_recal_arm_keeps_its_recalibrated_pits(tmp_path: Path) -> None:
   data = runner.read_copula_data(cell_dir)
   assert data is not None
   u = torch.from_numpy(data["u"])
-  finite = u.isfinite().all(dim=1)
+  forecast = torch.stack([f.fitted_cdf() for f in recal.factors_], dim=1)
+  finite = forecast.isfinite().all(dim=1)
   rows = torch.nonzero(finite).flatten()
   np.testing.assert_array_equal(stored["rows"], rows.numpy())
+  # Training rows too, every one past the warm-ups.
   assert int(rows[0]) < N_TRAIN
+  assert finite[int(rows[0]) :].all()
+  assert finite.sum() < u.isfinite().all(dim=1).sum()
   np.testing.assert_array_equal(
     stored["test_rows"], np.arange(N_TRAIN, N_TRAIN + TEST_STEPS)
   )
