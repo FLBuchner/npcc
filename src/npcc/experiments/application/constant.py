@@ -295,11 +295,19 @@ class ConstantCell:
       rescore.triple_scores`; the stored arms' from their float32 draws).
   structures : pandas.DataFrame
       Per member of each vine: its structure, and the mixture's criterion.
+  pairs : pandas.DataFrame
+      Per fitted pair copula of each vine: member, tree, edge, family,
+      rotation and parameters
+      (:meth:`~npcc.experiments.constant.ConstantCopulas.pairs`).
   checks : dict
       The two checks' largest gaps, the count of test days at which
       each constant copula's density is zero or not finite, and of those
       whose PITs every copula clamps (``clipped_test_days``,
-      :func:`~npcc.experiments.study.constant.clipped_points`).
+      :func:`~npcc.experiments.study.constant.clipped_points`); for each
+      vine, the test days and training days at which some pair's log
+      density is at the floor of ``float64`` (``floor_<arm>``,
+      ``floor_train_<arm>``) and the training days at which one is not
+      finite (``nonfinite_train_<arm>``).
   seconds : float
       The cell's wall time.
   """
@@ -307,6 +315,7 @@ class ConstantCell:
   log_scores: pd.DataFrame
   draw_scores: pd.DataFrame
   structures: pd.DataFrame
+  pairs: pd.DataFrame
   checks: dict[str, object]
   seconds: float
 
@@ -507,7 +516,7 @@ def constant_cell(
       "arm": ARM_NAMES[VINE],
       "member": j,
       "criterion": criterion,
-      "structure": structure_json(s),
+      "structure": structure_json(s.structure),
     }
     for j, s in enumerate(fitted.members)
   ]
@@ -518,7 +527,7 @@ def constant_cell(
       "arm": ARM_NAMES[TLL_VINE],
       "member": 0,
       "criterion": None,
-      "structure": structure_json(fitted.tll_vine),
+      "structure": structure_json(fitted.tll_vine.structure),
     }
   )
   checks: dict[str, object] = {
@@ -538,11 +547,26 @@ def constant_cell(
       f"nonfinite_{ARM_NAMES[arm]}": int((~np.isfinite(values)).sum())
       for arm, values in logs.items()
     },
+    **{
+      f"floor_{ARM_NAMES[arm]}": int(flags[1].sum())
+      for arm, flags in fitted.broken(u[tests]).items()
+      if arm != GAUSSIAN
+    },
+    **{
+      f"{name}_train_{ARM_NAMES[arm]}": count
+      for arm, counts in fitted.train_broken().items()
+      for name, count in zip(("nonfinite", "floor"), counts, strict=True)
+    },
   }
+  pairs = fitted.pairs()
+  pairs["arm"] = pairs["arm"].map(ARM_NAMES)
+  pairs.insert(0, "context_length", cell.context_length)
+  pairs.insert(0, "station", cell.station)
   return ConstantCell(
     log_scores=log_scores,
     draw_scores=draw_scores,
     structures=pd.DataFrame(rows),
+    pairs=pairs,
     checks=checks,
     seconds=time.perf_counter() - start,
   )
@@ -673,8 +697,8 @@ def constant_cells(
   -------
   dict of str to pandas.DataFrame
       ``constant_log_scores``, ``constant_draw_scores``,
-      ``constant_structures`` and ``constant_checks`` (one row per cell,
-      with its seconds).
+      ``constant_structures``, ``constant_pairs`` and ``constant_checks``
+      (one row per cell, with its seconds).
   """
   lengths = sorted({c.context_length for c in cells})
   levels = {
@@ -703,6 +727,7 @@ def constant_cells(
     "constant_structures": pd.concat(
       [d.structures for d in done], ignore_index=True
     ),
+    "constant_pairs": pd.concat([d.pairs for d in done], ignore_index=True),
     "constant_checks": checks,
   }
 

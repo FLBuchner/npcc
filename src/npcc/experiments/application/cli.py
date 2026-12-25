@@ -35,7 +35,9 @@ one-direction log scores, the averaged vine's going to ``*-averaged`` arms.
 ``constant --run RUN --out OUT`` adds the constant copulas to the finished
 cells of a selection, from the arrays they stored, on a CPU
 (:mod:`npcc.experiments.application.constant`), and writes their tables and
-summaries into ``OUT``, writing nothing in ``RUN``; ``--criterion`` is the
+summaries into ``OUT``, every fitted pair copula of its vines among them
+(``constant_pairs``, and the parametric ones as
+``constant_pairs_parametric.csv``), writing nothing in ``RUN``; ``--criterion`` is the
 vine's selection criterion, recorded in ``OUT/constant.json``, and
 ``--knots`` the margins' knot levels where the backend's package is not
 installed. With ``--require-complete`` it refuses, before any fit, unless
@@ -100,7 +102,11 @@ from npcc.experiments.application.scores import (
   summarize_recal,
   summarize_unsaturated,
 )
-from npcc.experiments.constant import CRITERIA, SELECTION_CRITERION
+from npcc.experiments.constant import (
+  CRITERIA,
+  SELECTION_CRITERION,
+  pair_table_csv,
+)
 
 if TYPE_CHECKING:
   from collections.abc import Sequence
@@ -612,6 +618,9 @@ def _constant(
   out.mkdir(parents=True, exist_ok=True)
   write_tables(added, out, args.fmt)
   write_tables(summaries, out, args.fmt)
+  pair_table_csv(added["constant_pairs"]).to_csv(
+    out / "constant_pairs_parametric.csv", index=False
+  )
   record = {
     "written": datetime.now().astimezone().isoformat(timespec="seconds"),
     "criterion": criterion,

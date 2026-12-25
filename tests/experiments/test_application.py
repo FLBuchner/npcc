@@ -1444,6 +1444,17 @@ def test_the_constant_copulas_are_added_to_finished_cells(
   assert len(checks) == 2
   assert (checks["quantile_max_rel_diff"] <= 1e-9).all()
   assert (checks["independence_draw_max_excess"] <= 0.0).all()
+  broken = [
+    f"{count}_{arm}"
+    for count in ("floor", "nonfinite_train", "floor_train")
+    for arm in ("constant-vine", "constant-tll-vine")
+  ]
+  assert (checks[broken] == 0).all().all()
+  pairs = pd.read_parquet(out / "constant_pairs.parquet")
+  assert set(pairs["arm"]) == {"constant-vine", "constant-tll-vine"}
+  assert set(pairs["context_length"]) == {6, 8}
+  parametric = pd.read_csv(out / "constant_pairs_parametric.csv")
+  assert list(parametric.columns) == ["family", "rotation", "p1", "p2", "p3"]
   logs = pd.read_parquet(out / "constant_log_scores.parquet")
   names = {"constant-vine", "constant-gaussian", "constant-tll-vine"}
   assert set(logs["arm"]) == names
@@ -1602,7 +1613,7 @@ def test_a_cells_samplers_are_the_constant_stages_copulas(
     vine.gaussian.correlation, GaussianCopula.from_data(train).correlation
   )
   structures = app_constant.vine_structures(cfg, cell, train)
-  assert [str(m.matrix.tolist()) for m in vine.members] == [
+  assert [str(m.structure.matrix.tolist()) for m in vine.members] == [
     str(s.matrix.tolist()) for s in structures
   ]
   assert samplers["constant-gaussian"].n_uniforms == 3

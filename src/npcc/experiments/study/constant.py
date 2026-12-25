@@ -58,7 +58,14 @@ floored; and they count the test points with a transform outside
 and the vine's as well (``clipped_fitted``, ``clipped_true``;
 :func:`clipped_points`). ``pointwise`` flags each such point (``clipped``,
 ``clipped_true``; :func:`clipped_flags`), for a summary to mask the same
-points in every arm. ``--out NEW`` writes a copy of every cell's tables,
+points in every arm. They also count, for the two vines, the test points
+and the training rows at which some fitted pair copula's log density is
+at the floor of ``float64`` or, on the training rows, not finite
+(``floor_fitted``, ``floor_true``, ``floor_train``, ``nonfinite_train``;
+:meth:`~npcc.experiments.constant.ConstantCopulas.broken`). Every fitted
+pair copula of the vines is a row of the cell's :data:`PAIRS` table: its
+member, tree and edge, family, rotation and parameters, the TLL vine's
+family alone; ``--out`` gathers them at its root (:func:`gather_pairs`). ``--out NEW`` writes a copy of every cell's tables,
 the constant rows merged in and ``DONE`` last, under ``NEW/cells/<key>``,
 for the summary to read with ``--supersede DIR=NEW`` for each input
 ``DIR``; ``--in-place`` merges them into the input cells. Either replaces an
@@ -98,6 +105,7 @@ from npcc.experiments.constant import (
   fit_constant,
   fit_mixture,
   log_mean_exp,
+  pair_table_csv,
   structure_from_json,
   structure_json,
 )
@@ -117,6 +125,7 @@ __all__ = [
   "BACKENDS",
   "COPULA_DATA",
   "DECOMPOSITION",
+  "PAIRS",
   "PSEUDO_OBS",
   "RECAL_BACKENDS",
   "RECAL_PITS",
@@ -126,6 +135,7 @@ __all__ = [
   "cell_transforms",
   "clipped_flags",
   "clipped_points",
+  "gather_pairs",
   "main",
   "read_recal_pits",
   "read_transforms",
@@ -160,6 +170,9 @@ _RECAL = "recal"
 _SCORE_COLUMNS = ("k", "metric", "n_test", "value", "se")
 #: The tables the constant rows are merged into, ``arms`` last.
 _TABLES = ("pointwise", "members", "scores", "timing", "arms")
+#: The table of every fitted pair copula of the constant vines, written
+#: beside a cell's tables and, gathered, at the root of ``--out``.
+PAIRS = "constant_pairs"
 #: How far the stored test transforms may be from the ``points`` table's.
 _TRANSFORM_TOL = 1e-9
 #: How far a truth drawn again may put its copula log density from the
@@ -575,9 +588,9 @@ def _ratios(
 def _described(copulas: ConstantCopulas, arm: str) -> list[str | None]:
   """Each member's structure as JSON, ``None`` for the Gaussian copula."""
   if arm == VINE:
-    return [structure_json(m) for m in copulas.members]
+    return [structure_json(m.structure) for m in copulas.members]
   if arm == TLL_VINE:
-    return [structure_json(copulas.tll_vine)]
+    return [structure_json(copulas.tll_vine.structure)]
   return [None]
 
 
@@ -662,7 +675,7 @@ def cell_rows(
   timer = StepTimer(torch.device("cpu"), labels)
   provenance = code_provenance()
   finished = datetime.now().astimezone().isoformat(timespec="seconds")
-  out: dict[str, list[pd.DataFrame]] = {name: [] for name in _TABLES}
+  out: dict[str, list[pd.DataFrame]] = {name: [] for name in (*_TABLES, PAIRS)}
 
   def record(
     arm: str,
@@ -672,7 +685,11 @@ def cell_rows(
     described: list[str | None],
     source: str,
     points: tuple[np.ndarray, np.ndarray | None],
+    copulas: ConstantCopulas,
   ) -> None:
+    fitted_broken = copulas.broken(points[0])[arm]
+    true_broken = None if points[1] is None else copulas.broken(points[1])[arm]
+    train = copulas.train_broken().get(arm)
     out["scores"].append(
       pd.DataFrame(_score_rows(labels, backend, joint, copula, sizes))
     )
@@ -714,8 +731,20 @@ def cell_rows(
       "nonfinite_true": None if copula is None else _nonfinite(copula),
       "clipped_fitted": clipped_points(points[0]),
       "clipped_true": None if points[1] is None else clipped_points(points[1]),
+      "floor_fitted": int(fitted_broken[1].sum()),
+      "floor_true": None if true_broken is None else int(true_broken[1].sum()),
+      "nonfinite_train": None if train is None else train[0],
+      "floor_train": None if train is None else train[1],
     }
     out["arms"].append(pd.DataFrame([row]))
+    if arm != GAUSSIAN:
+      pairs = copulas.pairs()
+      pairs = pairs[pairs["arm"] == arm].drop(columns="arm")
+      out["constant_pairs"].append(
+        pairs.assign(
+          cell=key, decomposition=DECOMPOSITION, copula_backend=backend
+        )
+      )
 
   with timer.step("copula_fit", decomposition=DECOMPOSITION):
     fitted = fit_constant(stored.train, structures, criterion=criterion)
@@ -736,6 +765,7 @@ def cell_rows(
       _described(fitted, arm),
       stored.source,
       (stored.test, u_true),
+      fitted,
     )
 
   if (cell_dir / RECAL_PITS).is_file():
@@ -774,6 +804,7 @@ def cell_rows(
         _described(on_v, arm),
         RECAL_PITS,
         (recal.test, recal.test_true),
+        on_v,
       )
   frames = {
     name: pd.concat(parts, ignore_index=True)
@@ -792,6 +823,7 @@ def _merge(
   An earlier attempt's constant rows are replaced, every other row is kept
   in its order, and ``arms`` is written last.
   """
+  write_table(new[PAIRS], dest / PAIRS, fmt)
   for name in _TABLES:
     old = read_table(source / name, fmt)
     if not old.empty and "decomposition" in old.columns:
@@ -981,7 +1013,33 @@ def add_constant(
   else:
     with ProcessPoolExecutor(workers) as pool:
       written = list(pool.map(_run, jobs))
+  if out is not None and written:
+    gather_pairs([out / "cells" / key for key in written], fmt, out)
   return {"written": written, "left_out": left_out, "criterion": criterion}
+
+
+def gather_pairs(cell_dirs: Sequence[Path], fmt: str, out: Path) -> None:
+  """Gather the cells' :data:`PAIRS` tables at the root of ``out``.
+
+  Writes ``out/constant_pairs.<fmt>``, every row of every cell, and
+  ``out/constant_pairs_parametric.csv``, the distinct parametric pair copulas of the
+  constant vines in the columns an exact-density check reads
+  (:func:`~npcc.experiments.constant.pair_table_csv`).
+
+  Parameters
+  ----------
+  cell_dirs : sequence of pathlib.Path
+      The cells written.
+  fmt : str
+      The format of their tables.
+  out : pathlib.Path
+      The root to write into.
+  """
+  pairs = pd.concat(
+    [read_table(c / PAIRS, fmt) for c in cell_dirs], ignore_index=True
+  )
+  write_table(pairs, out / PAIRS, fmt)
+  pair_table_csv(pairs).to_csv(out / f"{PAIRS}_parametric.csv", index=False)
 
 
 def _pseudo_obs_refusal(path: Path, source: Path) -> str | None:

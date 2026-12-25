@@ -822,11 +822,16 @@ conditional (npcc-paper PR #8, "Constant copulas"). The three are in
 `npcc.experiments.constant`, fitted once per cell on the training
 pseudo-observations the other arms get (S1 and S2: the n cross-fitted
 PITs; S3 and A1: every step before the test period with all d PITs, after
-the warm-up). Nothing is refitted within the test period. Every argument
-they are fitted on or evaluated at is clipped into `[1e-6, 1 - 1e-6]`
-(`EPS`, the default `eps` of `FitControlsRosenblattBicop`), the clamp of
-the chain's and the vine's pair copulas, on the recalibrated PITs as well;
-the uniforms a draw is made from are not clipped. The test points with a
+the warm-up). Nothing is refitted within the test period. Both vines are
+fitted and evaluated by one recursion, `TreeVine`, tree by tree over the
+given structure: each pair copula is selected by `pyvinecopulib.Bicop` on
+its edge, every argument of every tree is clipped into `[1e-6, 1 - 1e-6]`
+(`EPS`, the default `eps` of `FitControlsRosenblattBicop`, the clamp of
+the chain's and the vine's pair copulas), and the pairs' log densities
+are added. pyvinecopulib's own recursion clamps at `1e-10` and multiplies
+densities; where no clamp acts the two agree (tested against
+`Vinecop.from_data` and `Vinecop.pdf`). The recalibrated PITs are clipped
+as well; the uniforms a draw is made from are not. The test points with a
 transform outside that interval are the same for every copula of the
 cell, the chain's and the vine's included, and are stored for the
 summary to count and to mask:
@@ -838,14 +843,28 @@ summary to count and to mask:
   and `clipped_true`, the same flags by `test_index` (a recalibrated arm's
   flags are those of `V`);
 - A1, per test day, in `constant_log_scores`: `clipped`; per cell, in
-  `constant_checks`: `clipped_test_days`. A density of zero or one that is not finite is
-counted (`nonfinite_*`) and enters the scores as it is, never floored.
+  `constant_checks`: `clipped_test_days`.
+
+A density of zero or one that is not finite is counted (`nonfinite_*`)
+and enters the scores as it is, never floored. So is a pair density at
+pyvinecopulib's floor, the smallest normal `float64` (log about -708),
+counted for the two vines at the test points and on the training rows:
+in S1-S3's `arms`, `floor_fitted`, `floor_true`, `floor_train` and
+`nonfinite_train`; in A1's `constant_checks`, `floor_<arm>`,
+`floor_train_<arm>` and `nonfinite_train_<arm>`. Every fitted pair copula
+of the two vines is stored: member, tree, edge, family, rotation and
+parameters, the TLL vine's family alone (S1-S3: each cell's
+`constant_pairs` table, gathered at the output's root; A1:
+`constant_pairs`), and the distinct parametric ones as
+`constant_pairs_parametric.csv` (`family, rotation, p1, p2, p3`, the
+families named as in `pv.BicopFamily`, TLL and independence left out),
+which an exact-density check reads.
 
 - **The constant vine** (`constant-vine`, main tables): the equal-weight
   mixture of simplified vines on the cell's vine-arm structures, at most
   five (all three at d = 3), without covariates. Each pair family is
-  selected among pyvinecopulib's default families, parametric and TLL, by
-  `SELECTION_CRITERION`. The criterion is an explicit argument everywhere,
+  selected among `FAMILIES`, pyvinecopulib's default families without the
+  four BB families (below), parametric and TLL, by `SELECTION_CRITERION`. The criterion is an explicit argument everywhere,
   and every output records it.
 - **The Gaussian copula** (`constant-gaussian`, main tables): the
   correlation of the normal scores.

@@ -15,17 +15,22 @@ from scipy import special, stats
 from npcc.core import FitControlsRosenblattBicop
 from npcc.experiments.constant import (
   EPS,
+  EXCLUDED_FAMILIES,
+  FAMILIES,
   GAUSSIAN,
+  LOG_FLOOR,
   SELECTION_CRITERION,
   TLL_VINE,
   VINE,
   ConstantSampler,
   GaussianCopula,
+  TreeVine,
   constant_samplers,
   fit_constant,
   fit_mixture,
   fit_tll_vine,
   log_mean_exp,
+  pair_table_csv,
   structure_from_json,
   structure_json,
 )
@@ -71,14 +76,13 @@ def test_bic_selects_the_true_families() -> None:
   """
   _, u = _known(2000)
   (member,) = fit_mixture(u, _structures()[:1], criterion="bic")
-  families = [
-    [member.get_family(t, e) for e in range(_D - 1 - t)] for t in range(_D - 1)
-  ]
+  families = [[p.family for p in tree] for tree in member.pair_copulas]
   assert families == [
     [pv.BicopFamily.clayton, pv.BicopFamily.gaussian],
     [pv.BicopFamily.indep],
   ]
-  assert member.get_parameters(0, 0)[0, 0] == pytest.approx(3.0, rel=0.15)
+  clayton = member.pair_copulas[0][0]
+  assert clayton.parameters[0, 0] == pytest.approx(3.0, rel=0.15)
 
 
 def test_the_criterion_must_be_named() -> None:
@@ -109,7 +113,7 @@ def test_the_mixture_is_the_mean_of_its_members_densities() -> None:
   assert fitted.arms == (VINE, GAUSSIAN, TLL_VINE)
   rng = np.random.default_rng(1)
   at = rng.uniform(0.01, 0.99, (50, _D))
-  densities = np.stack([m.pdf(at) for m in fitted.members])
+  densities = np.stack([np.exp(m.logpdf(at)) for m in fitted.members])
   logs = fitted.logpdf(at)
   np.testing.assert_allclose(
     logs[VINE], np.log(densities.mean(axis=0)), rtol=1e-10
@@ -117,7 +121,7 @@ def test_the_mixture_is_the_mean_of_its_members_densities() -> None:
   np.testing.assert_allclose(
     log_mean_exp(np.log(densities)), np.log(densities.mean(axis=0))
   )
-  assert [structure_json(m) for m in fitted.members] == [
+  assert [structure_json(m.structure) for m in fitted.members] == [
     structure_json(s) for s in _structures()
   ]
   assert fitted.criterion == "bic"
@@ -146,10 +150,9 @@ def test_the_tll_vine_is_tll_on_the_first_structure() -> None:
   _, u = _known(300)
   fitted = fit_constant(u, _structures(), criterion=None)
   vine = fitted.tll_vine
-  assert structure_json(vine) == structure_json(_structures()[0])
-  for t in range(_D - 1):
-    for e in range(_D - 1 - t):
-      assert vine.get_family(t, e) == pv.BicopFamily.tll
+  assert structure_json(vine.structure) == structure_json(_structures()[0])
+  for tree in vine.pair_copulas:
+    assert all(p.family == pv.BicopFamily.tll for p in tree)
   direct = fit_tll_vine(u, _structures()[0])
   np.testing.assert_allclose(
     fitted.logpdf(u[:20])[TLL_VINE], direct.logpdf(u[:20])
@@ -203,7 +206,7 @@ def test_the_mixture_draws_from_the_member_each_choice_picks() -> None:
   for j, member in enumerate(fitted.members):
     pick = members == j
     np.testing.assert_allclose(
-      draws[pick], member.inverse_rosenblatt(levels[pick])
+      draws[pick], member.vinecop().inverse_rosenblatt(levels[pick])
     )
   np.testing.assert_allclose(
     fitted.sample(GAUSSIAN, members, levels),
@@ -254,6 +257,251 @@ def test_the_samplers_read_their_uniforms_as_the_mixtures_do() -> None:
   )
   with pytest.raises(ValueError, match="uniforms must have shape"):
     gaussian.simulate(40, w)
+
+
+def _four() -> tuple[np.ndarray, list[pv.RVineStructure]]:
+  """A sample of a known vine on four variables, and two structures.
+
+  Dissmann's structure for the sample, which is neither a C- nor a D-vine
+  in general, and a D-vine, so that both arguments of a pair are read
+  from either h-function somewhere.
+  """
+  pairs = [
+    [
+      pv.Bicop(pv.BicopFamily.clayton, parameters=np.array([[2.0]])),
+      pv.Bicop(pv.BicopFamily.gumbel, 90, parameters=np.array([[1.6]])),
+      pv.Bicop(pv.BicopFamily.frank, parameters=np.array([[4.0]])),
+    ],
+    [
+      pv.Bicop(pv.BicopFamily.gaussian, parameters=np.array([[0.5]])),
+      pv.Bicop(pv.BicopFamily.joe, 180, parameters=np.array([[1.8]])),
+    ],
+    [pv.Bicop(pv.BicopFamily.student, parameters=np.array([[0.3], [6.0]]))],
+  ]
+  truth = pv.Vinecop.from_structure(
+    pv.RVineStructure.from_order([2, 4, 1, 3]), pair_copulas=pairs
+  )
+  u = truth.sample(600, seeds=[11])
+  dissmann = pv.Vinecop.from_data(u).structure
+  return u, [dissmann, pv.RVineStructure.from_order([1, 2, 3, 4])]
+
+
+def _no_clamp_acts(vine: TreeVine, u: np.ndarray) -> np.ndarray:
+  """The rows of ``u`` at which no pair argument is clamped."""
+  seen: list[np.ndarray] = []
+
+  class Recorder:
+    def __init__(self, bicop: pv.Bicop) -> None:
+      self.bicop = bicop
+
+    def pdf(self, x: np.ndarray) -> np.ndarray:
+      seen.append(np.asarray(((x < EPS) | (x > 1.0 - EPS)).any(axis=1)))
+      return np.asarray(self.bicop.pdf(x))
+
+    def hfunc1(self, x: np.ndarray) -> np.ndarray:
+      return np.asarray(self.bicop.hfunc1(x))
+
+    def hfunc2(self, x: np.ndarray) -> np.ndarray:
+      return np.asarray(self.bicop.hfunc2(x))
+
+  # The recorder stands in for each pair copula, duck-typed, to see the
+  # arguments before the walk clamps them; the cast states the stand-in.
+  wrapped = tuple(
+    tuple(cast("pv.Bicop", Recorder(b)) for b in tree)
+    for tree in vine.pair_copulas
+  )
+  TreeVine(vine.structure, wrapped, eps=0.0).logpdf(u)
+  return ~np.any(seen, axis=0)
+
+
+@pytest.mark.parametrize("families", ["selected", "tll"])
+def test_the_recursion_is_pyvinecopulibs_where_no_clamp_acts(
+  families: str,
+) -> None:
+  """Fit and density must be pyvinecopulib's wherever no argument is clamped.
+
+  The walk reads each pair's arguments from the natural-order arrays as
+  vinecopulib does; reading the wrong h-function, or the wrong column, still
+  gives a density that is finite and plausible, but not the vine's.
+  """
+  u, structures = _four()
+  chosen = FAMILIES if families == "selected" else (pv.BicopFamily.tll,)
+  bicop = pv.FitControlsBicop(
+    family_set=list(chosen), selection_criterion="aic"
+  )
+  vinecop = pv.FitControlsVinecop(
+    family_set=list(chosen), selection_criterion="aic"
+  )
+  rng = np.random.default_rng(12)
+  at = rng.uniform(0.001, 0.999, (300, 4))
+  for structure in structures:
+    mine = TreeVine.from_data(u, bicop, structure=structure)
+    theirs = pv.Vinecop.from_data(u, structure=structure, controls=vinecop)
+    for t, tree in enumerate(mine.pair_copulas):
+      for e, pair in enumerate(tree):
+        other = theirs.get_pair_copula(t, e)
+        assert (pair.family, pair.rotation) == (other.family, other.rotation)
+        np.testing.assert_allclose(
+          pair.parameters, other.parameters, rtol=1e-10
+        )
+    interior = _no_clamp_acts(mine, at)
+    assert interior.mean() > 0.5
+    np.testing.assert_allclose(
+      mine.logpdf(at)[interior],
+      np.log(theirs.pdf(at))[interior],
+      rtol=1e-10,
+      atol=1e-12,
+    )
+    assert (mine.train_nonfinite, mine.train_floor) == (0, 0)
+
+
+def test_every_tree_clamps_its_arguments() -> None:
+  """An h-function value outside ``[eps, 1 - eps]`` must reach the next tree
+  clamped.
+
+  pyvinecopulib clamps at ``1e-10``, so a strong first tree hands the second
+  arguments ``1e4`` times closer to the boundary than the chain and the vine
+  ever read; the clamp must act in every tree, not only on the inputs.
+  """
+  structure = pv.RVineStructure.from_order([1, 2, 3])
+  first = pv.Bicop(pv.BicopFamily.clayton, parameters=np.array([[8.0]]))
+  second = pv.Bicop(pv.BicopFamily.gaussian, parameters=np.array([[0.3]]))
+  third = pv.Bicop(pv.BicopFamily.gaussian, parameters=np.array([[0.4]]))
+  vine = TreeVine(structure, ((first, second), (third,)))
+  at = np.array([[0.2, 1e-5, 0.6], [0.4, 0.5, 0.6]])
+  assert not _no_clamp_acts(vine, at)[0]
+  assert _no_clamp_acts(vine, at)[1]
+  logs = vine.pair_logpdf(at)
+  assert np.isfinite(logs).all()
+  wide = TreeVine(structure, vine.pair_copulas, eps=1e-12).pair_logpdf(at)
+  np.testing.assert_allclose(logs[1], wide[1], rtol=1e-12)
+  np.testing.assert_allclose(logs[0, :2], wide[0, :2], rtol=1e-12)
+  assert logs[0, 2] != pytest.approx(wide[0, 2], rel=1e-3)
+
+
+def _gumbel_logc(theta: float, u: float, v: float) -> float:
+  """Gumbel's log copula density in 50-digit arithmetic, closed form.
+
+  ``c = C / (u v) (x y)^(theta - 1) A^(2 / theta - 2) (1 + (theta - 1)
+  A^(-1 / theta))`` with ``x = -log u``, ``y = -log v``, ``A = x^theta +
+  y^theta`` and ``C = exp(-A^(1 / theta))``; after Experiments'
+  ``library-densities/exact.py`` (2026-12-25), which differentiates the
+  distribution function in 300-digit arithmetic instead.
+  """
+  mp = pytest.importorskip("mpmath")
+  with mp.workdps(50):
+    t, a, b = mp.mpf(theta), mp.mpf(u), mp.mpf(v)
+    x, y = -mp.log(a), -mp.log(b)
+    big = x**t + y**t
+    return float(
+      -(big ** (1 / t))
+      - mp.log(a * b)
+      + (t - 1) * mp.log(x * y)
+      + (2 / t - 2) * mp.log(big)
+      + mp.log(1 + (t - 1) * big ** (-1 / t))
+    )
+
+
+def test_the_bb_families_are_left_out_and_the_failing_pair_is_exact() -> None:
+  """No BB family may be a candidate, and the S1 cell's failing pairs must be
+  exact.
+
+  In pyvinecopulib 1.0.0, BB1 with its first parameter near 0 returns NaN
+  at points such as these, taken from S1 cell ``iid__mixture-4db11428.
+  6b53d86b__d10__n1000__tabpfn-quantiles__pf5__r5``, where its limit,
+  Gumbel's copula, is finite; ``Bicop.select`` skips such points, so the
+  broken family won the selection. The vine must give that limit's exact
+  density there, and a fit on a sample of it must select no BB family.
+  """
+  assert not set(FAMILIES) & set(EXCLUDED_FAMILIES)
+  assert set(FAMILIES) | set(EXCLUDED_FAMILIES) == set(
+    pv.FitControlsBicop().family_set
+  )
+  theta = 1.0766
+  limit = pv.Bicop(pv.BicopFamily.gumbel, 270, parameters=np.array([[theta]]))
+  points = np.array(
+    [
+      [0.682903281581087, 1.607130157832426e-05],
+      [0.9999407189645597, 3.598521535919108e-05],
+      [0.056710536175222745, 5.793382167984579e-05],
+    ]
+  )
+  exact = [_gumbel_logc(theta, a, 1.0 - b) for a, b in points]
+  structure = pv.RVineStructure.from_order([1, 2])
+  vine = TreeVine(structure, ((limit,),))
+  np.testing.assert_allclose(vine.logpdf(points), exact, rtol=1e-8)
+  fitted = TreeVine.from_data(
+    limit.sample(2000, seeds=[5]),
+    pv.FitControlsBicop(family_set=list(FAMILIES), selection_criterion="aic"),
+    structure=structure,
+  )
+  assert fitted.pair_copulas[0][0].family not in EXCLUDED_FAMILIES
+  logs = fitted.logpdf(points)
+  assert np.isfinite(logs).all()
+  assert (logs > LOG_FLOOR + 1.0).all()
+
+
+def test_a_broken_pair_density_is_counted_never_floored() -> None:
+  """A pair density of zero, NaN or at the floor must be counted and kept.
+
+  pyvinecopulib floors a density at the smallest normal ``float64``; summed
+  as it is, such a pair is a finite log density of about -708 that no
+  count of non-finite values sees, and flooring a NaN would hide a broken
+  evaluation behind a plausible number.
+  """
+
+  class Fixed:
+    def __init__(self, values: list[float]) -> None:
+      self.values = np.array(values)
+
+    def pdf(self, x: np.ndarray) -> np.ndarray:
+      return self.values[: len(x)]
+
+    def hfunc1(self, x: np.ndarray) -> np.ndarray:
+      return x[:, 1]
+
+    def hfunc2(self, x: np.ndarray) -> np.ndarray:
+      return x[:, 0]
+
+  # Each stand-in returns fixed densities, duck-typed for a pair copula;
+  # the cast states it.
+  broken = cast("pv.Bicop", Fixed([1.0, 0.0, np.nan, np.finfo(float).tiny]))
+  vine = TreeVine(pv.RVineStructure.from_order([1, 2]), ((broken,),))
+  at = np.full((4, 2), 0.5)
+  logs = vine.logpdf(at)
+  assert logs[0] == 0.0
+  assert logs[1] == -np.inf
+  assert np.isnan(logs[2])
+  assert logs[3] == pytest.approx(LOG_FLOOR)
+  nonfinite, floor = vine.broken(at)
+  assert nonfinite.tolist() == [False, True, True, False]
+  assert floor.tolist() == [False, False, False, True]
+
+
+def test_every_pair_copula_is_listed() -> None:
+  """Every fitted pair must be a row, with its parameters in the library's
+  order.
+
+  The exact-density check reads these rows; a parameter in the wrong
+  column, or a member left out, would check another copula than the one
+  that was scored.
+  """
+  _, u = _known(400)
+  fitted = fit_constant(u, _structures(), criterion="aic")
+  pairs = fitted.pairs()
+  assert list(pairs.columns[:3]) == ["arm", "member", "tree"]
+  assert len(pairs) == 3 * 3 + 3
+  for row in pairs[pairs["arm"] == VINE].itertuples():
+    bicop = fitted.members[row.member].pair_copulas[row.tree][row.edge]
+    assert row.family == bicop.family.name
+    values = np.asarray(bicop.parameters).ravel()
+    got = [row.p1, row.p2, row.p3][: len(values)]
+    np.testing.assert_array_equal(got, values)
+    assert row.rotation == bicop.rotation
+  csv = pair_table_csv(pairs)
+  assert list(csv.columns) == ["family", "rotation", "p1", "p2", "p3"]
+  assert not set(csv["family"]) & {"tll", "indep"}
+  assert not csv.duplicated().any()
 
 
 @pytest.mark.parametrize("criterion", ["bic", None])
@@ -407,6 +655,21 @@ def test_a_cells_constant_arms_are_scored_as_its_other_arms(
   assert (arms["nonfinite_fitted"] == 0).all()
   assert (arms["clipped_fitted"] == 1).all()
   assert (arms["clipped_true"] == 2).all()
+  assert (arms["floor_fitted"] == 0).all()
+  assert (arms["floor_true"] == 0).all()
+  assert (arms.loc[["vine", "tll-vine"], "nonfinite_train"] == 0).all()
+  assert arms.loc["gaussian", ["nonfinite_train", "floor_train"]].isna().all()
+  pairs = new["constant_pairs"]
+  assert len(pairs) == 3 * 3 + 3
+  vine_pairs = pairs[pairs["copula_backend"] == "vine"]
+  assert sorted(vine_pairs["member"].unique()) == [0, 1, 2]
+  assert set(vine_pairs["tree"]) == {0, 1}
+  assert not set(vine_pairs["family"]) & {
+    str(f).split(".")[-1] for f in EXCLUDED_FAMILIES
+  }
+  tll = pairs[pairs["copula_backend"] == "tll-vine"]
+  assert (tll["family"] == "tll").all()
+  assert tll[["rotation", "p1"]].isna().all().all()
   flags = new["pointwise"].drop_duplicates(["copula_backend", "test_index"])
   for _, rows in flags.groupby("copula_backend"):
     assert rows.sort_values("test_index")["clipped"].tolist() == (
@@ -489,6 +752,11 @@ def test_the_entry_point_writes_a_new_folder_and_leaves_the_run(
   record = json.loads((out / "constant.json").read_text())
   assert record["criterion"] == "bic"
   assert record["written"] == [key]
+  gathered = pd.read_parquet(out / "constant_pairs.parquet")
+  assert set(gathered["cell"]) == {key}
+  parametric = pd.read_csv(out / "constant_pairs_parametric.csv")
+  assert list(parametric.columns) == ["family", "rotation", "p1", "p2", "p3"]
+  assert not set(parametric["family"]) & {"tll", "indep"}
   assert study_constant.main(argv) == 1
 
 

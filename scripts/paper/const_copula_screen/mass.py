@@ -25,7 +25,13 @@ import pyvinecopulib as pv
 import torch
 from scipy import special
 
-from npcc.experiments.constant import CRITERIA, EPS, VINE, fit_constant
+from npcc.experiments.constant import (
+  CRITERIA,
+  EPS,
+  VINE,
+  TreeVine,
+  fit_constant,
+)
 from npcc.experiments.dgps import draw_series_dgp
 
 N = 60
@@ -55,13 +61,13 @@ def grids() -> dict[str, tuple[np.ndarray, np.ndarray]]:
   }
 
 
-def families(vines: tuple[pv.Vinecop, ...]) -> str:
+def families(vines: tuple[TreeVine, ...]) -> str:
   """The pair families of every member, counted."""
   counts = Counter(
-    str(v.get_family(t, e)).split(".")[-1]
+    str(pair.family).split(".")[-1]
     for v in vines
-    for t in range(2)
-    for e in range(2 - t)
+    for tree in v.pair_copulas
+    for pair in tree
   )
   return ", ".join(f"{k} {n}" for k, n in sorted(counts.items()))
 
