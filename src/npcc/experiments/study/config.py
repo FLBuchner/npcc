@@ -136,8 +136,37 @@ def _digest(payload: object) -> str:
   return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+def _thawed(value: object) -> object:
+  """``value`` with each read-only mapping in it a ``dict`` again."""
+  if isinstance(value, MappingProxyType):
+    return {key: _thawed(item) for key, item in value.items()}
+  return value
+
+
+class _FrozenMappings:
+  """Pickling for a frozen dataclass whose mappings are read-only views.
+
+  :class:`types.MappingProxyType` refuses pickle, and a process pool pickles
+  everything it sends to a worker. The state travels with each view a
+  ``dict``, and loading freezes it again through ``_freeze``, the step
+  ``__post_init__`` ends with, without its checks: they consult the backend
+  registry, which a worker need not have filled in the parent's way.
+  """
+
+  def _freeze(self) -> None:
+    raise NotImplementedError
+
+  def __getstate__(self) -> dict[str, object]:
+    return {name: _thawed(value) for name, value in vars(self).items()}
+
+  def __setstate__(self, state: Mapping[str, object]) -> None:
+    for name, value in state.items():
+      object.__setattr__(self, name, value)
+    self._freeze()
+
+
 @dataclass(frozen=True)
-class DgpSpec:
+class DgpSpec(_FrozenMappings):
   """A named data-generating process: a kind and its parameters.
 
   The truth of a cell is ``draw_dgp(kind, d, seed=..., **params)`` from
@@ -183,15 +212,19 @@ class DgpSpec:
         f"dgp {self.label!r} must not set {overlap} in both params and "
         "unconditional_params"
       )
-    for name in ("params", "unconditional_params"):
-      value = MappingProxyType(dict(getattr(self, name)))
-      object.__setattr__(self, name, value)
+    self._freeze()
     if self.seeds_from is not None and self.seeds_from.seeds_from is not None:
       raise ValueError(
         f"dgp {self.label!r} must take its seeds from a DGP that has its "
         f"own; got seeds_from {self.seeds_from.label!r}, which takes them "
         f"from {self.seeds_from.seeds_from.label!r}"
       )
+
+  def _freeze(self) -> None:
+    """Hold each mapping as a read-only view of a copy."""
+    for name in ("params", "unconditional_params"):
+      value = MappingProxyType(dict(getattr(self, name)))
+      object.__setattr__(self, name, value)
 
   def params_for(self, setting: str) -> dict[str, object]:
     """The parameters ``draw_dgp`` receives in ``setting``.
@@ -485,7 +518,7 @@ def _positive(name: str, value: object, low: int = 1) -> None:
 
 
 @dataclass(frozen=True)
-class StudyConfig:
+class StudyConfig(_FrozenMappings):
   """A study: its axes and the settings every cell shares.
 
   Attributes
@@ -720,6 +753,10 @@ class StudyConfig:
     self._check_forecasting()
     if self.reference is not None:
       self._check_reference(self.reference)
+    self._freeze()
+
+  def _freeze(self) -> None:
+    """Hold each mapping, and each mapping in one, as a read-only view."""
     frozen = {
       name: MappingProxyType(dict(kwargs))
       for name, kwargs in self.backend_kwargs.items()

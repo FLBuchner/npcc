@@ -13,6 +13,7 @@ import pyvinecopulib as pv
 from scipy import special, stats
 
 from npcc.core import FitControlsRosenblattBicop
+from npcc.experiments._study import RunConfig
 from npcc.experiments.constant import (
   EPS,
   EXCLUDED_FAMILIES,
@@ -35,7 +36,8 @@ from npcc.experiments.constant import (
   structure_json,
 )
 from npcc.experiments.study import constant as study_constant
-from npcc.experiments.study import overlay
+from npcc.experiments.study import overlay, runner
+from npcc.experiments.study.config import load_study
 from tests.experiments._study_cells import write_cell
 
 if TYPE_CHECKING:
@@ -879,3 +881,50 @@ def test_the_entry_point_writes_only_the_dimensions_asked(
     [run], "parquet", criterion="aic", out=tmp_path / "d5", dims=[5, 50]
   )
   assert none["written"] == []
+
+
+_STUDY = """
+[study]
+name = "workers"
+settings = ["iid"]
+d = [3]
+n = [60]
+reps = 2
+backends = ["linear-gaussian"]
+copula_backends = ["linear-gaussian"]
+k_max = 2
+test_points = 16
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+"""
+
+
+def test_the_entry_point_draws_the_truth_again_in_worker_processes(
+  register_linear_gaussian_backend: None, tmp_path: Path
+) -> None:
+  """``--config`` with ``--workers 2`` must score every cell's copula.
+
+  Each cell's job carries its study to a worker process, which draws the
+  true test transforms again. A study that cannot be pickled fails the
+  pool before any cell, and one that reached the worker without its
+  configuration would leave ``copula_kl`` out of every constant arm.
+  """
+  path = tmp_path / "study.toml"
+  path.write_text(_STUDY)
+  config = load_study(path)
+  run = tmp_path / "run"
+  runner.run_study(config, RunConfig(out=run, device="cpu"))
+  keys = sorted(p.name for p in (run / "cells").iterdir())
+  assert len(keys) == 2
+  out = tmp_path / "new"
+  argv = ["--in", str(run), "--out", str(out), "--criterion", "aic"]
+  argv += ["--config", str(path), "--base-seed", "317", "--workers", "2"]
+  assert study_constant.main(argv) == 0
+  record = json.loads((out / "constant.json").read_text())
+  assert sorted(record["written"]) == keys
+  for key in keys:
+    scores = pd.read_parquet(out / "cells" / key / "scores.parquet")
+    constant = scores[scores["decomposition"] == "constant"]
+    assert set(constant["metric"]) == {"kl", "copula_kl"}

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import pickle
 import random
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
@@ -342,6 +344,40 @@ def _capped(**changes: object) -> StudyConfig:
     dgps=(DgpSpec("a", "A"),),
   )
   return replace(base, **changes)
+
+
+def test_a_study_and_its_cells_reach_a_worker_process_whole() -> None:
+  """A study and its cells must pickle, and load equal and still read-only.
+
+  A process pool pickles what it sends to a worker, and a read-only mapping
+  view refuses pickle, so ``--workers`` above one with a ``--config``
+  failed before any cell. A load that left the mappings writable, or lost
+  a nested one, would let a worker run a study other than the one the
+  parent hashed into the signature.
+  """
+  config = _capped(
+    dgps=(DgpSpec("a", "A", unconditional_params={"fixed_x": {"x1": 0.5}}),),
+    decomposition_max_d={"vine": 20},
+    backend_decomposition_max_d={"tabicl": {"vine": 10}},
+    n_max_d={500: 10},
+    trainings={"vine": {"default": "folds10", "20": "folds20"}},
+  )
+  again = pickle.loads(pickle.dumps(config))
+  assert again == config
+  assert again.signature(317) == config.signature(317)
+  assert pickle.loads(pickle.dumps(config.cells())) == config.cells()
+  trainings = again.trainings["vine"]
+  assert not isinstance(trainings, str)
+  for mapping in (
+    again.decomposition_max_d,
+    again.backend_decomposition_max_d,
+    again.backend_decomposition_max_d["tabicl"],
+    again.n_max_d,
+    again.trainings,
+    trainings,
+    again.dgps[0].unconditional_params,
+  ):
+    assert isinstance(mapping, MappingProxyType)
 
 
 def test_a_backends_own_decomposition_cap_drops_that_backends_vine_alone() -> (
