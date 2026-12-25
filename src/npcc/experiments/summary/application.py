@@ -23,6 +23,7 @@ kept as ``vine-mixture-averaged`` and ``vine-averaged``, for the supplement.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Sequence
@@ -50,11 +51,14 @@ __all__ = [
   "DRAW_SCORES",
   "NOT_COMPUTED",
   "ONEDIR_ARMS",
+  "PITS_RECORD",
   "PRIMARY",
   "SIGN",
   "a1_tables",
   "a1_with_onedir",
+  "check_same_pits",
   "onedir_as_vine",
+  "stored_pits_digest",
 ]
 
 #: The row tables an application cell may hold.
@@ -143,6 +147,78 @@ def _cell_length(key: str) -> int | None:
   return int(found.group(1)) if found else None
 
 
+#: The file in a one-direction cell that names the stored margins it read:
+#: ``{"predictions_sha256": ...}``, the digest :func:`stored_pits_digest`
+#: gives the run cell's ``predictions.npz``.
+PITS_RECORD = "pits.json"
+#: The arrays of ``predictions.npz`` a copula arm added to a cell reads.
+_READ_ARRAYS = ("issue", "test", "pits", "logpdf")
+
+
+def stored_pits_digest(predictions: Path) -> str:
+  """A digest of the margins' values an arm added to a cell reads.
+
+  The issues, the test rows, the PITs and the margins' log densities of a
+  cell's ``predictions.npz``, by value: the archive's own bytes carry the
+  times its members were written.
+
+  Parameters
+  ----------
+  predictions : pathlib.Path
+      A cell's ``predictions.npz``.
+
+  Returns
+  -------
+  str
+      A SHA-256 hex digest.
+  """
+  digest = hashlib.sha256()
+  with np.load(predictions, allow_pickle=False) as stored:
+    for name in _READ_ARRAYS:
+      values = np.ascontiguousarray(stored[name])
+      digest.update(f"{name}{values.shape}{values.dtype}".encode())
+      digest.update(values.tobytes())
+  return digest.hexdigest()
+
+
+def check_same_pits(run_cell: Path, onedir_cell: Path) -> None:
+  """Refuse a one-direction cell computed from other margins than the run's.
+
+  Every arm a finished cell is given later -- the recalibrated independence
+  copula, the one-direction vine -- reads the cell's ``predictions.npz``,
+  which the cell writes once, before its ``DONE`` marker. The one-direction
+  pass records the digest of what it read (:data:`PITS_RECORD`); the same
+  digest of the file the run holds now says that it read the PITs the other
+  arms read, whichever of them ran first.
+
+  Parameters
+  ----------
+  run_cell : pathlib.Path
+      The run's cell folder.
+  onedir_cell : pathlib.Path
+      The one-direction pass's folder of the same cell.
+
+  Raises
+  ------
+  ValueError
+      If the one-direction cell records no digest, or another than the run
+      cell's ``predictions.npz`` gives.
+  """
+  record = onedir_cell / PITS_RECORD
+  held = (
+    json.loads(record.read_text()).get("predictions_sha256")
+    if record.is_file()
+    else None
+  )
+  stored = stored_pits_digest(run_cell / "predictions.npz")
+  if held != stored:
+    raise ValueError(
+      f"the one-direction cell {onedir_cell} must have been computed from "
+      f"the PITs in {run_cell / 'predictions.npz'}; got the digest {held} "
+      f"against {stored}. Run the one-direction pass on the cell again."
+    )
+
+
 def a1_with_onedir(collected: Collected, onedir_dir: Path) -> Collected:
   """The application's cells, their vine log scores the one-direction ones.
 
@@ -163,9 +239,10 @@ def a1_with_onedir(collected: Collected, onedir_dir: Path) -> Collected:
   ------
   ValueError
       If ``onedir_dir``'s manifest does not hold the signature of every
-      input directory's run, or a cell read at :data:`A1_MAIN_LENGTH` is
-      not done there; a cell at another ``L`` may lack its one-direction
-      scores, and its vine arms then have no log score.
+      input directory's run, a cell read at :data:`A1_MAIN_LENGTH` is
+      not done there, or a cell done there read other PITs than the run's
+      (:func:`check_same_pits`); a cell at another ``L`` may lack its
+      one-direction scores, and its vine arms then have no log score.
   """
   path = onedir_dir / "manifest.json"
   signature = (
@@ -193,6 +270,11 @@ def a1_with_onedir(collected: Collected, onedir_dir: Path) -> Collected:
       f"every cell read at L = {A1_MAIN_LENGTH} must hold its one-direction "
       f"log scores in {onedir_dir}; got {len(missing)} without them, such as "
       f"{missing[0]}"
+    )
+  sources = dict(zip(cells, collected.sources["source"], strict=True))
+  for c in done:
+    check_same_pits(
+      Path(str(sources[c])) / "cells" / c, onedir_dir / "cells" / c
     )
   parts = dict(zip(cells, collected.sources["part"], strict=True))
   frames = [

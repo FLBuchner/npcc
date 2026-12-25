@@ -529,6 +529,7 @@ def _collect(
       tables,
       args.onedir.resolve(),
       cells,
+      run_dir=run_dir,
       signature=cast("str", selection["signature"]),
       fmt=args.fmt,
     )
