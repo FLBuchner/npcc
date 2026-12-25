@@ -610,7 +610,9 @@ the chain.
     --stage2 $R/vd-stage2 --summary summaries/vine_folds_screen_2026-12-24
   ```
   The diagnostic scripts are committed as they ran, apart from naming the
-  rule of one `noqa` and renaming one variable codespell reads as a typo;
+  rule of one `noqa`, renaming one variable codespell reads as a typo, and
+  formatting them with ruff (as are `scripts/paper/tabicl_repro/`'s), which
+  leaves their parsed programs unchanged;
   they are not held to the library's lint rules.
 
 ## TabICL's reproducibility on one card (supplement)
@@ -649,8 +651,11 @@ npcc-summary s5 --in $R/s5 --out summaries/s5 \
 ## A1, rolling weather forecasts (main text, Section 4)
 
 ```bash
-npcc-summary a1 --in <A1 run, one per backend> --out summaries/a1
+npcc-summary a1 --in <A1 run, one per backend> --out summaries/a1 \
+  --format csv
 ```
+
+The A1 run stores its cells' tables as CSV, hence `--format csv`.
 
 - **Table A1-a**: `table_a1a.csv`, per L, score and arm (vine and chain
   mixtures, their member 0, independence): the mean over station means
@@ -666,26 +671,33 @@ npcc-summary a1 --in <A1 run, one per backend> --out summaries/a1
   and the margins' test transforms in ten bins) and `a1_violations.csv`
   (share of draws breaking each physical check, Td > T among them).
 - **Paired intervals**: `a1_paired.csv`, per L and score, `primary` less
-  `reference` with its date-block interval (500 replicates, seed 2026):
-  the vine mixture less every other arm, then the chain mixture less
-  independence on `joint_nll` (every test day), `energy`, `variogram` and
-  the derived variables' CRPS. Rows with `added_after_l365` true hold
-  `variogram_centered`, the main table's variogram score, each variable
-  less its training mean and divided by its training SD (the rows of
-  `series.training_rows()`), for vine − chain, vine − independence and
-  chain − independence, and the chain mixture less its first member
-  (`chain`) on `joint_nll`, mirroring the vine's row; `variogram`, divided
-  only, is the version fixed first and goes to the supplement. The levels
-  of `variogram_centered` come in `table_a1a.csv` (rows with
-  `added_after_l365` true, from the application's
-  `summary_added_after_l365_station_scores`) and in `a1_scores.csv`. `a1_paired_recal.csv` holds every arm
-  less recalibrated independence on the log score.
+  `reference` with its date-block interval (500 replicates, seed 2026).
+  The vine mixture less every other arm comes first, with
+  `added_after_l365` false. The rows added after the L = 365 results, with
+  `added_after_l365` true, follow: the chain mixture less independence on
+  `joint_nll` (every test day), `energy`, `variogram` and the derived
+  variables' CRPS; the chain mixture less its first member (`chain`) on
+  `joint_nll`, mirroring the vine's row; and `variogram_centered`, each
+  variable less its training mean and divided by its training SD (the rows
+  of `series.training_rows()`), for vine − chain, vine − independence and
+  chain − independence. The marker says when a row was added: for chain −
+  independence and chain − first order the arms and scores were fixed
+  before the results and only the interval is new, while
+  `variogram_centered` is the one score whose definition is new (as the
+  paper's Appendix D says). It is the main table's variogram score;
+  `variogram`, divided only, is the version fixed first and goes to the
+  supplement. The levels of `variogram_centered` come in `table_a1a.csv`
+  (rows with `added_after_l365` true, from the application's
+  `summary_added_after_l365_station_scores`) and in `a1_scores.csv`.
+  `a1_paired_recal.csv` holds every arm less recalibrated independence on
+  the log score.
 - **Case counts**: `a1_case_counts.csv`, per L, one `part = station` row
   per station (training, test and scored days, each with its days of
   relative humidity exactly 100 in the published data, and the test and
   scored days before row 2L, in the chain's warm-up) and one `part =
   overall` row (totals, stations, least and most days per station, distinct
-  scored dates).
+  scored dates); added after the L = 365 results, every row
+  `added_after_l365 = True`.
 - **Added after the L = 365 results** (supplement; named
   `a1_added_after_l365_*.csv`, each row `added_after_l365 = True`), all
   from the draws the cells stored, with no new fit or draw:
@@ -718,17 +730,24 @@ npcc-summary a1 --in <A1 run, one per backend> --out summaries/a1
   `summary_*` files are `collect`'s. `npcc-application ready` checks the
   run's signature and that every selected cell is finished and holds
   recal, computing nothing, and `collect --require-complete` refuses a
-  partial selection before any summary:
+  partial selection before any summary. The final summary over both L is
+  one CPU job (shared-cpu, 4 CPUs, 32 GB, 6 h), from a `git archive` of
+  the commit unpacked in `SRC`, with the full commit in `SRC/COMMIT`:
+  ```bash
+  cd $R && sbatch $SRC/scripts/paper/a1_additions/job.sbatch $SRC OUT COMMIT
+  ```
+  It exports `NPCC_COMMIT=COMMIT` and `PYTHONPATH=$SRC/src`, refuses a
+  `COMMIT` other than `SRC/COMMIT` or an `OUT` that exists, and runs:
   ```bash
   npcc-application ready --config $R/a1-prepared/application_a1.toml \
     --backend timesfm --format csv --run $R/a1-timesfm-20261224
   npcc-application collect --config $R/a1-prepared/application_a1.toml \
-    --backend timesfm --format csv --run $R/a1-timesfm-20261224 --out OUT \
-    --require-complete
-  python scripts/paper/a1_additions/check.py OUT
+    --backend timesfm --format csv --run $R/a1-timesfm-20261224 \
+    --out OUT/collect --require-complete
+  # OUT/stage: cells/ linked to the run's, and collect's summary_*.csv
+  npcc-summary a1 --in OUT/stage --out OUT/a1 --format csv
+  python $SRC/scripts/paper/a1_additions/check.py OUT/a1
   ```
-  `scripts/paper/a1_additions/job.sbatch SRC OUT COMMIT` runs the three,
-  then `npcc-summary a1` and the check, for both L.
 
 ## Earlier results kept here
 

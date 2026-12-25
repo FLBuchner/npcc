@@ -878,11 +878,13 @@ def test_a_run_writes_the_pairs_and_tables_added_after_l365(
 ) -> None:
   """The chain's pairs and the rescored tables must come with every run.
 
-  The chain mixture against independence was fixed before the results but
-  had no interval; the centered variogram score and the tables read from
-  the stored draws were added after, and must say so. A rescored score
-  that drifted from the stored one would mean the draws were matched to
-  the wrong observations.
+  Every row added after the L = 365 results must say so, whether its
+  comparison was planned -- the chain mixture against independence and
+  against its first member, whose intervals alone are new -- or its score
+  is new, as the centered variogram score and the tables read from the
+  stored draws; the vine mixture's rows, there before, must not. A
+  rescored score that drifted from the stored one would mean the draws
+  were matched to the wrong observations.
   """
   del calls
   out = _run(config, "--context-lengths", "6")
@@ -898,13 +900,10 @@ def test_a_run_writes_the_pairs_and_tables_added_after_l365(
     ("vine-mixture", "independence"),
     ("chain-mixture", "independence"),
   }
-  member = (paired["primary"] == "chain-mixture") & (
-    paired["reference"] == "chain"
+  added = (paired["primary"] == "chain-mixture") | (paired["score"] == CENTERED)
+  pd.testing.assert_series_equal(
+    paired["added_after_l365"], added, check_names=False
   )
-  assert paired.loc[member, "added_after_l365"].all()
-  assert not paired.loc[
-    (paired["score"] != CENTERED) & ~member, "added_after_l365"
-  ].any()
   for name in (
     "crps_margins",
     "same_margins",
@@ -927,7 +926,9 @@ def test_a_run_writes_the_pairs_and_tables_added_after_l365(
     np.testing.assert_allclose(
       own[column], own[f"{column}_stored"], rtol=1e-5, atol=1e-6
     )
+  assert rescored["added_after_l365"].all()
   counts = pd.read_parquet(out / "summary_case_counts.parquet")
+  assert counts["added_after_l365"].all()
   overall = counts[counts["part"] == "overall"].iloc[0]
   assert (overall["test_days"], overall["scored_days"]) == (_N_TEST, _N_SCORED)
 

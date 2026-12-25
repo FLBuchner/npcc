@@ -343,7 +343,7 @@ def _summaries(
       out[name] = frame
   out.update(summarize_rescored(rescored, training, tables["draw_scores"]))
   if not rescored.empty:
-    out["rescored_draws"] = rescored
+    out["rescored_draws"] = rescored.assign(added_after_l365=True)
   return out
 
 

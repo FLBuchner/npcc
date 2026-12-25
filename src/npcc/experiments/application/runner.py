@@ -948,7 +948,8 @@ def case_counts(cfg: ApplicationConfig, cells: Sequence[Cell]) -> pd.DataFrame:
       and most days per station (``*_days_min``, ``*_days_max``), the
       stations with a day in the chain's warm-up
       (``*_chain_warmup_stations``) and ``scored_dates``, the distinct dates
-      scored at any station.
+      scored at any station. Every row has ``added_after_l365`` true: the
+      table was added after the results at ``L = 365`` were read.
   """
   rows: list[dict[str, object]] = []
   dates: dict[int, set[np.datetime64]] = {}
@@ -996,4 +997,6 @@ def case_counts(cfg: ApplicationConfig, cells: Sequence[Cell]) -> pd.DataFrame:
         summary[f"{name}_chain_warmup"] = int(warm.sum())
         summary[f"{name}_chain_warmup_stations"] = int((warm > 0).sum())
     overall.append(summary)
-  return pd.concat([stations, pd.DataFrame(overall)], ignore_index=True)
+  out = pd.concat([stations, pd.DataFrame(overall)], ignore_index=True)
+  out.insert(0, "added_after_l365", True)
+  return out
