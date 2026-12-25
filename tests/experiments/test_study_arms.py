@@ -1532,7 +1532,7 @@ def test_a_refit_beyond_the_tolerance_leaves_the_cell_out_of_the_new_root(
 def test_the_cli_adds_into_a_new_root_and_records_its_run_there(
   tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-  """``--into`` must reach the runner and leave ``--out`` byte for byte.
+  """``--into`` must reach the runner and leave ``--out`` unchanged.
 
   The source root is a finished run that summaries read; even the
   provenance line every process appends must go to the new root, and a
