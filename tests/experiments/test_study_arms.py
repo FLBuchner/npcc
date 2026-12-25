@@ -1587,7 +1587,8 @@ def _added(tmp_path: Path) -> tuple[StudyConfig, Path, Path, Path]:
 def _arm_rows(frame: pd.DataFrame, label: str) -> pd.DataFrame:
   """One arm's rows, without the columns a summary adds."""
   mine = frame[frame["decomposition"] == label]
-  return mine.drop(columns=["part"], errors="ignore").reset_index(drop=True)
+  kept = mine.drop(columns=["part"], errors="ignore").reset_index(drop=True)
+  return cast("pd.DataFrame", kept)
 
 
 @pytest.mark.usefixtures("forecasters")
@@ -1626,14 +1627,12 @@ def test_a_summary_reads_the_onedir_output_over_the_stored_arms(
     _arm_rows(scores, "vine-onedir"), _arm_rows(added, "vine-onedir")
   )
   assert "vine-refit" not in set(scores["decomposition"])
-  assert (
-    (got.cell_dir(cell.name) / runner.RECAL_PITS).read_bytes()
-    == (into / "cells" / cell.name / runner.RECAL_PITS).read_bytes()
-  )
-  assert (
-    (got.cell_dir(cell.name) / runner.COPULA_DATA).read_bytes()
-    == (cell / runner.COPULA_DATA).read_bytes()
-  )
+  assert (got.cell_dir(cell.name) / runner.RECAL_PITS).read_bytes() == (
+    into / "cells" / cell.name / runner.RECAL_PITS
+  ).read_bytes()
+  assert (got.cell_dir(cell.name) / runner.COPULA_DATA).read_bytes() == (
+    cell / runner.COPULA_DATA
+  ).read_bytes()
   again = overlay.overlay_added(source, into, out, "csv")
   assert again.written == ()
   assert again.kept == (cell.name,)
