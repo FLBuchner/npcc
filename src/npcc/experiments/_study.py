@@ -634,9 +634,7 @@ def study_parser(prog: str, description: str) -> argparse.ArgumentParser:
   return p
 
 
-def start(
-  args: argparse.Namespace, record_in: Path | None = None
-) -> RunConfig:
+def start(args: argparse.Namespace, record_in: Path | None = None) -> RunConfig:
   """Configure the process for a parsed study command line.
 
   The CUDA allocator is left at torch's default. Expandable segments would
