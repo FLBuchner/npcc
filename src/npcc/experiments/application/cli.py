@@ -42,9 +42,15 @@ from npcc.experiments._study import (
 )
 from npcc.experiments.application.config import load_config
 from npcc.experiments.application.data import fetch_data
+from npcc.experiments.application.rescore import (
+  rescore_cells,
+  summarize_rescored,
+)
 from npcc.experiments.application.runner import (
   ADDABLE,
   add_arms,
+  application_cells,
+  case_counts,
   collect_cells,
   preflight,
   run_application,
@@ -53,9 +59,12 @@ from npcc.experiments.application.runner import (
 from npcc.experiments.application.scores import summarize, summarize_recal
 
 if TYPE_CHECKING:
+  from collections.abc import Sequence
+
   import pandas as pd
 
   from npcc.experiments.application.config import ApplicationConfig
+  from npcc.experiments.application.runner import Cell
 
 logger = logging.getLogger("npcc.experiments")
 
@@ -265,7 +274,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     return 0
   write_tables(tables, run.out, run.fmt)
-  write_tables(_summaries(tables), run.out, run.fmt)
+  cells = application_cells(cfg, stations)
+  write_tables(
+    _summaries(tables, cfg, run.out / "cells", cells), run.out, run.fmt
+  )
   echo = {
     "application": cfg.echo(),
     "run": {
@@ -281,15 +293,34 @@ def main(argv: list[str] | None = None) -> int:
   return 0
 
 
-def _summaries(tables: dict[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
-  """The summary tables of collected cells; the recal ones where it is in."""
+def _summaries(
+  tables: dict[str, pd.DataFrame],
+  cfg: ApplicationConfig,
+  cells_root: Path,
+  cells: Sequence[Cell],
+) -> dict[str, pd.DataFrame]:
+  """The summary tables of collected cells, and their rescored draws.
+
+  The recal tables come where the arm is in; those read from the stored
+  draws, ``rescored_draws`` among them, where the cells stored them.
+  """
+  rescored, training = rescore_cells(cfg, cells_root, cells)
   out = {
-    **summarize(tables["log_scores"], tables["draw_scores"], tables["margins"]),
+    **summarize(
+      tables["log_scores"],
+      tables["draw_scores"],
+      tables["margins"],
+      rescored=rescored,
+    ),
     "summary_timing": summarize_timing(tables["timing"]),
+    "summary_case_counts": case_counts(cfg, cells),
   }
   for name, frame in summarize_recal(tables["log_scores"]).items():
     if not frame.empty:
       out[name] = frame
+  out.update(summarize_rescored(rescored, training, tables["draw_scores"]))
+  if not rescored.empty:
+    out["rescored_draws"] = rescored
   return out
 
 
@@ -311,9 +342,12 @@ def _collect(
   tables, selection = collect_cells(
     cfg, run_dir, stations=stations, fmt=args.fmt
   )
+  read = set(cast("list[str]", selection["cells_read"]))
+  cells = [c for c in application_cells(cfg, stations) if c.key in read]
+  summaries = _summaries(tables, cfg, run_dir / "cells", cells)
   out.mkdir(parents=True, exist_ok=True)
   write_tables(tables, out, args.fmt)
-  write_tables(_summaries(tables), out, args.fmt)
+  write_tables(summaries, out, args.fmt)
   record = {
     "written": datetime.now().astimezone().isoformat(timespec="seconds"),
     **selection,

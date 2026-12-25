@@ -665,6 +665,58 @@ npcc-summary a1 --in <A1 run, one per backend> --out summaries/a1
 - **Supplement**: `a1_margins.csv` (per L and variable: CRPS, log score
   and the margins' test transforms in ten bins) and `a1_violations.csv`
   (share of draws breaking each physical check, Td > T among them).
+- **Paired intervals**: `a1_paired.csv`, per L and score, `primary` less
+  `reference` with its date-block interval (500 replicates, seed 2026):
+  the vine mixture less every other arm, then the chain mixture less
+  independence on `joint_nll` (every test day), `energy`, `variogram` and
+  the derived variables' CRPS. Rows with `added_after_l365` true hold
+  `variogram_centered`, the main table's variogram score, each variable
+  less its training mean and divided by its training SD (the rows of
+  `series.training_rows()`), for vine − chain, vine − independence and
+  chain − independence; `variogram`, divided only, is the version fixed
+  first and goes to the supplement. `a1_paired_recal.csv` holds every arm
+  less recalibrated independence on the log score.
+- **Case counts**: `a1_case_counts.csv`, per L, one `part = station` row
+  per station (training, test and scored days, each with its days of
+  relative humidity exactly 100 in the published data, and the test and
+  scored days before row 2L, in the chain's warm-up) and one `part =
+  overall` row (totals, stations, least and most days per station, distinct
+  scored dates).
+- **Added after the L = 365 results** (supplement; named
+  `a1_added_after_l365_*.csv`, each row `added_after_l365 = True`), all
+  from the draws the cells stored, with no new fit or draw:
+  - `crps_margins`: the CRPS of T, RH and p from the draws (`crps_sample`,
+    each in its own unit), chain − independence, vine − independence and
+    vine − chain, with each side's mean.
+  - `same_margins`: each mixture's draws re-ranked onto the independence
+    arm's values per variable (ranks by a stable sort, ties by draw index),
+    dew point and mixing ratio derived again from the new triples; energy,
+    both variogram scores and the derived CRPS, same three differences.
+    `margins_crps_max_abs_diff` is the largest gap of a T, RH or p CRPS
+    from independence's, zero by construction.
+  - `variogram_pairs` (per L, station and pair: `distance`, the gap
+    between the training means in training SDs, and each arm's term of
+    the uncentered variogram score) and `variogram_shares` (per L and
+    pair: the distance's mean, minimum and maximum, and each arm's share of
+    the score).
+  - `checks`: per L, the energy score's largest change under centering,
+    and each rescored score's largest gap from the stored one. The summary
+    refuses to write when a T, RH or p CRPS differs between arms under the
+    same margins, when centering moves the energy score beyond rounding,
+    or when a rescored score, or a station's sum of pair terms, is off the
+    stored score by more than `1e-5 (1 + |stored|)`.
+- **Reading the rescored tables.** They need the data and the
+  configuration, so `npcc-application` writes them, in `run` or in
+  `collect`, which reads a selection's finished cells and writes nothing
+  in the run folder; `npcc-summary a1` passes them through. To summarize
+  cells that sit beside others not to be read, give `npcc-summary a1` a
+  folder whose `cells/` holds links to those cells alone and whose
+  `summary_*` files are `collect`'s:
+  ```bash
+  npcc-application collect --config $R/a1-prepared/application_a1.toml \
+    --backend timesfm --format csv --run $R/a1-timesfm-20261224 --out OUT
+  python scripts/paper/a1_additions/check.py OUT
+  ```
 
 ## Earlier results kept here
 

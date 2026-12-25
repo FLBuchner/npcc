@@ -43,8 +43,13 @@ from npcc.experiments.application.forecast import (
   scored_issues,
   simulate,
 )
-from npcc.experiments.application.runner import Cell, load_series
-from npcc.experiments.application.scores import DRAW_PAIRED, score_draws
+from npcc.experiments.application.runner import Cell, case_counts, load_series
+from npcc.experiments.application.scores import (
+  CENTERED,
+  CHAIN_PAIRED,
+  DRAW_PAIRED,
+  score_draws,
+)
 from npcc.experiments.application.series import (
   DERIVED,
   HUMIDITY_CAP,
@@ -284,7 +289,8 @@ def test_each_context_length_is_its_own_cell(
   log = paired["score"] == "joint_nll"
   assert set(paired.loc[log, "reference"]) == set(ARMS) - {"vine-mixture"}
   assert set(paired.loc[~log, "reference"]) == set(SAMPLED) - {"vine-mixture"}
-  assert set(paired.loc[~log, "score"]) == set(DRAW_PAIRED)
+  fixed = ~log & ~paired["added_after_l365"]
+  assert set(paired.loc[fixed, "score"]) == set(DRAW_PAIRED)
   timing = pd.read_parquet(out / "timing.parquet")
   assert {"margin_fit", "copula_fit", "sample", "score"} <= set(timing["step"])
   assert (timing["seconds"] >= 0).all()
@@ -864,3 +870,94 @@ def test_an_arm_added_to_csv_cells_is_collected(
   assert scores.groupby("issue").size().eq(len(ARMS) + 1).all()
   paired = pd.read_csv(out / "summary_paired_recal.csv")
   assert len(paired) == len(ARMS)
+
+
+def test_a_run_writes_the_pairs_and_tables_added_after_l365(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """The chain's pairs and the rescored tables must come with every run.
+
+  The chain mixture against independence was fixed before the results but
+  had no interval; the centered variogram score and the tables read from
+  the stored draws were added after, and must say so. A rescored score
+  that drifted from the stored one would mean the draws were matched to
+  the wrong observations.
+  """
+  del calls
+  out = _run(config, "--context-lengths", "6")
+  paired = pd.read_parquet(out / "summary_paired.parquet")
+  chain = paired[paired["primary"] == "chain-mixture"]
+  assert set(chain["reference"]) == {"independence"}
+  assert set(chain["score"]) == {"joint_nll", *CHAIN_PAIRED, CENTERED}
+  centered = paired[paired["score"] == CENTERED]
+  assert centered["added_after_l365"].all()
+  assert set(zip(centered["primary"], centered["reference"], strict=True)) == {
+    ("vine-mixture", "chain-mixture"),
+    ("vine-mixture", "independence"),
+    ("chain-mixture", "independence"),
+  }
+  assert not paired.loc[paired["score"] != CENTERED, "added_after_l365"].any()
+  for name in (
+    "crps_margins",
+    "same_margins",
+    "checks",
+    "variogram_pairs",
+    "variogram_shares",
+  ):
+    table = pd.read_parquet(out / f"summary_added_after_l365_{name}.parquet")
+    assert table["added_after_l365"].all()
+  keys = ["station", "context_length", "issue", "arm"]
+  rescored = pd.read_parquet(out / "rescored_draws.parquet")
+  own = rescored[rescored["margins"] == "own"].merge(
+    pd.read_parquet(out / "draw_scores.parquet"),
+    on=keys,
+    suffixes=("", "_stored"),
+  )
+  assert len(own) == _N_SCORED * len(SAMPLED)
+  for column in ("energy", "variogram"):
+    np.testing.assert_allclose(
+      own[column], own[f"{column}_stored"], rtol=1e-5, atol=1e-6
+    )
+  counts = pd.read_parquet(out / "summary_case_counts.parquet")
+  overall = counts[counts["part"] == "overall"].iloc[0]
+  assert (overall["test_days"], overall["scored_days"]) == (_N_TEST, _N_SCORED)
+
+
+def test_case_counts_read_saturation_from_the_published_data(
+  config: Path,
+) -> None:
+  """Saturated days must be counted on the data, not on the capped series.
+
+  The series moves every humidity of 100 to the cap, so counting 100 there
+  finds none. The training, test and scored days must be the rows the
+  scores use, and test days before row 2L, in the chain's warm-up, must
+  be counted without being dropped.
+  """
+  cfg = load_config(config)
+  station = load_station(cfg.data_dir, 0, cfg.selection, sha256=None)
+  series = daily_series(station, cfg, 6)
+  tests = np.flatnonzero(series.test)
+  # The synthetic station starts 17 days before its first test day.
+  assert tests[0] == 17
+  counts = case_counts(cfg, [Cell(0, 6), Cell(0, 10)])
+  rows = counts[counts["part"] == "station"].set_index("context_length")
+  capped = series.y[:, MODELED.index(MODELED[1])] == HUMIDITY_CAP
+  parts = {
+    "training": np.flatnonzero(series.training_rows()),
+    "test": tests,
+    "scored": scored_issues(series),
+  }
+  for name, at in parts.items():
+    assert rows.loc[6, f"{name}_days"] == len(at)
+    assert rows.loc[6, f"{name}_rh100"] == capped[at].sum()
+  assert sum(rows.loc[6, f"{n}_rh100"] for n in parts) > 0
+  assert rows.loc[6, "test_days"] == _N_TEST
+  assert rows.loc[6, "scored_days"] == _N_SCORED
+  assert rows.loc[6, "test_chain_warmup"] == 0
+  assert rows.loc[10, "test_chain_warmup"] == _N_TEST
+  assert rows.loc[10, "scored_chain_warmup"] == _N_SCORED
+  overall = counts[counts["part"] == "overall"].set_index("context_length")
+  assert overall.loc[6, "stations"] == 1
+  assert overall.loc[6, "scored_dates"] == _N_SCORED
+  assert overall.loc[10, "test_chain_warmup_stations"] == 1
+  assert overall.loc[6, "training_days_min"] == len(parts["training"])

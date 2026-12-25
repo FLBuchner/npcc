@@ -47,6 +47,7 @@ from npcc.experiments.application.data import (
   station_ids,
   verify_data,
 )
+from npcc.experiments.application.derived import RELATIVE_HUMIDITY
 from npcc.experiments.application.forecast import (
   ARMS,
   RECAL,
@@ -67,10 +68,12 @@ from npcc.experiments.scores import joint_nll
 from npcc.experiments.study._timing import StepTimer
 
 if TYPE_CHECKING:
+  from collections.abc import Sequence
   from pathlib import Path
 
   from npcc.experiments._study import RunConfig
   from npcc.experiments.application.config import ApplicationConfig
+  from npcc.experiments.application.data import StationData
 
 logger = logging.getLogger(__name__)
 
@@ -805,3 +808,114 @@ def summarize_timing(timing: pd.DataFrame) -> pd.DataFrame:
     total_seconds=("seconds", "sum"),
   )
   return cast("pd.DataFrame", summary)
+
+
+#: The relative humidity of a saturated observation, in percent.
+_SATURATED = 100.0
+#: The chain factors' level: they regress on the margins' PITs.
+_CHAIN_LEVEL = 2
+
+
+def _published_humidity(data: StationData, series: DailySeries) -> np.ndarray:
+  """Each row's relative humidity as the data publishes it, NaN at gaps.
+
+  The series moves a saturated humidity off 100 %
+  (:func:`~npcc.experiments.application.series.cap_humidity`); this reads
+  the value before that, matched to the series' rows by valid time.
+  """
+  times = np.concatenate([data.time_train, data.time_test])
+  values = np.vstack([data.y_train, data.y_test])[
+    :, data.column(RELATIVE_HUMIDITY)
+  ]
+  at = np.searchsorted(times, series.valid).clip(max=len(times) - 1)
+  found = times[at] == series.valid
+  return np.where(found, values[at], np.nan)
+
+
+def case_counts(cfg: ApplicationConfig, cells: Sequence[Cell]) -> pd.DataFrame:
+  """How many days each station trains, tests and is scored on, per ``L``.
+
+  A training day is a row of ``series.training_rows()``: a day before the
+  first test issue, reported by then, whose three measured variables (T,
+  RH and p) and covariates are all present; a day missing any of them is
+  not observed, the same rule as a test day's. A test day is a row of
+  ``series.test``, and a scored day one of :func:`~npcc.experiments.
+  application.forecast.scored_issues`, every ``draw_stride``-th test day.
+  A saturated day is one whose relative humidity equals 100 exactly, read
+  from the data as published, before the series moves it to
+  :data:`~npcc.experiments.application.series.HUMIDITY_CAP`; the cells do
+  not store observations.
+
+  A day in the chain's warm-up is a test or scored day before row ``2 L``
+  of the station's series, counted from its first day: a chain factor, a
+  regression on the margins' PITs, reads only windows of PITs each taken
+  from a full window of ``L`` rows from that row on. Such days are counted
+  (``*_chain_warmup``), and scored like every other.
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings the cells were computed under.
+  cells : sequence of Cell
+      The cells to count; no other station is read.
+
+  Returns
+  -------
+  pandas.DataFrame
+      Per ``L``, one row with ``part = "station"`` per station:
+      ``training_days``, ``test_days`` and ``scored_days``, each with its
+      saturated days (``*_rh100``), the test and scored days with their
+      days in the chain's warm-up. Then one row with ``part = "overall"``:
+      the same columns summed over the stations, ``stations``, the least
+      and most days per station (``*_days_min``, ``*_days_max``), the
+      stations with a day in the chain's warm-up
+      (``*_chain_warmup_stations``) and ``scored_dates``, the distinct dates
+      scored at any station.
+  """
+  rows: list[dict[str, object]] = []
+  dates: dict[int, set[np.datetime64]] = {}
+  for cell in cells:
+    data = load_station(cfg.data_dir, cell.station, cfg.selection, sha256=None)
+    series = daily_series(data, cfg, cell.context_length)
+    saturated = _published_humidity(data, series) == _SATURATED
+    warmup = np.arange(len(series.issue)) < _CHAIN_LEVEL * cell.context_length
+    parts = {
+      "training": np.flatnonzero(series.training_rows()),
+      "test": np.flatnonzero(series.test),
+      "scored": scored_issues(series),
+    }
+    row: dict[str, object] = {
+      "part": "station",
+      "context_length": cell.context_length,
+      "station": cell.station,
+    }
+    for name, at in parts.items():
+      row[f"{name}_days"] = len(at)
+      row[f"{name}_rh100"] = int(saturated[at].sum())
+      if name != "training":
+        row[f"{name}_chain_warmup"] = int(warmup[at].sum())
+    rows.append(row)
+    days = series.issue[parts["scored"]].astype("datetime64[D]")
+    dates.setdefault(cell.context_length, set()).update(days.tolist())
+  if not rows:
+    return pd.DataFrame()
+  stations = pd.DataFrame(rows)
+  overall: list[dict[str, object]] = []
+  for length, group in stations.groupby("context_length"):
+    summary: dict[str, object] = {
+      "part": "overall",
+      "context_length": length,
+      "stations": len(group),
+      "scored_dates": len(dates[cast("int", length)]),
+    }
+    for name in ("training", "test", "scored"):
+      summary[f"{name}_days"] = int(group[f"{name}_days"].sum())
+      summary[f"{name}_rh100"] = int(group[f"{name}_rh100"].sum())
+      summary[f"{name}_days_min"] = int(group[f"{name}_days"].min())
+      summary[f"{name}_days_max"] = int(group[f"{name}_days"].max())
+      if name != "training":
+        warm = group[f"{name}_chain_warmup"]
+        summary[f"{name}_chain_warmup"] = int(warm.sum())
+        summary[f"{name}_chain_warmup_stations"] = int((warm > 0).sum())
+    overall.append(summary)
+  return pd.concat([stations, pd.DataFrame(overall)], ignore_index=True)

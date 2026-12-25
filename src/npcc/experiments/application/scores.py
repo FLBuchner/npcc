@@ -9,7 +9,9 @@ variables (``energy``, ``variogram``), the reported ones, and of all five
 standard deviation first; the dew point and the mixing ratio, functions of
 the measured three, also get their CRPS
 (:func:`~npcc.experiments.scores.crps_sample`) in their own units. Every
-draw score is a fair estimate. The margins, which every arm shares, are
+draw score is a fair estimate. The centered variogram score
+(:data:`CENTERED`), each variable less its training mean as well, is read
+from the stored draws (:mod:`npcc.experiments.application.rescore`). The margins, which every arm shares, are
 scored on their own, by the CRPS of their read-out's quantile function
 (:func:`~npcc.experiments.scores.crps_quantiles` on a grid reaching into
 both tails) and their PITs.
@@ -41,6 +43,23 @@ DRAW_PAIRED = (
   "variogram",
   "energy_all",
   "variogram_all",
+  *(f"crps_{v.removeprefix('obs:')}" for v in DERIVED),
+)
+#: The variogram score of (T, RH, p) with each variable less its training
+#: mean and divided by its training standard deviation; the main table's,
+#: chosen after the results at ``L = 365``, where ``variogram``, divided
+#: only, compares the offsets between the variables rather than their
+#: spread.
+CENTERED = "variogram_centered"
+#: The second paired arm, put first against independence alone.
+CHAIN = "chain-mixture"
+#: The arm :data:`CHAIN` is paired with.
+INDEPENDENCE = "independence"
+#: The scores the chain mixture is paired with independence on, besides the
+#: log score.
+CHAIN_PAIRED = (
+  "energy",
+  "variogram",
   *(f"crps_{v.removeprefix('obs:')}" for v in DERIVED),
 )
 
@@ -280,9 +299,12 @@ def date_block_interval(
 
 
 def _paired(
-  scores: pd.DataFrame, metrics: tuple[str, ...], primary: str
+  scores: pd.DataFrame,
+  metrics: tuple[str, ...],
+  primary: str,
+  references: tuple[str, ...] | None = None,
 ) -> list[tuple[object, ...]]:
-  """The primary arm less each other arm, per context length and score."""
+  """``primary`` less each reference arm, every other arm by default."""
   if (
     scores.duplicated([*CASE, "arm"]).any()
     or primary not in set(scores["arm"])
@@ -298,14 +320,17 @@ def _paired(
       wide = cell.pivot(
         index=["station", "issue"], columns="arm", values=metric
       )
-      for reference in wide.columns.drop(primary):
+      others = wide.columns.drop(primary) if references is None else references
+      for reference in others:
         diff = wide[primary] - wide[reference]
         mean, low, high = date_block_interval(
           diff.index.get_level_values("station").to_numpy(),
           diff.index.get_level_values("issue").to_numpy(),
           diff.to_numpy(),
         )
-        pairs.append((length, metric, reference, len(diff), mean, low, high))
+        pairs.append(
+          (length, metric, primary, reference, len(diff), mean, low, high)
+        )
   return pairs
 
 
@@ -325,6 +350,7 @@ def summarize(
   margins: pd.DataFrame,
   *,
   primary: str = "vine-mixture",
+  rescored: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame]:
   """Score means, paired date intervals and marginal calibration, per ``L``.
 
@@ -340,6 +366,11 @@ def summarize(
       One row per station, context length, test issue and measured variable.
   primary : str, default="vine-mixture"
       The arm every other arm is compared with, case by case.
+  rescored : pandas.DataFrame, optional
+      The scores read again from the stored draws
+      (:func:`~npcc.experiments.application.rescore.rescore_cells`), whose
+      :data:`CENTERED` column, of the draws as stored, joins the paired
+      table.
 
   Returns
   -------
@@ -347,8 +378,11 @@ def summarize(
       ``summary_scores``: each score's mean per context length and arm,
       every station weighted equally; the log score over every test issue,
       the draw scores over the scored ones, missing for an arm not drawn
-      from. ``summary_paired``: the primary arm less each other arm, per
-      context length and score, with a date-block interval.
+      from. ``summary_paired``: per context length and score, ``primary``
+      less ``reference`` with a date-block interval: the primary arm less
+      each other arm, then :data:`CHAIN` less :data:`INDEPENDENCE` on the
+      log score and :data:`CHAIN_PAIRED`; with ``rescored``, the same
+      pairs on :data:`CENTERED` follow, marked ``added_after_l365``.
       ``summary_margins``: each variable's mean CRPS and log score and its
       PITs' uniformity, per context length.
 
@@ -375,11 +409,19 @@ def summarize(
     raise ValueError("Every drawn case must be a test issue")
   pairs = _paired(log_scores, ("joint_nll",), primary)
   pairs += _paired(draw_scores, DRAW_PAIRED, primary)
+  pairs += _paired(log_scores, ("joint_nll",), CHAIN, (INDEPENDENCE,))
+  pairs += _paired(draw_scores, CHAIN_PAIRED, CHAIN, (INDEPENDENCE,))
+  added: list[tuple[object, ...]] = []
+  if rescored is not None and not rescored.empty:
+    own = rescored[rescored["margins"] == "own"]
+    added = _paired(own, (CENTERED,), primary)
+    added += _paired(own, (CENTERED,), CHAIN, (INDEPENDENCE,))
   paired = pd.DataFrame(
-    pairs,
+    pairs + added,
     columns=[
       "context_length",
       "score",
+      "primary",
       "reference",
       "n_cases",
       "primary_minus_reference",
@@ -387,6 +429,7 @@ def summarize(
       "high",
     ],
   )
+  paired["added_after_l365"] = [False] * len(pairs) + [True] * len(added)
   drawn = [
     c
     for c in draw_scores

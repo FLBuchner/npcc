@@ -1,0 +1,221 @@
+"""Print A1's added summary values beside the values expected at L = 365.
+
+Usage: ``python scripts/paper/a1_additions/check.py DIR [DIR ...]``, each
+``DIR`` a folder holding the summary tables, either as ``npcc-application
+collect`` writes them (``summary_<name>.csv``) or as ``npcc-summary a1``
+passes them through (``a1_<name>.csv``). The expected values are those
+the Experiments session and the plan (npcc-paper PR #8) state for L = 365,
+from float32 draws; a value at L = 730 is printed with no expectation.
+Nothing is asserted here: the summary's own checks refuse to write when
+they fail, and this script only sets the numbers side by side.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+CHAIN, VINE, INDEP, RECAL = (
+  "chain-mixture",
+  "vine-mixture",
+  "independence",
+  "recal",
+)
+
+#: (score, primary, reference) -> (mean, low, high) at L = 365.
+PAIRED = {
+  ("joint_nll", CHAIN, INDEP): (-0.270, -0.321, -0.227),
+  ("energy", CHAIN, INDEP): (0.0014, -0.0023, 0.0050),
+  ("variogram", CHAIN, INDEP): (0.0021, 0.0009, 0.0032),
+  ("crps_dew_point_temperature", CHAIN, INDEP): (-0.043, -0.065, -0.018),
+  ("crps_water_vapor_mixing_ratio", CHAIN, INDEP): (-0.019, -0.028, -0.010),
+  ("energy", VINE, CHAIN): (0.011, 0.005, 0.016),
+  ("variogram", VINE, CHAIN): (0.005, 0.003, 0.006),
+}
+#: (minuend, subtrahend) -> (mean, low, high) at L = 365, log score.
+RECAL_PAIRED = {(CHAIN, RECAL): (-0.284, -0.318, -0.250)}
+#: (table, score, minuend, subtrahend) -> (mean, low, high) at L = 365.
+ADDED = {
+  ("crps_margins", "crps_air_temperature", VINE, INDEP): (0.0, 0.0, 0.0),
+  ("same_margins", "energy", CHAIN, INDEP): (-0.0025, -0.0034, -0.0017),
+}
+#: pair -> (distance mean, min, max, independence part, share) at L = 365.
+PAIRS = {
+  "T,RH": (5.12, 1.82, 12.29, 0.06003, 0.975),
+  "RH,p": (113.85, 73.66, 133.63, 0.00134, 0.022),
+  "T,p": (118.98, 77.12, 136.96, 0.00021, 0.003),
+}
+#: column of the overall case counts -> expected value at L = 365.
+COUNTS = {
+  "stations": 131,
+  "test_days": 47471,
+  "test_days_min": 344,
+  "test_days_max": 363,
+  "test_rh100": 2088,
+  "scored_days_min": 50,
+  "scored_days_max": 52,
+  "scored_dates": 52,
+  "training_days": 187138,
+  "training_days_min": 1272,
+  "training_days_max": 1435,
+  "training_rh100": 8239,
+}
+
+
+def _table(folders: list[Path], name: str) -> pd.DataFrame:
+  """The summary table ``name`` of the first folder that holds it."""
+  for folder in folders:
+    for stem in (f"summary_{name}", f"a1_{name}"):
+      for suffix, read in (
+        (".csv", pd.read_csv),
+        (".parquet", pd.read_parquet),
+      ):
+        path = folder / f"{stem}{suffix}"
+        if path.is_file():
+          return read(path)
+  print(f"  (no {name} table in {', '.join(map(str, folders))})")
+  return pd.DataFrame()
+
+
+def _interval(mean: float, low: float, high: float) -> str:
+  return f"{mean:+.4f} [{low:+.4f}, {high:+.4f}]"
+
+
+def _line(label: str, got: str, expected: str) -> None:
+  print(f"  {label:<58} {got:<34} expected {expected}")
+
+
+def _paired(folders: list[Path]) -> None:
+  print("Paired differences (summary_paired, summary_paired_recal)")
+  paired = _table(folders, "paired")
+  if not paired.empty:
+    for row in paired.itertuples(index=False):
+      key = (row.score, row.primary, row.reference)
+      expected = PAIRED.get(key) if row.context_length == 365 else None
+      if expected is None and row.score != "variogram_centered":
+        continue
+      _line(
+        f"L={row.context_length} {row.score}: {row.primary} - {row.reference}",
+        _interval(row.primary_minus_reference, row.low, row.high),
+        _interval(*expected) if expected else "(no value fixed)",
+      )
+  recal = _table(folders, "paired_recal")
+  if not recal.empty:
+    for row in recal.itertuples(index=False):
+      key = (row.minuend, row.subtrahend)
+      expected = RECAL_PAIRED.get(key) if row.context_length == 365 else None
+      if expected is None:
+        continue
+      _line(
+        f"L={row.context_length} joint_nll: {row.minuend} - {row.subtrahend}",
+        _interval(row.mean, row.low, row.high),
+        _interval(*expected),
+      )
+
+
+def _added(folders: list[Path]) -> None:
+  for name in ("crps_margins", "same_margins"):
+    print(f"Added after the L = 365 results: {name}")
+    table = _table(folders, f"added_after_l365_{name}")
+    for row in table.itertuples(index=False):
+      key = (name, row.score, row.minuend, row.subtrahend)
+      expected = ADDED.get(key) if row.context_length == 365 else None
+      _line(
+        f"L={row.context_length} {row.score}: {row.minuend} - {row.subtrahend}",
+        _interval(row.mean, row.low, row.high),
+        _interval(*expected) if expected else "(none)",
+      )
+    if name == "same_margins" and not table.empty:
+      gap = table["margins_crps_max_abs_diff"].max()
+      _line("T, RH, p CRPS gap between arms", f"{gap:.3g}", "0")
+
+
+def _pairs(folders: list[Path]) -> None:
+  print("Added after the L = 365 results: variogram_shares")
+  shares = _table(folders, "added_after_l365_variogram_shares")
+  for row in shares.to_dict("records"):
+    pair, length = str(row["pair"]), int(row["context_length"])
+    expected = PAIRS.get(pair) if length == 365 else None
+    got = (
+      f"{row['distance_mean']:.2f} ({row['distance_min']:.2f}-"
+      f"{row['distance_max']:.2f}), part {row['part_independence']:.5f}, "
+      f"share {100 * row['share_independence']:.1f}%"
+    )
+    want = (
+      f"{expected[0]:.2f} ({expected[1]:.2f}-{expected[2]:.2f}), part "
+      f"{expected[3]:.5f}, share {100 * expected[4]:.1f}%"
+      if expected
+      else "(none)"
+    )
+    print(f"  L={length} {pair}: {got}")
+    print(f"  {'':<8} expected {want}")
+    arms = [row[f"share_{a}"] for a in ("chain", "vine", "independence")]
+    spread = 100 * (max(arms) - min(arms))
+    _line(
+      f"L={length} {pair}: spread of the arms' shares",
+      f"{spread:.2f} pp",
+      "<= 0.1 pp",
+    )
+
+
+def _counts(folders: list[Path]) -> None:
+  print("Case counts (summary_case_counts, part = overall)")
+  counts = _table(folders, "case_counts")
+  if counts.empty:
+    return
+  overall = counts[counts["part"] == "overall"]
+  for row in overall.to_dict("records"):
+    length = int(row["context_length"])
+    for column in [*COUNTS, "scored_days", "scored_rh100"]:
+      expected = COUNTS.get(column) if length == 365 else None
+      _line(
+        f"L={length} {column}",
+        f"{int(row[column]):,}",
+        f"{expected:,}" if expected is not None else "(none)",
+      )
+    for column in ("test_chain_warmup", "scored_chain_warmup"):
+      _line(
+        f"L={length} {column} (stations)",
+        f"{int(row[column])} ({int(row[f'{column}_stations'])})",
+        "0 at L = 365; station 103's first 17 test days at L = 730",
+      )
+
+
+def _checks(folders: list[Path]) -> None:
+  print("Built-in checks (summary_added_after_l365_checks)")
+  checks = _table(folders, "added_after_l365_checks")
+  for row in checks.to_dict("records"):
+    for column, value in row.items():
+      if column not in {"added_after_l365", "context_length", "source"}:
+        _line(f"L={row['context_length']} {column}", f"{value:.3g}", "")
+
+
+def main(argv: list[str]) -> int:
+  """Print every value beside its expectation.
+
+  Parameters
+  ----------
+  argv : list of str
+      The folders holding the summary tables.
+
+  Returns
+  -------
+  int
+      The exit status.
+  """
+  if not argv:
+    print(__doc__)
+    return 2
+  folders = [Path(a) for a in argv]
+  _paired(folders)
+  _added(folders)
+  _pairs(folders)
+  _counts(folders)
+  _checks(folders)
+  return 0
+
+
+if __name__ == "__main__":
+  raise SystemExit(main(sys.argv[1:]))
