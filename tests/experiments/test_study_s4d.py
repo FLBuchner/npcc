@@ -225,8 +225,8 @@ def test_seeds_from_is_one_level_and_refuses_unknown_keys(
     DgpSpec("c", "vine", seeds_from=inner)
   path = tmp_path / "study.toml"
   path.write_text(
-    '[study]\nname = "x"\nd = [3]\nn = [100]\nbackends = ["tabpfn-quantiles"]'
-    '\n[[study.dgps]]\nlabel = "c"\nkind = "vine"\n'
+    '[study]\nname = "x"\nsettings = ["iid"]\nd = [3]\nn = [100]\nreps = 1\n'
+    'backends = ["tabpfn-quantiles"]\n[[study.dgps]]\nlabel = "c"\nkind = "vine"\n'
     'seeds_from = { label = "vine", kind = "vine", extra = 1 }\n'
   )
   with pytest.raises(ValueError, match="unknown"):
