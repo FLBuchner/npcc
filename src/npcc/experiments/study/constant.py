@@ -31,10 +31,12 @@ structures come from the cell's ``members`` table, in its order
 (:func:`vine_structures`).
 
 **S3's recalibrated reference.** Where a cell holds :data:`RECAL_PITS`
-(``train``, ``test`` and ``test_true``: the transforms ``V = F(U | Z)`` of
-the recalibrated independence copula's factors at the training rows, the
-test points and their true transforms) and the ``recal`` arm, the mixture
-and the Gaussian copula are also fitted on ``V``. Each such arm's density
+(the transforms ``V = F(U | Z)`` of the recalibrated independence copula's
+factors, as :func:`~npcc.experiments.study.runner.recal_pits` writes them;
+:func:`read_recal_pits`) and the ``recal`` arm, the mixture and the
+Gaussian copula are also fitted on ``V``: on the training steps' ``V`` at
+the margins' transforms, and scored at the test steps', at the margins' and
+at the true transforms. Each such arm's density
 is recalibrated independence's times ``c(V)``, so its log ratio to the
 truth is the ``recal`` arm's plus ``log c(V)``.
 
@@ -123,6 +125,7 @@ __all__ = [
   "clipped_flags",
   "clipped_points",
   "main",
+  "read_recal_pits",
   "read_transforms",
   "true_design",
   "vine_structures",
@@ -204,7 +207,7 @@ def _checked(
 
 
 def read_transforms(path: Path) -> Transforms:
-  """Read a cell's :data:`PSEUDO_OBS` or :data:`RECAL_PITS`.
+  """Read a cell's :data:`PSEUDO_OBS`.
 
   Parameters
   ----------
@@ -234,6 +237,57 @@ def read_transforms(path: Path) -> Transforms:
       else None
     )
   return _checked(path, train, test, true)
+
+
+def read_recal_pits(path: Path) -> Transforms:
+  """Read a cell's :data:`RECAL_PITS` as the transforms ``V`` are fitted on.
+
+  The runner stores ``V`` at every step of the series
+  (:func:`~npcc.experiments.study.runner.recal_pits`): ``v_fitted`` and
+  ``v_true``, ``(T, d)``, at the margins' and at the true transforms, ``nan``
+  where a factor forecasts nothing, and ``test_rows``, the test steps' rows.
+  The training rows are the steps before the first test step at which every
+  factor forecast, as for the runner's ``copula_data.npz``.
+
+  Parameters
+  ----------
+  path : pathlib.Path
+      The ``.npz`` file.
+
+  Returns
+  -------
+  Transforms
+      The training steps' ``v_fitted``, complete, and the test steps'
+      ``v_fitted`` and ``v_true``, as float64.
+
+  Raises
+  ------
+  ValueError
+      If an array is missing, or a test step's ``V`` is not finite.
+  """
+  with np.load(path, allow_pickle=False) as stored:
+    names = set(stored.files)
+    need = {"v_fitted", "v_true", "test_rows"}
+    if not need <= names:
+      raise ValueError(
+        f"{path} must hold {sorted(need)}; got {sorted(names)}"
+      )
+    v_fitted = np.asarray(stored["v_fitted"], dtype=np.float64)
+    v_true = np.asarray(stored["v_true"], dtype=np.float64)
+    test_rows = np.asarray(stored["test_rows"], dtype=np.int64)
+  if v_true.shape != v_fitted.shape or test_rows.size == 0:
+    raise ValueError(
+      f"{path} must hold v_fitted and v_true of one shape and some test "
+      f"rows; got {v_fitted.shape}, {v_true.shape} and {test_rows.size} rows"
+    )
+  test, true = v_fitted[test_rows], v_true[test_rows]
+  if not (np.isfinite(test).all() and np.isfinite(true).all()):
+    raise ValueError(
+      f"{path} must hold a finite V at every test step; got "
+      f"{int((~np.isfinite(test)).any(axis=1).sum())} fitted and "
+      f"{int((~np.isfinite(true)).any(axis=1).sum())} true rows that are not"
+    )
+  return _checked(path, v_fitted[: int(test_rows.min())], test, true)
 
 
 def cell_transforms(cell_dir: Path) -> Transforms:
@@ -685,7 +739,7 @@ def cell_rows(
     )
 
   if (cell_dir / RECAL_PITS).is_file():
-    recal = read_transforms(cell_dir / RECAL_PITS)
+    recal = read_recal_pits(cell_dir / RECAL_PITS)
     if recal.test.shape != stored.test.shape:
       raise ValueError(
         f"cell {key}'s {RECAL_PITS} must hold its {n} test points in d = "

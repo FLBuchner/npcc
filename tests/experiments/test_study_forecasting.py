@@ -28,6 +28,7 @@ from npcc.core import (
 )
 from npcc.experiments._study import RunConfig
 from npcc.experiments.dgps import sobol_test_points
+from npcc.experiments.study import constant as study_constant
 from npcc.experiments.study import runner
 from npcc.experiments.study._recal import RecalibratedIndependence
 from npcc.experiments.study.config import (
@@ -448,6 +449,35 @@ def test_the_recal_arm_keeps_its_recalibrated_pits(tmp_path: Path) -> None:
     true_v = torch.from_numpy(stored["v_true"][:, j])
     torch.testing.assert_close(true_v[rows], want, rtol=0.0, atol=0.0)
     assert true_v[~finite].isnan().all()
+
+
+@pytest.mark.usefixtures("forecasters")
+def test_the_constant_stage_reads_the_recal_pits_the_runner_wrote(
+  tmp_path: Path,
+) -> None:
+  """The constant copulas on ``V`` must read the runner's own file.
+
+  The constant stage fits them on the training steps' ``V`` and scores them
+  at the test steps', fitted and true. Reading other keys than the runner
+  writes fails every S3 cell; taking the training rows past the first test
+  step, or keeping a warm-up row, fits them on test points or on gaps.
+  """
+  config = _config(decompositions=("chain", "vine", "recal"))
+  cell = config.cells()[0]
+  cell_dir = tmp_path / cell.key
+  runner.compute_cell(
+    cell, config, base_seed=1, device="cpu", cell_dir=cell_dir, truths=TRUTHS
+  )
+  stored = runner.read_recal_pits(cell_dir)
+  assert stored is not None
+  read = study_constant.read_recal_pits(cell_dir / study_constant.RECAL_PITS)
+  v = stored["v_fitted"][:N_TRAIN]
+  np.testing.assert_array_equal(read.train, v[np.isfinite(v).all(axis=1)])
+  assert 0 < len(read.train) < N_TRAIN
+  test_rows = np.arange(N_TRAIN, N_TRAIN + TEST_STEPS)
+  np.testing.assert_array_equal(read.test, stored["v_fitted"][test_rows])
+  assert read.test_true is not None
+  np.testing.assert_array_equal(read.test_true, stored["v_true"][test_rows])
 
 
 @pytest.mark.usefixtures("forecasters")

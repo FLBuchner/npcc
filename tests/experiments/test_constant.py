@@ -337,11 +337,20 @@ def _cell(
     arrays["test_true"] = test_true
   np.savez(folder / study_constant.PSEUDO_OBS, allow_pickle=False, **arrays)
   if recal:
+    # The runner's layout: every step of the series, a warm-up of no
+    # forecast first, then the training steps and the test steps.
+    warm = np.full((5, _D), np.nan)
+    v_fitted = np.concatenate([warm, train, test])[:, ::-1]
+    v_true = np.concatenate([warm, np.full_like(train, 0.5), test_true])
     np.savez(
       folder / study_constant.RECAL_PITS,
-      train=train[:, ::-1],
-      test=test[:, ::-1],
-      test_true=test_true[:, ::-1],
+      allow_pickle=False,
+      v_fitted=v_fitted,
+      v_true=v_true[:, ::-1],
+      u_true=np.full_like(v_fitted, 0.5),
+      rows=np.arange(5, len(v_fitted)),
+      test_rows=np.arange(5 + len(train), len(v_fitted)),
+      copula_backend=np.array("tabpfn"),
     )
   return key, {
     "train": train,
