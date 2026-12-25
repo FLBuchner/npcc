@@ -155,12 +155,19 @@ class DgpSpec:
   unconditional_params : mapping of str to object, default={}
       Parameters added in the unconditional setting, such as the fixed
       covariate value.
+  seeds_from : DgpSpec, or None, default=None
+      The DGP whose seeds this one's cells draw with, in place of its own:
+      the truth, both samples, the members and the timed draws. A truth
+      whose builder spends its random numbers as that DGP's does then
+      shares every draw it does not change, replicate by replicate, as S4's
+      constant-dependence vine shares S1's vine. ``None`` for its own.
   """
 
   label: str
   kind: str
   params: Mapping[str, object] = field(default_factory=dict)
   unconditional_params: Mapping[str, object] = field(default_factory=dict)
+  seeds_from: DgpSpec | None = None
 
   def __post_init__(self) -> None:
     if not self.label or "__" in self.label:
@@ -179,6 +186,12 @@ class DgpSpec:
     for name in ("params", "unconditional_params"):
       value = MappingProxyType(dict(getattr(self, name)))
       object.__setattr__(self, name, value)
+    if self.seeds_from is not None and self.seeds_from.seeds_from is not None:
+      raise ValueError(
+        f"dgp {self.label!r} must take its seeds from a DGP that has its "
+        f"own; got seeds_from {self.seeds_from.label!r}, which takes them "
+        f"from {self.seeds_from.seeds_from.label!r}"
+      )
 
   def params_for(self, setting: str) -> dict[str, object]:
     """The parameters ``draw_dgp`` receives in ``setting``.
@@ -198,16 +211,28 @@ class DgpSpec:
 
   def canonical_dict(self) -> dict[str, object]:
     """The spec as it is hashed: kind and parameters, not the label."""
-    return {
+    out: dict[str, object] = {
       "kind": self.kind,
       "params": dict(self.params),
       "unconditional_params": dict(self.unconditional_params),
     }
+    # Only when set, so a DGP with seeds of its own keeps its key.
+    if self.seeds_from is not None:
+      out["seeds_from"] = {
+        "label": self.seeds_from.label,
+        **self.seeds_from.canonical_dict(),
+      }
+    return out
 
   @property
   def key(self) -> str:
     """The label and a short hash of the parameters, for a cell's key."""
     return f"{self.label}-{_digest(self.canonical_dict())[:8]}"
+
+  @property
+  def seed_key(self) -> str:
+    """The key every seed of its cells is derived from: see ``seeds_from``."""
+    return self.key if self.seeds_from is None else self.seeds_from.key
 
   def __hash__(self) -> int:
     # The parameter mappings are read-only views of dicts, which do not
@@ -1325,7 +1350,12 @@ class StudyConfig:
       "batch_size": self.batch_size,
       "backend_kwargs": {k: dict(v) for k, v in self.backend_kwargs.items()},
       "dgps": [
-        {"label": g.label, "key": g.key, **g.canonical_dict()}
+        {
+          "label": g.label,
+          "key": g.key,
+          "seed_key": g.seed_key,
+          **g.canonical_dict(),
+        }
         for g in self.dgps
       ],
       "forecasting": self._forecasting_echo(),
@@ -1436,11 +1466,12 @@ def _refuse_unknown(
     )
 
 
-def _parse_dgp(entry: object) -> DgpSpec:
-  """One ``[[study.dgps]]`` table."""
-  table = _table(entry, "study.dgps entry")
+def _parse_dgp(entry: object, *, nested: bool = False) -> DgpSpec:
+  """One ``[[study.dgps]]`` table, or its ``seeds_from`` table."""
+  name = "study.dgps.seeds_from" if nested else "study.dgps entry"
+  table = _table(entry, name)
   known = ("label", "kind", "params", "unconditional_params")
-  _refuse_unknown("study.dgps entry", table, known)
+  _refuse_unknown(name, table, known if nested else (*known, "seeds_from"))
   try:
     return DgpSpec(
       label=str(table["label"]),
@@ -1450,9 +1481,14 @@ def _parse_dgp(entry: object) -> DgpSpec:
         table.get("unconditional_params", {}),
         "study.dgps.unconditional_params",
       ),
+      seeds_from=(
+        _parse_dgp(table["seeds_from"], nested=True)
+        if "seeds_from" in table
+        else None
+      ),
     )
   except KeyError as exc:
-    raise ValueError(f"study.dgps entry is missing the key {exc}") from exc
+    raise ValueError(f"{name} is missing the key {exc}") from exc
 
 
 def _parse_forecasting(value: object) -> ForecastingSpec:

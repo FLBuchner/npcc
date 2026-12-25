@@ -584,6 +584,55 @@ it, once S1 is complete.
     `~/recal-vm2.done`). Mixture, d = 5, replicate 0 was refit (move
     -5.5e-18); the others hold their copula data.
 
+## S4-d, constant dependence (supplement)
+
+S4-d's truth is S1's simplified vine with every edge's shape set to the
+constant one, r(s) = 1/2, so that no pair copula depends on the
+covariates; the margins still move with x1 and x3. Config
+`study_s4d.toml`: TabPFN at d = 5 and 10, n = 1000, 10 replicates, the
+chain, the 10-fold vine (`vine-folds10`) with its one-direction density
+(`vine-folds10-onedir`) and the independence copula, 20 cells.
+
+**Pairing with S1.** The DGP `cvine` is `kind = "vine"` with
+`constant_dependence = true` and `seeds_from = { label = "vine", kind =
+"vine" }`, under `seed_name = "s1"`: its truth, training, test and member
+seeds are those of S1's vine cell of the same d and replicate (S1's base
+seed, 317). `draw_vine_dgp` draws the shapes before replacing them, so
+replicate r has S1's structure, families, rotations, margins, training
+covariates and uniforms, and test covariates and uniforms; only the
+responses differ, through the copula. `tests/experiments/test_study_s4d.py`
+checks this against `study_s1.toml` replicate by replicate, and the
+summary refuses a cell whose recorded seeds are not its S1 cell's.
+
+```bash
+npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
+  --in s1=$R/s1-vm2 --in s1=$R/s1-vm2-folds10-rerun \
+  --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun --in s4d=$R/s4d \
+  --adopt vine-folds10 --arm vine-folds10-onedir --out summaries/s4d \
+  --config configs/study_s4d.toml
+```
+
+- **Table S4-d**: `table_s4d.csv`, by d, n, backend, metric and
+  `comparison`, each `B - A` for two arms both studies hold, `A` first in
+  the order chain, one-direction vine, averaged vine, independence, then
+  every other arm by name (the constant copulas, once their scores are
+  read): a positive value says `A` is the closer to the truth. `quantity`
+  is `s4d` and `s1`, the comparison paired within a replicate in each
+  study, and `s1 - s4d`, its difference across the two paired by
+  replicate. `beyond_2se` says whether the mean is more than two SE from
+  zero: on `s1 - s4d` rows of a constant copula less a conditional arm,
+  the plan's condition for putting S1's gain down to the covariates.
+  `table_s4d_arms.csv`: each arm's divergence in each study on the units
+  both hold. The averaged vine is read raw, with no mass correction.
+- `s4d_reps.csv` gives S4-d's replicates, those S1 lacks (the summary
+  refuses them unless `--allow-partial-s1`) and those whose seeds differ
+  from S1's (always refused).
+- The constant copulas (constant vine, Gaussian copula, TLL vine) are
+  fitted on the CPU from each cell's stored training pseudo-observations;
+  their rows enter the comparisons as arms of their own, by label, once
+  they are in the cells' scores.
+
 ## The vine's h-function folds: the screen (supplement)
 
 `summaries/vine_folds_screen_2026-12-24/` records why the vine's pair

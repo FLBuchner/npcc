@@ -96,7 +96,13 @@ already finished. `batch_size`, `device` and the reference arm are left out
 too, so they can change partway through a run. Seeds derive from the
 study's name, or from `seed_name` when it is set. So two studies under one
 name or one `seed_name` face the same truths and samples: S4 takes S1's name,
-and S3b names S3 as its `seed_name`.
+and S3b names S3 as its `seed_name`. Within that name, a DGP's seeds also
+derive from its own key, so a DGP with other parameters draws other
+truths. `seeds_from = { label = "vine", kind = "vine" }` in a
+`[[study.dgps]]` table makes its cells draw with the named DGP's seeds
+instead: `study_s4d.toml` draws S1's vine with constant dependence that
+way, so its replicate r shares every draw of S1's but the pair copulas'
+shapes.
 
 The other flags:
 

@@ -1,4 +1,4 @@
-"""The simulation studies' tables and figure inputs, S1 to S5.
+"""The simulation studies' tables and figure inputs, S1 to S5 and S4-d.
 
 Each builder takes the collected cells of one study
 (:func:`~npcc.experiments.summary.collect.collect`) and returns the tables
@@ -57,6 +57,7 @@ __all__ = [
   "S4A_COMPARISONS",
   "S4A_FOLDS5_MAX_D",
   "S4A_TRAININGS",
+  "S4D_DGPS",
   "S4_PARTS",
   "against",
   "cell_costs",
@@ -70,6 +71,8 @@ __all__ = [
   "s3_tables",
   "s4_replicates",
   "s4_tables",
+  "s4d_replicates",
+  "s4d_tables",
   "s5_tables",
 ]
 
@@ -2323,6 +2326,247 @@ def s4_replicates(collected: Collected) -> pd.DataFrame:
         }
       )
   return pd.DataFrame(rows, columns=columns)
+
+
+#: S4-d's DGP label, and the label of S1's DGP each of its cells pairs with.
+S4D_DGPS: Mapping[str, str] = MappingProxyType({"cvine": "vine"})
+
+#: What pairs an S4-d cell with S1's: one replicate of one ``d``, ``n`` and
+#: margin backend, S1's DGP read through :data:`S4D_DGPS`.
+_S4D_UNIT: tuple[str, ...] = ("setting", "d", "n", "backend", "rep")
+
+#: The seeds an S4-d cell must share with its S1 cell: everything but the
+#: torch seed, which hashes the cell's own key.
+_S4D_SEEDS: tuple[str, ...] = ("truth_seed", "train_seed", "test_seed")
+
+
+def _s4d_order(arm: str) -> tuple[int, str]:
+  """Where an arm sits in S4-d's comparisons: the conditional ones first."""
+  if arm == "chain":
+    return (0, arm)
+  if arm.endswith(ONEDIR_SUFFIX):
+    return (1, arm)
+  if arm.partition("-")[0] in ADOPTABLE:
+    return (2, arm)
+  if arm == INDEPENDENCE:
+    return (3, arm)
+  return (4, arm)
+
+
+def _s4d_parts(collected: Collected) -> tuple[Collected, Collected]:
+  """S1's part and S4-d's."""
+  labels = collected.labels()
+  if "s4d" not in labels:
+    raise ValueError(
+      f"S4-d must read its own cells under the label s4d; got the parts "
+      f"{labels}: pass --in s4d=DIR beside S1's --in s1=DIR"
+    )
+  s1 = collected.part("s1" if "s1" in labels else "")
+  return s1, collected.part("s4d")
+
+
+def _s4d_cells(s1: Collected, s4d: Collected) -> pd.DataFrame:
+  """Each S4-d cell beside its S1 cell, matched on :data:`_S4D_UNIT`."""
+  mine = s4d.tables.get("cells", pd.DataFrame())
+  theirs = s1.tables.get("cells", pd.DataFrame())
+  if mine.empty:
+    return pd.DataFrame()
+  mine = mine.assign(s1_dgp=mine["dgp"].map(S4D_DGPS))
+  unknown = sorted(set(mine.loc[mine["s1_dgp"].isna(), "dgp"]))
+  if unknown:
+    raise ValueError(
+      f"S4-d's cells must be of a DGP in {dict(S4D_DGPS)}; got {unknown}"
+    )
+  seeds = [c for c in _S4D_SEEDS if c in mine.columns and c in theirs.columns]
+  key = list(_S4D_UNIT)
+  left = mine[[*key, "dgp", "s1_dgp", "cell", *seeds]]
+  if theirs.empty:
+    right = pd.DataFrame(columns=[*key, "s1_dgp", "s1_cell", *seeds])
+  else:
+    right = theirs[[*key, "dgp", "cell", *seeds]].rename(
+      columns={"dgp": "s1_dgp", "cell": "s1_cell"}
+    )
+  paired = left.merge(
+    right, on=[*key, "s1_dgp"], how="left", suffixes=("", "_s1")
+  )
+  paired["held"] = paired["s1_cell"].notna()
+  agree = pd.Series(True, index=paired.index)
+  for column in seeds:
+    agree &= paired[column] == paired[f"{column}_s1"]
+  # Unknown where S1 lacks the cell or either side records no seed.
+  known = paired["held"] & bool(seeds)
+  paired["seeds_agree"] = agree.astype(object).where(known, None)
+  return cast("pd.DataFrame", paired)
+
+
+def s4d_replicates(cells: pd.DataFrame) -> pd.DataFrame:
+  """Which replicates S4-d ran, which S1 lacks, and whose seeds differ.
+
+  Parameters
+  ----------
+  cells : pandas.DataFrame
+      Each S4-d cell beside its S1 cell, with ``held`` and ``seeds_agree``.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per DGP, ``d``, ``n`` and backend: ``reps`` and ``units``,
+      S4-d's finished replicates; ``s1_lacking`` and ``s1_lacking_units``,
+      those S1 holds no finished cell of; ``seeds_differ``, those whose
+      truth, training or test seed is not S1's, as runs such as ``0-4``.
+  """
+  columns = [
+    "dgp",
+    "s1_dgp",
+    "d",
+    "n",
+    "backend",
+    "reps",
+    "units",
+    "s1_lacking",
+    "s1_lacking_units",
+    "seeds_differ",
+  ]
+  if cells.empty:
+    return pd.DataFrame(columns=columns)
+  rows: list[dict[str, object]] = []
+  group = ["dgp", "s1_dgp", "d", "n", "backend"]
+  for values, frame in cells.groupby(group, sort=True):
+    axes = dict(zip(group, cast("tuple[object, ...]", values), strict=True))
+    lacking = frame.loc[~frame["held"], "rep"]
+    differ = frame.loc[frame["seeds_agree"].eq(False), "rep"]
+    rows.append(
+      {
+        **axes,
+        "reps": _rep_ranges(frame["rep"]),
+        "units": len(frame),
+        "s1_lacking": _rep_ranges(lacking),
+        "s1_lacking_units": len(lacking),
+        "seeds_differ": _rep_ranges(differ),
+      }
+    )
+  return pd.DataFrame(rows, columns=columns)
+
+
+def s4d_tables(
+  collected: Collected, *, partial_s1: bool = False
+) -> dict[str, pd.DataFrame]:
+  """S4-d, constant dependence, each replicate paired with S1's.
+
+  S4-d's truth is S1's simplified vine with every pair copula's shape set
+  to the constant one, drawn from S1's seeds, so replicate ``r`` shares
+  S1's structure, families, rotations, margins, covariates and test
+  uniforms. Its cells come as the part ``s4d`` and S1's as ``s1`` (or
+  unlabeled); each S4-d cell pairs with S1's cell of the DGP
+  :data:`S4D_DGPS` names, at its ``d``, ``n``, backend and replicate. A
+  cell whose seeds are not its S1 cell's is refused: it would pair two
+  unrelated truths.
+
+  Every comparison is ``B - A`` for two arms both parts hold, ``A`` before
+  ``B`` in the order chain, one-direction vine, averaged vine, independence,
+  then every other arm by name, such as the constant copulas: a positive
+  value says that ``A`` is the closer to the truth. It is computed within
+  a replicate in each part, and its difference across the parts,
+  ``s1 - s4d``, is paired by replicate: what the comparison gains where the
+  dependence moves with the covariates over where it does not.
+
+  Parameters
+  ----------
+  collected : Collected
+      S1's cells and S4-d's.
+  partial_s1 : bool, default=False
+      Whether to pair the replicates both hold when S1 lacks some of
+      S4-d's, instead of refusing.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``s4d_reps``: see :func:`s4d_replicates`. ``table_s4d_arms``: each
+      arm's divergence in each ``part`` on the units both parts hold, by
+      ``d``, ``n``, backend, metric and arm. ``table_s4d``: by ``d``,
+      ``n``, backend, metric and ``comparison``, the ``quantity`` ``s4d``,
+      ``s1`` and ``s1 - s4d``, each with ``units``, ``mean`` and ``se``,
+      and ``beyond_2se``, whether the mean is more than two of its
+      standard errors from zero.
+  """
+  s1, s4d = _s4d_parts(collected)
+  cells = _s4d_cells(s1, s4d)
+  out: dict[str, pd.DataFrame] = {"s4d_reps": s4d_replicates(cells)}
+  if cells.empty:
+    return out
+  differ = cells[cells["seeds_agree"].eq(False)]
+  if not differ.empty:
+    raise ValueError(
+      "S4-d's cells must draw with their S1 cell's seeds; "
+      f"{len(differ)} do not: {sorted(differ['cell'])}. Run S4-d from "
+      "configs/study_s4d.toml with S1's base seed"
+    )
+  lacking = cells[~cells["held"]]
+  if not lacking.empty and not partial_s1:
+    raise ValueError(
+      "S4-d must pair every replicate with S1's cell of the same replicate; "
+      f"S1 lacks {len(lacking)}: {sorted(lacking['cell'])}. Summarize once "
+      "S1 holds them, or pass --allow-partial-s1 to pair the replicates "
+      "both hold, named in s4d_reps.csv"
+    )
+  if not lacking.empty:
+    logger.warning(
+      "S4-d: S1 lacks %d replicates; each table pairs those both hold",
+      len(lacking),
+    )
+  held = cells[cells["held"]]
+  mine = full_scores(s4d.tables.get("scores", pd.DataFrame()))
+  theirs = full_scores(s1.tables.get("scores", pd.DataFrame()))
+  if mine.empty or theirs.empty or held.empty:
+    return out
+  unit = ["d", "n", "backend", "rep", "metric"]
+  frames = []
+  for part, scores, cell in (("s4d", mine, "cell"), ("s1", theirs, "s1_cell")):
+    keep = scores[scores["cell"].isin(set(held[cell]))]
+    frames.append(keep[[*unit, "arm", "value"]].assign(part=part))
+  long = pd.concat(frames, ignore_index=True)
+  wide = long.pivot_table(
+    index=[*unit, "arm"], columns="part", values="value", aggfunc="first"
+  )
+  if not {"s4d", "s1"} <= set(wide.columns):
+    return out
+  both = wide.dropna().reset_index()
+  if both.empty:
+    return out
+  levels = both.melt(
+    id_vars=[*unit, "arm"], value_vars=["s4d", "s1"], var_name="part"
+  )
+  out["table_s4d_arms"] = describe(
+    levels, ("d", "n", "backend", "metric", "part", "arm")
+  )
+  arms = sorted(set(both["arm"]), key=_s4d_order)
+  per_part = {
+    part: both.pivot_table(
+      index=unit, columns="arm", values=part, aggfunc="first"
+    )
+    for part in ("s4d", "s1")
+  }
+  rows = []
+  for i, first in enumerate(arms):
+    for second in arms[i + 1 :]:
+      gain = {
+        part: frame[second] - frame[first] for part, frame in per_part.items()
+      }
+      gain["s1 - s4d"] = gain["s1"] - gain["s4d"]
+      for quantity, values in gain.items():
+        rows.append(
+          values.dropna()
+          .rename("value")
+          .reset_index()
+          .assign(comparison=f"{second} - {first}", quantity=quantity)
+        )
+  table = describe(
+    pd.concat(rows, ignore_index=True),
+    ("d", "n", "backend", "metric", "comparison", "quantity"),
+  )
+  table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
+  out["table_s4d"] = table
+  return out
 
 
 #: The quantities of S4's recal table: the arm, then each paired difference

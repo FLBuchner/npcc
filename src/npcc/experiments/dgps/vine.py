@@ -18,6 +18,12 @@ edge in tree ``l >= 2`` has ``s = (1 - lambda) s_x + lambda ubar_e``, where
 ``ubar_e`` is the mean of its conditioning variables' original-scale values
 ``u_{D_e}`` and ``lambda`` is ``conditioning_weight`` (``1/2``). At
 ``lambda = 0`` it is the simplified vine exactly, from the same draws.
+
+**Constant dependence.** With ``constant_dependence`` every edge's shape is
+the constant one, ``r(s) = 1/2``, so no pair copula depends on ``x``. The
+shapes are still drawn and then replaced, so the truth shares every other
+draw -- margins, structure, families, rotations -- with the one drawn from
+the same seed without it.
 """
 
 from __future__ import annotations
@@ -237,6 +243,7 @@ def draw_vine_dgp(
   location_slope_max: float = 2.0,
   log_scale_slope_max: float = 1.0,
   noises: tuple[str, ...] = NOISES,
+  constant_dependence: bool = False,
 ) -> VineDGP:
   """Draw one vine truth, simplified unless ``conditioning_weight > 0``.
 
@@ -244,7 +251,8 @@ def draw_vine_dgp(
   margins (:func:`~.margins.draw_margins`), a structure seed, then per tree
   the edges' family, rotation and shape indices. The simplified and the
   non-simplified vine drawn with one seed therefore share every draw and
-  differ only in ``lambda``.
+  differ only in ``lambda``, and the truth drawn with
+  ``constant_dependence`` shares them with the one drawn without it.
 
   Parameters
   ----------
@@ -268,6 +276,9 @@ def draw_vine_dgp(
       The margins' slope bounds.
   noises : tuple of str, default NOISES
       The margins' error laws, cycled.
+  constant_dependence : bool, default False
+      Whether every edge's shape is replaced, once drawn, by the constant
+      one, so that no pair copula depends on ``x``.
 
   Returns
   -------
@@ -303,10 +314,15 @@ def draw_vine_dgp(
     fam = rng.integers(len(families), size=k)
     rot = rng.integers(len(rotations), size=k)
     shp = rng.integers(len(shapes), size=k)
+    # The shapes are drawn whatever the flag says, so that every later draw
+    # stays where it is without it.
+    drawn = [shapes[int(g)] for g in shp]
+    if constant_dependence:
+      drawn = ["constant"] * k
     edges.append(
       tuple(
-        VineEdge(families[int(f)], rotations[int(r)], shapes[int(g)])
-        for f, r, g in zip(fam, rot, shp, strict=True)
+        VineEdge(families[int(f)], rotations[int(r)], g)
+        for f, r, g in zip(fam, rot, drawn, strict=True)
       )
     )
   return VineDGP(

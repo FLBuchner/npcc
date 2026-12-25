@@ -765,7 +765,7 @@ def cell_seeds(
       ``truth``, ``series`` and ``torch``, since its training and test parts
       are one simulated path, drawn from one seed.
   """
-  axes = (cell.dgp.key, cell.d, cell.rep)
+  axes = (cell.dgp.seed_key, cell.d, cell.rep)
   # The truth's digest names the cell, not its randomness: seeds come from
   # the axes alone.
   key = replace(cell, truth=None).key
@@ -813,7 +813,7 @@ def member_seed(
       members would be given.
   """
   drawn = "vine" if decomposition == "svine" else decomposition
-  axes = (cell.dgp.key, cell.d, cell.rep, drawn)
+  axes = (cell.dgp.seed_key, cell.d, cell.rep, drawn)
   return _seed(base_seed, config, "members", *axes)
 
 
@@ -1941,7 +1941,9 @@ def score_cell(
   with fitted.timer.step("score"):
     scores = _score_rows(fitted, config)
   if config.sample_draws:
-    seed = _seed(base_seed, config, "draws", cell.dgp.key, cell.d, cell.rep)
+    seed = _seed(
+      base_seed, config, "draws", cell.dgp.seed_key, cell.d, cell.rep
+    )
     _time_sampling(fitted, config.sample_draws, seed)
   cells = [
     {

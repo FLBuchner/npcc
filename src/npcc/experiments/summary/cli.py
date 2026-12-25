@@ -47,6 +47,7 @@ from npcc.experiments.summary.simulation import (
   s2_tables,
   s3_tables,
   s4_tables,
+  s4d_tables,
   s5_tables,
 )
 
@@ -60,6 +61,7 @@ BUILDERS: dict[str, Callable[[Collected], dict[str, pd.DataFrame]]] = {
   "s2": s2_tables,
   "s3": s3_tables,
   "s4": s4_tables,
+  "s4d": s4d_tables,
   "s5": s5_tables,
   "a1": a1_tables,
 }
@@ -312,9 +314,9 @@ def main(argv: list[str] | None = None) -> int:
     "--allow-partial-s1",
     action="store_true",
     help=(
-      "s4 only: where S1 lacks replicates an S4 part ran, pair the "
-      "replicates both hold, named in s4_reps.csv and the manifest, "
-      "instead of refusing."
+      "s4 and s4d only: where S1 lacks replicates an S4 part ran, pair "
+      "the replicates both hold, named in s4_reps.csv (s4d_reps.csv) and "
+      "the manifest, instead of refusing."
     ),
   )
   parser.add_argument(
@@ -415,13 +417,15 @@ def main(argv: list[str] | None = None) -> int:
       )
       return 1
     return 0
-  if args.allow_partial_s1 and args.study != "s4":
-    parser.error("--allow-partial-s1 is for s4 alone")
+  if args.allow_partial_s1 and args.study not in ("s4", "s4d"):
+    parser.error("--allow-partial-s1 is for s4 and s4d alone")
   if args.accept_refits and args.study != "s1":
     parser.error("--accept-refit is for s1 alone")
   try:
     if args.study == "s4":
       tables = s4_tables(collected, partial_s1=args.allow_partial_s1)
+    elif args.study == "s4d":
+      tables = s4d_tables(collected, partial_s1=args.allow_partial_s1)
     elif args.study == "s1":
       tables = s1_tables(collected, accept_refits=args.accept_refits)
     else:
@@ -494,6 +498,14 @@ def main(argv: list[str] | None = None) -> int:
         "s4_reps": tables["s4_reps"].to_dict(orient="records"),
       }
       if "s4_reps" in tables
+      else {}
+    ),
+    **(
+      {
+        "allow_partial_s1": args.allow_partial_s1,
+        "s4d_reps": tables["s4d_reps"].to_dict(orient="records"),
+      }
+      if "s4d_reps" in tables
       else {}
     ),
     "tables": sorted(tables),

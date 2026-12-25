@@ -574,6 +574,7 @@ def test_the_tll_reference_is_an_arm_not_a_cell(
       "s4_pit",
       "s4_pit5",
       "s4_svine",
+      "s4d",
       "s5",
     )
   ],
