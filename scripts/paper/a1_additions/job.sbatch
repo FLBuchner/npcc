@@ -10,7 +10,7 @@
 #SBATCH --partition=shared-cpu
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=32G
-#SBATCH --time=04:00:00
+#SBATCH --time=06:00:00
 #SBATCH --output=%x-%j.out
 set -euo pipefail
 SRC=${1:?the unpacked source}
