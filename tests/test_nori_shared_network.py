@@ -15,6 +15,7 @@ import threading
 import time
 import weakref
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pytest
@@ -70,7 +71,8 @@ class _FakePredictor:
   ) -> torch.Tensor:
     del x_train, y_train, return_distribution
     taus = (torch.arange(99, dtype=torch.float64) + 1.0) / 100.0
-    return torch.special.ndtri(taus).expand(x_test.shape[0], -1)
+    bank = cast("torch.Tensor", torch.special.ndtri(taus))
+    return bank.expand(x_test.shape[0], -1)
 
 
 @pytest.fixture
@@ -114,9 +116,23 @@ def downloads(
   calls: list[dict[str, object]] = []
   lookup = adapter.hf_hub_download
 
-  def recorded(**kwargs: object) -> str:
-    calls.append(kwargs)
-    return lookup(**kwargs)
+  def recorded(
+    *, repo_id: str, filename: str, revision: str, local_files_only: bool
+  ) -> str:
+    calls.append(
+      {
+        "repo_id": repo_id,
+        "filename": filename,
+        "revision": revision,
+        "local_files_only": local_files_only,
+      }
+    )
+    return lookup(
+      repo_id=repo_id,
+      filename=filename,
+      revision=revision,
+      local_files_only=local_files_only,
+    )
 
   monkeypatch.setattr(adapter, "hf_hub_download", recorded)
   return calls
@@ -156,7 +172,9 @@ def _predicted(**settings: object) -> SharedNoriRegressor:
 
 
 def _module(regressor: SharedNoriRegressor) -> torch.nn.Module:
-  return regressor._get_predictor().model
+  model = regressor._get_predictor().model
+  assert model is not None
+  return model
 
 
 def test_the_revision_is_the_one_the_study_names() -> None:
@@ -240,8 +258,7 @@ def test_a_missing_checkpoint_says_how_to_download_it(
   assert "NoriBackend's checkpoint must be in the Hugging Face cache" in message
   assert str(hub_cache) in message
   assert (
-    f"hf download Synthefy/Nori nori.pt --revision {_STUDY_REVISION}"
-    in message
+    f"hf download Synthefy/Nori nori.pt --revision {_STUDY_REVISION}" in message
   )
   assert no_network == []
 
@@ -406,7 +423,9 @@ def test_the_predictor_is_built_as_nori_builds_it(
     # The pipelines' steps print with their addresses; they are built from
     # the inference config and the seeds, which are compared, so their
     # classes are what is left to compare.
-    steps = [[type(s).__name__ for s in p] for p in built["preprocess_pipelines"]]
+    steps = [
+      [type(s).__name__ for s in p] for p in built["preprocess_pipelines"]
+    ]
     skip = {"model", "preprocess_pipelines"}
     return {"steps": steps} | {k: v for k, v in built.items() if k not in skip}
 

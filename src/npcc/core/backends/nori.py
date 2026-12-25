@@ -49,7 +49,7 @@ import threading
 import weakref
 from contextlib import nullcontext
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Self, cast
 
 import numpy as np
 import torch
@@ -299,7 +299,7 @@ class SharedNoriRegressor(NoriRegressor):
         bar_point_estimator=self.bar_point_estimator,
         discrete_y_snap_max_unique=self.discrete_y_snap_max_unique,
       )
-    return self._predictor
+    return cast("NoriPredictor", self._predictor)
 
   def _passes(self) -> AbstractContextManager[object]:
     """The lock of the shared network, or none for weights of its own."""
