@@ -820,7 +820,20 @@ under recalibrated independence) and the `recal` arm also gets
 `constant-recal-vine` and `constant-recal-gaussian`, whose density is
 recal's times `c(V)`. The arms are `constant-*` (decomposition
 `constant`); `constant.json` lists the cells written, those left out and
-the criterion.
+the criterion. `--pseudo-obs ROOT` reads each cell's transforms from the
+root `npcc-summary --pseudo-obs` wrote (and leaves out a cell it lacks, or
+one written from another run folder); `--d` keeps some dimensions.
+
+The jobs, in `scripts/paper/constant_copulas/`:
+- `baobab.sbatch SRC OUT COMMIT`: S1 at d = 5 and 10, then S2, from
+  `$R/pseudo-obs-20261225/{s1,s2}`, with the summaries' `--in`,
+  `--supersede` and `--adopt` (shared-cpu, 16 CPUs, 32 GB). vm2's cells,
+  whose transforms stayed on vm2, are left out and listed in
+  `OUT/s1/constant.json`.
+- `s1_vm2.sh OUT EXCLUDED`: vm2's S1 cells on vm2, inside the agents'
+  slice, with the true transforms drawn again from
+  `configs/study_s1_tabpfn_nori.toml`. `EXCLUDED` lists the keys Baobab
+  covers (its `written`, and `$R/s1-vm2moved-nori-d10`'s cells).
 
 **A1.** `npcc-application constant` adds the constant copulas to the
 finished cells, from `predictions.npz` and `draws.npz`, writing only into

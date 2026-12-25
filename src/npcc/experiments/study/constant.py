@@ -769,6 +769,7 @@ def add_constant(
   cells: Sequence[str] | None = None,
   workers: int = 1,
   pseudo_obs: Path | None = None,
+  dims: Sequence[int] | None = None,
 ) -> dict[str, object]:
   """Add the constant copulas to the finished cells a summary would read.
 
@@ -804,6 +805,8 @@ def add_constant(
       :data:`PSEUDO_OBS`, which must have been written from the same run
       folder. A cell without one there -- unstored, or failed its check --
       is left out.
+  dims : sequence of int, optional
+      The dimensions ``d`` whose cells to write; every one by default.
 
   Returns
   -------
@@ -834,6 +837,9 @@ def add_constant(
   sources = collected.sources
   if cells is not None:
     sources = sources[sources["cell"].isin(list(cells))]
+  if dims is not None:
+    wanted = "|".join(f"__d{int(d)}__" for d in dims)
+    sources = sources[sources["cell"].astype(str).str.contains(wanted)]
   if out is not None:
     resolved = out.resolve()
     for root in dirs:
@@ -989,6 +995,9 @@ def main(argv: list[str] | None = None) -> int:
     ),
   )
   parser.add_argument("--cells", nargs="+", default=None, help="Cell keys.")
+  parser.add_argument(
+    "--d", dest="dims", nargs="+", type=int, default=None, help="Dimensions."
+  )
   parser.add_argument("--workers", type=int, default=1)
   parser.add_argument(
     "--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING"]
@@ -1016,6 +1025,7 @@ def main(argv: list[str] | None = None) -> int:
     cells=args.cells,
     workers=args.workers,
     pseudo_obs=args.pseudo_obs,
+    dims=args.dims,
   )
   logger.info("constant copulas added to %s", result["written"])
   if args.out is not None:

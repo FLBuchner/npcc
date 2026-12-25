@@ -519,3 +519,25 @@ def test_the_entry_point_reads_the_written_pseudo_observations(
       )
       assert result["written"] == []
       assert "was written from" in str(result["left_out"])
+
+
+def test_the_entry_point_writes_only_the_dimensions_asked(
+  tmp_path: Path,
+) -> None:
+  """``--d`` must keep the cells of the dimensions given and no other.
+
+  The first read wants S1 at d <= 10 before the d = 20 cells; a filter that
+  matched a key's other numbers (``n500``, a replicate) would write cells of
+  any dimension.
+  """
+  run = tmp_path / "run"
+  key, _ = _cell(run, true=True)
+  assert "__d3__" in key
+  kept = study_constant.add_constant(
+    [run], "parquet", criterion="aic", out=tmp_path / "d3", dims=[3]
+  )
+  assert kept["written"] == [key]
+  none = study_constant.add_constant(
+    [run], "parquet", criterion="aic", out=tmp_path / "d5", dims=[5, 50]
+  )
+  assert none["written"] == []
