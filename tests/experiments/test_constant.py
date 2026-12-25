@@ -473,3 +473,49 @@ def test_the_entry_point_writes_a_new_folder_and_leaves_the_run(
   assert record["criterion"] == "bic"
   assert record["written"] == [key]
   assert study_constant.main(argv) == 1
+
+
+def test_the_entry_point_reads_the_written_pseudo_observations(
+  tmp_path: Path,
+) -> None:
+  """``--pseudo-obs`` must read each cell's file from its run, or leave it out.
+
+  The summary writes the transforms into a root of its own, from the copy
+  of each cell it reports; a file written from another run's copy would fit
+  the constant copulas on transforms the cell's scores were not computed
+  from.
+  """
+  run = tmp_path / "run"
+  key, data = _cell(run, true=True)
+  inside = run / "cells" / key / study_constant.PSEUDO_OBS
+  root = tmp_path / "pseudo"
+  (root / "cells" / key).mkdir(parents=True)
+  for name, source in (("good", run), ("other", tmp_path / "elsewhere")):
+    arrays: dict[str, np.ndarray] = {
+      "train": data["train"],
+      "test": data["test"],
+      "test_true": data["test_true"],
+      "meta": np.array(json.dumps({"source_dir": str(source)})),
+    }
+    np.savez(
+      root / "cells" / key / study_constant.PSEUDO_OBS,
+      allow_pickle=False,
+      **arrays,
+    )
+    if name == "good":
+      inside.unlink()
+      result = study_constant.add_constant(
+        [run], "parquet", criterion="aic", out=tmp_path / name, pseudo_obs=root
+      )
+      assert result["written"] == [key]
+      arms = pd.read_parquet(tmp_path / name / "cells" / key / "arms.parquet")
+      settings = arms.loc[arms["decomposition"] == "constant", "settings"]
+      assert {json.loads(t)["transforms"] for t in settings} == {
+        study_constant.PSEUDO_OBS
+      }
+    else:
+      result = study_constant.add_constant(
+        [run], "parquet", criterion="aic", out=tmp_path / name, pseudo_obs=root
+      )
+      assert result["written"] == []
+      assert "was written from" in str(result["left_out"])

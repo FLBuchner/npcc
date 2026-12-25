@@ -13,7 +13,10 @@ selection criterion is
 :data:`~npcc.experiments.constant.SELECTION_CRITERION`; ``--criterion
 none`` fits the Gaussian copula and the TLL vine alone.
 
-**Inputs, per cell** (:func:`cell_transforms`). The training rows and the
+**Inputs, per cell** (:func:`cell_transforms`). With ``--pseudo-obs
+ROOT``, each cell's :data:`PSEUDO_OBS` is read from the root
+``npcc-summary --pseudo-obs`` wrote it into, which must name the same run
+folder; otherwise from the cell itself. The training rows and the
 margins' test transforms come from :data:`PSEUDO_OBS` where the cell holds
 it (``train``, ``test`` and, where known, ``test_true``), and otherwise
 from the runner's ``copula_data.npz``: ``u``, every row in S1 and S2 (the
@@ -494,6 +497,7 @@ def cell_rows(
   *,
   criterion: str | None,
   truth: Callable[[], tuple[np.ndarray, np.ndarray]] | None = None,
+  transforms: Path | None = None,
 ) -> dict[str, pd.DataFrame]:
   """The constant copulas' rows of one finished cell, for every table.
 
@@ -511,6 +515,10 @@ def cell_rows(
       Draws the cell's true test transforms and the truth's copula log
       densities there (:func:`true_design`), where the cell stored no
       ``test_true``. ``None``: such a cell gets the joint divergence alone.
+  transforms : pathlib.Path, optional
+      The cell's :data:`PSEUDO_OBS` where it is written elsewhere, as
+      ``npcc-summary --pseudo-obs`` writes it; by default the cell's own
+      files (:func:`cell_transforms`).
 
   Returns
   -------
@@ -524,7 +532,11 @@ def cell_rows(
       If an input is missing or does not match the cell's tables.
   """
   key = cell_dir.name
-  stored = cell_transforms(cell_dir)
+  stored = (
+    cell_transforms(cell_dir)
+    if transforms is None
+    else read_transforms(transforms)
+  )
   points = read_table(cell_dir / "points", fmt).sort_values("test_index")
   scores = read_table(cell_dir / "scores", fmt)
   n, d = stored.test.shape
@@ -708,6 +720,7 @@ class _Job:
   config: StudyConfig | None
   cell: Cell | None
   base_seed: int | None
+  transforms: Path | None
 
 
 def _run(job: _Job) -> str:
@@ -721,7 +734,13 @@ def _run(job: _Job) -> str:
     def truth() -> tuple[np.ndarray, np.ndarray]:
       return true_design(study, at, base)
 
-  new = cell_rows(job.source, job.fmt, criterion=job.criterion, truth=truth)
+  new = cell_rows(
+    job.source,
+    job.fmt,
+    criterion=job.criterion,
+    truth=truth,
+    transforms=job.transforms,
+  )
   if job.dest != job.source:
     if job.dest.exists():
       shutil.rmtree(job.dest)
@@ -749,6 +768,7 @@ def add_constant(
   base_seed: int | None = None,
   cells: Sequence[str] | None = None,
   workers: int = 1,
+  pseudo_obs: Path | None = None,
 ) -> dict[str, object]:
   """Add the constant copulas to the finished cells a summary would read.
 
@@ -778,6 +798,12 @@ def add_constant(
       The keys to write; every cell read by default.
   workers : int, default=1
       Cells computed at once, one process each.
+  pseudo_obs : pathlib.Path, optional
+      The root ``npcc-summary --pseudo-obs`` wrote: each cell's
+      transforms are read from ``<root>[/<part>]/cells/<key>/``
+      :data:`PSEUDO_OBS`, which must have been written from the same run
+      folder. A cell without one there -- unstored, or failed its check --
+      is left out.
 
   Returns
   -------
@@ -830,14 +856,26 @@ def add_constant(
         index.setdefault(cell.key, (config, cell))
   jobs: list[_Job] = []
   left_out: dict[str, str] = {}
-  for key, source in zip(sources["cell"], sources["source"], strict=True):
+  for key, part, source in sources[["cell", "part", "source"]].itertuples(
+    index=False
+  ):
     cell_dir = Path(str(source)) / "cells" / str(key)
-    if not any((cell_dir / f).is_file() for f in (PSEUDO_OBS, COPULA_DATA)):
+    transforms = None
+    if pseudo_obs is not None:
+      base = pseudo_obs / str(part) if str(part) else pseudo_obs
+      transforms = base / "cells" / str(key) / PSEUDO_OBS
+      reason = _pseudo_obs_refusal(transforms, Path(str(source)))
+      if reason is not None:
+        left_out[str(key)] = reason
+        continue
+    elif not any((cell_dir / f).is_file() for f in (PSEUDO_OBS, COPULA_DATA)):
       left_out[str(key)] = f"neither {PSEUDO_OBS} nor {COPULA_DATA}"
       continue
     config, cell = index.get(str(key), (None, None))
     dest = cell_dir if out is None else out / "cells" / str(key)
-    jobs.append(_Job(cell_dir, dest, fmt, criterion, config, cell, base_seed))
+    jobs.append(
+      _Job(cell_dir, dest, fmt, criterion, config, cell, base_seed, transforms)
+    )
   for key, reason in left_out.items():
     logger.warning("cell %s left out: %s", key, reason)
   if workers <= 1:
@@ -846,6 +884,18 @@ def add_constant(
     with ProcessPoolExecutor(workers) as pool:
       written = list(pool.map(_run, jobs))
   return {"written": written, "left_out": left_out, "criterion": criterion}
+
+
+def _pseudo_obs_refusal(path: Path, source: Path) -> str | None:
+  """Why a cell's written pseudo-observations cannot be read, if they cannot."""
+  if not path.is_file():
+    return f"no {path} (unstored, or failed its check)"
+  with np.load(path, allow_pickle=False) as stored:
+    meta = json.loads(str(stored["meta"])) if "meta" in stored.files else {}
+  written = meta.get("source_dir")
+  if written is None or Path(str(written)).resolve() != source.resolve():
+    return f"{path} was written from {written}, not from {source}"
+  return None
 
 
 def _criterion(text: str) -> str | None:
@@ -928,6 +978,16 @@ def main(argv: list[str] | None = None) -> int:
     help="A study TOML, to draw the true test transforms again; repeatable.",
   )
   parser.add_argument("--base-seed", type=int, default=None)
+  parser.add_argument(
+    "--pseudo-obs",
+    type=Path,
+    default=None,
+    metavar="ROOT",
+    help=(
+      "The root npcc-summary --pseudo-obs wrote; each cell's transforms are "
+      "read from it, and a cell it lacks is left out."
+    ),
+  )
   parser.add_argument("--cells", nargs="+", default=None, help="Cell keys.")
   parser.add_argument("--workers", type=int, default=1)
   parser.add_argument(
@@ -955,6 +1015,7 @@ def main(argv: list[str] | None = None) -> int:
     base_seed=args.base_seed,
     cells=args.cells,
     workers=args.workers,
+    pseudo_obs=args.pseudo_obs,
   )
   logger.info("constant copulas added to %s", result["written"])
   if args.out is not None:
