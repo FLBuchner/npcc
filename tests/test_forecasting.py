@@ -618,7 +618,9 @@ def test_one_direction_density_of_a_series_is_normalized() -> None:
   axis = -limit + step * (torch.arange(m, dtype=torch.float64) + 0.5)
   z = torch.cartesian_prod(axis, axis, axis)
   log_weight = (
-    -0.5 * (z * z).sum(dim=1) - 1.5 * math.log(2.0 * math.pi) + 3 * math.log(step)
+    -0.5 * (z * z).sum(dim=1)
+    - 1.5 * math.log(2.0 * math.pi)
+    + 3 * math.log(step)
   )
   at = [rows[1]] * z.shape[0]
   with forecast_at(at):
