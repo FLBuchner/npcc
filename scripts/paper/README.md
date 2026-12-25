@@ -236,6 +236,22 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   as independent, `dgps` naming them and `dgps_left_out` the DGPs with no
   entry that passes. `metric = kl` is the joint KL, `copula_kl` the same
   at the true PITs.
+- **Without the clipped points** (supplement, added after the first S1
+  read): `table_s1_unclipped.csv` repeats every paired comparison of the
+  joint KL above (`table_s1b`, its two mass-corrected versions, the
+  one-direction tables, `table_s1c` and `table_s1c_gain`), and names the
+  table each row repeats in `table`. It leaves out each cell's test points
+  that have a fitted PIT outside [1e-6, 1 − 1e-6] in any coordinate,
+  where every copula clamps its arguments. Every arm of the cell (chain,
+  averaged and one-direction vine, constant copulas, independence) drops
+  the same points. A corrected row keeps each density's mass, which
+  depends on no test point. The fitted PITs are the `points` tables'
+  `u_<j>`; a cell without them has no row. The main tables keep every
+  point. `s1_clip_share.csv`, per d and learner: the share of test points
+  outside the interval, at the fitted PITs (`share_fitted`) and at the
+  true ones (`share_true`). The true share counts only the cells whose
+  `arms` rows carry `clipped_true`, as the constant copulas' pass writes
+  them (`true_cells` of `cells`), and is blank where no cell does.
 
 ## S2, unconditional (supplement)
 
@@ -256,6 +272,9 @@ npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
   per backend, `vine-tll` on each backend's transforms, independence) by
   DGP x n, with `diff_mean` and `diff_se` against the TLL vine on the same
   backend's transforms; `chain_vine*.csv` and `mass.csv` as above.
+- **Without the clipped points**: `table_s2_unclipped.csv` and
+  `s2_clip_share.csv`, as in S1. The comparisons are Table S2's paired
+  columns and the chain less vine tables.
 
 ## Pseudo-observations for the constant copulas (S1, S2)
 

@@ -40,8 +40,11 @@ from npcc.experiments._study import read_table
 from npcc.experiments.study.compare import member_agreement
 from npcc.experiments.summary.collect import (
   ADOPTABLE,
+  CLIP_EPS,
   Collected,
+  clipped_points,
   pointwise_masses,
+  unclipped_divergences,
 )
 
 logger = logging.getLogger(__name__)
@@ -61,6 +64,7 @@ __all__ = [
   "S4_PARTS",
   "against",
   "cell_costs",
+  "clip_share",
   "describe",
   "full_scores",
   "mass_reporting",
@@ -75,6 +79,7 @@ __all__ = [
   "s4d_replicates",
   "s4d_tables",
   "s5_tables",
+  "unclipped_scores",
 ]
 
 INDEPENDENCE = "independence"
@@ -455,7 +460,9 @@ def mass_tables(
   -------
   dict of str to pandas.DataFrame
       ``mass_units``: per replicate, arm and member (or ``"mixture"``),
-      :func:`~npcc.experiments.summary.collect.pointwise_masses`' row.
+      :func:`~npcc.experiments.summary.collect.pointwise_masses`' row,
+      with ``cv_estimable`` and ``control_ok``, whether its control passes
+      the ESS rule.
       ``mass``: per cell, arm and member, ``units``, ``estimable`` (how many
       pass the ESS rule), ``cv_estimable`` (how many pass it with their
       control, the cell's chain mixture on the same copula backend, also
@@ -513,7 +520,28 @@ def mass_tables(
   floor = MIN_REPORTED_SHARE * table["units"]
   table.loc[table["estimable"] < floor, ["mean", "se"]] = math.nan
   table.loc[table["cv_estimable"] < floor, ["mean_cv", "se_cv"]] = math.nan
-  mixture = units[units["member"] == "mixture"]
+  units = units.drop(columns=["ok_mass", "ok_mass_cv"])
+  return {
+    "mass_units": units,
+    "mass": table,
+    "mass_side": _mass_side(table),
+    **_corrections(scores, units),
+  }
+
+
+def _corrections(
+  scores: pd.DataFrame, units: pd.DataFrame
+) -> dict[str, pd.DataFrame]:
+  """``scores`` on the densities renormalized by each mass.
+
+  ``units`` is :func:`mass_tables`' ``mass_units``; the returned
+  ``corrected`` and ``corrected_cv`` are as there. The mass is the
+  density's, whatever test points ``scores`` averages over.
+  """
+  mixture = units[units["member"] == "mixture"].assign(
+    ok_mass=lambda f: f["mass"].where(f["estimable"]),
+    ok_mass_cv=lambda f: f["mass_cv"].where(f["cv_estimable"]),
+  )
   on = ["cell", "decomposition", "copula_backend"]
   plain = scores.merge(mixture[[*on, "ok_mass"]], on=on, how="inner")
   onedir = _onedir(plain["decomposition"])
@@ -531,9 +559,6 @@ def mass_tables(
   factor = controlled["ok_mass_cv"].where(~normalized[keep], 1.0)
   controlled["value"] = controlled["value"] + np.log(factor)
   return {
-    "mass_units": units.drop(columns=["ok_mass", "ok_mass_cv", "control_ok"]),
-    "mass": table,
-    "mass_side": _mass_side(table),
     "corrected": cast("pd.DataFrame", plain.drop(columns="ok_mass")),
     "corrected_cv": cast(
       "pd.DataFrame", controlled.drop(columns=["ok_mass_cv", "control_ok"])
@@ -790,13 +815,18 @@ def s1_tables(
       ``refit_failed``. ``table_s1_onedir_cv`` and
       ``table_s1_onedir_cv_pooled``: the corrected comparison by entry and
       pooled by backend and ``d``, see :func:`onedir_cv_tables`.
+      ``table_s1_unclipped``: every comparison above of the joint
+      divergence again, without each cell's test points that have a
+      fitted transform outside ``[CLIP_EPS, 1 - CLIP_EPS]``, the same
+      points for every arm (:func:`unclipped_scores`), its rows under
+      ``table``, the table they repeat. ``s1_clip_share``: the share of
+      those points, fitted and true, by ``d`` and margin backend
+      (:func:`clip_share`).
   """
   scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
   if scores.empty:
     return {}
   out = {"figure_s1a": _with_bounds(describe(scores, _ARM_BY))}
-  by_s1b = ("dgp", "d", "n", "backend", "copula_backend", "metric")
-  out["table_s1b"] = describe(_chain_minus_vine(scores), by_s1b, "diff")
   masses = mass_tables(collected, scores)
   if masses:
     out["figure_s1a"] = _with_mass_columns(out["figure_s1a"], masses, _ARM_BY)
@@ -804,12 +834,37 @@ def s1_tables(
     out["mass_units"] = masses["mass_units"]
     out["mass_side"] = masses["mass_side"]
     out["mass_reporting"] = mass_reporting(masses["mass"])
+  arms = collected.tables.get("arms", pd.DataFrame())
+  failed = _failed_refits(arms, accept_refits)
+  out.update(_s1_comparisons(scores, masses, failed))
+  out.update(_unclipped("s1", collected, scores, masses, failed))
+  out["s1_copula_per_term"] = _copula_per_term(out["figure_s1a"])
+  out["s1_high_d"] = _high_d(out["figure_s1a"], scores)
+  margin = _margin_kl(scores)
+  out["s1_margin_kl"] = pd.concat(
+    [
+      describe(margin, ("dgp", "d", "n", "backend")),
+      pool(margin, ("d", "backend"), "value").assign(dgp="all"),
+    ],
+    ignore_index=True,
+  )
+  return out
+
+
+def _s1_comparisons(
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  failed: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+  """S1's paired comparisons of ``scores``: see :func:`s1_tables`."""
+  out: dict[str, pd.DataFrame] = {}
+  by_s1b = ("dgp", "d", "n", "backend", "copula_backend", "metric")
+  out["table_s1b"] = describe(_chain_minus_vine(scores), by_s1b, "diff")
+  if masses:
     versions = _chain_vine_versions(scores, masses, by_s1b)
     out["table_s1b_mass_corrected"] = versions["corrected"]
     out["table_s1b_mass_cv_corrected"] = versions["corrected_cv"]
   if _onedir(scores["decomposition"]).any():
-    arms = collected.tables.get("arms", pd.DataFrame())
-    failed = _failed_refits(arms, accept_refits)
     out["table_s1b_onedir"] = _s1b_onedir(scores, failed)
     out["table_s1b_onedir_vine"] = _onedir_vine(scores, masses, failed)
     out.update(onedir_cv_tables(scores, masses, failed))
@@ -820,15 +875,158 @@ def s1_tables(
   out["table_s1c_gain"] = _per_dgp_and_all(
     _gain(scores), ("d", "backend", "arm", "metric"), "gain"
   )
-  out["s1_copula_per_term"] = _copula_per_term(out["figure_s1a"])
-  out["s1_high_d"] = _high_d(out["figure_s1a"], scores)
-  margin = _margin_kl(scores)
-  out["s1_margin_kl"] = pd.concat(
-    [
-      describe(margin, ("dgp", "d", "n", "backend")),
-      pool(margin, ("d", "backend"), "value").assign(dgp="all"),
-    ],
-    ignore_index=True,
+  return out
+
+
+def unclipped_scores(
+  collected: Collected, scores: pd.DataFrame
+) -> pd.DataFrame:
+  """The joint divergences of ``scores`` without the clipped test points.
+
+  Parameters
+  ----------
+  collected : Collected
+      The cells, with their ``points`` and ``pointwise`` tables.
+  scores : pandas.DataFrame
+      :func:`full_scores` of the cells.
+
+  Returns
+  -------
+  pandas.DataFrame
+      The ``kl`` rows of ``scores`` whose cell has the transforms in its
+      ``points`` table, ``value`` over the test points with no fitted
+      transform outside ``[CLIP_EPS, 1 - CLIP_EPS]``
+      (:func:`~npcc.experiments.summary.collect.unclipped_divergences`),
+      the same points for every arm of a cell, with ``n_kept`` beside
+      ``n_test`` and ``se`` blank.
+  """
+  kept = unclipped_divergences(collected)
+  if kept.empty or scores.empty:
+    return pd.DataFrame(columns=[*scores.columns, "n_kept"])
+  on = ["cell", "decomposition", "copula_backend"]
+  joint = scores[scores["metric"] == "kl"].drop(columns="value")
+  out = joint.merge(
+    kept[[*on, "n_kept", "value"]], on=on, how="inner", validate="one_to_one"
+  )
+  out["se"] = math.nan
+  return cast("pd.DataFrame", out)
+
+
+def clip_share(
+  collected: Collected, study: str, eps: float = CLIP_EPS
+) -> pd.DataFrame:
+  """The share of test points outside ``[eps, 1 - eps]``, fitted and true.
+
+  Parameters
+  ----------
+  collected : Collected
+      The cells of one study, with their ``points`` tables.
+  study : str
+      The study's name, written in the ``study`` column.
+  eps : float, default=CLIP_EPS
+      As in :func:`~npcc.experiments.summary.collect.clipped_points`.
+
+  Returns
+  -------
+  pandas.DataFrame
+      Per ``d`` and margin backend: ``cells``, ``points``,
+      ``clipped_fitted`` and ``share_fitted``, at the margins'
+      transforms (the ``points`` tables' ``u_<j>``); ``true_cells``,
+      ``true_points``, ``clipped_true`` and ``share_true``, at the true
+      transforms, over the cells whose ``arms`` rows count them
+      (``clipped_true``, written by the constant copulas' pass at
+      ``CLIP_EPS``), blank without one.
+  """
+  by = ["study", "d", "backend"]
+  columns = [
+    *by,
+    "cells",
+    "points",
+    "clipped_fitted",
+    "share_fitted",
+    "true_cells",
+    "true_points",
+    "clipped_true",
+    "share_true",
+  ]
+  counts = clipped_points(collected, eps)
+  cells = collected.tables.get("cells", pd.DataFrame())
+  if counts.empty or cells.empty:
+    return pd.DataFrame(columns=columns)
+  frame = counts.merge(
+    cells[["cell", "d", "backend"]].drop_duplicates("cell"),
+    on="cell",
+    how="inner",
+  )
+  arms = collected.tables.get("arms", pd.DataFrame())
+  true = pd.Series(math.nan, index=frame.index)
+  if "clipped_true" in arms.columns:
+    counted = arms.dropna(subset=["clipped_true"])
+    per_cell = counted.groupby("cell")["clipped_true"].max()
+    true = frame["cell"].map(per_cell).astype(float)
+  frame = frame.assign(
+    study=study,
+    clipped_true=true,
+    true_points=frame["n_test"].where(true.notna()),
+  )
+  table = cast(
+    "pd.DataFrame",
+    frame.groupby(by, as_index=False, sort=True).agg(
+      cells=("cell", "size"),
+      points=("n_test", "sum"),
+      clipped_fitted=("clipped_fitted", "sum"),
+      true_cells=("clipped_true", "count"),
+      true_points=("true_points", "sum"),
+      clipped_true=("clipped_true", "sum"),
+    ),
+  )
+  table["share_fitted"] = table["clipped_fitted"] / table["points"]
+  known = table["true_cells"] > 0
+  table["share_true"] = (table["clipped_true"] / table["true_points"]).where(
+    known
+  )
+  table.loc[~known, ["true_points", "clipped_true"]] = math.nan
+  return cast("pd.DataFrame", table[columns])
+
+
+def _unclipped(
+  study: str,
+  collected: Collected,
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  failed: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+  """The sensitivity check without the clipped points, and the clip share.
+
+  ``table_<study>_unclipped`` holds every paired comparison of the joint
+  divergence that the study's main tables hold, computed again on
+  :func:`unclipped_scores`, its rows under ``table``, the main table they
+  repeat; a mass-corrected comparison keeps each density's mass, which
+  does not depend on the points scored. ``<study>_clip_share`` is
+  :func:`clip_share`. Both are empty without the transforms.
+  """
+  trimmed = unclipped_scores(collected, scores)
+  out = {f"{study}_clip_share": clip_share(collected, study)}
+  if trimmed.empty:
+    out[f"table_{study}_unclipped"] = pd.DataFrame(columns=["table"])
+    return out
+  units = masses.get("mass_units") if masses else None
+  corrected: Mapping[str, pd.DataFrame] = {}
+  if units is not None and not units.empty:
+    corrected = _corrections(trimmed, units)
+  if study == "s1":
+    tables = _s1_comparisons(trimmed, corrected, failed)
+  else:
+    tables = _s2_comparisons(trimmed, corrected)
+  frames = [
+    frame.assign(table=name)
+    for name, frame in tables.items()
+    if not frame.empty
+  ]
+  out[f"table_{study}_unclipped"] = (
+    pd.concat(frames, ignore_index=True)
+    if frames
+    else pd.DataFrame(columns=["table"])
   )
   return out
 
@@ -1213,25 +1411,51 @@ def s2_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       with ``diff_mean`` and ``diff_se``, the arm less the TLL vine fitted
       on the same backend's transforms, paired. ``mass``, ``mass_units``,
       ``chain_vine`` and ``chain_vine_mass_corrected``: as in S1.
+      ``table_s2_unclipped`` and ``s2_clip_share``: as in S1, the
+      comparisons being ``table_s2``'s paired columns and the chain less
+      vine tables.
   """
   scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
   if scores.empty:
     return {}
   by = ("dgp", "d", "n", "backend", "arm", "metric")
   means = describe(scores, by)
+  diffs = _s2_comparisons(scores, {})["table_s2"]
+  keys = _present(means, by)
+  out = {"table_s2": means.merge(diffs, on=keys, how="left")}
+  masses = mass_tables(collected, scores)
+  out.update(_mass_outputs(masses, scores, ("dgp", "d", "n", "backend")))
+  out.update(_unclipped("s2", collected, scores, masses, pd.DataFrame()))
+  return out
+
+
+def _s2_comparisons(
+  scores: pd.DataFrame, masses: Mapping[str, pd.DataFrame]
+) -> dict[str, pd.DataFrame]:
+  """S2's paired comparisons of ``scores``: see :func:`s2_tables`.
+
+  ``table_s2`` holds only the paired columns, each arm less the TLL vine;
+  ``chain_vine`` and its corrected versions are as in :func:`s2_tables`.
+  """
+  by = ("dgp", "d", "n", "backend", "arm", "metric")
   versus = against(
     scores, {"copula_backend": "tll"}, _pairing("backend", "pit_folds")
   )
-  diffs = describe(versus, by, "diff").rename(
-    columns={"units": "pairs", "mean": "diff_mean", "se": "diff_se"}
-  )
-  keys = _present(means, by)
-  out = {"table_s2": means.merge(diffs, on=keys, how="left")}
-  out.update(
-    _mass_outputs(
-      mass_tables(collected, scores), scores, ("dgp", "d", "n", "backend")
+  out = {
+    "table_s2": describe(versus, by, "diff").rename(
+      columns={"units": "pairs", "mean": "diff_mean", "se": "diff_se"}
     )
+  }
+  versions = _chain_vine_versions(
+    scores, masses, ("dgp", "d", "n", "backend", "copula_backend", "metric")
   )
+  out["chain_vine"] = versions["raw"]
+  for name, table in (
+    ("corrected", "chain_vine_mass_corrected"),
+    ("corrected_cv", "chain_vine_mass_cv_corrected"),
+  ):
+    if name in versions:
+      out[table] = versions[name]
   return out
 
 

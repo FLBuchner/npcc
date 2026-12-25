@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -50,16 +51,19 @@ from typing import cast
 import numpy as np
 import pandas as pd
 
+from npcc.core import FitControlsRosenblattBicop
 from npcc.experiments._study import read_table
 
 __all__ = [
   "ADOPTABLE",
   "BASE_ARMS",
+  "CLIP_EPS",
   "MIN_ESS_SHARE",
   "SERIES_SE_LAG",
   "Adopted",
   "Collected",
   "cell_commits",
+  "clipped_points",
   "collect",
   "log_mean_exp",
   "newey_west_se",
@@ -67,6 +71,7 @@ __all__ = [
   "pointwise_masses",
   "pointwise_pairs",
   "series_errors",
+  "unclipped_divergences",
 ]
 
 logger = logging.getLogger(__name__)
@@ -1116,3 +1121,144 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
     estimates = ["mass", "mass_cv", "mass_cv_se"]
     frame[estimates] = frame[estimates].where(frame["estimable"])
   return frame
+
+
+#: How far inside the unit interval a test point's transforms must lie to
+#: count as unclipped: the clamp of the chain's and the vine's pair copulas,
+#: their controls' default, where the constant copulas clamp too. A point
+#: with a coordinate outside ``[CLIP_EPS, 1 - CLIP_EPS]`` is scored at a
+#: moved argument by every copula of its cell.
+CLIP_EPS: float = FitControlsRosenblattBicop.eps
+
+
+def _clipped_fitted(
+  source: Path, key: str, fmt: str, eps: float
+) -> np.ndarray | None:
+  """Whether each test point's fitted transforms leave ``[eps, 1 - eps]``.
+
+  Indexed by ``test_index``, from the ``u_<j>`` columns of the cell's
+  ``points`` table; ``None`` for a cell whose table holds none.
+  """
+  points = read_table(source / "cells" / key / "points", fmt)
+  columns = [c for c in points.columns if re.fullmatch(r"u_\d+", str(c))]
+  if points.empty or not columns:
+    return None
+  u = points[columns].to_numpy(dtype=float)
+  index = points["test_index"].to_numpy(dtype=int)
+  clipped = np.zeros(int(index.max()) + 1, dtype=bool)
+  clipped[index] = ((u < eps) | (u > 1.0 - eps)).any(axis=1)
+  return clipped
+
+
+def clipped_points(collected: Collected, eps: float = CLIP_EPS) -> pd.DataFrame:
+  """Each cell's test points with a fitted transform outside the interval.
+
+  Parameters
+  ----------
+  collected : Collected
+      The cells, whose folders hold their ``points`` tables.
+  eps : float, default=CLIP_EPS
+      A point is clipped where a coordinate of its margins' transform is
+      below ``eps`` or above ``1 - eps``.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per cell (and ``part``) whose ``points`` table holds the
+      transforms (``u_<j>``): ``n_test`` and ``clipped_fitted``, the
+      number of its test points that are clipped.
+  """
+  rows: list[dict[str, object]] = []
+  for key, part, source in collected.sources[
+    ["cell", "part", "source"]
+  ].itertuples(index=False):
+    clipped = _clipped_fitted(Path(str(source)), str(key), collected.fmt, eps)
+    if clipped is None:
+      continue
+    rows.append(
+      {
+        "cell": key,
+        "part": part,
+        "n_test": int(clipped.shape[0]),
+        "clipped_fitted": int(clipped.sum()),
+      }
+    )
+  return pd.DataFrame(
+    rows, columns=["cell", "part", "n_test", "clipped_fitted"]
+  )
+
+
+def unclipped_divergences(
+  collected: Collected, eps: float = CLIP_EPS
+) -> pd.DataFrame:
+  """Each arm's joint divergence without its cell's clipped test points.
+
+  A test point is dropped where its margins' transform has a coordinate
+  outside ``[eps, 1 - eps]`` (:func:`clipped_points`), and the same points
+  are dropped for every arm of the cell, so that two arms stay paired on
+  one design. The divergence is the full mixture's, as the ``scores``
+  table's at its largest ``k`` and ``n_test``: the negated mean of the
+  log-mean-exp of the members' joint log ratios, over the points kept.
+
+  Parameters
+  ----------
+  collected : Collected
+      The cells, whose folders hold their ``points`` and ``pointwise``
+      tables.
+  eps : float, default=CLIP_EPS
+      As in :func:`clipped_points`.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per cell (and ``part``) and arm: ``decomposition``,
+      ``copula_backend``, ``n_test``, ``n_kept`` and ``value``, the joint
+      divergence over the ``n_kept`` points. A cell without the
+      transforms in its ``points`` table, or without a ``pointwise``
+      table, has no row.
+  """
+  columns = [
+    "cell",
+    "part",
+    "decomposition",
+    "copula_backend",
+    "n_test",
+    "n_kept",
+    "value",
+  ]
+  rows: list[dict[str, object]] = []
+  for key, part, source in collected.sources[
+    ["cell", "part", "source"]
+  ].itertuples(index=False):
+    folder = Path(str(source))
+    clipped = _clipped_fitted(folder, str(key), collected.fmt, eps)
+    if clipped is None:
+      continue
+    pointwise = read_table(
+      folder / "cells" / str(key) / "pointwise", collected.fmt
+    )
+    pointwise = collected.select(pointwise, part=part)
+    if pointwise.empty:
+      continue
+    ordered = pointwise.sort_values(["member", "test_index"])
+    for group, frame in ordered.groupby(
+      ["decomposition", "copula_backend"], sort=True
+    ):
+      names = cast("tuple[str, str]", group)
+      k = int(frame["member"].max()) + 1
+      ratios = frame["log_ratio"].to_numpy(dtype=float).reshape(k, -1)
+      index = frame.loc[frame["member"] == 0, "test_index"].to_numpy(dtype=int)
+      keep = ~clipped[index]
+      mixture = log_mean_exp(ratios)[keep]
+      rows.append(
+        {
+          "cell": key,
+          "part": part,
+          "decomposition": str(names[0]),
+          "copula_backend": str(names[1]),
+          "n_test": int(index.shape[0]),
+          "n_kept": int(keep.sum()),
+          "value": float(-mixture.mean()) if keep.any() else math.nan,
+        }
+      )
+  return pd.DataFrame(rows, columns=columns)

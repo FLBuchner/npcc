@@ -2561,3 +2561,183 @@ def test_cell_commits_lists_an_adopted_training_by_its_stored_label(
     ("added", "a763113"): "vine-folds10",
     ("cell", "ae70f98"): "chain,independence,vine",
   }
+
+
+def _clipped_cell(
+  root: Path,
+  rep: int,
+  rng: np.random.Generator,
+  clipped: int,
+  *,
+  arms: dict[tuple[str, str], Ratios] | None = None,
+  dgp: str = "vine",
+) -> tuple[str, dict[tuple[str, str], Ratios], np.ndarray]:
+  """A cell whose test point ``clipped`` has a fitted transform at 1e-8.
+
+  One other point sits at 2e-6, just inside the clamp, and stays. Returns
+  the key, the arms (S1's five unless given) and the mask of the points
+  kept.
+  """
+  if arms is None:
+    arms = {
+      ("chain", TABPFN): (_noisy(rng, 0.3, m=M, sd=0.2), _noisy(rng, 0.0, m=M)),
+      ("vine", TABPFN): (_noisy(rng, 0.2, m=M, sd=0.2), _noisy(rng, 0.1, m=M)),
+      ("vine-onedir", TABPFN): (
+        _noisy(rng, 0.25, m=M, sd=0.2),
+        _noisy(rng, 0.0, m=M),
+      ),
+      ("constant", "vine"): (
+        _noisy(rng, 0.35, m=M, sd=0.2),
+        _noisy(rng, 0.05, m=M),
+      ),
+      ("independence", "none"): (
+        _noisy(rng, 0.6, m=M, sd=0.2),
+        _noisy(rng, 0.4, m=M),
+      ),
+    }
+  u = np.full((M, 3), 0.5)
+  u[clipped, rep % 3] = 1e-8 if rep % 2 == 0 else 1.0 - 1e-8
+  u[(clipped + 1) % M, 0] = 2e-6
+  points = {f"u_{j}": u[:, j] for j in range(3)}
+  key = write_cell(root, arms, rep=rep, points=points, dgp=dgp)
+  kept = np.ones(M, dtype=bool)
+  kept[clipped] = False
+  return key, arms, kept
+
+
+def _trimmed(ratios: np.ndarray, kept: np.ndarray) -> float:
+  """The joint divergence of a full mixture over the points kept."""
+  top = ratios.max(axis=0)
+  mixture = top + np.log(np.exp(ratios - top).mean(axis=0))
+  return float(-mixture[kept].mean())
+
+
+def test_s1_repeats_every_joint_comparison_without_the_clipped_points(
+  tmp_path: Path,
+) -> None:
+  """The sensitivity check must drop a cell's clipped test points -- a
+  fitted transform outside [1e-6, 1 - 1e-6] in any coordinate -- for every
+  arm of the cell alike, chain, vines and constant copulas, so that each
+  comparison stays paired on one design; dropping each arm's own points,
+  or none, or reading the copula divergence at the true transforms, would
+  give another number. The main tables must keep every point, and the
+  clip share must count the fitted points and, where the arms rows count
+  them, the true ones."""
+  rng = np.random.default_rng(11)
+  cells = [_clipped_cell(tmp_path, rep, rng, clipped=rep + 2) for rep in (0, 1)]
+  key0 = cells[0][0]
+  arms_table = pd.DataFrame(
+    {
+      "cell": key0,
+      "decomposition": ["constant", "chain"],
+      "copula_backend": ["vine", TABPFN],
+      "status": "done",
+      "clipped_fitted": [1, None],
+      "clipped_true": [3, None],
+    }
+  )
+  arms_table.to_parquet(tmp_path / "cells" / key0 / "arms.parquet")
+  read = collect([tmp_path], arms=["vine-onedir", "constant"])
+  tables = simulation.s1_tables(read)
+  unclipped = tables["table_s1_unclipped"]
+  assert set(unclipped["metric"]) == {"kl"}
+  expected = {
+    name: np.mean([_trimmed(arms[arm][0], kept) for _, arms, kept in cells])
+    for name, arm in (
+      ("chain", ("chain", TABPFN)),
+      ("vine", ("vine", TABPFN)),
+      ("constant", ("constant", "vine")),
+      ("onedir", ("vine-onedir", TABPFN)),
+    )
+  }
+  s1b = unclipped[unclipped["table"] == "table_s1b"]
+  assert s1b["mean"].iloc[0] == pytest.approx(
+    expected["chain"] - expected["vine"]
+  )
+  main = tables["table_s1b"].set_index("metric")
+  every = np.ones(M, dtype=bool)
+  full = np.mean(
+    [
+      _trimmed(arms[("chain", TABPFN)][0], every)
+      - _trimmed(arms[("vine", TABPFN)][0], every)
+      for _, arms, _ in cells
+    ]
+  )
+  assert main.loc["kl", "mean"] == pytest.approx(full)
+  assert main.loc["kl", "mean"] != pytest.approx(s1b["mean"].iloc[0])
+  s1c = unclipped[
+    (unclipped["table"] == "table_s1c")
+    & (unclipped["dgp"] == "all")
+    & (unclipped["arm"] == "constant-vine")
+  ]
+  assert s1c["mean"].iloc[0] == pytest.approx(
+    expected["constant"] - expected["vine"]
+  )
+  onedir = unclipped[
+    (unclipped["table"] == "table_s1b_onedir_vine")
+    & (unclipped["version"] == "raw")
+  ]
+  assert onedir["mean"].iloc[0] == pytest.approx(
+    expected["onedir"] - expected["vine"]
+  )
+  # A mass is the density's, so the corrected rows add the same log masses
+  # to the trimmed divergences as the main table adds to the full ones.
+  units = tables["mass_units"]
+  mixture = units[units["member"] == "mixture"].set_index(["cell", "arm"])
+  log_gap = np.mean(
+    [
+      np.log(mixture.loc[(c[0], "chain"), "mass"])
+      - np.log(mixture.loc[(c[0], "vine"), "mass"])
+      for c in cells
+    ]
+  )
+  corrected = unclipped[unclipped["table"] == "table_s1b_mass_corrected"]
+  assert corrected["mean"].iloc[0] == pytest.approx(
+    expected["chain"] - expected["vine"] + log_gap
+  )
+  share = tables["s1_clip_share"].iloc[0]
+  assert (share["cells"], share["points"]) == (2, 2 * M)
+  assert share["clipped_fitted"] == 2
+  assert share["share_fitted"] == pytest.approx(1 / M)
+  assert (share["true_cells"], share["clipped_true"]) == (1, 3)
+  assert share["share_true"] == pytest.approx(3 / M)
+
+
+def test_s2_repeats_its_comparisons_without_the_clipped_points(
+  tmp_path: Path,
+) -> None:
+  """S2's arms are read against the TLL vine on the same transforms; its
+  sensitivity check must pair them on the points kept in the cell, and a
+  study without the transforms in its points tables must get an empty
+  check rather than the full-design numbers under the check's name."""
+  rng = np.random.default_rng(5)
+  cells = []
+  for rep in (0, 1):
+    arms = {
+      ("chain", TABPFN): (_noisy(rng, 0.3, m=M, sd=0.2), _noisy(rng, 0.0, m=M)),
+      ("vine", TABPFN): (_noisy(rng, 0.2, m=M, sd=0.2), _noisy(rng, 0.1, m=M)),
+      ("vine", "tll"): (_noisy(rng, 0.4, m=M, sd=0.2), _noisy(rng, 0.1, m=M)),
+    }
+    cells.append(
+      _clipped_cell(tmp_path, rep, rng, clipped=5 - rep, arms=arms, dgp="gauss")
+    )
+  tables = simulation.s2_tables(collect([tmp_path]))
+  unclipped = tables["table_s2_unclipped"]
+  rows = unclipped[
+    (unclipped["table"] == "table_s2") & (unclipped["arm"] == "chain")
+  ]
+  expected = np.mean(
+    [
+      _trimmed(c[1][("chain", TABPFN)][0], c[2])
+      - _trimmed(c[1][("vine", "tll")][0], c[2])
+      for c in cells
+    ]
+  )
+  assert rows["diff_mean"].iloc[0] == pytest.approx(expected)
+  assert "chain_vine" in set(unclipped["table"])
+  assert tables["s2_clip_share"]["clipped_fitted"].tolist() == [2]
+  bare = tmp_path / "bare"
+  write_cell(bare, cells[0][1], dgp="gauss")
+  tables = simulation.s2_tables(collect([bare]))
+  assert tables["table_s2_unclipped"].empty
+  assert tables["s2_clip_share"].empty
