@@ -603,7 +603,9 @@ def test_one_direction_density_of_a_series_is_normalized() -> None:
   vine = RosenblattVinecop(None, pv.RVineStructure.from_order([1, 2, 3]))
   vine.fit(u, controls, x=known)
   averaged, v_given_u, u_given_v = vine.fitted_logpdf_by_direction()
-  assert torch.equal(averaged, vine.fitted_logpdf())
+  torch.testing.assert_close(
+    averaged, vine.fitted_logpdf(), rtol=0.0, atol=0.0, equal_nan=True
+  )
   rows = [40, 47, 59]
   with forecast_at(rows):
     _, at_v, at_u = vine.logpdf_by_direction(u[rows], x=known[rows])
