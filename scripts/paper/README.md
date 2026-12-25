@@ -117,7 +117,7 @@ so each such pair is named by a `--supersede`:
 | `$R/s1-vm2` | a copy of text-analytics-vm2's `~/rx/npcc/results/s1`: TabPFN and Nori reps 0-4 | `$R/s1-vm2moved-nori-d10`, `$R/s1-vm2-folds10-rerun` |
 | `$R/s1-vm2moved-nori-d10` | the 45 Nori cells at d = 10 (reps 3-4: 18, reps 0-2: 27) whose chain vm2 computed, copied here with their vine added on Baobab; vm2's copies hold no `vine-folds10` | |
 | `$R/s1-vm2-folds10-rerun` | a copy of vm2's `~/rx/npcc/results/s1-folds10-rerun`: vm2's old-source cells, rerun whole | |
-| `$R/s1-rebuild-samecard` | copies of `$R/s1`'s two cells at mixture, d = 10, n = 1000, rep 5 (TabPFN, Nori) whose refit failed its rebuild check on an A100, rebuilt on the card type of the stored vine (TabPFN: RTX 3090, job 15423643; Nori: RTX 5000 Ada, job 15424454; each equal to the stored vine at every point) | |
+| `$R/s1-rebuild-samecard` | `$R/s1`'s two cells at mixture, d = 10, n = 1000, rep 5 (TabPFN, Nori) whose refit failed its rebuild check on an A100, each copied without its `-refit` and `-onedir` rows and rebuilt on the card type of its stored vine (TabPFN: RTX 3090, job 15423643; Nori: RTX 5000 Ada, job 15424454; each equal to the stored vine at every point) | |
 
 A superseded copy stays on disk and is listed in `manifest.json`; the rerun
 is read in its place, never beside it. So the same-card rebuild's
@@ -1316,8 +1316,11 @@ the rebuild, the change in the mean of the full mixture's log density at
 the margins' and at the true transforms, the spread of the copula change
 across test points, the largest change at one point, and the cell's
 `rebuild_check`. It includes vm2's rebuild of TabPFN mixture d = 5,
-n = 1000, rep 5 and the failed TabPFN d = 10 cell's second rebuild on the
-card type of its stored vine. The script recomputes each difference from
+n = 1000, rep 5. A cell whose rebuild failed its check has two rows, each
+with its `source` folder: the failed rebuild, read from `$R/s1` although
+the S1 summary never reads it, and the second rebuild on the card type of
+its stored vine, from `$R/s1-rebuild-samecard`; `same_card` says whether
+the two card types agree. The script recomputes each difference from
 `pointwise` and stops unless it matches the cell's `arms` row. Table:
 `python scripts/paper/rebuild_cards/rebuild_table.py --in $R/s1 --in
 $R/s1-folds10-rerun --in $R/s1-rebuild-samecard --in
