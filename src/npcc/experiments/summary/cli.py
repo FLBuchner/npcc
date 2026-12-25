@@ -359,7 +359,8 @@ def main(argv: list[str] | None = None) -> int:
     help=(
       "a1 only: the one-direction pass's folder for the run read; the vine "
       "arms take its log scores, the averaged vine's going to *-averaged "
-      "arms, and the runs' summary_* tables are left out."
+      "arms. A cell at L = 730 must be in it; at another L, a cell it lacks "
+      "leaves the vine's log score blank."
     ),
   )
   parser.add_argument("--format", dest="fmt", default="parquet")
@@ -440,14 +441,12 @@ def main(argv: list[str] | None = None) -> int:
   try:
     if args.onedir is not None:
       logger.warning(
-        "the vine arms are the one-direction vines of %s; the runs' "
-        "summary_* tables are left out, npcc-application collect --onedir "
-        "writes them",
+        "the vine arms' log scores are the one-direction vines' of %s; the "
+        "summary_* tables of a run or of a collect without --onedir name "
+        "the averaged vine's *-averaged",
         args.onedir,
       )
-      tables = a1_tables(
-        a1_with_onedir(collected, args.onedir.resolve()), summaries=False
-      )
+      tables = a1_tables(a1_with_onedir(collected, args.onedir.resolve()))
     elif args.study == "s4":
       tables = s4_tables(collected, partial_s1=args.allow_partial_s1)
     elif args.study == "s4d":

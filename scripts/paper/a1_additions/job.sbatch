@@ -3,11 +3,14 @@
 # L = 365 results: one CPU job. No margin or vine is fitted, and only the
 # constant copulas draw.
 #
-#   sbatch scripts/paper/a1_additions/job.sbatch SRC OUT COMMIT
+#   sbatch scripts/paper/a1_additions/job.sbatch SRC OUT COMMIT [ONEDIR]
 #
 # SRC: a `git archive` of npcc at COMMIT, unpacked, with the full commit in
 # $SRC/COMMIT; OUT: a new folder, outside the run folder; COMMIT: the full
-# commit, recorded as the summary's provenance. The run folder is only read.
+# commit, recorded as the summary's provenance; ONEDIR, optional: the
+# one-direction pass's folder for the run, which every cell at L = 730 must
+# be in, read by the collect and the summary with --onedir. The run folder
+# is only read.
 # The job refuses, before any score, unless every cell of both context
 # lengths is finished and holds the recal arm.
 #SBATCH --job-name=a1-additions
@@ -22,6 +25,11 @@ export HF_HUB_OFFLINE=1
 SRC=${1:?the unpacked source}
 OUT=${2:?a new output folder}
 COMMIT=${3:?the commit SRC was archived from}
+ONEDIR=${4:-}
+ONEDIR_ARGS=()
+if [ -n "$ONEDIR" ]; then
+  ONEDIR_ARGS=(--onedir "$ONEDIR")
+fi
 R=/srv/beegfs/scratch/users/v/vattert/npcc-runs
 RUN=$R/a1-timesfm-20261224
 CONFIG=$R/a1-prepared/application_a1.toml
@@ -47,7 +55,7 @@ $PY "${APP[@]}" ready --config "$CONFIG" --backend timesfm --format csv \
   --run "$RUN"
 
 $PY "${APP[@]}" collect --config "$CONFIG" --backend timesfm --format csv \
-  --run "$RUN" --out "$OUT/collect" --require-complete
+  --run "$RUN" --out "$OUT/collect" --require-complete "${ONEDIR_ARGS[@]}"
 
 # The constant copulas, from the arrays every cell stored. The criterion is
 # npcc.experiments.constant.SELECTION_CRITERION, recorded in constant.json.
@@ -62,10 +70,14 @@ $PY "${APP[@]}" constant --config "$CONFIG" --backend timesfm --format csv \
 # npcc-summary a1 reads the summary_* files beside the cells it is given.
 mkdir -p "$OUT/stage"
 ln -s "$RUN/cells" "$OUT/stage/cells"
+# The run's signature, which --onedir checks, and whether collect read the
+# one-direction vine, which says how the summary_* tables name the vines.
+ln -s "$RUN/manifest.json" "$OUT/stage/manifest.json"
+ln -s "$OUT/collect/selection.json" "$OUT/stage/selection.json"
 for f in "$OUT"/collect/summary_*.csv "$OUT"/constant/summary_*.csv; do
   ln -s "$f" "$OUT/stage/"
 done
 $PY -m npcc.experiments.summary.cli a1 --in "$OUT/stage" --out "$OUT/a1" \
-  --format csv
+  --format csv "${ONEDIR_ARGS[@]}"
 
 $PY "$SRC/scripts/paper/a1_additions/check.py" "$OUT/a1" | tee "$OUT/check.txt"

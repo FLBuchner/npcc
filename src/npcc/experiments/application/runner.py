@@ -910,7 +910,10 @@ def summarize_members(members: pd.DataFrame, k: int) -> pd.DataFrame:
   pandas.DataFrame
       Per ``L``, one row with ``part = "station"`` per station:
       ``<decomposition>_members`` for each decomposition, ``vine`` and
-      ``chain``. Then one row with ``part = "overall"``: ``stations``, and
+      ``chain`` (with ``npcc-application collect --onedir``, ``vine`` is
+      the one-direction members, of the same structures as
+      ``vine-averaged``, and blank where the pass did not reach the
+      cell). Then one row with ``part = "overall"``: ``stations``, and
       per decomposition the least and most members of a station
       (``*_members_min``, ``*_members_max``) and the stations with fewer
       than ``k`` (``*_members_below_k``). Every row has ``k`` and
@@ -935,7 +938,9 @@ def summarize_members(members: pd.DataFrame, k: int) -> pd.DataFrame:
       "stations": len(group),
     }
     for name in decompositions:
-      column = group[f"{name}_members"]
+      column = group[f"{name}_members"].dropna()
+      if column.empty:
+        continue
       summary[f"{name}_members_min"] = int(column.min())
       summary[f"{name}_members_max"] = int(column.max())
       summary[f"{name}_members_below_k"] = int((column < k).sum())

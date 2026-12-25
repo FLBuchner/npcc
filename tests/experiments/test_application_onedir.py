@@ -18,6 +18,7 @@ from npcc import FitControlsRosenblattBicop, RosenblattVinecop
 from npcc.core import registry
 from npcc.core.mixture import _structure_key
 from npcc.experiments.application import cli
+from npcc.experiments.application import onedir as onedir_module
 from npcc.experiments.application.config import load_config
 from npcc.experiments.application.data import write_synthetic
 from npcc.experiments.application.forecast import (
@@ -38,6 +39,7 @@ from npcc.experiments.application.onedir import (
 from npcc.experiments.application.runner import Cell, load_series
 from npcc.experiments.scores import joint_nll
 from npcc.experiments.study._timing import StepTimer
+from npcc.experiments.summary import application
 from npcc.experiments.summary import cli as summary_cli
 from tests.conftest import LinearGaussianBackend
 from tests.experiments.test_application import _CONFIG, _WeatherAR
@@ -332,42 +334,48 @@ def test_the_pass_writes_beside_the_run_and_never_in_it(
 
 
 def test_the_summary_reads_the_one_direction_vine_as_the_vine(
-  config: Path, forecaster: list[int], tmp_path: Path
+  config: Path,
+  forecaster: list[int],
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
 ) -> None:
   """With ``--onedir`` the vine arms must be the one-direction vines.
 
   The plan makes the normalized vine the main comparison with the chain and
   sends the averaged vine to the supplement: every table that pairs with the
   vine mixture must read the one-direction log score, the averaged ones
-  staying under their own names. A collect over cells the pass has not
-  reached must be refused, rather than mix the two vines in one arm.
+  staying under their own names. The pass runs at the main L alone (here
+  L = 8 in place of 730): a cell there without it must be refused, rather
+  than mix the two vines in one arm, while a cell at the other L is read
+  with the vine's log score blank, never filled with the averaged one.
   """
   del forecaster
+  for module in (application, onedir_module):
+    monkeypatch.setattr(module, "A1_MAIN_LENGTH", 8)
   run = _run(config, "--format", "csv")
-  out = tmp_path / "onedir"
-  assert (
-    _onedir(config, run, out, "--context-lengths", "8", "--format", "csv") == 0
-  )
+  only6, only8 = tmp_path / "onedir6", tmp_path / "onedir8"
+  for out, length in ((only6, "6"), (only8, "8")):
+    argv = ("--context-lengths", length, "--format", "csv")
+    assert _onedir(config, run, out, *argv) == 0
   argv = ["collect", "--config", str(config), "--run", str(run)]
-  argv += ["--format", "csv", "--onedir", str(out)]
-  with pytest.raises(ValueError, match=r"one-direction.*s000_L6"):
-    cli.main([*argv, "--out", str(tmp_path / "refused")])
-  assert _onedir(config, run, out, "--format", "csv") == 0
+  argv += ["--format", "csv"]
+  with pytest.raises(ValueError, match=r"L = 8.*one-direction.*s000_L8"):
+    cli.main([*argv, "--onedir", str(only6), "--out", str(tmp_path / "no")])
   selection = tmp_path / "selection"
+  argv += ["--onedir", str(only8)]
   assert cli.main([*argv, "--out", str(selection)]) == 0
   record = json.loads((selection / "selection.json").read_text())
   assert record["vine_log_score"] == "one-direction"
   averaged = {f"vine-mixture{AVERAGED}", f"vine{AVERAGED}"}
   assert set(record["arms"]) == {*ARMS, *averaged}
   scores = pd.read_csv(selection / "log_scores.csv")
+  vines = scores[scores["arm"].isin({"vine-mixture", "vine"})]
+  assert set(vines["context_length"]) == {8}
   stored = pd.concat(
     pd.read_csv(run / "cells" / key / "log_scores.csv")
     for key in ("s000_L6", "s000_L8")
   )
-  mine = pd.concat(
-    pd.read_csv(out / "cells" / key / "log_scores.csv")
-    for key in ("s000_L6", "s000_L8")
-  )
+  mine = pd.read_csv(only8 / "cells" / "s000_L8" / "log_scores.csv")
   keys = ["context_length", "issue"]
   for name, source, arm in (
     ("vine-mixture", mine, ONEDIR_MIXTURE),
@@ -382,26 +390,47 @@ def test_the_summary_reads_the_one_direction_vine_as_the_vine(
   assert set(members["decomposition"]) == {"vine", f"vine{AVERAGED}", "chain"}
   paired = pd.read_csv(selection / "summary_paired.csv")
   logs = paired[paired["score"] == "joint_nll"]
-  assert set(logs.loc[logs["primary"] == "vine-mixture", "reference"]) >= (
-    averaged | {"chain-mixture"}
-  )
+  ours = logs[logs["primary"] == "vine-mixture"]
+  assert set(ours["context_length"]) == {8}
+  assert set(ours["reference"]) >= averaged | {"chain-mixture"}
   summary = tmp_path / "a1"
-  argv = ["a1", "--in", str(run), "--format", "csv", "--onedir", str(out)]
+  argv = ["a1", "--in", str(run), "--format", "csv", "--onedir", str(only8)]
   assert summary_cli.main([*argv, "--out", str(summary)]) == 0
-  table = pd.read_csv(summary / "table_a1a.csv")
+  table = pd.concat(
+    [
+      pd.read_csv(summary / "table_a1a.csv"),
+      pd.read_csv(summary / "table_a1a_supplement.csv"),
+    ]
+  )
   nll = table[table["score"] == "joint_nll"].set_index(
     ["context_length", "arm"]
   )
   for length, group in scores.groupby("context_length"):
     for arm in ("vine-mixture", f"vine-mixture{AVERAGED}"):
       mean = group.loc[group["arm"] == arm, "joint_nll"].mean()
-      assert nll.loc[(length, arm), "mean"] == pytest.approx(mean)
+      if arm == "vine-mixture" and length == 6:
+        assert np.isnan(nll.loc[(length, arm), "mean"])
+        assert nll.loc[(length, arm), "note"] == "not computed"
+      else:
+        assert nll.loc[(length, arm), "mean"] == pytest.approx(mean)
+  energy = table[
+    (table["score"] == "energy") & (table["arm"] == "vine-mixture")
+  ]
+  assert set(energy.loc[energy["mean"].notna(), "context_length"]) == {6, 8}
   figure = pd.read_csv(summary / "figure_a1b.csv").set_index("context_length")
   wide = scores.pivot_table(
     index="context_length", columns="arm", values="joint_nll"
   )
   np.testing.assert_allclose(
-    figure.loc[wide.index, "vine-mixture"],
-    wide["independence"] - wide["vine-mixture"],
+    figure.loc[8, "vine-mixture"],
+    wide.loc[8, "independence"] - wide.loc[8, "vine-mixture"],
   )
-  assert not list(summary.glob("a1_paired*"))
+  assert np.isnan(figure.loc[6, "vine-mixture"])
+  # The run's own summaries read the averaged vine as the vine; passed
+  # through, their averaged log scores take their own names.
+  passed = pd.read_csv(summary / "a1_paired.csv")
+  nll = passed[passed["score"] == "joint_nll"]
+  assert not (set(nll["primary"]) | set(nll["reference"])) & {
+    "vine-mixture",
+    "vine",
+  }

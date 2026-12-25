@@ -53,6 +53,7 @@ from npcc.experiments.scores import joint_nll
 from npcc.experiments.study._timing import StepTimer
 from npcc.experiments.study.runner import _draw_structures
 from npcc.experiments.summary.application import (
+  A1_MAIN_LENGTH,
   AVERAGED,
   ONEDIR_ARMS,
   onedir_as_vine,
@@ -588,7 +589,11 @@ def with_onedir(
   density, the density of the draws ``draw_scores`` scores. The averaged
   arms stay, renamed with :data:`AVERAGED`, for the supplement. In
   ``members`` the one-direction members become ``vine`` and the averaged
-  ones ``vine-averaged``.
+  ones ``vine-averaged``. A cell at another ``L`` than
+  :data:`~npcc.experiments.summary.application.A1_MAIN_LENGTH` may lack the
+  one-direction scores: its averaged arms are renamed all the same, and
+  its vine arms have no rows, so no table reads the averaged density as
+  the vine's.
 
   Parameters
   ----------
@@ -598,8 +603,9 @@ def with_onedir(
   onedir_dir : pathlib.Path
       The one-direction pass's output folder.
   cells : sequence of Cell
-      The cells the tables were read from; each must be done in
-      ``onedir_dir``.
+      The cells the tables were read from; each at
+      :data:`~npcc.experiments.summary.application.A1_MAIN_LENGTH` must be
+      done in ``onedir_dir``.
   signature : str
       The run's signature, which ``onedir_dir``'s manifest must hold.
   fmt : str
@@ -614,7 +620,7 @@ def with_onedir(
   ------
   ValueError
       If ``onedir_dir`` holds no manifest or one of another signature, or a
-      cell is not done there.
+      cell at the main ``L`` is not done there.
   """
   path = onedir_dir / "manifest.json"
   if not path.is_file() or (
@@ -625,20 +631,24 @@ def with_onedir(
       "in its manifest.json; got another or none. Pass the folder the "
       "one-direction pass wrote for this run."
     )
+  done = [c for c in cells if (onedir_dir / "cells" / c.key / "DONE").exists()]
   missing = [
-    c.key for c in cells if not (onedir_dir / "cells" / c.key / "DONE").exists()
+    c.key for c in cells if c not in done and c.context_length == A1_MAIN_LENGTH
   ]
   if missing:
     raise ValueError(
-      f"every cell read must hold its one-direction log scores in "
-      f"{onedir_dir}; got {len(missing)} without them, such as {missing[0]}. "
-      "Run the one-direction pass on them, or collect without --onedir."
+      f"every cell read at L = {A1_MAIN_LENGTH} must hold its one-direction "
+      f"log scores in {onedir_dir}; got {len(missing)} without them, such as "
+      f"{missing[0]}. Run the one-direction pass on them, or collect without "
+      "--onedir."
     )
 
   def read(name: str) -> pd.DataFrame:
     frames = [
-      read_table(onedir_dir / "cells" / c.key / name, fmt) for c in cells
+      read_table(onedir_dir / "cells" / c.key / name, fmt) for c in done
     ]
+    if not frames:
+      return pd.DataFrame(columns=tables[name].columns)
     return pd.concat(frames, ignore_index=True).infer_objects()
 
   members = tables["members"]

@@ -22,6 +22,7 @@ kept as ``vine-mixture-averaged`` and ``vine-averaged``, for the supplement.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -35,17 +36,17 @@ from npcc.experiments.summary.collect import Collected
 from npcc.experiments.summary.simulation import describe
 
 __all__ = [
+  "A1_BLANK_NOTES",
   "A1_DRAWN_ARMS",
   "A1_LOG_ARMS",
   "A1_LOG_SCORE",
   "A1_MAIN_DRAW_SCORES",
   "A1_MAIN_LENGTH",
-  "A1_SLOTS",
   "A1_TABLES",
-  "A1_UNRANKED_LOG",
   "AVERAGED",
   "CHAIN_MIXTURE",
   "DRAW_SCORES",
+  "NOT_COMPUTED",
   "ONEDIR_ARMS",
   "PRIMARY",
   "a1_tables",
@@ -133,6 +134,12 @@ def onedir_as_vine(logs: pd.DataFrame, onedir: pd.DataFrame) -> pd.DataFrame:
   )
 
 
+def _cell_length(key: str) -> int | None:
+  """The context length of an application cell key, ``s<station>_L<L>``."""
+  found = re.fullmatch(r"s\d+_L(\d+)", key)
+  return int(found.group(1)) if found else None
+
+
 def a1_with_onedir(collected: Collected, onedir_dir: Path) -> Collected:
   """The application's cells, their vine log scores the one-direction ones.
 
@@ -153,7 +160,9 @@ def a1_with_onedir(collected: Collected, onedir_dir: Path) -> Collected:
   ------
   ValueError
       If ``onedir_dir``'s manifest does not hold the signature of every
-      input directory's run, or a cell read is not done there.
+      input directory's run, or a cell read at :data:`A1_MAIN_LENGTH` is
+      not done there; a cell at another ``L`` may lack its one-direction
+      scores, and its vine arms then have no log score.
   """
   path = onedir_dir / "manifest.json"
   signature = (
@@ -169,25 +178,31 @@ def a1_with_onedir(collected: Collected, onedir_dir: Path) -> Collected:
         "one-direction pass wrote for this run."
       )
   cells = [str(c) for c in collected.sources["cell"]]
+  done = [c for c in cells if (onedir_dir / "cells" / c / "DONE").exists()]
+  logs = collected.tables["log_scores"]
   missing = [
-    c for c in cells if not (onedir_dir / "cells" / c / "DONE").exists()
+    c
+    for c in cells
+    if c not in done and _cell_length(c) in (A1_MAIN_LENGTH, None)
   ]
   if missing:
     raise ValueError(
-      f"every cell read must hold its one-direction log scores in "
-      f"{onedir_dir}; got {len(missing)} without them, such as {missing[0]}"
+      f"every cell read at L = {A1_MAIN_LENGTH} must hold its one-direction "
+      f"log scores in {onedir_dir}; got {len(missing)} without them, such as "
+      f"{missing[0]}"
     )
   parts = dict(zip(cells, collected.sources["part"], strict=True))
-  onedir = pd.concat(
-    [
-      read_table(onedir_dir / "cells" / c / "log_scores", collected.fmt).assign(
-        part=parts[c]
-      )
-      for c in cells
-    ],
-    ignore_index=True,
-  ).infer_objects()
-  logs = collected.tables["log_scores"]
+  frames = [
+    read_table(onedir_dir / "cells" / c / "log_scores", collected.fmt).assign(
+      part=parts[c]
+    )
+    for c in done
+  ]
+  onedir = (
+    pd.concat(frames, ignore_index=True).infer_objects()
+    if frames
+    else pd.DataFrame(columns=logs.columns)
+  )
   return replace(
     collected,
     tables={**collected.tables, "log_scores": onedir_as_vine(logs, onedir)},
@@ -204,10 +219,9 @@ def a1_tables(
   collected : Collected
       The application's cells, read with :data:`A1_TABLES`.
   summaries : bool, default=True
-      Pass through the ``summary_*`` tables of the input directories. Their
-      vine arms are the run's own, so a summary whose vine arms come from
-      :func:`a1_with_onedir` leaves them out; ``npcc-application collect
-      --onedir`` writes them with the one-direction vine.
+      Pass through the ``summary_*`` tables of the input directories, their
+      averaged vine log scores relabeled where they read the averaged vine
+      as the vine (:func:`_application_summaries`).
 
   Returns
   -------
@@ -217,14 +231,18 @@ def a1_tables(
       ``diff_mean``, the arm less the vine mixture, and ``diff_chain_mean``,
       the arm less the chain mixture, each paired by station (``pairs``,
       ``chain_pairs``); the log score of :data:`A1_LOG_ARMS` and the draw
-      scores :data:`A1_MAIN_DRAW_SCORES` of :data:`A1_DRAWN_ARMS`, and an
-      empty row, named in ``slot``, for each arm of :data:`A1_SLOTS` not in
-      yet. ``added_after_l365`` marks the scores added after the results at
+      scores :data:`A1_MAIN_DRAW_SCORES` of :data:`A1_DRAWN_ARMS`, a blank
+      entry giving its reason in ``note`` (:data:`A1_BLANK_NOTES`,
+      :data:`NOT_COMPUTED`). One row is one density: ``vine-mixture`` and
+      ``vine`` are the one-direction vines, whose log score comes from
+      :func:`a1_with_onedir` and is blank without it; the averaged vines'
+      log scores are ``vine-mixture-averaged`` and ``vine-averaged``.
+      ``added_after_l365`` marks the scores added after the results at
       L = 365, ``variogram_centered`` from the application's
       ``summary_added_after_l365_station_scores``.
-      ``table_a1a_supplement``: the same columns for every other entry,
-      every other ``L`` whole, with ``ranked`` false for the averaged
-      vines' log score (:data:`A1_UNRANKED_LOG`). ``a1_<name>``: each
+      ``table_a1a_supplement``: the same layout at every other ``L``, then
+      every other entry at every ``L``, ``ranked`` false for the averaged
+      vines (:func:`_route_a1a`). ``a1_<name>``: each
       ``summary_<name>`` table the
       application wrote in an input directory, with its ``source``: the
       paired differences' intervals among them. ``figure_a1b``: per station
@@ -247,6 +265,12 @@ def a1_tables(
   if draws.empty and not combined.empty:
     draws = combined
   crps = [c for c in draws.columns if c.startswith("crps_")]
+  if (
+    not logs.empty and not logs["arm"].astype(str).str.endswith(AVERAGED).any()
+  ):
+    # Read without the one-direction pass, the cells' vine log scores are
+    # the averaged densities: they take their own names, never the vine's.
+    logs = logs.assign(arm=logs["arm"].replace(_AVERAGED_NAMES))
   passed = _application_summaries(collected) if summaries else {}
   added = _added_station_scores(passed)
   parts = [_long(logs, ["joint_nll"]), _long(draws, [*DRAW_SCORES, *crps])]
@@ -281,10 +305,13 @@ def a1_tables(
     index=["station", "context_length"], columns="arm", values="value"
   )
   if "independence" in wide.columns:
+    # Without the one-direction pass the vine mixture has no log score,
+    # and its column stays, blank.
     gains = {
       arm: wide["independence"] - wide[arm]
-      for arm in ("vine-mixture", "chain-mixture")
       if arm in wide.columns
+      else pd.Series(np.nan, index=wide.index)
+      for arm in ("vine-mixture", "chain-mixture")
     }
     out["figure_a1b"] = (
       pd.DataFrame(gains)
@@ -338,19 +365,20 @@ A1_MAIN_DRAW_SCORES: tuple[str, ...] = (
   "crps_dew_point_temperature",
   "crps_water_vapor_mixing_ratio",
 )
-#: The arms the main table has a log score for. The vines' are their
-#: one-direction densities, the averaged vines' going to the supplement.
+#: The arms Table A1-a has a log score for, at every ``L``. ``vine-mixture``
+#: and ``vine`` are the one-direction densities, those the draws follow;
+#: their averaged densities are ``*-averaged`` arms, in the supplement.
 A1_LOG_ARMS: tuple[str, ...] = (
-  "vine-mixture-onedir",
+  "vine-mixture",
   "chain-mixture",
-  "vine-onedir",
+  "vine",
   "chain",
   "constant-mixture",
   "constant-gaussian",
   "recal",
   "independence",
 )
-#: The arms the main table has draw scores for: the mixtures, the constant
+#: The arms Table A1-a has draw scores for: the mixtures, the constant
 #: copulas and independence.
 A1_DRAWN_ARMS: tuple[str, ...] = (
   "vine-mixture",
@@ -359,69 +387,86 @@ A1_DRAWN_ARMS: tuple[str, ...] = (
   "constant-gaussian",
   "independence",
 )
-#: The main table's arms another workstream adds, by the workstream; until
-#: their rows are in, the main table holds an empty row for each, named in
-#: ``slot``.
-A1_SLOTS: dict[str, str] = {
-  "vine-mixture-onedir": "WS-A1ONEDIR",
-  "vine-onedir": "WS-A1ONEDIR",
-  "constant-mixture": "WS-CONST",
-  "constant-gaussian": "WS-CONST",
+#: Why an entry of Table A1-a's layout is blank, by arm: the constant
+#: copulas, which another workstream adds, until their rows are in; and
+#: every other arm, the one-direction vines' log score at an ``L`` the
+#: one-direction pass did not reach among them.
+A1_BLANK_NOTES: dict[str, str] = {
+  "constant-mixture": "awaiting WS-CONST",
+  "constant-gaussian": "awaiting WS-CONST",
 }
-#: The averaged vines, whose log scores are given in the supplement and not
-#: ranked.
-A1_UNRANKED_LOG: tuple[str, ...] = ("vine-mixture", "vine")
+#: The note of a blank entry whose arm :data:`A1_BLANK_NOTES` does not name.
+NOT_COMPUTED = "not computed"
 
 
-def _route_a1a(table: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-  """Table A1-a's main entries at :data:`A1_MAIN_LENGTH`, and the rest.
+def _with_blanks(table: pd.DataFrame, length: object) -> pd.DataFrame:
+  """Table A1-a's layout at one ``L``: its entries, a blank row for each gap.
 
-  The main table holds the log score of :data:`A1_LOG_ARMS` and the
-  draw scores (:data:`A1_MAIN_DRAW_SCORES`) of :data:`A1_DRAWN_ARMS`, at
-  :data:`A1_MAIN_LENGTH`, with an empty row where one of :data:`A1_SLOTS`
-  is not in yet. Every other row goes to the supplement, every ``L`` but
-  the main one whole, with ``ranked`` false for the averaged vines' log
-  score (:data:`A1_UNRANKED_LOG`).
+  The layout is the log score of :data:`A1_LOG_ARMS` and the draw scores
+  (:data:`A1_MAIN_DRAW_SCORES`) of :data:`A1_DRAWN_ARMS`, in that order; a
+  blank row has ``units`` 0 and its reason in ``note``.
   """
-  main_cells = {(arm, A1_LOG_SCORE) for arm in A1_LOG_ARMS} | {
-    (arm, score) for arm in A1_DRAWN_ARMS for score in A1_MAIN_DRAW_SCORES
-  }
-  cell = list(zip(table["arm"], table["score"], strict=True))
-  in_main = (table["context_length"] == A1_MAIN_LENGTH).to_numpy() & np.array(
-    [c in main_cells for c in cell], dtype=bool
-  )
-  main = table[in_main].assign(slot="")
-  held = set(zip(main["arm"], main["score"], strict=True))
   order = [*dict.fromkeys([*A1_LOG_ARMS, *A1_DRAWN_ARMS])]
   scores = [A1_LOG_SCORE, *A1_MAIN_DRAW_SCORES]
-  slots = [
+  layout = [(arm, A1_LOG_SCORE) for arm in A1_LOG_ARMS] + [
+    (arm, score) for arm in A1_DRAWN_ARMS for score in A1_MAIN_DRAW_SCORES
+  ]
+  mine = table[table["context_length"] == length]
+  held = set(zip(mine["arm"], mine["score"], strict=True))
+  blanks = [
     {
-      "context_length": A1_MAIN_LENGTH,
+      "context_length": length,
       "score": score,
       "arm": arm,
       "units": 0,
       "added_after_l365": True,
-      "slot": A1_SLOTS[arm],
+      "note": A1_BLANK_NOTES.get(arm, NOT_COMPUTED),
     }
-    for arm in order
-    for score in scores
-    if arm in A1_SLOTS
-    and (arm, score) in main_cells
-    and (arm, score) not in held
+    for arm, score in layout
+    if (arm, score) not in held
   ]
-  if slots:
-    main = pd.concat([main, pd.DataFrame(slots)], ignore_index=True)
-  main = main.assign(
-    arm_order=main["arm"].map({a: i for i, a in enumerate(order)}),
-    score_order=main["score"].map({c: i for i, c in enumerate(scores)}),
+  keep = np.array([c in set(layout) for c in zip(mine["arm"], mine["score"])])
+  out = mine[keep].assign(note="")
+  if blanks:
+    out = pd.concat([out, pd.DataFrame(blanks)], ignore_index=True)
+  out = out.assign(
+    arm_order=out["arm"].map({a: i for i, a in enumerate(order)}),
+    score_order=out["score"].map({c: i for i, c in enumerate(scores)}),
   ).sort_values(["arm_order", "score_order"])
-  main = main.drop(columns=["arm_order", "score_order"]).reset_index(drop=True)
-  supplement = table[~in_main].copy()
-  supplement["ranked"] = ~(
-    supplement["arm"].isin(A1_UNRANKED_LOG)
-    & (supplement["score"] == A1_LOG_SCORE)
+  return cast(
+    "pd.DataFrame",
+    out.drop(columns=["arm_order", "score_order"]).reset_index(drop=True),
   )
-  return cast("pd.DataFrame", main), cast("pd.DataFrame", supplement)
+
+
+def _route_a1a(table: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+  """Table A1-a at :data:`A1_MAIN_LENGTH`, and the supplement's.
+
+  Both hold Table A1-a's layout (:func:`_with_blanks`), the main table at
+  :data:`A1_MAIN_LENGTH` and the supplement at every other ``L``. Every
+  other entry follows in the supplement at every ``L``: the averaged
+  vines' log score (``*-averaged``, ``ranked`` false), the uncentered
+  variogram score, the scores over five variables and the margins' CRPS.
+  """
+  lengths = sorted(set(table["context_length"]) | {A1_MAIN_LENGTH})
+  layouts = {length: _with_blanks(table, length) for length in lengths}
+  main = layouts.pop(A1_MAIN_LENGTH)
+  laid = {
+    (length, arm, score)
+    for length, frame in [(A1_MAIN_LENGTH, main), *layouts.items()]
+    for arm, score in zip(frame["arm"], frame["score"], strict=True)
+  }
+  rest = table[
+    [
+      key not in laid
+      for key in zip(
+        table["context_length"], table["arm"], table["score"], strict=True
+      )
+    ]
+  ].assign(note="")
+  supplement = pd.concat([*layouts.values(), rest], ignore_index=True)
+  supplement["ranked"] = ~supplement["arm"].astype(str).str.endswith(AVERAGED)
+  return main, cast("pd.DataFrame", supplement)
 
 
 def _margin_rows(margins: pd.DataFrame) -> pd.DataFrame:
@@ -459,10 +504,69 @@ def _added_station_scores(summaries: dict[str, pd.DataFrame]) -> pd.DataFrame:
   return cast("pd.DataFrame", frame[columns])
 
 
+#: The averaged vine arms' names beside the one-direction ones.
+_AVERAGED_NAMES: dict[str, str] = {
+  arm: arm + AVERAGED for arm in ONEDIR_ARMS.values()
+}
+#: The columns of a summary table that name an arm being compared.
+_COMPARED: tuple[str, ...] = ("primary", "reference", "minuend", "subtrahend")
+
+
+def _one_direction(source: Path) -> bool:
+  """Whether ``source``'s summaries read the one-direction vine as the vine.
+
+  ``npcc-application collect --onedir`` records it in ``selection.json``;
+  a run folder's own summaries, and a collect without it, read the
+  averaged vine.
+  """
+  path = source / "selection.json"
+  if not path.is_file():
+    return False
+  recorded: object = json.loads(path.read_text()).get("vine_log_score")
+  return recorded == "one-direction"
+
+
+def _averaged_labels(frame: pd.DataFrame) -> pd.DataFrame:
+  """A summary table whose averaged vine log scores take their own names.
+
+  Only log-score entries move: rows of ``score = joint_nll``, or every row
+  of a table without ``score`` that compares arms (the recal tables, log
+  scores alone); and in a table of levels by ``arm``, its ``joint_nll``,
+  which goes to a row of its own under the averaged name. The draw scores
+  stay the vine's, the draws following the one-direction density.
+  """
+  out = frame.copy()
+  compared = [c for c in _COMPARED if c in out.columns]
+  if compared:
+    rows = (
+      out["score"] == A1_LOG_SCORE
+      if "score" in out.columns
+      else pd.Series(True, index=out.index)
+    )
+    for column in compared:
+      out.loc[rows, column] = out.loc[rows, column].replace(_AVERAGED_NAMES)
+  if {"arm", A1_LOG_SCORE} <= set(out.columns):
+    vine = out["arm"].isin(list(_AVERAGED_NAMES))
+    keys = [c for c in out.columns if c in ("context_length", "source")]
+    moved = out.loc[vine, [*keys, A1_LOG_SCORE]].assign(
+      arm=out.loc[vine, "arm"].map(_AVERAGED_NAMES)
+    )
+    out.loc[vine, A1_LOG_SCORE] = np.nan
+    out = cast("pd.DataFrame", pd.concat([out, moved], ignore_index=True))
+  return out
+
+
 def _application_summaries(collected: Collected) -> dict[str, pd.DataFrame]:
-  """The ``summary_*`` tables of every input directory, by name."""
+  """The ``summary_*`` tables of every input directory, by name.
+
+  A directory whose summaries read the averaged vine as the vine
+  (:func:`_one_direction`) has its vine log scores relabeled
+  (:func:`_averaged_labels`), so no table names the averaged density as
+  the vine's.
+  """
   found: dict[str, list[pd.DataFrame]] = {}
   for source in collected.sources["source"].unique():
+    onedir = _one_direction(Path(str(source)))
     for path in sorted(Path(str(source)).glob("summary_*")):
       if path.suffix == ".parquet":
         frame = pd.read_parquet(path)
@@ -470,6 +574,8 @@ def _application_summaries(collected: Collected) -> dict[str, pd.DataFrame]:
         frame = pd.read_csv(path)
       else:
         continue
+      if not onedir:
+        frame = _averaged_labels(frame)
       name = "a1_" + path.stem.removeprefix("summary_")
       found.setdefault(name, []).append(frame.assign(source=str(source)))
   return {

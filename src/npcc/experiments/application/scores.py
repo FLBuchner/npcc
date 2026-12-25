@@ -300,17 +300,30 @@ def date_block_interval(
   return mean, float(low), float(high)
 
 
+def _arms_cover_cases(scores: pd.DataFrame) -> bool:
+  """Whether every case holds every arm of its context length, once."""
+  per_case = scores.groupby(CASE).size()
+  arms = scores.groupby("context_length")["arm"].nunique()
+  lengths = per_case.index.get_level_values("context_length")
+  return bool((per_case.to_numpy() == arms.reindex(lengths).to_numpy()).all())
+
+
 def _paired(
   scores: pd.DataFrame,
   metrics: tuple[str, ...],
   primary: str,
   references: tuple[str, ...] | None = None,
 ) -> list[tuple[object, ...]]:
-  """``primary`` less each reference arm, every other arm by default."""
+  """``primary`` less each reference arm, every other arm by default.
+
+  The arms are those of each context length: an arm one ``L`` lacks, as
+  the one-direction vine at an ``L`` the pass has not reached, has no row
+  there.
+  """
   if (
     scores.duplicated([*CASE, "arm"]).any()
     or primary not in set(scores["arm"])
-    or (scores.groupby(CASE).size() != scores["arm"].nunique()).any()
+    or not _arms_cover_cases(scores)
   ):
     raise ValueError(
       f"The {primary} arm and all references must cover identical cases, "
@@ -318,12 +331,14 @@ def _paired(
     )
   pairs: list[tuple[object, ...]] = []
   for length, cell in scores.groupby("context_length"):
+    if primary not in set(cell["arm"]):
+      continue
     for metric in metrics:
       wide = cell.pivot(
         index=["station", "issue"], columns="arm", values=metric
       )
       others = wide.columns.drop(primary) if references is None else references
-      for reference in others:
+      for reference in [r for r in others if r in wide.columns]:
         diff = wide[primary] - wide[reference]
         mean, low, high = date_block_interval(
           diff.index.get_level_values("station").to_numpy(),
@@ -512,9 +527,8 @@ def summarize_recal(log_scores: pd.DataFrame) -> dict[str, pd.DataFrame]:
       "summary_paired_recal": pd.DataFrame(),
       "summary_station_recal": pd.DataFrame(),
     }
-  if (
-    log_scores.duplicated([*CASE, "arm"]).any()
-    or (log_scores.groupby(CASE).size() != log_scores["arm"].nunique()).any()
+  if log_scores.duplicated([*CASE, "arm"]).any() or not _arms_cover_cases(
+    log_scores
   ):
     raise ValueError(
       f"The {RECAL} arm and all others must cover identical cases, once each"
@@ -532,7 +546,10 @@ def summarize_recal(log_scores: pd.DataFrame) -> dict[str, pd.DataFrame]:
   for length, cell in wide.groupby(level="context_length"):
     stations = cell.index.get_level_values("station").to_numpy()
     issues = cell.index.get_level_values("issue").to_numpy()
+    held = set(cell.columns[cell.notna().any()])
     for minuend, subtrahend in pairs:
+      if not {minuend, subtrahend} <= held:
+        continue
       diff = (cell[minuend] - cell[subtrahend]).to_numpy()
       mean, low, high = date_block_interval(stations, issues, diff)
       rows.append(

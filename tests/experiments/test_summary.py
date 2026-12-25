@@ -1028,8 +1028,11 @@ def test_a1_pairs_by_station_and_passes_the_bootstrap_through(
   rows = []
   for station in range(5):
     for issue in range(30):
+      # The cells as `--onedir` reads them: the one-direction vine is the
+      # vine, the averaged one carries its own name.
       for arm, shift in (
         ("vine-mixture", 0.0),
+        ("vine-mixture-averaged", 0.05),
         ("chain-mixture", 0.1),
         ("independence", 0.4),
       ):
@@ -1049,7 +1052,8 @@ def test_a1_pairs_by_station_and_passes_the_bootstrap_through(
   paired = pd.DataFrame({"score": ["joint_nll"], "low": [-0.2], "high": [0.0]})
   paired.to_parquet(tmp_path / "summary_paired.parquet")
   tables = application.a1_tables(collect([tmp_path], application.A1_TABLES))
-  row = tables["table_a1a"].set_index("arm").loc["chain-mixture"]
+  main = tables["table_a1a"]
+  row = main[main["score"] == "joint_nll"].set_index("arm").loc["chain-mixture"]
   assert row["pairs"] == 5
   station = pd.DataFrame(rows).groupby(["station", "arm"])["joint_nll"].mean()
   diff = station.xs("chain-mixture", level="arm") - station.xs(
@@ -1071,9 +1075,9 @@ def test_a1a_puts_l730_in_the_main_table_and_the_rest_in_the_supplement(
   the constant copulas, recal and independence, and the draw scores of the
   mixtures, the constant copulas and independence, the variogram score
   centered. A main table that mixed L = 365 in, ranked the averaged vine's
-  log score, or dropped an arm another workstream has yet to add would
-  read as final with the wrong entries; each awaited arm keeps a named
-  empty row, and every other entry stays in the supplement."""
+  log score, or dropped an entry not yet computed would read as final with
+  the wrong entries; each gap keeps a blank row saying why, L = 365 has the
+  same layout in the supplement, and every other entry follows there."""
   rng = np.random.default_rng(5)
   logs, draws = [], []
   log_arms = ("vine-mixture", "chain-mixture", "vine", "chain", "recal")
@@ -1126,35 +1130,45 @@ def test_a1a_puts_l730_in_the_main_table_and_the_rest_in_the_supplement(
   tables = application.a1_tables(collect([tmp_path], application.A1_TABLES))
   main = tables["table_a1a"]
   assert set(main["context_length"]) == {730}
-  held = main[main["slot"] == ""]
+  held = main[main["note"] == ""]
   expected = {
-    (arm, "joint_nll") for arm in ("chain-mixture", "chain", "recal")
-  } | {("independence", "joint_nll")}
+    (arm, "joint_nll")
+    for arm in ("chain-mixture", "chain", "recal", "independence")
+  }
   expected |= {
     (arm, score) for arm in drawn for score in application.A1_MAIN_DRAW_SCORES
   }
   assert set(zip(held["arm"], held["score"], strict=True)) == expected
-  slots = main[main["slot"] != ""]
-  assert set(zip(slots["arm"], slots["slot"], strict=True)) == {
-    ("vine-mixture-onedir", "WS-A1ONEDIR"),
-    ("vine-onedir", "WS-A1ONEDIR"),
-    ("constant-mixture", "WS-CONST"),
-    ("constant-gaussian", "WS-CONST"),
-  }
-  assert set(slots.loc[slots["arm"] == "vine-onedir", "score"]) == {"joint_nll"}
-  assert slots["mean"].isna().all()
-  assert slots["added_after_l365"].all()
+  blank = main[main["note"] != ""]
+  assert blank["mean"].isna().all()
+  assert blank["added_after_l365"].all()
+  notes = dict(zip(zip(blank["arm"], blank["score"]), blank["note"]))
+  # Read without the one-direction pass, the vines have no log score.
+  assert notes[("vine-mixture", "joint_nll")] == application.NOT_COMPUTED
+  assert notes[("vine", "joint_nll")] == application.NOT_COMPUTED
+  constant = {k: v for k, v in notes.items() if k[0].startswith("constant")}
+  assert len(constant) == 2 * (1 + len(application.A1_MAIN_DRAW_SCORES))
+  assert set(constant.values()) == {"awaiting WS-CONST"}
   supplement = tables["table_a1a_supplement"]
   at365 = supplement[supplement["context_length"] == 365]
-  # Every entry at L = 365: six log scores, seven draw scores of three arms.
-  assert len(at365) == 6 + 3 * 7
-  assert set(at365["arm"]) == {*log_arms, "independence"}
+  # L = 365 in the main table's layout -- eight log scores, four draw scores
+  # of five arms, blanks included -- then the averaged vines' log scores and
+  # three supplementary draw scores of the three drawn arms.
+  assert len(at365) == 8 + 5 * 4 + 2 + 3 * 3
+  laid = at365[at365["arm"].isin(application.A1_LOG_ARMS)]
+  vine = laid[
+    (laid["arm"] == "vine-mixture")
+    & laid["score"].isin(application.A1_MAIN_DRAW_SCORES)
+  ]
+  assert vine["mean"].notna().all()
+  assert len(vine) == len(application.A1_MAIN_DRAW_SCORES)
   unranked = supplement[~supplement["ranked"]]
   assert set(zip(unranked["arm"], unranked["score"], strict=True)) == {
-    ("vine-mixture", "joint_nll"),
-    ("vine", "joint_nll"),
+    ("vine-mixture-averaged", "joint_nll"),
+    ("vine-averaged", "joint_nll"),
   }
   assert set(unranked["context_length"]) == {365, 730}
+  assert unranked["mean"].notna().all()
   at730 = supplement[supplement["context_length"] == 730]
   assert "variogram" in set(at730["score"])
   assert "variogram_centered" not in set(at730["score"])

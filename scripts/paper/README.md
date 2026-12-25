@@ -956,29 +956,46 @@ npcc-summary a1 --in <A1 run, one per backend> --out summaries/a1 \
 
 The A1 run stores its cells' tables as CSV, hence `--format csv`.
 
-- **Table A1-a** (main text at L = 730 alone; L = 365 in the supplement,
-  fixed on December 25 before L = 730 was read): `table_a1a.csv`, per
-  score and arm at L = 730, the mean over station means, with `diff_mean`
-  against the vine mixture and `diff_chain_mean` against the chain
-  mixture, each paired by station (`pairs`, `chain_pairs`). It holds the
-  log score (`joint_nll`, every test day) of the one-direction vine
-  mixture and vine member 0 (`vine-mixture-onedir`, `vine-onedir`), the
-  chain mixture, chain member 0, both constant copulas
-  (`constant-mixture`, `constant-gaussian`), recal and independence; and
-  the draw scores on the scored days (`energy`, `variogram_centered`,
-  `crps_dew_point_temperature`, `crps_water_vapor_mixing_ratio`) of the
-  vine and chain mixtures, the constant copulas and independence. An arm
-  another workstream adds (the constant copulas, WS-CONST; the
-  one-direction vines, WS-A1ONEDIR) has an empty row naming it in `slot`
-  until its rows are in the cells. `table_a1a_supplement.csv`: every other
-  entry in the same columns, L = 365 whole and, at L = 730, the averaged
-  vines' log score (`ranked = False`, at either L), the uncentered
+- **One row, one density** (December 25, before L = 730 was read).
+  `vine-mixture` and `vine` (member 0) are the one-direction vines, the
+  normalized density the draws follow. Their energy, variogram and
+  derived-variable CRPS come from those draws at both L. Their log score
+  comes from the one-direction pass (`npcc-application onedir`, read with
+  `--onedir ONEDIR` by `npcc-application collect` and `npcc-summary a1`),
+  which runs at L = 730 alone: it is filled at L = 730 and blank at L =
+  365 (`note = not computed`). The averaged vines' log scores are
+  `vine-mixture-averaged` and `vine-averaged` at both L, unranked
+  (`ranked = False`); they have no draw scores. With `--onedir`, a cell at
+  L = 730 the pass has not reached is refused, while one at L = 365 is
+  read with the vine's log score blank. Without it, every vine log score
+  is blank and the averaged ones keep their own names. No table names the
+  averaged density `vine`: a `summary_*` table from a run folder or from a
+  collect without `--onedir` (its `selection.json` says
+  `vine_log_score = averaged`) has the vine arms of its log-score rows
+  renamed to `*-averaged` as it passes through, and its draw-score rows
+  left as they are.
+- **Table A1-a** (main text at L = 730 alone; L = 365 in the supplement):
+  `table_a1a.csv`, per score and arm at L = 730, the mean over station
+  means, with `diff_mean` against the vine mixture and `diff_chain_mean`
+  against the chain mixture, each paired by station (`pairs`,
+  `chain_pairs`). It holds the log score (`joint_nll`, every test day) of
+  the vine mixture, the chain mixture, vine and chain member 0, both
+  constant copulas (`constant-mixture`, `constant-gaussian`), recal and
+  independence; and the draw scores on the scored days (`energy`,
+  `variogram_centered`, `crps_dew_point_temperature`,
+  `crps_water_vapor_mixing_ratio`) of the vine and chain mixtures, the
+  constant copulas and independence. A blank entry keeps its row, with
+  the reason in `note`: `not computed`, or `awaiting WS-CONST` for the
+  constant copulas until their rows are in the cells.
+  `table_a1a_supplement.csv`: L = 365 in the same layout, then every
+  other entry at both L: the averaged vines' log scores, the uncentered
   `variogram`, the `_all` versions over the five variables and the
   margins' `crps_*`. The uncertainty is A1's own date-block bootstrap,
   resampled jointly over the stations: `npcc-application` writes it in
   its `summary_*` tables, which come through as `a1_<name>.csv`.
 - **Figure A1-b**: `figure_a1b.csv`, per station and L, the log-score gain
-  of the vine and chain mixtures over independence.
+  of the vine and chain mixtures over independence (the vine's blank where
+  its one-direction log score is).
 - **Supplement**: `a1_margins.csv` (per L and variable: CRPS, log score
   and the margins' test transforms in ten bins, `pit_bin_0` to
   `pit_bin_9`), `a1_margins_application.csv` (the application's own
@@ -1069,10 +1086,14 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   one CPU job (shared-cpu, 4 CPUs, 32 GB, 6 h), from a `git archive` of
   the commit unpacked in `SRC`, with the full commit in `SRC/COMMIT`:
   ```bash
-  cd $R && sbatch $SRC/scripts/paper/a1_additions/job.sbatch $SRC OUT COMMIT
+  cd $R && sbatch $SRC/scripts/paper/a1_additions/job.sbatch $SRC OUT COMMIT \
+    [ONEDIR]
   ```
   It exports `NPCC_COMMIT=COMMIT` and `PYTHONPATH=$SRC/src`, refuses a
-  `COMMIT` other than `SRC/COMMIT` or an `OUT` that exists, and runs:
+  `COMMIT` other than `SRC/COMMIT` or an `OUT` that exists, and runs the
+  following; given `ONEDIR`, the one-direction pass's folder for the run,
+  the collect and the summary read it with `--onedir ONEDIR`, and the
+  stage links the run's `manifest.json` and collect's `selection.json`:
   ```bash
   npcc-application ready --config $R/a1-prepared/application_a1.toml \
     --backend timesfm --format csv --run $R/a1-timesfm-20261224

@@ -200,13 +200,19 @@ def _members(folders: list[Path]) -> None:
   if members.empty:
     return
   stations = members[members["part"] == "station"]
+  # Collected with --onedir, the run's structures are those of
+  # vine-averaged, and vine holds the one-direction members where the pass
+  # reached the cell.
+  vine = (
+    "vine-averaged" if "vine-averaged_members" in members.columns else "vine"
+  )
   for row in members[members["part"] == "overall"].to_dict("records"):
     length, k = int(row["context_length"]), int(row["k"])
     mine = stations[stations["context_length"] == length]
-    below = mine[mine["vine_members"] < k].sort_values("station")
+    below = mine[mine[f"{vine}_members"] < k].sort_values("station")
     got = ", ".join(
       f"s{int(s):03d}: {int(m)}"
-      for s, m in zip(below["station"], below["vine_members"], strict=True)
+      for s, m in zip(below["station"], below[f"{vine}_members"], strict=True)
     )
     expected = MEMBERS_BELOW_K.get(length)
     if expected is not None:
@@ -217,7 +223,7 @@ def _members(folders: list[Path]) -> None:
       count = "(no value fixed)"
     _line(
       f"L={length} stations {int(row['stations'])}, vine members "
-      f"{int(row['vine_members_min'])}-{int(row['vine_members_max'])}",
+      f"{int(row[f'{vine}_members_min'])}-{int(row[f'{vine}_members_max'])}",
       f"{len(below)} below k = {k}",
       count,
     )

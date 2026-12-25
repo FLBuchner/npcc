@@ -1263,6 +1263,8 @@ def test_the_centered_variogram_score_has_levels_in_both_tables(
   # The run's context lengths are not the main table's, so every entry is
   # in the supplement.
   table = pd.read_csv(summary / "table_a1a_supplement.csv")
+  # A blank entry, an arm or score added after L = 365, holds no value.
+  table = table[table["units"] > 0]
   centered = table[table["score"] == CENTERED].set_index("arm")
   assert set(centered.index) == set(SAMPLED)
   assert centered["added_after_l365"].all()
@@ -1270,6 +1272,57 @@ def test_the_centered_variogram_score_has_levels_in_both_tables(
   for arm in SAMPLED:
     assert centered.loc[arm, "mean"] == pytest.approx(expected[arm])
   assert centered.loc["vine-mixture", "diff_mean"] == pytest.approx(0.0)
+
+
+def test_no_a1_table_reads_the_averaged_vine_as_the_vine(
+  config: Path, calls: list[tuple[int, int, int]], tmp_path: Path
+) -> None:
+  """One row is one density: ``vine-mixture`` and ``vine`` are the
+  one-direction vines, the density the draws follow. Summarized without the
+  one-direction pass, the cells' and the run's own tables hold the averaged
+  vine's log score under the vine's name; read as they are, every table
+  pairing with the vine mixture would rank the averaged density. The
+  averaged log scores must come under ``*-averaged`` everywhere, the vine's
+  own log score blank and marked not computed, and the vine mixture's draw
+  scores kept."""
+  del calls
+  out = _run(config)
+  stored = pd.read_parquet(out / "log_scores.parquet")
+  averaged = stored.groupby(["context_length", "arm"])["joint_nll"].mean()
+  summary = tmp_path / "a1"
+  assert summary_cli.main(["a1", "--in", str(out), "--out", str(summary)]) == 0
+  vines = {"vine-mixture", "vine"}
+  table = pd.concat(
+    [
+      pd.read_csv(summary / "table_a1a.csv"),
+      pd.read_csv(summary / "table_a1a_supplement.csv"),
+    ]
+  )
+  logs = table[table["score"] == "joint_nll"]
+  vine = logs[logs["arm"].isin(vines)]
+  assert len(vine) == 2 * 3  # both arms at L = 6, 8 and the main L
+  assert vine["mean"].isna().all()
+  assert set(vine["note"]) == {"not computed"}
+  for (length, arm), mean in averaged.items():
+    if arm in vines:
+      row = logs[
+        (logs["arm"] == f"{arm}-averaged") & (logs["context_length"] == length)
+      ]
+      assert row["mean"].to_numpy() == pytest.approx([mean])
+      assert not row["ranked"].astype(bool).any()
+  drawn = table[(table["arm"] == "vine-mixture") & (table["score"] == "energy")]
+  assert drawn["mean"].notna().sum() == 2
+  paired = pd.read_csv(summary / "a1_paired.csv")
+  nll = paired[paired["score"] == "joint_nll"]
+  assert not (set(nll["primary"]) | set(nll["reference"])) & vines
+  assert "vine-mixture-averaged" in set(nll["primary"])
+  assert "vine-mixture" in set(
+    paired.loc[paired["score"] == "energy", "primary"]
+  )
+  scores = pd.read_csv(summary / "a1_scores.csv")
+  assert scores.loc[scores["arm"].isin(vines), "joint_nll"].isna().all()
+  figure = pd.read_csv(summary / "figure_a1b.csv")
+  assert figure["vine-mixture"].isna().all()
 
 
 def _ready(config: Path, run: Path) -> int:
