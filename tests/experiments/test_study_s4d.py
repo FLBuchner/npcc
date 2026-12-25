@@ -252,10 +252,10 @@ def _write_runs(tmp_path: Path, s1_reps: range = range(3)) -> tuple[Path, Path]:
   """S1's vine cells and S4-d's at d = 5, n = 1000, replicates 0-2."""
   s1, s4d = tmp_path / "s1", tmp_path / "s4d"
   for rep in range(3):
-    common = {"d": 5, "n": 1000, "rep": rep}
     if rep in s1_reps:
-      write_cell(s1, _arms(0.3 + 0.01 * rep, 0.25, 0.2), dgp="vine", **common)
-    write_cell(s4d, _arms(0.15, 0.12, 0.1), dgp="cvine", **common)
+      s1_arms = _arms(0.3 + 0.01 * rep, 0.25, 0.2)
+      write_cell(s1, s1_arms, dgp="vine", d=5, n=1000, rep=rep)
+    write_cell(s4d, _arms(0.15, 0.12, 0.1), dgp="cvine", d=5, n=1000, rep=rep)
   return s1, s4d
 
 
