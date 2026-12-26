@@ -261,16 +261,6 @@ def _unsaturated(folders: list[Path]) -> None:
   for row in recal.itertuples(index=False):
     key = (row.context_length, "paired_recal", row.minuend, row.subtrahend)
     everyday[key] = (row.mean, row.low, row.high)
-  constant = _table(folders, "added_after_l365_constant_paired")
-  for row in constant.itertuples(index=False):
-    if row.score == "joint_nll" and row.margins == "own":
-      key = (row.context_length, "constant_paired", row.minuend, row.subtrahend)
-      everyday[key] = (row.mean, row.low, row.high)
-  # The constant copulas' rows, in the same layout, from the constant stage.
-  table = pd.concat(
-    [table, _table(folders, "added_after_l365_constant_logscore_rh_lt100")],
-    ignore_index=True,
-  )
   counts = _table(folders, "case_counts")
   overall = (
     counts[counts["part"] == "overall"].set_index("context_length")
@@ -295,6 +285,32 @@ def _unsaturated(folders: list[Path]) -> None:
         _interval(row.primary_minus_reference, row.low, row.high),
         f"all days {_interval(*every)}" if every else "(no all-day row)",
       )
+
+
+def _unsaturated_arms(folders: list[Path]) -> None:
+  print(
+    "Added after the L = 365 results: table_a1a_rh_lt100 (every arm less "
+    "the chain mixture and less the one-direction vine, RH < 100)"
+  )
+  paths = [f / "table_a1a_rh_lt100.csv" for f in folders]
+  found = [p for p in paths if p.is_file()]
+  if not found:
+    print(f"  (no table_a1a_rh_lt100 in {', '.join(map(str, folders))})")
+    return
+  table = pd.read_csv(found[0])
+  for row in table.itertuples(index=False):
+    chain = _interval(
+      row.diff_chain_mean, row.diff_chain_low, row.diff_chain_high
+    )
+    vine = (
+      _interval(row.diff_mean, row.diff_low, row.diff_high)
+      if pd.notna(row.diff_mean)
+      else "(no one-direction vine)"
+    )
+    label = (
+      f"L={row.context_length} {row.arm} ({row.n_cases} of {row.n_cases_all})"
+    )
+    print(f"  {label:<58} - chain {chain}   - vine {vine}")
 
 
 def _checks(folders: list[Path]) -> None:
@@ -329,6 +345,7 @@ def main(argv: list[str]) -> int:
   _counts(folders)
   _members(folders)
   _unsaturated(folders)
+  _unsaturated_arms(folders)
   _checks(folders)
   return 0
 

@@ -1462,52 +1462,6 @@ def _constant(config: Path, run: Path, *extra: str) -> Path:
   return out
 
 
-def test_the_constant_copulas_are_scored_without_the_saturated_days(
-  config: Path, calls: list[tuple[int, int, int]]
-) -> None:
-  """The constant copulas must have their rows without the RH = 100 days.
-
-  The application's own table is computed from the run's log scores, which
-  hold no constant copula, so without the constant stage's table the
-  constant copulas would be the one estimator with no log score on the
-  unsaturated days. Its rows must leave out the same days, and pair the
-  same cases, as the application's.
-  """
-  del calls
-  _saturate_january_2(config)
-  run = _run(config, "--format", "csv")
-  out = _constant(config, run, "--format", "csv", "--criterion", "bic")
-  cfg = load_config(config)
-  humidity = humidity_on_test_days(cfg, [Cell(0, 6), Cell(0, 8)])
-  table = pd.read_csv(out / f"{app_constant.CONSTANT_UNSATURATED}.csv")
-  assert table["added_after_l365"].all()
-  assert set(table["mirrors"]) == {"constant_paired"}
-  names = {"constant-vine", "constant-gaussian", "constant-tll-vine"}
-  main = table[table["reference"] == "chain-mixture"]
-  assert set(main["primary"]) == names
-  assert set(main["context_length"]) == {6, 8}
-  assert ((main["n_cases_all"] - main["n_cases"]) == 1).all()
-  logs = pd.concat(
-    [
-      pd.read_csv(out / "constant_log_scores.csv"),
-      pd.read_csv(run / "log_scores.csv"),
-    ]
-  )
-  logs["issue"] = pd.to_datetime(logs["issue"])
-  wet = humidity.loc[humidity["saturated"], ["context_length", "issue"]]
-  dry = logs.merge(
-    wet.assign(wet=True), on=["context_length", "issue"], how="left"
-  )
-  dry = dry[dry["wet"].isna()]
-  for row in main.itertuples(index=False):
-    wide = dry[dry["context_length"] == row.context_length].pivot(
-      index="issue", columns="arm", values="joint_nll"
-    )
-    diff = wide[row.primary] - wide["chain-mixture"]
-    assert len(diff) == row.n_cases
-    assert row.primary_minus_reference == pytest.approx(diff.mean())
-
-
 def test_the_rebuilt_read_out_is_the_margins_quantile_function(
   fitted: tuple[DailySeries, Margins, dict[str, RosenblattMixture]],
 ) -> None:
@@ -1579,6 +1533,42 @@ def test_a_stored_knot_beyond_the_margins_clip_is_rebuilt_where_it_is() -> None:
     rtol=0.0,
     atol=app_constant.QUANTILE_TOLERANCE,
   )
+
+
+def test_the_read_out_check_reads_no_score_and_names_a_failing_cell(
+  config: Path,
+  calls: list[tuple[int, int, int]],
+  capsys: pytest.CaptureFixture[str],
+) -> None:
+  """``constant --check-only`` must catch a broken read-out before any score.
+
+  The final job runs it first, so that a cell the constant stage would
+  refuse stops the job before anything is written, and before any score
+  is read: the run folder must not change, nothing may be printed but the
+  counts and the gaps, and a cell whose stored quantiles no longer match
+  their knots must be named and fail the job.
+  """
+  del calls
+  run = _run(config)
+  before = _snapshot(run)
+  argv = ["constant", "--config", str(config), "--run", str(run)]
+  assert cli.main([*argv, "--check-only"]) == 0
+  printed = capsys.readouterr().out
+  assert "L = 6: 1 of 1 cells pass" in printed
+  assert "L = 8: 1 of 1 cells pass" in printed
+  assert "joint_nll" not in printed
+  assert _snapshot(run) == before
+  assert not (config.parent / "constant").exists()
+  path = run / "cells" / "s000_L8" / "predictions.npz"
+  with np.load(path) as stored:
+    arrays = dict(stored)
+  arrays["quantiles"][0, len(LEVELS) // 2, 0] += 0.01
+  np.savez(path, **arrays)
+  assert cli.main([*argv, "--check-only"]) == 1
+  printed = capsys.readouterr()
+  assert "L = 8: 0 of 1 cells pass" in printed.out
+  assert "s000_L8" in printed.err
+  assert cli.main(argv) == 2
 
 
 def test_the_constant_copulas_are_added_to_finished_cells(

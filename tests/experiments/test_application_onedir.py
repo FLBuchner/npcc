@@ -42,7 +42,11 @@ from npcc.experiments.study._timing import StepTimer
 from npcc.experiments.summary import application
 from npcc.experiments.summary import cli as summary_cli
 from tests.conftest import LinearGaussianBackend
-from tests.experiments.test_application import _CONFIG, _WeatherAR
+from tests.experiments.test_application import (
+  _CONFIG,
+  _saturate_january_2,
+  _WeatherAR,
+)
 
 if TYPE_CHECKING:
   from collections.abc import Callable, Iterator
@@ -477,6 +481,80 @@ def test_the_one_direction_vine_is_scored_without_the_saturated_days(
   assert rows.loc["chain-mixture", "primary_minus_reference"] == pytest.approx(
     diff.mean()
   )
+
+
+def test_every_arm_is_compared_without_the_saturated_days(
+  config: Path,
+  forecaster: list[int],
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  """Without the RH = 100 days, every arm must be set against both references.
+
+  A gain counts only if it holds against the chain rule and against the
+  one-direction vine. The run's own table without these days holds neither
+  the constant copulas, which the constant stage scores later, nor the
+  one-direction vine as a reference for them; the summary's table must
+  hold every arm less each reference on the days kept, read as the final
+  job stages them, with Table A1-a's signs, and mark itself as added.
+  """
+  del forecaster
+  _main_length_8(monkeypatch)
+  _saturate_january_2(config)
+  l8 = ("--context-lengths", "8", "--format", "csv")
+  run = _run(config, *l8)
+  only8 = tmp_path / "onedir8"
+  assert _onedir(config, run, only8, *l8) == 0
+  base = ["--config", str(config), "--run", str(run), *l8]
+  collected = tmp_path / "collect"
+  argv = ["collect", *base, "--onedir", str(only8), "--out", str(collected)]
+  assert cli.main(argv) == 0
+  constant = tmp_path / "constant"
+  argv = ["constant", *base, "--criterion", "bic", "--out", str(constant)]
+  assert cli.main(argv) == 0
+  stage = tmp_path / "stage"
+  stage.mkdir()
+  (stage / "cells").symlink_to(run / "cells")
+  (stage / "manifest.json").symlink_to(run / "manifest.json")
+  (stage / "selection.json").symlink_to(collected / "selection.json")
+  for path in [
+    *collected.glob("summary_*.csv"),
+    *constant.glob("summary_*.csv"),
+    constant / "constant_log_scores.csv",
+  ]:
+    (stage / path.name).symlink_to(path)
+  summary = tmp_path / "a1"
+  argv = ["a1", "--in", str(stage), "--format", "csv", "--onedir", str(only8)]
+  assert summary_cli.main([*argv, "--out", str(summary)]) == 0
+  table = pd.read_csv(summary / "table_a1a_rh_lt100.csv")
+  assert table["added_after_l365"].all()
+  assert set(table["score"]) == {"joint_nll"}
+  rows = table[table["context_length"] == 8].set_index("arm")
+  arms = {"vine-mixture", "chain-mixture", "constant-vine", "constant-gaussian"}
+  assert arms <= set(rows.index)
+  assert ((rows["n_cases_all"] - rows["n_cases"]) == 1).all()
+  logs = pd.concat(
+    [
+      pd.read_csv(collected / "log_scores.csv"),
+      pd.read_csv(constant / "constant_log_scores.csv"),
+    ]
+  )
+  logs = logs[logs["context_length"] == 8]
+  wide = logs.pivot(index="issue", columns="arm", values="joint_nll")
+  wet = pd.read_csv(collected / "summary_added_after_l365_saturated_days.csv")
+  dry = wide.drop(index=wet.loc[wet["context_length"] == 8, "issue"])
+  assert len(dry) == len(wide) - 1
+  for arm in ("constant-vine", "constant-gaussian"):
+    assert rows.loc[arm, "diff_chain_mean"] == pytest.approx(
+      (dry[arm] - dry["chain-mixture"]).mean()
+    )
+    assert rows.loc[arm, "diff_mean"] == pytest.approx(
+      (dry[arm] - dry["vine-mixture"]).mean()
+    )
+    assert rows.loc[arm, "diff_chain_low"] <= rows.loc[arm, "diff_chain_high"]
+  assert not (
+    summary / "a1_added_after_l365_constant_logscore_rh_lt100.csv"
+  ).exists()
 
 
 def test_the_one_direction_log_scores_are_marked_as_added(

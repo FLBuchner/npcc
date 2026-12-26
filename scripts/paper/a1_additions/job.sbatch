@@ -11,8 +11,10 @@
 # one-direction pass's folder for the run, which every cell at L = 730 must
 # be in, read by the collect and the summary with --onedir. The run folder
 # is only read.
-# The job refuses, before any score, unless every cell of both context
-# lengths is finished and holds the recal arm.
+# The job refuses, before any score and before writing anything, unless
+# every cell's read-out passes the constant stage's checks; then, before any
+# score, unless every cell of both context lengths is finished and holds
+# the recal arm.
 #SBATCH --job-name=a1-additions
 #SBATCH --partition=shared-cpu
 #SBATCH --cpus-per-task=4
@@ -49,6 +51,13 @@ export OMP_NUM_THREADS=$SLURM_CPUS_PER_TASK
 PY=$VENV/bin/python
 $PY -c 'import npcc, sys; print("npcc from", npcc.__file__, file=sys.stderr)'
 APP=(-m npcc.experiments.application.cli)
+
+# First, before anything is written: the constant stage's read-out checks
+# (the stored quantiles rebuilt within 1e-9, the independence draws given
+# back) on every cell of both L. No score is read or printed.
+$PY "${APP[@]}" constant --config "$CONFIG" --backend timesfm --format csv \
+  --run "$RUN" --check-only --knots 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 \
+  --workers "$SLURM_CPUS_PER_TASK"
 
 # Every cell of both L finished and holding recal, or no score at all.
 $PY "${APP[@]}" ready --config "$CONFIG" --backend timesfm --format csv \

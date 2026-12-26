@@ -123,7 +123,6 @@ if TYPE_CHECKING:
 __all__ = [
   "ARM_NAMES",
   "CONFIG_VARIABLE",
-  "CONSTANT_UNSATURATED",
   "QUANTILE_TOLERANCE",
   "ConstantCell",
   "constant_cell",
@@ -131,8 +130,9 @@ __all__ = [
   "constant_samplers_at",
   "knot_levels",
   "margin_quantiles",
+  "readout_check",
+  "readout_checks",
   "summarize_constant",
-  "summarize_constant_unsaturated",
   "vine_structures",
 ]
 
@@ -344,6 +344,152 @@ def _training(series: DailySeries) -> tuple[np.ndarray, np.ndarray]:
   return np.nanmean(training, axis=0), np.nanstd(training, axis=0)
 
 
+@dataclass(frozen=True)
+class _Readout:
+  """A cell's stored arrays, its rebuilt margins and the checks' gaps."""
+
+  series: DailySeries
+  pits: np.ndarray
+  logpdf: np.ndarray
+  tests: np.ndarray
+  scored: np.ndarray
+  draws: dict[str, np.ndarray]
+  margins: _Tables
+  choices: np.ndarray
+  levels: np.ndarray
+  gaps: dict[str, float]
+
+
+def _readout(
+  cfg: ApplicationConfig, cell: Cell, cell_dir: Path, knots: np.ndarray
+) -> _Readout:
+  """Read a cell's arrays and measure the two checks of its read-out.
+
+  Check (a): the rebuilt read-out against every stored quantile; check
+  (b): the independence copula through it against its stored draws. Only
+  the gaps are measured here: :func:`_refuse` judges them. No score is read
+  or computed.
+  """
+  series = load_series(cfg, cell)
+  with np.load(cell_dir / "predictions.npz") as stored:
+    issue, test = stored["issue"], stored["test"]
+    pits, logpdf = stored["pits"], stored["logpdf"]
+    quantiles = stored["quantiles"]
+  if not (
+    np.array_equal(issue, series.issue) and np.array_equal(test, series.test)
+  ):
+    raise ValueError(
+      f"cell {cell.key} must have stored the issues and test rows of its "
+      f"station under these settings; got {len(issue)} issues against "
+      f"{len(series.issue)}"
+    )
+  tests = np.flatnonzero(test)
+  scored = scored_issues(series)
+  with np.load(cell_dir / "draws.npz") as stored:
+    draw_issue = stored["issue"]
+    variables = tuple(str(v) for v in stored["variables"])
+    draws = {arm: stored[arm] for arm in SAMPLED}
+  if variables != VARIABLES or not np.array_equal(
+    draw_issue, series.issue[scored]
+  ):
+    raise ValueError(
+      f"cell {cell.key}'s draws must be at its scored issues, on "
+      f"{list(VARIABLES)}; got {len(draw_issue)} issues on {list(variables)}"
+    )
+  rebuilt = margin_quantiles(quantiles, knots)
+  grid = np.broadcast_to(LEVELS[None, :, None], quantiles.shape)
+  quantile_gap, quantile_rel = _relative_gap(rebuilt.icdf(grid), quantiles)
+  margins = margin_quantiles(quantiles[np.searchsorted(tests, scored)], knots)
+  choices, levels = common_uniforms(series, scored)
+  d = levels.shape[-1]
+  independence = margins.icdf(levels)
+  stored_independence = draws[INDEPENDENCE][..., :d].astype(np.float64)
+  draw_gap = np.abs(independence - stored_independence)
+  draw_excess = float(
+    (draw_gap - STORED_TOLERANCE * (1.0 + np.abs(stored_independence))).max()
+  )
+  return _Readout(
+    series=series,
+    pits=pits,
+    logpdf=logpdf,
+    tests=tests,
+    scored=scored,
+    draws=draws,
+    margins=margins,
+    choices=choices,
+    levels=levels,
+    gaps={
+      "quantile_max_abs_diff": quantile_gap,
+      "quantile_max_rel_diff": quantile_rel,
+      "independence_draw_max_abs_diff": float(draw_gap.max()),
+      "independence_draw_max_excess": draw_excess,
+    },
+  )
+
+
+def _refuse(cell: Cell, gaps: dict[str, float]) -> None:
+  """Refuse a cell whose read-out fails check (a) or check (b)."""
+  if not gaps["quantile_max_rel_diff"] <= QUANTILE_TOLERANCE:
+    raise ValueError(
+      f"cell {cell.key}: the rebuilt quantile function must give back the "
+      f"stored quantiles within {QUANTILE_TOLERANCE} * (1 + |q|); got a "
+      f"gap of {gaps['quantile_max_abs_diff']} "
+      f"({gaps['quantile_max_rel_diff']} relative)"
+    )
+  if gaps["independence_draw_max_excess"] > 0.0:
+    raise ValueError(
+      f"cell {cell.key}: the independence copula through the rebuilt "
+      f"quantile function must give back its stored draws within "
+      f"{STORED_TOLERANCE} * (1 + |x|); got a gap of "
+      f"{gaps['independence_draw_max_abs_diff']}"
+    )
+
+
+def readout_check(
+  cfg: ApplicationConfig, cell: Cell, cell_dir: Path, *, knots: np.ndarray
+) -> dict[str, object]:
+  """The two checks of a finished cell's read-out, with no score.
+
+  The checks :func:`constant_cell` refuses a cell by, before any fit:
+  (a) the margins' read-out rebuilt from the stored knots
+  (:func:`margin_quantiles`) gives back every stored quantile within
+  :data:`QUANTILE_TOLERANCE`, relative to ``1 + |q|``; (b) the
+  independence copula through it gives back the independence arm's stored
+  draws within :data:`~npcc.experiments.application.rescore.
+  STORED_TOLERANCE`. Only ``predictions.npz`` and ``draws.npz`` are read,
+  and no log score or draw score.
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings the cell was computed under.
+  cell : Cell
+      The cell.
+  cell_dir : pathlib.Path
+      Its folder.
+  knots : numpy.ndarray
+      The margins' knot levels (:func:`knot_levels`).
+
+  Returns
+  -------
+  dict
+      ``station``, ``context_length``, the four gaps of
+      :class:`ConstantCell`'s checks, and ``passed``, whether both checks
+      pass.
+  """
+  gaps = _readout(cfg, cell, cell_dir, knots).gaps
+  passed = (
+    gaps["quantile_max_rel_diff"] <= QUANTILE_TOLERANCE
+    and gaps["independence_draw_max_excess"] <= 0.0
+  )
+  return {
+    "station": cell.station,
+    "context_length": cell.context_length,
+    **gaps,
+    "passed": passed,
+  }
+
+
 def constant_cell(
   cfg: ApplicationConfig,
   cell: Cell,
@@ -384,59 +530,12 @@ def constant_cell(
       the margins' quantile function fails.
   """
   start = time.perf_counter()
-  series = load_series(cfg, cell)
-  with np.load(cell_dir / "predictions.npz") as stored:
-    issue, test = stored["issue"], stored["test"]
-    pits, logpdf = stored["pits"], stored["logpdf"]
-    quantiles = stored["quantiles"]
-  if not (
-    np.array_equal(issue, series.issue) and np.array_equal(test, series.test)
-  ):
-    raise ValueError(
-      f"cell {cell.key} must have stored the issues and test rows of its "
-      f"station under these settings; got {len(issue)} issues against "
-      f"{len(series.issue)}"
-    )
-  tests = np.flatnonzero(test)
-  scored = scored_issues(series)
-  with np.load(cell_dir / "draws.npz") as stored:
-    draw_issue = stored["issue"]
-    variables = tuple(str(v) for v in stored["variables"])
-    draws = {arm: stored[arm] for arm in SAMPLED}
-  if variables != VARIABLES or not np.array_equal(
-    draw_issue, series.issue[scored]
-  ):
-    raise ValueError(
-      f"cell {cell.key}'s draws must be at its scored issues, on "
-      f"{list(VARIABLES)}; got {len(draw_issue)} issues on {list(variables)}"
-    )
-  # Check (a): the rebuilt read-out gives back every stored quantile.
-  rebuilt = margin_quantiles(quantiles, knots)
-  grid = np.broadcast_to(LEVELS[None, :, None], quantiles.shape)
-  quantile_gap, quantile_rel = _relative_gap(rebuilt.icdf(grid), quantiles)
-  if not quantile_rel <= QUANTILE_TOLERANCE:
-    raise ValueError(
-      f"cell {cell.key}: the rebuilt quantile function must give back the "
-      f"stored quantiles within {QUANTILE_TOLERANCE} * (1 + |q|); got a "
-      f"gap of {quantile_gap} ({quantile_rel} relative)"
-    )
-  at = np.searchsorted(tests, scored)
-  margins = margin_quantiles(quantiles[at], knots)
-  choices, levels = common_uniforms(series, scored)
+  read = _readout(cfg, cell, cell_dir, knots)
+  _refuse(cell, read.gaps)
+  series, pits, logpdf = read.series, read.pits, read.logpdf
+  tests, scored, draws = read.tests, read.scored, read.draws
+  margins, choices, levels = read.margins, read.choices, read.levels
   n, m, d = levels.shape
-  # Check (b): independence down the same path gives back its draws.
-  independence = margins.icdf(levels)
-  stored_independence = draws[INDEPENDENCE][..., :d].astype(np.float64)
-  draw_gap = np.abs(independence - stored_independence)
-  draw_excess = float(
-    (draw_gap - STORED_TOLERANCE * (1.0 + np.abs(stored_independence))).max()
-  )
-  if draw_excess > 0.0:
-    raise ValueError(
-      f"cell {cell.key}: the independence copula through the rebuilt "
-      f"quantile function must give back its stored draws within "
-      f"{STORED_TOLERANCE} * (1 + |x|); got a gap of {draw_gap.max()}"
-    )
   u = copula_data(pits)
   train = u[series.training_rows()]
   structures = vine_structures(cfg, cell, train)
@@ -549,10 +648,7 @@ def constant_cell(
     "clipped_test_days": clipped_points(u[tests]),
     "structures": len(structures),
     "criterion": criterion,
-    "quantile_max_abs_diff": quantile_gap,
-    "quantile_max_rel_diff": quantile_rel,
-    "independence_draw_max_abs_diff": float(draw_gap.max()),
-    "independence_draw_max_excess": draw_excess,
+    **read.gaps,
     **{
       f"nonfinite_{ARM_NAMES[arm]}": int((~np.isfinite(values)).sum())
       for arm, values in logs.items()
@@ -742,6 +838,59 @@ def constant_cells(
   }
 
 
+def _check_one(
+  job: tuple[ApplicationConfig, Cell, Path, np.ndarray],
+) -> dict[str, object]:
+  """:func:`readout_check` in a worker process, on one thread."""
+  torch.set_num_threads(1)
+  cfg, cell, cell_dir, knots = job
+  return readout_check(cfg, cell, cell_dir, knots=knots)
+
+
+def readout_checks(
+  cfg: ApplicationConfig,
+  cells_root: Path,
+  cells: Sequence[Cell],
+  *,
+  knots: np.ndarray | None = None,
+  workers: int = 1,
+) -> pd.DataFrame:
+  """Every selected cell's read-out checks (:func:`readout_check`).
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings the cells were computed under.
+  cells_root : pathlib.Path
+      The run's ``cells`` folder.
+  cells : sequence of Cell
+      The cells to check, each finished.
+  knots : numpy.ndarray, optional
+      The margins' knot levels at every ``L``; by default the backend's
+      own (:func:`knot_levels`).
+  workers : int, default=1
+      Cells checked at once, one process each.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per cell: its gaps and ``passed``.
+  """
+  levels = {
+    length: knot_levels(cfg, length)
+    if knots is None
+    else np.asarray(knots, dtype=np.float64)
+    for length in sorted({c.context_length for c in cells})
+  }
+  jobs = [(cfg, c, cells_root / c.key, levels[c.context_length]) for c in cells]
+  if workers <= 1:
+    rows = [_check_one(job) for job in jobs]
+  else:
+    with ProcessPoolExecutor(workers) as pool:
+      rows = list(pool.map(_check_one, jobs))
+  return pd.DataFrame(rows)
+
+
 def _pairs(
   wide: pd.DataFrame, score: str, margins: str, length: int
 ) -> list[dict[str, object]]:
@@ -774,65 +923,6 @@ def _pairs(
         "high": high,
       }
     )
-  return rows
-
-
-def _every_log_score(
-  constant_logs: pd.DataFrame, log_scores: pd.DataFrame
-) -> pd.DataFrame:
-  """The cells' log scores and the constant copulas', one long table."""
-  stored = log_scores.assign(
-    issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]")
-  )
-  mine = constant_logs.assign(
-    issue=pd.to_datetime(constant_logs["issue"]).astype("datetime64[ns]")
-  )
-  return pd.DataFrame(
-    pd.concat(
-      [stored[[*CASE, "arm", "joint_nll"]], mine[[*CASE, "arm", "joint_nll"]]],
-      ignore_index=True,
-    )
-  )
-
-
-def _log_rows(logs: pd.DataFrame) -> list[dict[str, object]]:
-  """The log score's rows of :func:`summarize_constant`, per ``L``."""
-  rows: list[dict[str, object]] = []
-  for key, group in logs.groupby("context_length"):
-    length = cast("int", key)
-    wide = group.pivot(
-      index=["station", "issue"], columns="arm", values="joint_nll"
-    )
-    rows.extend(_pairs(wide, "joint_nll", "own", int(length)))
-    if "recal" in wide.columns:
-      for arm in (a for a in ARM_NAMES.values() if a in wide.columns):
-        diff = (wide[arm] - wide["recal"]).to_numpy(dtype=np.float64)
-        mean, low, high = date_block_interval(
-          wide.index.get_level_values("station").to_numpy(),
-          wide.index.get_level_values("issue").to_numpy(),
-          diff,
-        )
-        rows.append(
-          {
-            ADDED_MARKER: True,
-            "context_length": int(length),
-            "score": "joint_nll",
-            "margins": "own",
-            "minuend": arm,
-            "subtrahend": "recal",
-            "n_cases": len(diff),
-            "nonfinite": int((~np.isfinite(diff)).sum()),
-            "minuend_mean": float(
-              wide[arm].groupby(level="station").mean().mean()
-            ),
-            "subtrahend_mean": float(
-              wide["recal"].groupby(level="station").mean().mean()
-            ),
-            "mean": mean,
-            "low": low,
-            "high": high,
-          }
-        )
   return rows
 
 
@@ -873,7 +963,51 @@ def summarize_constant(
   """
   constant_logs = tables["constant_log_scores"]
   draws = tables["constant_draw_scores"]
-  rows = _log_rows(_every_log_score(constant_logs, log_scores))
+  stored = log_scores.assign(
+    issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]")
+  )
+  mine = constant_logs.assign(
+    issue=pd.to_datetime(constant_logs["issue"]).astype("datetime64[ns]")
+  )
+  logs = pd.concat(
+    [stored[[*CASE, "arm", "joint_nll"]], mine[[*CASE, "arm", "joint_nll"]]],
+    ignore_index=True,
+  )
+  rows: list[dict[str, object]] = []
+  for length, group in logs.groupby("context_length"):
+    wide = group.pivot(
+      index=["station", "issue"], columns="arm", values="joint_nll"
+    )
+    rows.extend(_pairs(wide, "joint_nll", "own", int(length)))
+    if "recal" in wide.columns:
+      for arm in (a for a in ARM_NAMES.values() if a in wide.columns):
+        diff = (wide[arm] - wide["recal"]).to_numpy(dtype=np.float64)
+        mean, low, high = date_block_interval(
+          wide.index.get_level_values("station").to_numpy(),
+          wide.index.get_level_values("issue").to_numpy(),
+          diff,
+        )
+        rows.append(
+          {
+            ADDED_MARKER: True,
+            "context_length": int(length),
+            "score": "joint_nll",
+            "margins": "own",
+            "minuend": arm,
+            "subtrahend": "recal",
+            "n_cases": len(diff),
+            "nonfinite": int((~np.isfinite(diff)).sum()),
+            "minuend_mean": float(
+              wide[arm].groupby(level="station").mean().mean()
+            ),
+            "subtrahend_mean": float(
+              wide["recal"].groupby(level="station").mean().mean()
+            ),
+            "mean": mean,
+            "low": low,
+            "high": high,
+          }
+        )
   for key, group in draws.groupby(["context_length", "margins"]):
     length, margins = cast("tuple[int, str]", key)
     for score in _DRAW_SCORES:
@@ -932,94 +1066,3 @@ def summarize_constant(
     "summary_added_after_l365_constant_station_scores": station,
     "summary_added_after_l365_constant_checks": per_length,
   }
-
-
-#: The constant copulas' log-score table without the saturated test days.
-CONSTANT_UNSATURATED = "summary_added_after_l365_constant_logscore_rh_lt100"
-
-
-def summarize_constant_unsaturated(
-  tables: dict[str, pd.DataFrame],
-  log_scores: pd.DataFrame,
-  humidity: pd.DataFrame,
-) -> dict[str, pd.DataFrame]:
-  """The constant copulas' log-score differences without saturated days.
-
-  The log-score rows of :func:`summarize_constant` -- each constant copula
-  less the chain mixture, the vine mixture, independence and ``recal``, and
-  the constant vine less the Gaussian copula -- on the test days whose
-  relative humidity, as the data publishes it, is below 100, in the layout
-  of the application's own table
-  (:func:`~npcc.experiments.application.scores.summarize_unsaturated`), so
-  that the two read together: every estimator is in one or the other.
-  The vine mixture here is the cells' own, the averaged vine, as in every
-  constant table.
-
-  Parameters
-  ----------
-  tables : dict of str to pandas.DataFrame
-      :func:`constant_cells`'s tables.
-  log_scores : pandas.DataFrame
-      The cells' own ``log_scores`` table.
-  humidity : pandas.DataFrame
-      One row per station, context length and test issue, with
-      ``saturated``
-      (:func:`~npcc.experiments.application.runner.humidity_on_test_days`).
-
-  Returns
-  -------
-  dict of str to pandas.DataFrame
-      :data:`CONSTANT_UNSATURATED`: per context length, ``primary`` less
-      ``reference`` on ``joint_nll`` with ``n_cases``, ``nonfinite``, the
-      mean (``primary_minus_reference``) and its interval (``low``,
-      ``high``), ``n_cases_all``, the cases before the saturated days were
-      left out, and ``mirrors``, ``"constant_paired"``: each row repeats
-      one of ``summary_added_after_l365_constant_paired``. Every row has
-      ``added_after_l365`` true.
-
-  Raises
-  ------
-  ValueError
-      If a test issue of the log scores has no row in ``humidity``.
-  """
-  logs = _every_log_score(tables["constant_log_scores"], log_scores)
-  days = humidity[[*CASE, "saturated"]].assign(
-    issue=pd.to_datetime(humidity["issue"]).astype("datetime64[ns]")
-  )
-  merged = logs.merge(days, on=CASE, how="left", validate="many_to_one")
-  unread = merged["saturated"].isna()
-  if unread.any():
-    first = merged.loc[unread, CASE].iloc[0].to_dict()
-    raise ValueError(
-      f"humidity must hold every test issue of the log scores; got "
-      f"{int(unread.sum())} rows without one, such as {first}"
-    )
-  kept = merged[~merged["saturated"].astype(bool)].drop(columns="saturated")
-  rows = pd.DataFrame(_log_rows(cast("pd.DataFrame", kept)))
-  if rows.empty:
-    return {CONSTANT_UNSATURATED: rows}
-  cases = logs.drop_duplicates(CASE).groupby("context_length").size()
-  out = rows.rename(
-    columns={
-      "minuend": "primary",
-      "subtrahend": "reference",
-      "mean": "primary_minus_reference",
-    }
-  )
-  out["mirrors"] = "constant_paired"
-  out["n_cases_all"] = out["context_length"].map(cases).astype(int)
-  columns = [
-    ADDED_MARKER,
-    "context_length",
-    "score",
-    "primary",
-    "reference",
-    "n_cases",
-    "nonfinite",
-    "primary_minus_reference",
-    "low",
-    "high",
-    "mirrors",
-    "n_cases_all",
-  ]
-  return {CONSTANT_UNSATURATED: pd.DataFrame(out[columns])}

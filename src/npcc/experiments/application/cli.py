@@ -41,7 +41,10 @@ summaries into ``OUT``, every fitted pair copula of its vines among them
 vine's selection criterion, recorded in ``OUT/constant.json``, and
 ``--knots`` the margins' knot levels where the backend's package is not
 installed. With ``--require-complete`` it refuses, before any fit, unless
-every selected cell is finished.
+every selected cell is finished. ``constant --check-only --run RUN`` runs
+only the read-out checks the stage refuses a cell by, on every selected
+cell, reading no score and writing nothing, and exits with status 1 unless
+every cell is finished and passes.
 
 ``ready --run RUN`` computes nothing: it checks the run's signature against
 the configuration and counts, per context length, the selected cells that
@@ -70,9 +73,10 @@ from npcc.experiments._study import (
 )
 from npcc.experiments.application.config import load_config
 from npcc.experiments.application.constant import (
+  QUANTILE_TOLERANCE,
   constant_cells,
+  readout_checks,
   summarize_constant,
-  summarize_constant_unsaturated,
 )
 from npcc.experiments.application.data import fetch_data
 from npcc.experiments.application.onedir import (
@@ -244,9 +248,22 @@ def build_parser() -> argparse.ArgumentParser:
   )
   constant.add_argument(
     "--out",
-    required=True,
     type=Path,
-    help="The folder the tables go to, outside the run folder.",
+    default=None,
+    help=(
+      "The folder the tables go to, outside the run folder; needed unless "
+      "--check-only."
+    ),
+  )
+  constant.add_argument(
+    "--check-only",
+    action="store_true",
+    help=(
+      "Only check every selected cell's read-out, as the stage does before "
+      "any fit (the stored quantiles rebuilt within 1e-9, the independence "
+      "draws given back), reading no score and writing nothing; exit 1 "
+      "unless every selected cell is finished and passes."
+    ),
   )
   constant.add_argument(
     "--require-complete",
@@ -433,8 +450,10 @@ def _summaries(
 
   The recal tables come where the arm is in; those read from the stored
   draws, ``rescored_draws`` among them, where the cells stored them. The
-  case counts and the log score without the saturated test days read the
-  published data.
+  case counts, the log score without the saturated test days and the list
+  of those days, which ``npcc-summary a1`` reads to leave them out of every
+  arm's log score, the constant copulas' among them, read the published
+  data.
   """
   rescored, training = rescore_cells(cfg, cells_root, cells)
   out = {
@@ -453,11 +472,14 @@ def _summaries(
   for name, frame in summarize_recal(tables["log_scores"]).items():
     if not frame.empty:
       out[name] = frame
-  out.update(
-    summarize_unsaturated(
-      tables["log_scores"], humidity_on_test_days(cfg, cells)
-    )
-  )
+  humidity = humidity_on_test_days(cfg, cells)
+  out.update(summarize_unsaturated(tables["log_scores"], humidity))
+  saturated = humidity.loc[
+    humidity["saturated"], ["station", "context_length", "issue"]
+  ]
+  out["summary_added_after_l365_saturated_days"] = cast(
+    "pd.DataFrame", saturated
+  ).assign(added_after_l365=True)
   out.update(summarize_rescored(rescored, training, tables["draw_scores"]))
   if not rescored.empty:
     out["rescored_draws"] = rescored.assign(added_after_l365=True)
@@ -590,6 +612,15 @@ def _constant(
     level=args.log_level,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
   )
+  if args.check_only:
+    return _check_readout(args, cfg, stations)
+  if args.out is None:
+    print(
+      "npcc-application constant: --out must name the output folder; got "
+      "none. Pass --out, or --check-only to check the read-out alone.",
+      file=sys.stderr,
+    )
+    return 2
   check_outside(args.out, args.run_dir)
   run_dir, out = args.run_dir.resolve(), args.out.resolve()
   tables, selection = collect_cells(
@@ -617,11 +648,6 @@ def _constant(
     workers=args.workers,
   )
   summaries = summarize_constant(added, tables["log_scores"])
-  summaries.update(
-    summarize_constant_unsaturated(
-      added, tables["log_scores"], humidity_on_test_days(cfg, cells)
-    )
-  )
   out.mkdir(parents=True, exist_ok=True)
   write_tables(added, out, args.fmt)
   write_tables(summaries, out, args.fmt)
@@ -644,6 +670,54 @@ def _constant(
     out,
     criterion,
   )
+  return 0
+
+
+def _check_readout(
+  args: argparse.Namespace,
+  cfg: ApplicationConfig,
+  stations: tuple[int, ...] | None,
+) -> int:
+  """``constant --check-only``: every selected cell's read-out, no score."""
+  run_dir = args.run_dir.resolve()
+  check_signature(cfg, run_dir)
+  cells = application_cells(cfg, stations)
+  unfinished = [
+    c.key for c in cells if not (run_dir / "cells" / c.key / "DONE").exists()
+  ]
+  if unfinished:
+    print(
+      f"npcc-application constant --check-only: every selected cell must be "
+      f"finished; got {len(unfinished)} unfinished, such as {unfinished[:3]}",
+      file=sys.stderr,
+    )
+    return 1
+  checks = readout_checks(
+    cfg,
+    run_dir / "cells",
+    cells,
+    knots=None if args.knots is None else np.asarray(args.knots),
+    workers=args.workers,
+  )
+  for length, group in checks.groupby("context_length"):
+    print(
+      f"L = {length}: {int(group['passed'].sum())} of {len(group)} cells "
+      f"pass; largest quantile gap {group['quantile_max_rel_diff'].max():.3g} "
+      f"relative (limit {QUANTILE_TOLERANCE}), largest independence-draw "
+      f"excess {group['independence_draw_max_excess'].max():.3g} (limit 0)"
+    )
+  failed = checks.loc[~checks["passed"].astype(bool)]
+  if not failed.empty:
+    keys = [
+      f"s{int(r.station):03d}_L{int(r.context_length)}"
+      for r in failed.itertuples(index=False)
+    ]
+    print(
+      f"npcc-application constant --check-only: {len(keys)} cells fail the "
+      f"read-out checks: {', '.join(keys)}",
+      file=sys.stderr,
+    )
+    return 1
   return 0
 
 

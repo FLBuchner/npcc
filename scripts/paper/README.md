@@ -1083,11 +1083,14 @@ finished cells, from `predictions.npz` and `draws.npz`, writing only into
 
 The margins' quantile function is the read-out's `QuantileTable`, rebuilt
 from the stored quantiles at TimesFM's knots (0.1 to 0.9, `--knots`) with
-no smoothing and no slope floor. Two checks refuse a cell before any
+no smoothing, no slope floor and no clip at the margin's `eps` (a stored
+knot may lie beyond it, as RH 99.99990% at s094's 0.9 knot). Two checks refuse a cell before any
 score: the rebuilt table must give back all 239 stored quantiles of every
 test day within `1e-9 (1 + |q|)`, and the independence copula sent through
 the same path must give back the independence arm's stored float32 draws
-within `1e-5 (1 + |x|)`. The final both-L job,
+within `1e-5 (1 + |x|)`. `--check-only` runs these two checks alone on
+every selected cell, reading no score and writing nothing, and exits 1
+unless all pass. The final both-L job,
 `scripts/paper/a1_additions/job.sbatch`, runs the stage after `collect`:
 
 ```bash
@@ -1281,11 +1284,12 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
     independence, under `primary` and `reference`). `n_cases` counts the
     days kept and `n_cases_all` every test day, so their difference is
     `test_rh100` of the case counts. Collected with `--onedir`, the vine
-    mixture is the one-direction vine. The constant copulas' rows, in the
-    same layout (`mirrors = constant_paired`: each constant copula less the
-    chain mixture, the averaged vine mixture, independence and recal, and
-    the constant vine less the Gaussian copula), are the constant stage's
-    `summary_added_after_l365_constant_logscore_rh_lt100`.
+    mixture is the one-direction vine. It holds the run's arms alone; every
+    arm, the constant copulas included, less the chain mixture and less the
+    one-direction vine on these days is `npcc-summary a1`'s
+    `table_a1a_rh_lt100`.
+  - `saturated_days`: the station-days the published humidity puts at 100,
+    which `npcc-summary a1` leaves out for `table_a1a_rh_lt100`.
   - `checks`: per L, the energy score's largest change under centering,
     and each rescored score's largest gap from the stored one. The summary
     refuses to write when a T, RH or p CRPS differs between arms under the
@@ -1314,6 +1318,9 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   the collect and the summary read it with `--onedir ONEDIR`, and the
   stage links the run's `manifest.json` and collect's `selection.json`:
   ```bash
+  npcc-application constant --config $R/a1-prepared/application_a1.toml \
+    --backend timesfm --format csv --run $R/a1-timesfm-20261224 \
+    --check-only --knots 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9
   npcc-application ready --config $R/a1-prepared/application_a1.toml \
     --backend timesfm --format csv --run $R/a1-timesfm-20261224
   npcc-application collect --config $R/a1-prepared/application_a1.toml \
@@ -1324,7 +1331,8 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   python $SRC/scripts/paper/a1_additions/check.py OUT/a1
   ```
   `check.py` prints each added value beside the one stated for L = 365:
-  among them, the stations with fewer vine members than k (s005, s043 and
+  among them, the stations with fewer vine members than a station can hold
+  (three at d = 3, below k = 5: s005, s043 and
   s110 with two at L = 365; at L = 730 a partial read had s003, s014 and
   s043 below three, one of them at one), the chain's orders where they
   vary, and each RH < 100 difference beside its value on every test day.

@@ -346,6 +346,11 @@ def a1_tables(
       paired differences' intervals among them; a constant copulas'
       table, whose vine log score is always the averaged vine's, has its
       vine arms renamed as :func:`_averaged_labels` renames them.
+      ``table_a1a_rh_lt100``, where the application listed its saturated
+      test days (``summary_added_after_l365_saturated_days``): the log
+      score's rows of the supplement's layout at every ``L``, every arm
+      the per-issue tables hold, without those days (:func:`_unsaturated`),
+      with ``n_cases`` and ``n_cases_all``, marked ``added_after_l365``.
       ``figure_a1b``: per station
       and ``L``, the log-score gain of the vine and chain mixtures over
       independence. ``a1_margins``: per
@@ -389,31 +394,11 @@ def a1_tables(
   if station.empty:
     return {}
   out: dict[str, pd.DataFrame] = {}
-  means = describe(station, ("context_length", "score", "arm")).drop(
-    columns="se"
-  )
-  primary = station[station["arm"] == PRIMARY][
-    ["station", "context_length", "score", "value"]
-  ].rename(columns={"value": "primary"})
-  paired = station.merge(primary, on=["station", "context_length", "score"])
-  paired["diff"] = paired["value"] - paired["primary"]
-  diffs = describe(paired, ("context_length", "score", "arm"), "diff").rename(
-    columns={"units": "pairs", "mean": "diff_mean"}
-  )
-  diffs = diffs.drop(columns="se")
-  table = means.merge(diffs, on=["context_length", "score", "arm"], how="left")
-  table = table.merge(
-    _paired_with(station, CHAIN_MIXTURE),
-    on=["context_length", "score", "arm"],
-    how="left",
-  )
   daily = _daily(logs, draws, collected)
-  for reference, prefix in ((PRIMARY, "diff"), (CHAIN_MIXTURE, "diff_chain")):
-    table = table.merge(
-      _intervals(daily, reference, prefix),
-      on=["context_length", "score", "arm"],
-      how="left",
-    )
+  table = _compared(station, daily)
+  saturated = passed.get(_SATURATED_DAYS)
+  if saturated is not None:
+    out[A1_UNSATURATED] = _unsaturated(daily, saturated)
   table["added_after_l365"] = (
     table["score"].isin(set(added["score"]))
     | table["arm"].isin(set(constant["arm"]))
@@ -473,6 +458,91 @@ def _paired_with(station: pd.DataFrame, reference: str) -> pd.DataFrame:
   return out.drop(columns="se").rename(
     columns={"units": "chain_pairs", "mean": "diff_chain_mean"}
   )
+
+
+def _compared(station: pd.DataFrame, daily: pd.DataFrame) -> pd.DataFrame:
+  """Each arm's mean, and its differences from both references.
+
+  Per ``L``, score and arm: the mean over stations of the station means
+  (``units``, ``mean``), the arm less the one-direction vine mixture
+  (``pairs``, ``diff_mean``) and less the chain mixture (``chain_pairs``,
+  ``diff_chain_mean``), paired by station, each with its 95% date-block
+  interval over the station-issues both hold (:func:`_intervals`).
+  """
+  means = describe(station, ("context_length", "score", "arm")).drop(
+    columns="se"
+  )
+  primary = station[station["arm"] == PRIMARY][
+    ["station", "context_length", "score", "value"]
+  ].rename(columns={"value": "primary"})
+  paired = station.merge(primary, on=["station", "context_length", "score"])
+  paired["diff"] = paired["value"] - paired["primary"]
+  diffs = describe(paired, ("context_length", "score", "arm"), "diff").rename(
+    columns={"units": "pairs", "mean": "diff_mean"}
+  )
+  diffs = diffs.drop(columns="se")
+  table = means.merge(diffs, on=["context_length", "score", "arm"], how="left")
+  table = table.merge(
+    _paired_with(station, CHAIN_MIXTURE),
+    on=["context_length", "score", "arm"],
+    how="left",
+  )
+  for reference, prefix in ((PRIMARY, "diff"), (CHAIN_MIXTURE, "diff_chain")):
+    table = table.merge(
+      _intervals(daily, reference, prefix),
+      on=["context_length", "score", "arm"],
+      how="left",
+    )
+  return table
+
+
+#: The application's table of saturated test days, as it comes through
+#: :func:`_application_summaries`.
+_SATURATED_DAYS = "a1_added_after_l365_saturated_days"
+#: The log score of every arm without the saturated test days.
+A1_UNSATURATED = "table_a1a_rh_lt100"
+
+
+def _unsaturated(daily: pd.DataFrame, saturated: pd.DataFrame) -> pd.DataFrame:
+  """Table A1-a's log-score rows without the test days at RH = 100.
+
+  Every arm's per-issue log score, the constant copulas' and the
+  one-direction vines' among them, on the station-days the application did
+  not list as saturated (``summary_added_after_l365_saturated_days``),
+  compared as Table A1-a compares them (:func:`_compared`): less the chain
+  mixture and less the one-direction vine mixture, with the same intervals
+  and signs. ``n_cases`` counts the station-days kept per ``L`` and arm,
+  ``n_cases_all`` every one. A check of how much the saturated days move
+  the log score, not a score to rank by: leaving cases out by their
+  outcome makes the score improper.
+  """
+  logs = daily[daily["score"] == A1_LOG_SCORE]
+  keys = ["station", "context_length", "issue"]
+  wet = saturated[keys].assign(
+    issue=pd.to_datetime(saturated["issue"]).astype("datetime64[ns]"),
+    saturated=True,
+  )
+  marked = logs.assign(
+    issue=pd.to_datetime(logs["issue"]).astype("datetime64[ns]")
+  ).merge(wet.drop_duplicates(keys), on=keys, how="left")
+  dry = cast("pd.DataFrame", marked[marked["saturated"].isna()]).drop(
+    columns="saturated"
+  )
+  station = cast(
+    "pd.DataFrame",
+    dry.groupby(["station", "context_length", "arm", "score"])["value"]
+    .mean()
+    .reset_index(),
+  )
+  table = _compared(station, dry)
+  counts = ["context_length", "arm"]
+  kept = cast("pd.Series", dry.groupby(counts).size()).rename("n_cases")
+  every = cast("pd.Series", marked.groupby(counts).size()).rename("n_cases_all")
+  table = table.merge(kept.reset_index(), on=counts, how="left").merge(
+    every.reset_index(), on=counts, how="left"
+  )
+  table.insert(0, "added_after_l365", True)
+  return table.sort_values(["context_length", "arm"]).reset_index(drop=True)
 
 
 #: The chain mixture, every arm's second reference in Table A1-a.
