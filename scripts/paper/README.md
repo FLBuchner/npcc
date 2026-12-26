@@ -1270,6 +1270,13 @@ npcc-summary s5 --in $R/s5-6e1ffd2 --out summaries/s5 \
   vine with the training adopted at each d, `vine-folds10` at d <= 10 and
   `vine-folds20` at d = 20 in the cells; `--adopt` reads both as
   `decomposition = vine`, `training` naming which.
+- **Timing variation**: `summaries/s5_repeat/repeat.csv`, from
+  `python scripts/paper/s5_repeat.py --first $R/s5 --repeat $R/s5-repeat
+  --nodes $R/s5-prepared/repeat-nodes.tsv --out summaries/s5_repeat`. The
+  cells at d = 5, n = 1000 (TabPFN, TabICL, Nori) were run again on the same
+  card type, each on another node than its first run. The table gives each
+  cell's and arm's seconds in both runs, by phase (`fit`, `eval` as in
+  Figure S5, and `total`), and their relative difference.
 
 ## A1, rolling weather forecasts (main text, Section 4)
 
