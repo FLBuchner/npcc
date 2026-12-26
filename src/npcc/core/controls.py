@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
+from typing import TYPE_CHECKING
 
 import torch
 
+from npcc.core._crossfit import PIT_FOLDS, check_pit_folds
 from npcc.core._transform import TRANSFORMS, Transform
 from npcc.core.margin import QuantileTableConfig
 from npcc.core.registry import validate_backend_kwargs
+
+if TYPE_CHECKING:
+  from pyvinecopulib.core import ControlsLike
 
 
 @dataclass
@@ -36,9 +41,11 @@ class FitControlsRosenblattBicop:
     when the backend models ``V | U, X``, ``v`` for ``U | V, X`` -- before it
     is handed to the backend as a feature, after the clamp at ``eps`` every
     copula argument receives. ``"probit"`` hands it ``Phi^{-1}(u)``. The
-    default, ``"identity"``, hands ``u`` itself. Covariates are never
-    transformed, and that includes the conditioning-set values a
-    non-simplified vine passes each edge among them.
+    default, ``"identity"``, hands ``u`` itself. Every copula-scale score a
+    backend conditions on follows it: a chain factor's earlier scores, and
+    the conditioning-set values ``u_D`` a non-simplified vine passes each
+    edge ahead of the covariates. The external covariates are never
+    transformed.
   device
     Device used for fitting and evaluation. If omitted, CUDA is selected when
     available and CPU otherwise; input data is placed onto the resolved device
@@ -56,6 +63,14 @@ class FitControlsRosenblattBicop:
     Number of trapezoid steps the per-row ``cdf`` integrates over. The
     Cartesian-grid ``cdf_grid`` keeps its own, finer default: it shares one
     grid across the whole product and can afford it.
+  pit_folds
+    Number of folds every conditional estimator cross-fits its fitted rows'
+    probability integral transforms over (see
+    :meth:`~npcc.core.margin.ConditionalMargin.fitted_cdf`). They are the
+    pseudo-observations a vine's next tree is fitted on. ``1`` reads them in
+    sample. Each fold's backend sees about ``(pit_folds - 1) / pit_folds`` of
+    an edge's rows, and that size must lie in the backend's documented range
+    (:func:`~npcc.core.registry.documented_n_range`).
   """
 
   backend: str = "tabpfn-quantiles"
@@ -71,6 +86,7 @@ class FitControlsRosenblattBicop:
   sinkhorn_iters: int | None = None
   projection_grid_size: int = 101
   cdf_n_int: int = 12
+  pit_folds: int = PIT_FOLDS
 
   def __post_init__(self) -> None:
     """Validate and normalize the controls.
@@ -125,6 +141,8 @@ class FitControlsRosenblattBicop:
     if self.cdf_n_int < 2:
       raise ValueError("cdf_n_int must be at least 2.")
 
+    check_pit_folds(self.pit_folds)
+
     self.backend_kwargs = dict(self.backend_kwargs)
     validate_backend_kwargs(self.backend, self.backend_kwargs)
 
@@ -142,6 +160,7 @@ class FitControlsRosenblattBicop:
       "sinkhorn_iters": self.sinkhorn_iters,
       "projection_grid_size": self.projection_grid_size,
       "cdf_n_int": self.cdf_n_int,
+      "pit_folds": self.pit_folds,
     }
 
 
@@ -152,6 +171,77 @@ class FitControlsRosenblattVinecop(FitControlsRosenblattBicop):
   A vine's controls are also valid pair-copula controls. Consequently, the
   backend configuration is passed unchanged to every pair copula in the vine.
 
-  The class currently adds no vine-specific fields because NPCC requires a
-  fixed structure and does not perform selection.
+  The class adds no vine-specific fields: a vine is fitted along a structure
+  it is given, which :func:`~npcc.core.vinecop.select_structure` and
+  :func:`~npcc.core.vinecop.weighted_random_structure` choose outside it.
   """
+
+
+def bicop_controls(
+  controls: ControlsLike | None,
+) -> FitControlsRosenblattBicop:
+  """Coerce a ``ControlsLike`` into this estimator's own controls.
+
+  What a consumer is handed is the ``ControlsLike`` contract -- an object with
+  a ``to_dict`` -- so :meth:`~npcc.core.bicop.RosenblattBicop.fit` may not declare less than
+  that, and this is where it narrows. A
+  :class:`~npcc.core.controls.FitControlsRosenblattVinecop` passes straight
+  through, a vine's controls being valid pair controls.
+
+  Anything else is read through ``to_dict`` and rebuilt, so a foreign controls
+  object carrying exactly these settings works. One carrying a setting this
+  estimator can neither honor nor delegate is **refused** rather than dropped,
+  which is what ``ControlsLike`` asks of a consumer.
+
+  Parameters
+  ----------
+  controls : ControlsLike, or None
+      The caller's fit configuration, or ``None`` for the defaults.
+
+  Returns
+  -------
+  FitControlsRosenblattBicop
+      Controls this estimator can read field by field.
+
+  Raises
+  ------
+  TypeError
+      If ``controls`` is an array -- the argument-order mistake -- or carries
+      no ``to_dict``.
+  ValueError
+      If it carries a setting this estimator cannot honor.
+  """
+  if controls is None:
+    return FitControlsRosenblattBicop()
+
+  if isinstance(controls, FitControlsRosenblattBicop):
+    return controls
+
+  if hasattr(controls, "shape"):
+    raise TypeError(
+      "RosenblattBicop received an array where `controls` goes. The order is "
+      "(observations, controls) with everything else keyword-only, so "
+      "covariates are passed as `x=`: fit(u, controls, x=covariates)."
+    )
+
+  to_dict = getattr(controls, "to_dict", None)
+  if to_dict is None:
+    raise TypeError(
+      "controls must be a FitControlsRosenblattBicop, or a ControlsLike -- an "
+      f"object with `to_dict`; got {type(controls).__name__}."
+    )
+
+  settings = dict(to_dict())
+  unknown = sorted(
+    set(settings) - {f.name for f in fields(FitControlsRosenblattBicop)}
+  )
+
+  if unknown:
+    plural = "them" if len(unknown) > 1 else "it"
+    raise ValueError(
+      f"RosenblattBicop cannot honor {', '.join(unknown)} from "
+      f"{type(controls).__name__}, and will not drop {plural} silently; pass "
+      "a FitControlsRosenblattBicop instead."
+    )
+
+  return FitControlsRosenblattBicop(**settings)

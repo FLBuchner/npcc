@@ -1,1920 +1,1590 @@
 # Reproducing the paper's experiments
 
-Every result in the paper and its supplement comes from committed code and
-configs in this repository. This file lists, per experiment, what to run and
-where the output goes, and the run the paper cites. It covers E1 to E13,
-with E1b, E1c, E2b, E2d, E3a to E3e, E7a, E7a′ and E9c. E5, the application,
-has its code and its full record on the `application` branch (unpushed,
-unmerged), in `scripts/paper/application/README.md` there, and its chain
-arms on `application-chain`; the map and a section below name what the
-paper cites. The experiment plan itself lives
-with the paper (`paper/jcgs/experiments.md` in the paper repository).
+Every number, table and figure of the reframed paper comes from a committed
+file under `summaries/<study>/`, written by `npcc-summary` from the finished
+cells of an `npcc-study` (S1 to S5) or `npcc-application` (A1) run. The plan
+those tables answer is npcc-paper's `paper/jcgs/experiments.md` (PR #8, at
+02251c3), whose "Results the paper shows" fixes them before the results.
 
-All commands run from the repository root, with the environment synced as
+The earlier record (E1 to E13, the November application and their scripts)
+is in git history: `git show bb9b686:scripts/paper/README.md`.
 
-```bash
-uv sync --frozen --extra cu130 --extra backends --extra experiments
+## How a study becomes its tables
+
+1. **Cells.** `npcc-study --config configs/<study>.toml --out <OUT>` (or a
+   part config, split by `--reps` and `--shard` between machines) writes one
+   folder per cell under `<OUT>/cells/`, `DONE` last. A cell depends only on
+   its config, the base seed (317) and the npcc commit, which every process
+   appends to `<OUT>/provenance.jsonl`. Cell folders are not committed; the
+   run's output directory and its commit regenerate them.
+2. **Summary.** `npcc-summary <study> --in <OUT> [--in <OTHER PART>] --out
+   summaries/<study> [--config <part config> ...] [--projections <file>]`
+   reads the finished cells, never writing under an `--in` directory, and
+   writes CSV tables. It runs on a CPU, on a partial set of cells as well:
+   every entry has `units`, the replicates (S1, S2, S4, S5), series (S3) or
+   stations (A1) it holds, and `--config` adds `progress.csv`, finished
+   against configured replicates per cell. An input may carry a label,
+   `--in LABEL=DIR`, so runs that reuse another's keys under other settings
+   (S4's reruns of S1's cells) take labels of their own. A key finished in
+   two directories of one label is refused unless `--supersede OLD=NEW`
+   names the pair: then it is read from `NEW` alone, `OLD`'s other cells
+   are still read, and `manifest.json` lists every copy left unread under
+   `superseded`. Input order never decides between two copies.
+   `--adopt [PART:][D=]LABEL` reads a training of the vine (or svine) as
+   the vine itself, by d and part, and refuses a cell holding the vine
+   without it (`adoption_refused.csv`). The S1, S2, S4 and S5 commands
+   below are run as written, by `tests/experiments/test_summary_readme.py`,
+   on stub cells holding the arms their prepared jobs leave; change one and
+   that test reads the new one.
+   The stop rules are in `check_*.csv`. Rule 5 projects a cell's wall time
+   from the other cells on its device with its backend and d, by a line in
+   n, and falls back to `--projections` when the device has fewer than two;
+   `check_costs.csv` names the source. Cells whose wall time is not theirs
+   are listed with the reason in `TIMING_EXCLUSIONS`
+   (`npcc.experiments.summary.sanity`): their scores stand, their time is
+   neither checked nor a reference.
+3. **Commit** `summaries/<study>/` from the npcc commit that wrote it. Its
+   `manifest.json` names the inputs, the configs, the number of cells and
+   that commit (`npcc_commit`, with any uncommitted files); rerunning the
+   same command at that commit on the same cells writes the same tables.
+
+Conventions of every table: each entry is the mean over units, `se` their
+standard deviation over the square root of `units`, differences between arms
+are paired within a unit, and an entry pooled over cells averages each unit
+first (`cells` counts what it pooled). The reference arm is the
+one-direction vine with TabPFN (S1), the averaged vine with TabPFN (S2,
+S4), the one-direction vine with TimesFM at L = 730 (S3) and the vine
+mixture (A1), as `REFERENCES` in `npcc.experiments.summary.simulation`
+fixes them; a table that names its own comparison uses that one instead,
+such as S2's TLL vine. The gain over independence is KL(independence) - KL(arm). Arms
+are named `chain`, `vine`, `independence`, or `vine-tll` for the TLL vine.
+`metric` is `kl` (joint) or `copula_kl` (at the true transforms).
+
+**Mass.** A vine member is not normalized for d >= 3, so its KL is
+understated by the log of its mass. `mass.csv` (per replicate:
+`mass_units.csv`) gives every arm's and member's mass, the mean of c_hat / c
+at the true transforms of the test points, plain (`mean`) and with the
+cell's chain, whose ratio has mean one, as control variate (`mean_cv`). A
+replicate's mass is kept if the ESS of its ratios is at least 10% of the
+test points, and an entry is reported if at least 80% of its replicates are
+kept (E12's rule). A replicate below the ESS rule has no mass: its row in
+`mass_units.csv` is `nan` with `estimable = False`, never a number. The
+plain mean is skewed low on a design of 2^13 points (a few points carry
+much of it), and its test-point SE understates the spread over designs, so
+no plain test-point SE is reported; `mass_side.csv` sets each cell's chain
+mass, whose true value is one, beside the vine's plain and control-variate
+masses and the independence copula's, also exactly one. Every chain - vine table comes raw and mass-corrected,
+KL + log(mass) within each replicate before averaging, with either estimate
+(`*_mass_corrected.csv`, `*_mass_cv_corrected.csv`). The plain version
+corrects both arms by their own plain masses, on the replicates where both
+pass the ESS rule: the two estimates share their sampling error, which
+cancels in the difference, so plain is given for chain - vine alone. The
+control-variate version uses the chain's mean, so a replicate enters it
+only where the chain passes the ESS rule, and the vine only where it passes
+too; it leaves the chain, recal and the independence copula as scored,
+their mass being one. `mass_reporting.csv` gives both counts per arm
+(`<arm>_estimable`, `<arm>_cv_estimable`: for the vine, the replicates
+where the chain and the vine pass) and whether each is reported. The
+per-arm tables (`figure_s1a.csv`, `table_s3a.csv`) carry each arm's
+control-variate-corrected KL beside its raw one (`cv_units`, `cv_mean`,
+`cv_se`), withheld where fewer than 80% of the entry's `units` have it.
+
+## Layout of `summaries/<study>/`
+
+| file | what |
+|---|---|
+| `table_*.csv`, `figure_*.csv` | the plan's tables, and the data of its figures |
+| `check_flags.csv` | the plan's stop rules that fired (empty: none) |
+| `check_table.csv`, `check_units.csv`, `check_costs.csv` | what the rules read: KL per cell and per replicate, wall time and peak memory per cell |
+| `cells.csv` | every finished cell, its wall time, peak GPU and resident memory and device |
+| `progress.csv` | finished against configured replicates (with `--config`) |
+| `cell_commits.csv` | per part x backend x d x n, the commits that computed the cells read (`source = cell`) and that added arms to them (`added`), with cell counts and arm labels, from the cells' `arms` tables |
+| `manifest.json` | inputs, configs, cell count, npcc commit of the summary, and `commits`: `cell_commits.csv` per part x backend x d x n |
+
+Baobab paths below: `R=/srv/beegfs/scratch/users/v/vattert/npcc-runs`. Run
+`npcc-summary` with `uv run --no-sync` from a checkout of the commit to
+record, on a CPU node.
+
+## S1, conditional i.i.d. (main text, Section 3)
+
+Cells, in six directories; five of them hold keys another one holds too,
+so each such pair is named by a `--supersede`:
+
+| directory | what it holds | superseded by |
+|---|---|---|
+| `$R/s1` | Baobab: TabICL, TabPFN at d = 20, TabPFN and Nori reps 5-9 | `$R/s1-folds10-rerun`, `$R/s1-rebuild-samecard` |
+| `$R/s1-folds10-rerun` | Baobab's cells first computed on an older source, rerun whole under the release's code (the d = 20 reruns too) | |
+| `$R/s1-vm2` | a copy of text-analytics-vm2's `~/rx/npcc/results/s1`: TabPFN and Nori reps 0-4 | `$R/s1-vm2moved-nori-d10`, `$R/s1-vm2-folds10-rerun` |
+| `$R/s1-vm2moved-nori-d10` | the 45 Nori cells at d = 10 (reps 3-4: 18, reps 0-2: 27) whose chain vm2 computed, copied here with their vine added on Baobab; vm2's copies hold no `vine-folds10` | |
+| `$R/s1-vm2-folds10-rerun` | a copy of vm2's `~/rx/npcc/results/s1-folds10-rerun`: vm2's old-source cells, rerun whole | |
+| `$R/s1-rebuild-samecard` | copies of `$R/s1`'s two cells at mixture, d = 10, n = 1000, rep 5 (TabPFN, Nori) whose refit failed its rebuild check on an A100, rebuilt on the card type of the stored vine (TabPFN: RTX 3090, job 15423643, equal to the stored vine at every point) | |
+
+A superseded copy stays on disk and is listed in `manifest.json`; the rerun
+is read in its place, never beside it. So the same-card rebuild's
+one-direction and refit-averaged vines are the ones read for its cells,
+never the A100's failed ones; its Nori copy holds neither until its
+rebuild (job 15424454) has run, and its rep 5 is then missing from the
+one-direction tables rather than counted as `refit_failed`. vm2's two directories reach Baobab
+through the hub, which can pull from vm2 and push to Baobab (an upload to
+vm2 stalls, so nothing is sent there), once vm2's last add (the
+one-direction vine, `s1-vm2-onedir`) and its reruns have finished:
+
+```text
+M=~/Dropbox/thibault/npcc-runs-mirror/vm2-s1
+rsync -a text-analytics-vm2:rx/npcc/results/s1/ $M/s1/
+rsync -a text-analytics-vm2:rx/npcc/results/s1-folds10-rerun/ $M/s1-folds10-rerun/
+rsync -a $M/s1/ baobab:$R/s1-vm2/
+rsync -a $M/s1-folds10-rerun/ baobab:$R/s1-vm2-folds10-rerun/
 ```
 
-(pick the CUDA flavor that matches the driver). Results are written under
-`results/`, which is not tracked. This file names the commit behind each
-reported run. The E3 and E4 scripts also write it into every row, and from
-22e0da2 on, every process of a study run appends its commit, uncommitted
-files and options to `provenance.jsonl` in the run's folder.
+Each target holds vm2's cells alone, so a repeat copy after a late add
+updates the cell's `arms` table and overwrites nothing of Baobab's. The
+summary reads no `*.npz`, which may be left behind (`--exclude '*.npz'`).
 
-## Paper map
+TabICL's cells at d = 10 come from two commits of one signature: ae70f98
+(n = 1000, on 80 GB cards) and d5d48f8 (n = 500 and 2000, on 24 GB cards,
+with every regressor sharing one network); their values agree up to
+TabICL's free-memory batching. The summary reads cells by key and refuses
+no mix of commits; `cell_commits.csv` and the manifest's `commits` list,
+per backend x d x n, which commit computed the cells and which added arms.
 
-Where each table, figure and quoted number of the paper comes from, as the
-paper's source comments name the folders, read at the paper's 80ebb89
-("Restructure the paper around one story"). Folders are under `results/`, and
-scripts under `scripts/paper/`, except `qt_ab/`: `scripts/qt_ab/` at the
-commit named, on the `qt-ab-probit` branch (E7a). Each commit was read from
-the folder itself: its `COMMIT`, `provenance.jsonl`, `logs/provenance.txt`,
-or the commit every row records. "main" is this machine (16 vCPU, an NVIDIA
-GRID A100D-20C vGPU profile with 20 GB); "gpu053" is gpu053.baobab (an A100
-80GB PCIe). The section of each experiment below has its run record.
-
-| Paper item | Exp. | Folders | Analysis | Commits | Machine |
-|---|---|---|---|---|---|
-| `tab:inner-model-accuracy`, `fig:accuracy-by-n`, `fig:conditional-tau` (§3.2); `tab:accuracy-by-n` (supp.) | E1, E1b | `study_2026-11-10`, with `study_2026-11-10_r` and `study_2026-11-10_r_smooth_cv` | `e1/analyze.py`, `e1/paired.py` | b7702e1 | main: 3 GPU shards; R on 8 CPU shards |
-| `fig:misspecified` (§3.2), `tab:misspecified-by-n` (supp.) | E1c | `study_misspec_2026-11-10`, with `study_misspec_2026-11-10_r` | `e1/analyze.py`, `e1/paired.py` | b7702e1 | main: 2 GPU shards; R on 8 CPU shards |
-| `tab:covariates` (§3.3); `tab:covariates-iae`, `-clayton`, `-gaussian` and the timings (supp.) | E9, E9c | `study_covariates_2026-11-11{,_r,_v35}`, `study_covariates_n10000_2026-11-11{,_r}` | `e9/analyze.py` | b74aee4; v3.5 run and analysis f8878a7; E9c dd605f2 | main |
-| `tab:unconditional-pairs` (§3.4); `tab:non-simplified-pair`, `tab:vines-true-structure` (supp.) | E3a, E3b, E3c | `e3_vdc` | `e3/e3_collect.py` | npcc rows b7702e1; competitors c2f0cb7, d10182b, d18480b, per row | main: CPU, one core a fit; vGPU |
-| `tab:unknown-structure` (§3.4); `tab:unknown-structure-catboost` (supp.) | E3d, E3e, E10 | `e3d_unknown_structure`, `e3e_simplification_2x2{,_gpu053}` (`analysis_d5/`, `analysis_d10_decay/`, and `analysis_d10/` for d = 10 full, cited at the paper's 3fee304), `e10_e3d{,_gpu053}_2026-11-11` | `e3/e3_collect.py`, `e3/e3e_report.py`, `e10/compare_e3d.py` | E3d's npcc rows b7702e1, competitors 2b319b7 and 4b83733; E3e and E10's TabPFN d9dc80e, E3e's `analysis_d10/` 44b29ed; E10's CPU arms as each row records | main; gpu053 for TabPFN at d = 10 `decay`, and for E3e at d = 10 on both designs |
-| `tab:vine-results` (§3.5); `tab:vine-paired`, `tab:vine-copula`, `fig:vine-kl-by-x`, `fig:vine-kl-by-x-d10` (supp.): oracle, random, selected, kde-tll | E2, E2d | `vine_2026-11-10`, `vine_2026-11-11_selected`, `vine_n2000_2026-11-11`; at d = 10, `vine_d10_2026-11-11` and `vine_d10_n2000_2026-11-11` | `e2/analyze.py`, `e2/tree1_diagnostic.py` | b7702e1, f8878a7, b0523c5; at d = 10, b6cb9af and b0523c5, analyzed at 9b26ffa and 2f300e9 | main; gpu053 for d = 10 |
-| the same tables: the mixture | E10 | `vine_study_mixture_2026-11-11`; `vine_study_mixture_d10_2026-11-11` (n = 500, 1000, 2000) | `e10/analyze_mixture.py`, `e10/analyze_mixture_gamvine.py` | d9dc80e; d = 10's `analysis_gamvine/` 0ddf585 | main; gpu053 for d = 10 |
-| the same tables: the GAM vines; `app:gamvine` (supp.) | E2b | `vine_study_gamvine{,_d10,_n2000,_d10_n2000}_2026-11-11b`; the pilot `e2b_pilot_2026-11-11` | `e2/analyze.py` with `--with` | c6a876a; pilot cd312e2 | main: CPU, 6 single-threaded shards |
-| `tab:cost` (§3.6) | E6; E2, E10, E2b and E11 at d = 10 | `e6_timing` (`timings_summary.csv`, sections bivariate, e3a, e3d and vine); at d = 10, the `runtime_summary.parquet` of `vine_d10{,_n2000}_2026-11-11`, `vine_study_mixture_d10_2026-11-11`, `vine_study_gamvine_d10{,_n2000}_2026-11-11b` and, for the chain rule (E11, cited at the paper's 91e047e), `vine_study_chain_d10{,_n500_n2000}_2026-11-12` | `e6/consolidate.py` | b7702e1, the R rows 725ac8c (reused from `e6_timing_stopped_2026-11-06`); at d = 10, each run's | main, idle; at d = 10, gpu053, and main's CPU for the GAM vines |
-| §3.7; `tab:coherence-directions`, `tab:coherence-projection` (supp.) | E4, E6 | `e4_coherence`; the projection's cost from `e6_timing` (section projection) | `e4/summarize.py`, `e6/consolidate.py` | b7702e1 | main: boosters on CPU, TabPFN on the vGPU; E6 idle |
-| the finer projection grid (supp., "Coherence diagnostics") | E4 | `e4_projection_grid_converge` | `e4/summarize.py` | b7702e1 | main |
-| `fig:density-recovery-icl`, `-gb` (supp.) | E1 | `study_2026-11-10/analysis/slices` | `e1/density_slices.py` | b7702e1 | main GPU |
-| `app:competitors` (supp.) | E1b, E1c | `study_2026-11-10_r`, `study_2026-11-10_r_smooth_cv`, `study_misspec_2026-11-10_r` | `e1/r_selection.py`, `e1/cv_stops.py` | b7702e1 | main |
-| `tab:releases-transforms` and the temperature ablation (supp.) | E1, E8 | `study_2026-11-10`, `study_2026-11-10_tabpfn_temperature` | `e1/analyze.py`, `e1/paired.py` | b7702e1 | main GPU |
-| §2.2, the read-out; `app:readout-choice`, `tab:readout-choice` (supp.) | E7a′ | `qt_ab_probit_2026-11` | `qt_ab/report.py`, `qt_ab/readout_choice.py` | ca4e52c | main |
-| the temperature A/B (supp.) | E8 | `qt_ab_probit_2026-11` (`tabpfn_temp1.0`, `report_temperature.txt`) | `qt_ab/report.py --compare-labels` | 42d8fda | main GPU |
-| A.2, the interior and the read-out's bias (supp.) | E7a | `qt_ab_2026-11` (`exact_*.csv`) | `qt_ab/exact_*.py` | cb04041 | main CPU |
-| A.2, Nori (supp.) | E7a′ | `nori_probe_probit_2026-11-11` | `qt_ab/nori_probe.py` | ca4e52c | main GPU |
-| "Reusing quantile tables" (supp.) | E10 | `e10_table_reuse{,_e3d,_gpu053}_2026-11-11` | `e10/check_table_reuse.py` | a49337f; d9dc80e | main; gpu053 |
-| §2.3 (the estimator, #56, in a source comment), §3.5 and `tab:vine-results`'s chain column: the chain rule; cited at the paper's 91e047e | E11 | `analysis/chain.csv` of `vine_study_chain_d3_d5_2026-11-13` (d = 3 and 5, n = 500, 1000 and 2000, under the distinct-order rule; it supersedes `vine_study_chain_2026-11-12`, which is not cited); at d = 10, of `vine_study_chain_d10_2026-11-12` (n = 1000) and `vine_study_chain_d10_n500_n2000_2026-11-12` | `e11/analyze_chain.py` | d = 3 and 5 a33a773; d = 10 fa7aee3 | main; gpu053 for d = 10 |
-| `tab:unknown-structure`'s chain rows and §3.4: the chain rule on E3d's truths; cited at the paper's 91e047e | E11 | `e11_e3d_d5_distinct_2026-11-13` (d = 5: `analysis_d5/compare.csv` and `chain_tabpfn-quantiles-v3-probit.csv`; it supersedes `e11_e3d_2026-11-12`, which is not cited); at d = 10, `e11_e3d_d10_2026-11-12` (`analysis_d10_decay/compare.csv`, `analysis_d10_strong_e3e/compare.csv` and the same row CSV; `analysis_d10_strong/` is not cited) | `e11/compare_e3d_chain.py` | d = 5 a33a773; d = 10 fa7aee3 | main; gpu053 for d = 10 |
-| §3.4, the comparisons with VDC renormalized by the vines' mass; `tab:vine-mass` (supp., "Total mass of the fitted vine densities"); cited at the paper's 7dfc69e | E12 | `e12_vine_mass_2026-11-12`; rerun with `strong` d = 10 complete, `e12_vine_mass_rerun_2026-11-12` (named by the supplement's source comment at the paper's 3fee304; no number changed) | `e12/mass_e3.py`, `e12/mass_e3ac.py`, `e12/summarize.py`, `e12/final_tables.py`, `e12/paired.py`, `e12/vdc_pairs.py`; the refits `e12/refit_mass.py` | cells f4cec42, tables 156f3bb; refits with b7702e1's code; rerun c09323f | main: CPU |
-| the discussion (a source comment): why selection misses the true structure; cited at the paper's 91e047e | E13 | `e13_structure_recovery_2026-11-12` (with `large_n/`), `e13b_heldout_likelihood_2026-11-12` (with `large_n/`) | `e13/structure_recovery.py`, `e13/heldout_likelihood.py`, on the `e13-structure-recovery` branch | 15e768c, `large_n/` edaa555; E13b 22c9d67 | main: CPU |
-| §4, `tab:application`: the weather application; cited at the paper's 7b101a7, `checks/` at 5e9e545, the chain arms at cee5f50 | E5 | `application_triple_2026-11-12`: `analysis/` (`paired.csv`, `pooled_means.csv`), `tables/` (`margins_pooled.csv`, `margins_by_station.csv`, `bounds_by_station.csv`, `derivation_residuals.csv`, `copulas_timings.csv`), `checks/pressure_shift.csv` and `env.txt`; `application_triple_smoke_2026-11-12/checks/order_dependence.csv`; the chain arms, in `application_triple_chain_2026-11-13`: `analysis_with_chain/` (`paired.csv`, `pooled_means.csv`) and `tables/copulas_timings.csv` | `application/paired_summary.py`, `application/pressure_shift.py`; `npcc-application evaluate` writes `tables/`; code on the `application` branch, the chain arms on `application-chain` (both unpushed, unmerged) | dc09eaf; `checks/` b27acaa; the smoke 781314c; the chain arms f6c1173 (dc09eaf with #56 merged in) | main: GPU, the classical arms on 6 CPU shards; the chain arms on the GPU |
-
-`results/qt_ab_2026-11` is a copy, made on 2026-11-12, of the E7a worktree's
-`~/npcc-e7a/results/qt_ab_2026-11` (`COPIED_FROM.txt`); the two `exact_*.csv`
-files the supplement cites are identical in both.
-
-## Probit only (E8)
-
-The paper presents one transformation of the copula scale, probit: the
-normal scores behind TLL in (py)vinecopulib. Every paper config and script
-therefore names E1's probit estimators, `<backend>-probit` and TabPFN's
-`tabpfn-quantiles-<version>-probit`, with `tabpfn-quantiles-v3-probit` as
-the main-text TabPFN. The library keeps logit, its default, and its other
-transforms (top-level `README.md`, "Support transforms"); only the paper's
-configs leave them out.
-
-Every run the paper cites is probit: the probit rerun (TAG 2026-11-10, below)
-and every run after it. The runs made before E8 fitted both transforms in E1
-and logit only elsewhere; each section keeps their records under
-"Superseded". E7a's commands stay on logit: they check out cb04041, whose
-A/B scripts and labels are those of the run the supplement cites.
-
-## TabPFN at softmax temperature 1.0 (E8)
-
-Every TabPFN release in every paper config runs at softmax temperature 1.0,
-no scaling, stated in its `backend_kwargs` as `model_kwargs = {
-softmax_temperature = 1.0 }`. Left to the checkpoints, TabPFN 9.2.0 applies
-0.9 to v2.5 and v3, whose checkpoints store no temperature, and 1.0 to v3.5,
-whose checkpoint stores it, so E1 would compare the releases at different
-temperatures. The temperature A/B below tested 1.0 against v3's 0.9 before
-the probit rerun.
-
-A label names the release and the transform: `tabpfn-quantiles-v3-probit`
-is v3 at 1.0. A temperature other than 1.0 is named in the label, as in the
-ablation's `tabpfn-quantiles-v3-temp0.9-probit`. E3 reads its estimators
-from E1's config (`scripts/paper/e3/e3_npcc.py`'s `spec`), and E1c, E2, E4,
-the density slices and E6 name E1's labels with E1's estimator ids, so all
-of them run at 1.0. The superseded runs from before E8 used the
-checkpoints' temperatures.
-
-## Running a study on several processes
-
-`npcc-simstudy` runs cells as threads by default, which does not parallelize:
-the cells hold the interpreter lock for much of their work. Split the cells
-over processes instead, then aggregate once:
+The vine is one series across d, with the training adopted at each d:
+10 folds for the h-functions at d <= 10 (`vine-folds10`), 20 at d = 20
+(`vine-folds20`), the margins at 5 throughout. `--adopt` reads each as
+`vine` at its d and leaves out the study's own 5-fold vine there; a cell
+without its adopted arm is left out of every table and listed in
+`adoption_refused.csv` (an add still to run, or a failed one), never read
+with another training. Every table with a `d` column carries
+`vine_training`, and `manifest.json` the map:
 
 ```bash
-OUT=results/<run>
-for i in 0 1 2 3; do
-  OMP_NUM_THREADS=4 OMP_WAIT_POLICY=PASSIVE \
-    uv run --no-sync npcc-simstudy --config <config> --out $OUT \
-    --workers 1 --resume --shard $i/4 --gpu-mem-fraction 0.9 &
-done; wait
-uv run --no-sync npcc-simstudy --config <config> --out $OUT --resume
+npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
+  --in $R/s1-vm2moved-nori-d10 --in $R/s1-vm2-folds10-rerun \
+  --in $R/s1-rebuild-samecard \
+  --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1=$R/s1-rebuild-samecard \
+  --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+  --adopt vine-folds10 --adopt 20=vine-folds20 \
+  --arm vine-folds10-onedir --arm vine-folds20-onedir \
+  --arm vine-folds10-refit --arm vine-folds20-refit --out summaries/s1 \
+  --config configs/study_s1_tabicl.toml --config configs/study_s1_d20.toml \
+  --config configs/study_s1_tabpfn_nori.toml
 ```
 
-Seeds depend only on each cell, so a sharded run reproduces a single-process
-run exactly (`tests/experiments/test_cli.py`). Four processes fit a 20 GB GPU
-with TabPFN 3.5 at n = 2,000; wall-clock times from a sharded run are
-contaminated by the concurrency and are not reported (see E6).
-
-## The KL the bivariate studies report (E8)
-
-E1, E1b, E1c, the temperature ablation and E4 report a Monte Carlo KL. At
-each covariate value of the metric grid, `holdout_n` draws (default 2000, a
-`[grid]` key) come from the true conditional copula. They are the same draws
-for every estimator of a cell, E4's included: `runner.holdout_points` seeds
-them from the cell's seed and the position of the x. The KL is the mean of
-`log c - log c_hat` over the draws, with E3's floor of 1e-300 under both
-logs. Each pdf row of a run's metrics records it as `KL_mc`, with
-`KL_mc_se` (its Monte Carlo standard error) and `KL_mc_floored` (draws at
-the floor); E4's parts record `*_KL_mc` beside each KL. IAE stays on the
-grid.
-
-The grid KL stays in the tables as `KL` and is not reported. `analyze.py`,
-`paired.py`, `r_selection.py` and E4's `summarize.py` report `KL_mc` under
-the name KL. They refuse:
-
-- a run without it;
-- a NaN from a fitted density that is not finite at some draw, saying so
-  (`KL_mc_nonfinite` counts those draws);
-- runs scored on different `holdout_n`, whose draws differ (`KL_mc_n`
-  records it).
-
-A run from before E8 therefore cannot be analyzed, which is why the probit
-rerun refitted the R competitors of E1b and E1c too: their scripts take the
-draws as one more grid, but their fits are not stored. With the same R and
-packages, a refit reproduces the stored grid metrics exactly.
-
-On E4's `projection` rows, every density, projected or not, is divided by
-its mass at that x before its Monte Carlo KL is scored: a projected density
-need not integrate to one, and against an unnormalized density the mean of
-`log c - log c_hat` is no divergence. The mass
-(`coherence.normal_score_mass`, recorded as `mass_normal_scores`) is the
-midpoint rule on 200 x 200 points in normal scores on [-6, 6]. A Clayton
-copula at tau 0.7 is unbounded at a corner, and 200 x 200 midpoints in u
-overstate its mass by 8e-3; in normal scores the error is 2e-9. `mass`
-stays the raw mean over the evaluation grid.
-
-## E8 probit rerun (TAG 2026-11-10, b7702e1)
-
-One orchestrated run refitted every npcc arm of E1, E1c, the temperature
-ablation, E2, E3a to E3d and E4, and the density slices, under probit with
-TabPFN at softmax temperature 1.0. It refitted E1b's and E1c's R competitors
-for the Monte Carlo KL, collected and analyzed everything, then ran E6. It
-ran from the main checkout at b7702e1, the merge of the temperature pull
-request (#37), from 15:43 on 2026-11-10 to 04:23 on 2026-11-11. Each lane,
-the finish and each corrective step first checked that `HEAD` was b7702e1
-with `src`, `scripts`, `configs` and `r_methods` clean, that
-`QuantileTableConfig().n_quantiles` was 21, and that
-`scripts/paper/readout.py`'s `SINCE` was an ancestor of `HEAD`. Every
-`provenance.jsonl` line in the run's folders records b7702e1 and no
-uncommitted file.
-
-- **Launchers.** In `results/rerun_2026-11-10/scripts/`, copied there on
-  2026-11-12 from the session scratchpad where they ran (its `README.txt`):
-  - `s3_run.sh`, the entry point (`Y=b7702e1 GRID=21 TAG=2026-11-10 setsid
-    -f nohup bash s3_run.sh`), and `s3_env.sh`, which every script sources
-    for the check above and the paths;
-  - `s3_laneV.sh`, `s3_laneB.sh`, `s3_laneC.sh`, `s3_laneR.sh` and
-    `s3_finish.sh`, the steps below;
-  - `s3_outputs.py`, which moves the superseded outputs aside (`plan.txt`
-    lists them), hashes the reused ones and checks them after;
-  - `e6_by_hand.sh` and `cvstops_misspec_after_e9gpu.sh`, the corrective
-    steps; `nori_after_e6*.sh` and `e9gpu_after_nori*.sh`, the runs queued
-    after it; and `s3_after.sh`, `s3_e1agg.sh` and `watch_s3*.sh`.
-
-  <!--
-  codespell:ignore-begin
-  -->
-  `s3_run.sh` and every step queued after it log their start or exit to
-  `gate.log` there.
-  <!--
-  codespell:ignore-end
-  -->
-  Each script sources `s3_env.sh` by that scratchpad path, so running one
-  again means pointing it at a copy. The run's own log is
-  `results/rerun_2026-11-10/logs/steps.log`, beside one log per step and
-  `reused_sha256.json`.
-- **Archive.** `s3_outputs.py archive` first moved the 2026-11-09 logit
-  rerun's npcc outputs of E3a to E3d and E4, and its E6 run, into
-  `results/superseded_2026-11-10/` (`MANIFEST.txt`, 100 entries), with a
-  copy of each collector table the rerun would overwrite. `snapshot` then
-  hashed 3816 reused files into `reused_sha256.json`.
-- **Lanes**, run at once, lane R after lane C:
-
-  | lane | what | how | when |
-  |---|---|---|---|
-  | V | TabPFN v3 vines: E3d `decay` d = 10, `random-ns` and `tll-ns`, ten seeds; E3d `strong` d = 10, `tll-ns`, seeds 101-505; E3c d = 10; E3d d = 5, `random-ns` and `tll-ns`; E3c d = 5; both designs where none is named | GPU, one process at a time | 15:43 to 03:05 |
-  | B | E1 (3 shards, `--gpu-mem-fraction 0.2`); E1c (2 shards, 0.12) beside the temperature ablation (2 shards, 0.2); E2 (4 shards, 0.15); E3a's and E3b's GPU estimators (`e3_run_gpu_arms.py --main-tabpfn v3 --stages e3a e3b --no-collect`); E4's TabPFN runs; the density slices (4 parts, then the plot) | GPU, 4 threads a process, `OMP_WAIT_POLICY=PASSIVE`, `nice -n 10` | 15:43 to 23:50 |
-  | C | the gradient boosters' E3a, E3b and E3c arms (CatBoost's with `rosenblatt-vinecop-check`), E3d's CatBoost `tll-ns`, `random-ns`, `random-s` and `true-s`, and their E4 runs: 21 jobs | CPU, 8 slots, one on each of cores 8-15, one thread | 15:43 to 16:16 |
-  | R | E1b's gamCopula (`configs/study_r.toml --labels gamcopula`) and boostCopula-smooth-cv, then E1c's R competitors, each as 8 single-threaded shards and the aggregation pass | CPU, cores 8-15, `--device cpu` | 16:16 to 22:08 |
-
-  No lane step failed. They wrote `study_2026-11-10`,
-  `study_misspec_2026-11-10`, `study_2026-11-10_tabpfn_temperature`,
-  `vine_2026-11-10`, `study_2026-11-10_r`, `study_2026-11-10_r_smooth_cv`
-  and `study_misspec_2026-11-10_r`; the npcc cells of `e3_vdc` and
-  `e3d_unknown_structure`; `e4_coherence`, `e4_projection_grid` and
-  `e4_projection_grid_converge`; and `study_2026-11-10/analysis/slices`.
-- **Finish** (`s3_finish.sh`, 03:05 to 03:10): `e3_collect.py`; E4's
-  `summarize.py` on its three folders; E1's `analyze.py` and `paired.py`
-  with the two E1b runs; the same for E1c with its R run; `r_selection.py` on
-  each R run; the temperature ablation's three `paired.py` comparisons;
-  E2's `analyze.py`; then `s3_outputs.py verify`, "all 3816 reused files
-  unchanged". Each section below gives its commands.
-- **Corrective steps.** `r_selection.py` failed on
-  `study_2026-11-10_r_smooth_cv`: it reads gamCopula's selection lines,
-  which boostCopula's fits do not write. With a failed step, the finish did
-  not start E6. Each correction is in `steps.log` as `[finish] corrective`:
-  - at 03:11, `cv_stops.py` on `study_2026-11-10_r_smooth_cv`, that
-    folder's analysis in E1b (exit 0). `e6_by_hand.sh` ran it, and then E6,
-    only because the failed step and E6's "not started" were the only
-    failures in `steps.log`;
-  - at 04:23, `cv_stops.py` on `study_misspec_2026-11-10_r`, whose
-    boostCopula stops the supplement cites (exit 0), once E6, the Nori probe
-    and E9's GPU pilot were over (`cvstops_misspec_after_e9gpu.sh`).
-- **E6**, from 03:11 to 04:09 on the idle machine, with
-  `E6_REUSE_R=results/e6_timing_stopped_2026-11-06`, into
-  `results/e6_timing` (E6 below).
-- **After E6**, queued from the same scripts but not part of the rerun: the
-  Nori probe at ca4e52c (E7a′, 04:10) and E9's GPU pilot at 15c18c4 (04:11
-  to 04:23; E9).
-- **Unused fallback.** `s3_after.sh` would have retried a failed E1
-  aggregation alone (`s3_e1agg.sh`); E1's aggregation did not fail, and it
-  did nothing.
-- **Reused, not rerun**, hashed before the lanes and unchanged after them:
-  - E3's competitor rows, each with the commit it ran from
-    (`scripts/paper/e3/README.md`): VDC, TLL and parametric in `e3_vdc`
-    (E3a, E3b and both E3c designs), VDC's own vine and `table1_rerun_cpu`,
-    and E3d's competitors in `e3d_unknown_structure`;
-  - E6's R timings, `results/e6_timing_stopped_2026-11-06/r_*` (725ac8c);
-  - the R runs from before E8 (`study_2026-11-05_r`, `_r_smooth`,
-    `_r_smooth_cv` and `study_misspec_2026-11-06_r`), hashed so that nothing
-    would change them; lane R refitted the arms the paper reports into the
-    folders it cites.
-- **No `COMMIT` or `logs/`** in `study_2026-11-10`, `study_misspec_2026-11-10`,
-  `study_2026-11-10_tabpfn_temperature` and `vine_2026-11-10`: their commit
-  and flags are in their `provenance.jsonl`, and their logs in the rerun's
-  `logs/`. The R runs hold their shard logs in their own `logs/`.
-
-### Superseded: the logit rerun (TAG 2026-11-09, 50d2ca5)
-
-The same orchestration (`s2_*.sh`; lanes V, B and C, no lane R) from
-50d2ca5, from 17:49 on 2026-11-09 to 09:53 on 2026-11-10. E1 fitted both
-transforms and every other npcc arm logit, into `study_2026-11-09`,
-`study_2026-11-09_tabpfn_temperature`, `study_misspec_2026-11-09` and
-`vine_2026-11-09`. It had first moved the npcc outputs of E3 and E4 from
-before E8 into `results/superseded_2026-11-06/`; the probit rerun then moved
-its own, and its E6 run, into `results/superseded_2026-11-10/`. Its
-launchers are in `results/rerun_2026-11-09/scripts/` and its logs in
-`results/rerun_2026-11-09/logs/`. The paper cites none of it.
-
-## E1 — bivariate backend study (§3.2)
-
-- Config: `configs/study.toml` (8 estimators, all probit: the six backends
-  and TabPFN's v2.5 and v3.5 releases, every TabPFN at softmax temperature
-  1.0; 160 cells).
-- Run: the sharded commands above with `OUT=results/study_<TAG>`.
-- Analysis: `uv run --no-sync python scripts/paper/e1/analyze.py
-  results/study_<TAG> --tabpfn <version> --transform probit` writes the
-  tables (`overall.csv`, `by_n.csv`, `ranking*.csv`, `margins.csv`) and the
-  figures (`accuracy_by_n`, `conditional_tau`, each as PDF and PNG) into
-  `results/study_<TAG>/analysis/`. With E1b's runs after `--with`, it adds
-  the `*_with_competitors` figures.
-- Refitting some estimators after a code change: `npcc-simstudy --config
-  configs/study.toml --labels <label> ... --out <fresh folder>` fits only
-  those estimators, each exactly as in the full run (same data, same torch
-  seed); every shard and the aggregation pass take the same `--labels`.
-  `analyze.py` and `paired.py` then take `--replacing <fresh folder>`, whose
-  rows replace those labels' rows of the other runs; pass `--out` as well,
-  so the original analysis stays as it was.
-- Density slices (supplement): `scripts/paper/e1/density_slices.py fit
-  --tabpfn <version> --transform probit --out
-  results/study_<TAG>/analysis/slices` (add `--part I/K` to split), then
-  `... density_slices.py plot --out ...`. The refits use E1's cell and
-  estimator seeds, so the models equal E1's up to GPU nondeterminism.
-- E1's density metrics are unprojected; the projection results reported
-  come from E4.
-- TabPFN temperature ablation (supplement):
-  `configs/study_tabpfn_temperature.toml` (v3 and v3.5 at 0.9, against E1's
-  1.0, probit; E1's cells for n in {500, 2000}, reps 0-4) with the sharded
-  commands above. Its fits pair with E1's on identical data, `E1` and `T`
-  being the two runs' folders: `scripts/paper/e1/paired.py $E1 --with $T
-  --labels tabpfn-quantiles-v3-temp0.9-probit --against
-  tabpfn-quantiles-v3-probit --common-cells --out $T/analysis/v3`, and
-  likewise `tabpfn-quantiles-v3.5-temp0.9-probit` against
-  `tabpfn-quantiles-v3.5-probit` (into `analysis/v3.5`) and against
-  `tabpfn-quantiles-v3-temp0.9-probit` (into `analysis/vs_v3`).
-- **Ran** in the probit rerun (above), from b7702e1, with TAG 2026-11-10:
-  - `results/study_2026-11-10`: 3 GPU shards (`--workers 1 --resume
-    --shard i/3 --gpu-mem-fraction 0.2`, 4 threads each) from 15:43 on
-    2026-11-10, then the aggregation pass at 18:08;
-  - the analysis, in the rerun's finish, into
-    `results/study_2026-11-10/analysis/`:
-
-    ```bash
-    E1=scripts/paper/e1
-    R=results
-    uv run --no-sync python $E1/analyze.py $R/study_2026-11-10 \
-        --with $R/study_2026-11-10_r $R/study_2026-11-10_r_smooth_cv \
-        --tabpfn v3 --transform probit
-    uv run --no-sync python $E1/paired.py $R/study_2026-11-10 \
-        --with $R/study_2026-11-10_r $R/study_2026-11-10_r_smooth_cv \
-        --labels tabpfn-quantiles-v3-probit tabicl-probit best-gb \
-        --against gamcopula boostcopula-smooth-cv
-    ```
-
-  - the density slices, `--tabpfn v3`, as 4 parts and the plot, into
-    `results/study_2026-11-10/analysis/slices`; all 288,000 rows record
-    b7702e1;
-  - the temperature ablation, 2 GPU shards (`--gpu-mem-fraction 0.2`) into
-    `results/study_2026-11-10_tabpfn_temperature`, and in the finish its
-    three `paired.py` comparisons above into that folder's `analysis/`.
-- **Cited**, and frozen:
-  - `study_2026-11-10/analysis`: `overall.csv`, `by_n.csv`, `ranking.csv`
-    and `paired.csv` (`tab:inner-model-accuracy`, the supplement's
-    `tab:accuracy-by-n` and `tab:releases-transforms`, and §3.2's numbers),
-    `accuracy_by_n_with_competitors.pdf` (`fig:accuracy-by-n`, copied to
-    the paper's `figures/accuracy_by_n.pdf`) and `conditional_tau.pdf`
-    (`fig:conditional-tau`);
-  - `study_2026-11-10/analysis/slices`: the supplement's density figures,
-    `density_recovery_grid_icl.pdf` and `density_recovery_grid_gb.pdf`;
-  - `study_2026-11-10_tabpfn_temperature/analysis/{v3,v3.5,vs_v3}/paired.csv`:
-    the supplement's temperature ablation.
-- **Reproduced at a later commit.** `analyze.py` changed after b7702e1
-  (85bd4f6 names the qnorm screen's arm), so the two commands above were
-  rerun on 2026-11-12 from 6133dca, on the CPU with `--out` a scratch
-  folder. `overall.csv`, `by_n.csv`, `ranking.csv`, `ranking_agreement.csv`,
-  `paired.csv` and `margins.csv` came out byte-identical to the cited files,
-  and so did the PNG figures. The PDFs embed their creation time and were
-  not compared.
-
-### Superseded
-
-- `results/study_2026-11-05`, from before E8, on both transforms and the
-  checkpoints' temperatures: the four shards ran once each from 2f8fa94, and
-  the aggregation pass from 7000ae3 only read their checkpoints. Its
-  `projection_summary` predates the midpoint Sinkhorn projection (a26262c).
-  Its density slices record 7000ae3 for parts 0–2 and d18480b for part 3,
-  rerun after a CUDA launch failure (nothing E1 runs changed in between).
-- `results/study_2026-11-06_tabpfn_temperature`, from 7567717, before E8:
-  the temperature ablation with the checkpoints' temperatures swapped
-  instead, v3 at 1.0 and v3.5 at 0.9.
-- `results/study_2026-11-09` and `results/study_2026-11-09_tabpfn_temperature`,
-  the logit rerun (TAG 2026-11-09, above).
-
-## E1b — established competitors on E1's cells (§3.2)
-
-R 4.6.2 with VineCopula 2.6.1 and mgcv 1.9-4; boostCopula 0.1.0 at commit
-746b191 of jobstdavid/boostCopula; gamCopula 0.0-8 built from commit e5561a8
-of tvatter/gamCopula (PR #20, which passes a fitted t copula's second
-parameter to its density and distribution). Each config's `[grid]` table is
-E1's, so cells, seeds and truths are E1's, and each script's SHA-256 enters
-its estimator id, so a run's signature pins the script it ran. All runs use
-the sharded commands above with `--device cpu`; the runs the paper cites ran
-as 8 single-threaded shards (`--shard I/8`, with `OMP_NUM_THREADS`,
-`OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` at 1).
-
-- `configs/study_r.toml`: gamCopula, and boostCopula linear in x. The paper
-  reports its gamCopula arm (`--labels gamcopula`).
-- `configs/study_r_smooth_cv.toml`: boostCopula on a cubic B-spline basis of
-  x, stopped by 10-fold cross-validation. This is the boostCopula arm
-  reported.
-- Analysis: E1's `analyze.py` with these runs after `--with` adds the
-  `*_with_competitors` figures, and `scripts/paper/e1/r_selection.py <run>`
-  joins each gamCopula fit's family, formula and EDF with its accuracy into
-  `<run>/analysis/r_selection.csv`. It reads gamCopula's selection lines in
-  the shard logs, so it fails on a run of boostCopula alone.
-- CV stops: `scripts/paper/e1/cv_stops.py <run>` writes each
-  cross-validated fit's stop out of the cap (`cv_stops.csv`) and, per n, how
-  many stopped within 5% of it (`cv_stops_by_n.csv`), into the run's
-  `analysis/`.
-- Paired comparison: `scripts/paper/e1/paired.py <run> --with <R run>
-  --labels tabpfn-quantiles-v3-probit tabicl-probit best-gb --against gamcopula
-  boostcopula-smooth-cv` writes each estimator's pdf KL and IAE minus each
-  competitor's, cell by cell, as mean, SE and wins over repetitions (overall,
-  by family and by n) into `<run>/analysis/paired.csv`.
-- **Ran** in the probit rerun's lane R (above), from b7702e1, with the shard
-  logs of each run in its `logs/`. The fits log the package versions above.
-  - `configs/study_r.toml --labels gamcopula` into
-    `results/study_2026-11-10_r`, from 16:16 on 2026-11-10;
-  - `configs/study_r_smooth_cv.toml` into
-    `results/study_2026-11-10_r_smooth_cv`, from 16:18 to 20:10;
-  - in the finish, `r_selection.py results/study_2026-11-10_r` (the same on
-    the boostCopula run failed, as it must), then, as a corrective step,
-    `cv_stops.py results/study_2026-11-10_r_smooth_cv`; E1's `analyze.py` and
-    `paired.py` with both runs (E1).
-- **Cited**, and frozen: `study_2026-11-10_r/analysis/r_selection.csv` and
-  `study_2026-11-10_r_smooth_cv/analysis/cv_stops_by_n.csv` (the
-  supplement's "Parametric competitors" and §3.2's gamCopula numbers at
-  n = 200); the competitors' rows of E1's tables and figures and of
-  `study_2026-11-10/analysis/paired.csv`.
-
-### Superseded
-
-From before E8, on the grid KL; their fits are not stored, so they cannot
-give the Monte Carlo KL:
-- `results/study_2026-11-05_r`, from 349ec08: `configs/study_r.toml`, both
-  arms.
-- `results/study_2026-11-05_r_smooth_cv`, from d10182b, as 8
-  single-threaded shards. The one line of its `provenance.jsonl` is a later
-  aggregation pass, from 9b809b2.
-- `results/study_2026-11-05_r_smooth`, from b8f26dd:
-  `configs/study_r_smooth.toml`, the same basis stopped by AIC, kept for the
-  record and not rerun under E8. It stops at maxit = 500 in 63 of 160 fits.
-
-## E1c — misspecified scenarios (§3.2)
-
-Two shape families with a closed-form tau(x) of their own, under the
-`implied` regime: a Clayton-to-Gumbel mixture with Gumbel weight x (M1) and a
-Student t whose degrees of freedom run from 2 to 50 (M2); 80 cells.
-
-- npcc arms (TabPFN v3, TabICL, Nori, LightGBM, XGBoost, CatBoost):
-  `configs/study_misspec.toml`, as GPU shards and the aggregation pass.
-- R competitors (gamCopula, boostCopula with CV stopping):
-  `configs/study_misspec_r.toml`, as 8 single-threaded CPU shards (`--shard
-  I/8 --device cpu`, with `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and
-  `MKL_NUM_THREADS` at 1).
-- Analysis: `analyze.py <npcc run> --with <R run>`, `paired.py` with the
-  same runs and labels as in E1b, and `cv_stops.py <R run>` for its
-  boostCopula stops.
-- **Ran** in the probit rerun (above), from b7702e1:
-  - `results/study_misspec_2026-11-10`, lane B: 2 GPU shards
-    (`--gpu-mem-fraction 0.12`) from 18:08 on 2026-11-10, beside the
-    temperature ablation, then the aggregation pass at 19:19;
-  - `results/study_misspec_2026-11-10_r`, lane R: 8 single-threaded shards
-    from 20:10 to 22:08;
-  - in the finish, `analyze.py results/study_misspec_2026-11-10 --with
-    results/study_misspec_2026-11-10_r --tabpfn v3 --transform probit`,
-    `paired.py` and `r_selection.py`; then, at 04:23 on 2026-11-11, as a
-    corrective step, `cv_stops.py results/study_misspec_2026-11-10_r`.
-- **Cited**, and frozen: `study_misspec_2026-11-10/analysis` (`overall.csv`,
-  `by_n.csv`, `paired.csv`, `ranking.csv` and
-  `accuracy_by_n_with_competitors.pdf`, which is `fig:misspecified`, copied
-  to the paper's `figures/misspecified_by_n.pdf`; the supplement's
-  `tab:misspecified-by-n`), and
-  `study_misspec_2026-11-10_r/analysis/cv_stops_by_n.csv`.
-
-### Superseded
-
-- `results/study_misspec_2026-11-06` and `..._r`, from a clean worktree at
-  7567717, before E8: the npcc arms on logit as 2 GPU shards, the R
-  competitors as 8 single-threaded shards.
-- `results/study_misspec_2026-11-09`, the logit rerun (TAG 2026-11-09,
-  above).
-
-## E9 — several covariates (§3.3)
-
-The covariates of Vatter and Nagler (2018, JCGS, §4.1): `b1..b5` iid
-Bernoulli(1/2), `z1..z5` iid standard normal and `t1..t5` iid uniform, all
-independent, so fifteen covariates of three types, binary ones among them.
-`npcc.experiments.covariate_scenarios` defines the three scenarios, each
-with Clayton and Gaussian copulas:
-
-- **gampcc:** Vatter and Nagler's partially linear predictor, `eta =
-  (b1 + b2 - b3)/4 + (z1 - z2 - z3)/4 + s1(t1) + s2(t2) + s3(t3)`, with
-  `s1(t) = -1/4 + t/2`, `s2(t) = sin(2 pi t)/4` and `s3(t) = sin(6 pi t)/4`,
-  which calibrates Kendall's tau, `tau = tanh(eta/2)`, for either family:
-  gamCopula's `tau = TRUE` link, with which Vatter and Nagler's true model
-  was built. The Gaussian has `rho = sin(pi tau/2)`; the Clayton is
-  gamCopula's double Clayton type I, the Clayton at `theta = 2 tau/(1 - tau)`
-  where `tau > 0` and the Clayton rotated by 90 degrees at that of `|tau|`
-  below, so Kendall's tau changes sign. pyvinecopulib's rotated Clayton
-  equals VineCopula's family 23 at `-theta` to every printed digit, and a
-  gamCopula fit whose predictor is the true `eta` predicts the true tau to
-  `2e-8` and parameter to `1e-6` relative (gamCopula shrinks tau by `1 -
-  1e-8`; `tests/experiments/test_covariate_scenarios.py`); `theta` is
-  floored at pyvinecopulib's Clayton bound, `1e-10`. Nine covariates have an
-  effect, six none.
-- **interaction:** E1's `linear` regime in `t1` where `b1 = 0` and its `sin`
-  regime where `b1 = 1`. Two covariates have an effect, and an additive
-  model without a `t1 x b1` term is misspecified.
-- **constant:** Kendall's tau 0.5; no covariate has an effect. The
-  scenario is not named `null`, which pandas reads from a CSV as a missing
-  value.
-
-- Configs: `configs/e9_covariates.toml` (npcc) and
-  `configs/e9_covariates_r.toml` (the R competitors), on one `[grid]`: the
-  two families, the three scenarios, n in {500, 2000}, 10 reps, 120 cells.
-- Estimators:
-  - npcc on all fifteen covariates, probit: TabPFN v3 at softmax temperature
-    1.0, TabICLv2, and LightGBM, the gradient booster with the smallest mean
-    KL_mc at n = 2000 on E1's probit rerun (`results/study_2026-11-10`,
-    b7702e1: LightGBM 0.0300, CatBoost 0.0373, XGBoost 0.0458, each over 40
-    cells). E1's labels and backend settings, so E1's estimator ids.
-  - TabPFN v3 on the scenario's active covariates only
-    (`active_covariates`; not fitted under constant), and on `(U, V)` alone
-    (`without_covariates`).
-  - gamCopula as Vatter and Nagler run it, `gamBiCopSelect` with the `b`
-    and `z` linear and the `t` smooth, `s(t, k = 10, bs = "cr")`, from
-    E1b's family set (Gaussian, Student t, the double Clayton and Gumbel
-    with every rotation), with their `select.once = FALSE`
-    (`r_methods/fit_gamcopula_select.R`).
-  - Both gamCopula arms run `n.iters = 100` Fisher-scoring iterations
-    where Vatter and Nagler ran 30: at 30 the oracle can stop unconverged,
-    which gamCopula warns is not to be trusted, and a higher cap leaves a
-    fit that converges sooner as it is. Each script logs whether its fit
-    converged, and the analysis counts those that did not.
-  - The oracle, gamCopula with the cell's true family and the scenario's
-    true formula (`r_methods/fit_gamcopula_oracle.R`): under `gampcc`, `b1 +
-    b2 + b3 + z1 + z2 + z3` and a smooth of each of `t1..t3`; under
-    `interaction`, `s(t1, by = b1) + b1` with `b1` a factor; under `constant`,
-    the intercept. Each smooth starts at `k = 10` and grows by
-    `gamBiCopVarSel`'s own basis rule, ported line for line: double `k`
-    while its EDF exceeds `0.8 (k - 1)` and every `k` is below `n / 30`.
-    This is the one departure from gampcc's fixed-`k` oracle: at `k = 10`
-    the oracle underfits `s3(t) = sin(6 pi t)/4`, where the selection
-    arm's doubling does not, so with the same rule the two arms differ only
-    in the formula and the family.
-  - boostCopula with the `b` and `z` as linear columns and a cubic B-spline
-    basis per `t` (`df = 9`, boundary knots `[0, 1]`), stopped by 10-fold
-    cross-validation with E1b's cap, `maxit = 5000`
-    (`r_methods/fit_boostcopula_smooth_cv_covariates.R`). E1b's stops reach
-    the cap's last 5% in 8 of its 160 fits, so a lower cap would change
-    fits.
-  - Each script receives every covariate, the cell's scenario and its
-    family (`npcc.experiments._external`), and logs one line on its fit:
-    the family chosen, the covariates kept, and boostCopula's stop.
-- Scoring: 20 covariate points per scenario, drawn from the covariate
-  distribution with a seed of the scenario's own, so every family, n, rep
-  and estimator is scored at the same points (`points.parquet` lists them).
-  At each: IAE, ISE and grid KL of the density and both h-functions on E1's
-  20 x 20 `uv` grid, and the density's KL_mc at 2000 draws seeded per
-  (cell, point).
-- Run: the sharded commands above with `npcc-covstudy` for `npcc-simstudy`,
-  `--config configs/e9_covariates.toml` and `OUT=results/study_covariates_<TAG>`;
-  then `configs/e9_covariates_r.toml` into `results/study_covariates_<TAG>_r`
-  with `--device cpu`, single-threaded shards as E1b.
-- Ran from a clean worktree at b74aee4, the merge of the E9 pull request,
-  with TAG 2026-11-11. The two runs went at once:
-  - `results/study_covariates_2026-11-11`, the npcc arms: 2 GPU shards,
-    each with 4 threads on cores 0-7 and `--gpu-mem-fraction 0.45`;
-  - `results/study_covariates_2026-11-11_r`, the R competitors: 8
-    single-threaded shards pinned to cores 8-15.
-
-  Each run then took its aggregation pass. The analysis the paper cites
-  ran later, with the v3.5 arm (below). Each run's `logs/provenance.txt`
-  has the exact commands, its `COMMIT` the worktree's state, and its
-  `logs/` the scripts that launched them. GPU
-  shard 0 failed twice on its first cell with a CUDA error while shard 1
-  shared the GPU, then ran alone after shard 1 ended, with `--resume`. A
-  cell's seeds depend on the cell alone, so the order changes nothing.
-- Analysis: `uv run --no-sync python scripts/paper/e9/analyze.py
-  results/study_covariates_<TAG> --with results/study_covariates_<TAG>_r`
-  writes `kl.csv` (the main text's `tab:covariates`: KL by scenario x n x
-  estimator, averaged over points and families within each rep, with its
-  paired difference from TabPFN v3 on every covariate), `kl_by_family.csv`
-  (the supplement's `tab:covariates-clayton` and `tab:covariates-gaussian`),
-  `iae.csv` (`tab:covariates-iae`), `per_point.csv` and `failures.csv`
-  (every fit that failed, each missing from every mean) into the npcc run's
-  `analysis/`, and from the R
-  scripts' logged lines `fits.csv` and `fits_summary.csv`: per estimator,
-  scenario and n, how often the chosen family is the true one, the active
-  and inert covariates kept, and how many of boostCopula's stops landed
-  within 5% of the cap. It refuses runs that do not pair: a cell on
-  different seeds in two runs, or an estimator without every cell of TabPFN
-  v3's (the arm on the active covariates aside, under `constant`). A fit
-  with a non-finite KL_mc or IAE at any point counts as failed.
-- TabPFN v3.5, for the supplement: `configs/e9_covariates_v35.toml` holds
-  E1's `tabpfn-quantiles-v3.5-probit` alone, on E9's `[grid]`.
-  - Run it as the npcc arms, into `results/study_covariates_<TAG>_v35`.
-  - Add that folder to the analysis's `--with`, beside the R run. The
-    analysis then pairs it with TabPFN v3 like every other estimator.
-  - The main text's TabPFN stays v3, as E1 fixed before E9 ran.
-  - Ran from a clean worktree at f8878a7, the merge of the v3.5 and
-    selected-structure pull requests, as one GPU process into
-    `results/study_covariates_2026-11-11_v35`.
-  - The analysis the paper cites then ran from the same worktree at
-    f8878a7, into `results/study_covariates_2026-11-11/analysis`:
-
-    ```bash
-    uv run --no-sync python scripts/paper/e9/analyze.py \
-      results/study_covariates_2026-11-11 \
-      --with results/study_covariates_2026-11-11_r \
-      results/study_covariates_2026-11-11_v35
-    ```
-
-    It replaced the first analysis there, which had the R run alone. Its
-    command closes the npcc run's `logs/provenance.txt`. That folder is
-    frozen: a later analysis of these runs takes `--out`.
-- E9's pilots, `results/e9_pilot_2026-11-11`: not cited, and to be
-  archived. They ran on 2026-11-11, before E9's pull request was merged,
-  from the E9 branch's worktree at three commits, so their provenance is
-  mixed:
-  - `r/`, from b9c2c7c: the R arms on every family and scenario at n =
-    2000, rep 0 (six cells; the scenario `constant` still named `null`),
-    plus boostCopula at `df = 5` from a copy of its script beside the
-    config, for timings; 6 single-threaded shards from 01:38;
-  - `r_iters100/`, from b9c2c7c: the two gamCopula scripts at `n.iters =
-    100`, from copies beside the config, on the same cells;
-  - `r_oracle_basis/`, from 9e1d433: the oracle with gamBiCopVarSel's basis
-    rule, from a copy of the script beside the config, made before the rule
-    was committed. Its three `provenance.jsonl` lines record the oracle
-    script as uncommitted, as `_methods/fit_gamcopula_oracle.R`: the
-    recorder drops the first character of the first path. The copy equals
-    `r_methods/fit_gamcopula_oracle.R` at 15c18c4 and at b74aee4;
-  - `gpu/`, from 15c18c4, clean: the npcc arms on one repetition of every
-    family, scenario and n (12 cells), one GPU process, from 04:11 to 04:23
-    after the probit rerun's E6, for the GPU-hour estimate
-    (`results/rerun_2026-11-10/scripts/e9gpu_after_nori_w.sh`). Its
-    `configs`, `r_methods` and `src` equal b74aee4's.
-- E9c, E9 at n = 10000:
-  - **Why.** It asks whether E9's two gaps at n = 2000 close with more
-    data: what the inert covariates cost TabPFN v3 under `interaction`, and
-    gamCopula's lead under `gampcc`.
-  - **Config.** `configs/e9c_covariates_n10000.toml` and
-    `configs/e9c_covariates_n10000_r.toml` are E9's two configs at
-    `n = [10000]`, without `constant`, whose inert covariates already cost
-    almost nothing at n <= 2000. Every other `[grid]` field and every
-    estimator id is E9's, so the covariate points are E9's too.
-  - **R arms.** gamCopula's two arms only. A boostCopula fit took about
-    1300 s at n = 2000, so at n = 10000 one fit would take hours.
-  - **Run and analysis.** As E9's, into `results/study_covariates_n10000_<TAG>`
-    and `..._r`.
-  - **Ran** on 2026-11-11 from a clean worktree at dd605f2, the tip of the
-    configs' pull request, into `results/study_covariates_n10000_2026-11-11`
-    and `..._r`, with these lanes:
-    - The npcc arms ran as one GPU process (`--workers 1 --resume
-      --gpu-mem-fraction 0.9`, 4 threads), which took 2 h 02 min for the 40
-      cells.
-    - The R arms ran beside it as 8 single-threaded shards with
-      `--device cpu`, then the aggregation pass, which took 28 min.
-    - The analysis, `analyze.py` on the npcc run with `--with` the R run,
-      wrote the npcc run's `analysis/`.
-    - A pilot of one cell (`interaction`, Clayton, rep 0) with every arm, in
-      `results/e9c_pilot_2026-11-11` and `..._r`, ran first from the same
-      commit to size the lanes.
-    - Each run's `logs/` holds the launcher, `e9c.sh`, and `provenance.txt`,
-      every command rendered.
-  - **Cited.** E9c has no table of its own. The paper cites
-    `results/study_covariates_n10000_2026-11-11/analysis`, and that folder
-    is frozen:
-    - `kl.csv` gives the n = 10^4 columns of `tab:covariates` (`gampcc` and
-      `interaction`; `constant` is not run, and boostCopula shows "--"),
-      and the n = 10,000 numbers in §3.3 and the discussion;
-    - `fits_summary.csv` gives the convergence counts in the supplement's
-      "Several covariates" subsection: 3 selection fits under `gampcc` that
-      did not converge, and none for the oracle;
-    - `iae.csv` and `kl_by_family.csv` back that subsection's statement
-      that the comparisons at n = 10,000 agree with the KL.
-
-    The n = 10,000 timings in that subsection come from each run's
-    `runtime_summary.parquet`, beside `analysis/`: gamCopula selection's
-    `fit_time_mean` from the R run, and TabPFN v3's `total_time_mean` from
-    the npcc run. The 8 R shards ran single-threaded beside one another and
-    beside the GPU process, so these times were taken within the study.
-
-## E2 — vine study (§3.5)
-
-- Config: `configs/vine_study.toml`: TabPFN v3 with the probit transform;
-  oracle, random and TLL arms; d in {3, 5}, n in {500, 1000}, 20 reps; 80
-  cells.
-- Analysis: `uv run --no-sync python scripts/paper/e2/analyze.py
-  results/vine_<TAG>` writes the table (`vine_table.csv`, in the columns
-  of `tab:vine-results`), the figure (`vine_kl_by_x`, PDF and PNG, with the
-  plotted values in `vine_kl_by_x.csv`) and the numbers the text quotes
-  (`vine_text_numbers.json`) into `results/vine_<TAG>/analysis/`, and
-  prints the table's LaTeX rows. Timings come from E6.
-- **Ran** in the probit rerun (above), lane B: `results/vine_2026-11-10`,
-  from b7702e1, as 4 shards (`--shard i/4 --resume --workers 1
-  --gpu-mem-fraction 0.15`) started at 19:20 on 2026-11-10, then the
-  aggregation pass at 20:50.
-  - **No `logs/` or `COMMIT`.** This run has neither. Its commit and flags
-    come from the `provenance.jsonl` the runner wrote, one line per
-    process, each recording b7702e1 and no uncommitted file.
-  - **Analysis.** The rerun's finish ran the command above on that folder,
-    which wrote `results/vine_2026-11-10/analysis/`.
-  - **Cited**, and frozen: its `vine_table.csv` and `vine_text_numbers.json`
-    give the oracle, random and kde-tll entries of `tab:vine-results` and
-    the supplement's `tab:vine-paired` at d = 3 and 5, n = 500 and 1000, and
-    §3.5's numbers there; its `vine_kl_by_x.pdf` is the supplement's
-    `fig:vine-kl-by-x`.
-- **Superseded:**
-  - `results/vine_2026-11-06`, before E8, on logit, from a clean worktree
-    at d10182b: 4 shards of `npcc-vinestudy` with the flags above on two GPU
-    slots, then the aggregation pass; `logs/provenance.txt` has the exact
-    commands. A shard that ran out of GPU memory was resumed, which reuses
-    its finished cells: a cell's seeds depend on the cell alone. A d = 5
-    shard peaks at about 7 GB, since every fitted margin held its own TabPFN
-    model on the GPU before f4f17b5.
-  - `results/vine_2026-11-09`, the logit rerun (TAG 2026-11-09, above).
-- The selected structure:
-  - **What it is.** The `selected` arm is what a user without the true
-    structure would fit. The arm's margins are fitted first. Dissmann's
-    algorithm with TLL pairs then selects a structure on their probability
-    integral transforms, ignoring x: E3d's `tll-ns` call. TabPFN v3 fits the
-    pairs on it in a non-simplified context, as for `random`.
-  - **What is recorded.** The structure depends on the cell's training data,
-    so it varies with n. Each NPCC arm's runtime row records the structure
-    it fitted, and the selected arm's also the seconds its selection took.
-  - **Config.** `configs/vine_study_selected.toml` is `configs/vine_study.toml`
-    with this arm only, so it fits E2's cells: run it into
-    `results/vine_<TAG>_selected` with the commands above.
-  - **Analysis.** Pass that folder after `--with`. The analysis then writes
-    `vine_selected.csv`, one row per (d, n): the arm's joint and copula KL;
-    its joint KL paired with the oracle's and the random arm's; how often its
-    structure is the true one; and the share of the true first tree and of
-    all true edges it recovers. It refuses a run that does not pair: another
-    base seed, other evaluation settings or other truths, or another cell
-    seed or mean true log-density at any (d, n, rep, x).
-  - **Cell data.** Neither `src/npcc/core` nor the truth, data and scoring
-    code changed between b7702e1 and this arm. Its pilot on cell d = 5,
-    n = 1000, rep 0 reproduced `results/vine_2026-11-10`'s oracle there bit
-    for bit. The pilot is `results/e2_selected_pilot_2026-11-11`, from a
-    clean worktree at 0059940, the arm's commit on its branch, as one GPU
-    process; its `logs/provenance.txt` has the command. It is not cited.
-  - **Ran** from a clean worktree at f8878a7 as one GPU process into
-    `results/vine_2026-11-11_selected`. The analysis, with
-    `results/vine_2026-11-10` first and `--with` this folder, wrote into
-    `--out results/vine_2026-11-11_selected/analysis`, which leaves the
-    cited `results/vine_2026-11-10/analysis` as it was. Its `vine_table.csv`
-    is byte-identical to the cited one. The run's `logs/provenance.txt` has
-    both commands.
-  - **Why the first tree differs.** `scripts/paper/e2/tree1_diagnostic.py
-    <run>` compares, on each cell's true PITs, the summed pooled |tau| of the
-    true first tree, of the selected one, and of the maximum spanning tree.
-    It writes `tree1_diagnostic.csv` and `tree1_diagnostic_cells.csv` into
-    `<run>/analysis/`, on the CPU in about 30 s at d <= 5. On
-    `results/vine_2026-11-11_selected` it ran from 9b26ffa, its command
-    closing that run's `logs/provenance.txt`.
-  - **Cited.** The paper cites `results/vine_2026-11-11_selected/analysis`,
-    and that folder is frozen:
-    - its `vine_selected.csv` gives the selected arm's entries of
-      `tab:vine-results` and `tab:vine-paired` at d = 3 and 5;
-    - its `tree1_diagnostic.csv` gives the tree-1 numbers at d = 3 and 5.
-- E2 at d = 10:
-  - **Config.** `configs/vine_study_d10.toml` is E2 at `dims = [10]`, with all
-    four arms in one run (oracle, random, selected, kde-tll).
-  - **Analysis.** Run it on that folder alone. With the selected arm in the
-    run itself, the analysis writes `vine_selected.csv` without `--with`. The
-    text numbers quoted at d = 3 and 5 are left out, since the run has no
-    such cells.
-  - **Tree 9.** Tree t's tau band is `[0.05, 0.70 ** t]`, and at t = 9,
-    `0.70 ** 9 = 0.040` lies below 0.05. The map onto the band is then
-    decreasing, so the single tree-9 edge has its tau in `[0.040, 0.050]`
-    with its regime mirrored: near independence either way. Trees 1 to 8
-    are as at d <= 5.
-  - **Where it runs.** It runs on its own machine, gpu053 (an A100 80GB), as a
-    whole experiment: no cell or shard of it runs here. Results there agree
-    with this machine's only to about 1e-13, not bit for bit, so it is
-    compared with nothing fitted elsewhere. Its `env.txt` records the
-    machine.
-  - **Ran** on 2026-11-11 on gpu053, from a clean checkout at b6cb9af, the
-    merge of the d = 10 pull request, shipped there as a git bundle:
-    - The pilot, one cell (n = 1000, rep 0) with all four arms, went into
-      `vine_d10_pilot_2026-11-11` and took 13.5 min.
-    - The full run went into `vine_d10_2026-11-11` as one process
-      (`--workers 1 --resume --gpu-mem-fraction 0.9`, 4 threads) and took
-      6 h 14 min for the 40 cells.
-    - Each run's `logs/` holds the launcher, `vine_d10.sh`, and
-      `provenance.txt`. Both folders were then copied unchanged into
-      `results/`.
-  - **Analyzed** here on the CPU, from a clean worktree at 9b26ffa.
-    Relative to the run's merge, it adds the tree-1 diagnostic. It also
-    moves the runner's draw of a cell's training sample into
-    `training_sample`, unchanged, so the diagnostic redraws the data every
-    arm was fitted on. `analyze.py` and `tree1_diagnostic.py` on
-    `results/vine_d10_2026-11-11` wrote its `analysis/`. The tree-1
-    diagnostic takes about 80 s at d = 10. The commands close the run's
-    `logs/provenance.txt`, beneath gpu053's, with their logs beside them.
-  - **Cited.** The paper cites `results/vine_d10_2026-11-11/analysis`, and
-    that folder is frozen:
-    - `vine_table.csv` gives the d = 10 rows of `tab:vine-results`;
-    - `vine_selected.csv` gives the selected arm's rows there;
-    - `tree1_diagnostic.csv` gives the tree-1 numbers at d = 10;
-    - `vine_kl_by_x.pdf` is the supplement's `fig:vine-kl-by-x-d10`, copied to
-      `figures/vine_kl_by_x_d10.pdf`.
-
-    The d = 10 timings come from the run's own `runtime_summary.parquet`,
-    beside `analysis/`. They were timed within the study, on gpu053's A100,
-    not on an idle machine as E6's were.
-- E2b, GAM vines (gamCopula) on E2's cells:
-  - **Arms.** Each fits mgcv margins `gam(y_j ~ s(x), method = "REML")`,
-    Gaussian, and a GAM vine on their PITs, with x a smooth term in every
-    pair and E1b's gamCopula settings, but for two:
-    - `gamvine-oracle`: `gamVineCopSelect` on the true structure,
-      simplified;
-    - `gamvine-selected`: `gamVineStructureSelect`, simplified,
-      `treecrit = "tau"`;
-    - `gamvine-ns`: `gamVineStructureSelect`, not simplified (Vatter and
-      Nagler, 2018).
-
-    The two settings that differ from E1b and E9:
-    - `n.iters = 100`, as E9, where E1b ran gamCopula's default of 10;
-    - `select.once = TRUE`, gamCopula's default, where E9 passes FALSE. With
-      x the only exogenous covariate it hardly matters to the simplified
-      arms, and for `gamvine-ns`, FALSE would redo the selection at every
-      iteration and multiply its cost.
-
-    **Margins by REML.** mgcv's default smoothing, GCV, undersmoothed 3 of
-    the 10 margins on the d = 10 pilot cell (EDF 6 to 8, against linear true
-    means). There, against REML, it raised the margins' KL from 0.018 to
-    0.050 and gamvine-oracle's joint KL from 0.526 to 0.764, so the margins,
-    not the vine, would have decided the comparison. At d = 5 the two agree.
-
-    The joint KL scores the margins and the vine together; the copula KL
-    scores the vine at the true PITs, as for every arm.
-  - **How it runs.** `r_methods/fit_gamvine.R`, once per arm and cell,
-    through `npcc.experiments._external_vine`: it is handed the cell's
-    training sample and test points, and the oracle the true structure,
-    converted to VineCopula's matrix convention. It checks `gamVinePDF`
-    against the product of the fitted pairs' `gamBiCopPDF` densities on
-    every fit. Each runtime row records the fitted structure and, in
-    `pairs`, every pair copula's family, kind and calibration function. A
-    fit that fails is recorded with nan metrics and its `error`.
-  - **Three gamCopula 0.0.8 defects, worked around in the script.** In a
-    vine, it stores a negatively dependent pair's double family with its
-    90- and 270-degree rotations exchanged (`gamVineCopSelect` with its
-    default `rotations = TRUE`), and `gamVineStructureSelect` fits each next
-    tree on the h-functions of that mirror. And a non-simplified pair reads
-    a conditioning variable named `u1` or `u2` as its own argument. The
-    script passes `rotations = FALSE` (the same family set), runs the
-    structure selection with each pair's h-functions its own, and names the
-    copula columns `v1`, ..., `vd`. And with igraph >= 2,
-    `gamVineStructureSelect` stops ("Length of new attribute value must be
-    1 or ...") whenever a next tree's first candidate pair breaks the
-    proximity condition: gamCopula sets the candidates' conditioning sets one
-    at a time from none, which older igraph recycled with a warning. It
-    stopped the selected and non-simplified fits on 10 of E2's 40 d = 5
-    cells in a first run. The script starts those attributes as full-length
-    lists, which changes no selected vine (a cell that ran before gives the
-    same densities to every digit). `tests/experiments/test_gamvine.py` shows
-    each defect's cost or failure.
-  - **Configs.** One per E2 run it pairs with, every key but `arms` and the
-    script E2's: `configs/vine_study_gamvine.toml` (d = 3, 5),
-    `configs/vine_study_gamvine_d10.toml` (d = 10), and their `_n2000`
-    versions for E2d's n = 2000 runs. Run each on the CPU from the
-    repository root, as single-threaded shards
-    (`OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-    npcc-vinestudy --config <config> --device cpu --out <run> --shard i/k
-    --resume` for i below k, then once without `--shard`; the runs below
-    used k = 6), with R, gamCopula, mgcv and VineCopula installed.
-  - **Analysis.** Pass the run after `--with` to the analysis of the E2 run
-    it pairs with. It then writes `vine_gamvine.csv`, one row per (d, n,
-    arm): the arm's joint and copula KL, its joint KL paired with the
-    oracle's and the random arm's, and its failed fits; and
-    `vine_gamvine_families.csv`, the selected pair families per tree.
-  - **Pilot.** On 2026-11-11, from cd312e2, into
-    `results/e2b_pilot_2026-11-11`: one cell at d = 5 and one at d = 10
-    (n = 1000, rep 0), the three arms, R single-threaded, beside other CPU
-    jobs. Both cells pair with E2's rows (same seed and true log-density at
-    every x). Fit seconds per arm, oracle / selected / ns: 28 / 38 / 94 at
-    d = 5, and 135 / 197 / 740 at d = 10; evaluation takes 2 to 8 s. The
-    whole d = 10 cell took 18.5 min. `logs/compare_with_e2.txt` has the KLs
-    beside E2's arms, and `logs/margins_side_check.txt` what mgcv's default
-    smoothing (GCV) costs the margins at d = 10, against REML. The pilot ran
-    with GCV margins; the study runs with REML.
-  - **Ran** on 2026-11-11 and 12, here on the CPU, from a clean worktree at
-    c6a876a, the tip of E2b's pull request (#50) with the igraph fix. The
-    four configs ran in turn, each as 6 single-threaded shards on cores 4
-    to 9 and then the aggregation pass, into `results/<config>_2026-11-11b`.
-    No fit failed in any of them.
-
-    | config | cells | shards |
-    |---|---|---|
-    | `vine_study_gamvine` | 80 | 20:18 to 20:43 |
-    | `vine_study_gamvine_d10` | 40 | 20:43 to 22:58 |
-    | `vine_study_gamvine_n2000` | 40 | 22:58 to 23:18 |
-    | `vine_study_gamvine_d10_n2000` | 20 | 23:18 to 01:02 |
-
-    Each run's analysis is `analyze.py` on the E2 run it pairs with, with
-    the GAM run after `--with`, written into the GAM run's own `analysis/`,
-    which leaves the E2 runs' cited `analysis/` folders as they were:
-
-    ```bash
-    A=scripts/paper/e2/analyze.py
-    R=results
-    uv run --no-sync python $A $R/vine_2026-11-10 --with $R/vine_2026-11-11_selected \
-        $R/vine_study_gamvine_2026-11-11b --out $R/vine_study_gamvine_2026-11-11b/analysis
-    uv run --no-sync python $A $R/vine_d10_2026-11-11 --with $R/vine_study_gamvine_d10_2026-11-11b \
-        --out $R/vine_study_gamvine_d10_2026-11-11b/analysis
-    uv run --no-sync python $A $R/vine_n2000_2026-11-11 --with $R/vine_study_gamvine_n2000_2026-11-11b \
-        --out $R/vine_study_gamvine_n2000_2026-11-11b/analysis
-    uv run --no-sync python $A $R/vine_d10_n2000_2026-11-11 \
-        --with $R/vine_study_gamvine_d10_n2000_2026-11-11b \
-        --out $R/vine_study_gamvine_d10_n2000_2026-11-11b/analysis
-    ```
-
-    Each run's `logs/` holds the launcher (`e2b.sh`), `provenance.txt`
-    with every command, R's and the packages' versions, and each shard's
-    log. A first run from fa3b844, before the igraph fix, went into
-    `results/vine_study_gamvine_2026-11-11` and `..._d10_2026-11-11`; it
-    was stopped and superseded, and each holds a `SUPERSEDED.txt` saying
-    why. Do not cite it.
-
-- E2d, E2 at n = 2000:
-  - **Config.** `configs/vine_study_n2000.toml` (d = 3 and 5) and
-    `configs/vine_study_d10_n2000.toml` (d = 10) are E2's configs at
-    `n = [2000]`, with all four arms in one run. A cell's truth, test points
-    and random structure are drawn from (d, rep) alone, so each cell pairs
-    with E2's at n = 500 and 1000 by (d, rep); only the training sample is
-    new.
-  - **Where it runs.** d = 3 and 5 run here as one GPU process; d = 10 runs
-    on gpu053, as a whole experiment, like E2 at d = 10.
-  - **Analysis.** `analyze.py` and `tree1_diagnostic.py` on each run alone,
-    as at d = 10. The rows for n = 2000 come from these runs and the rows
-    for n = 500 and 1000 from E2's.
-  - **Ran** on 2026-11-11 from b0523c5, the tip of E2d's pull request
-    (#48):
-    - d = 3 and 5, here, from a clean worktree, as one GPU process
-      (`npcc-vinestudy --config configs/vine_study_n2000.toml --out
-      results/vine_n2000_2026-11-11 --workers 1 --resume --gpu-mem-fraction
-      0.9`, 4 threads), 17:22 to 18:44 for the 40 cells. `analyze.py` and
-      `tree1_diagnostic.py` followed from the same worktree.
-    - d = 10, on gpu053 from a checkout at b0523c5: a pilot of one cell
-      (rep 0) into `vine_d10_n2000_pilot_2026-11-11` in 21 min, then the
-      run into `vine_d10_n2000_2026-11-11`, one process with the same
-      flags, 17:58 to 22:10 for the 20 cells. Both were copied unchanged
-      into `results/` and analyzed here on the CPU from 2f300e9, the base
-      after #48 and #49.
-
-    Each run's `logs/` holds its launcher, `provenance.txt` with every
-    command, and `steps.log`. E10's analysis (below) pairs both runs with
-    E2's cell by cell and refuses any that do not pair; it accepted both.
-
-## E10 — structure mixtures
-
-A non-simplified vine is consistent on any structure, so rather than select
-one structure, E10 averages over several. For an equal-weight mixture
-`f_bar = (1/K) sum_k f_k`, Jensen's inequality gives
-`KL(f || f_bar) <= (1/K) sum_k KL(f || f_k)`, and it holds for the
-Monte-Carlo KL point by point.
-
-- **The arm.** `mixture` in the vine study (`vine_runner.py`), with
-  `mixture_k = 5` members:
-  - The margins are fitted once and shared, as the other NPCC arms fit them.
-  - Member 1 is on the `selected` arm's structure: Dissmann's algorithm with
-    TLL pairs on the margins' probability integral transforms.
-  - Members 2 to K are on pyvinecopulib's weighted random spanning trees of
-    the same transforms (`tree_algorithm = "random_weighted"`, weights
-    |tau|), each seeded by (d, rep, k). They are diverse, but they favor
-    strong pairs: a uniformly random structure is clearly worse than the
-    selected one at d = 10 (E3d).
-  - Each member is a non-simplified TabPFN v3 vine, fitted and evaluated one
-    at a time.
-  - The mixture's joint log-density is the margins' plus `logsumexp` of the
-    members' copula log-densities less `log K`. Its copula density is the
-    members' mean.
-  - Every member is also scored on its own, as the arm
-    `mixture-member-<k>`, and the mixture's rows carry the members' mean
-    KL.
-- **Configs.** `configs/vine_study_mixture.toml` (d = 3 and 5, run here)
-  and `configs/vine_study_mixture_d10.toml` (d = 10, on gpu053 as a whole
-  experiment) hold the mixture arm alone at n = 500, 1000 and 2000. Every
-  other key is E2's, so each cell has E2's truth, training data and test
-  points, and member 1 is the selected arm's fit there.
-- **Analysis.** `scripts/paper/e10/analyze_mixture.py <run> --with <E2
-  runs>` writes `vine_mixture.csv`. Per (d, n), it has the mixture's joint
-  and copula KL against member 1 and against the members' mean, paired by
-  repetition, and against E2's arms on the cells both runs hold. It also
-  writes `vine_mixture_checks.json`, which holds Jensen's bound and how far
-  member 1 is from the selected arm.
-- **Against the GAM vines.** `scripts/paper/e10/analyze_mixture_gamvine.py
-  <run> --with <E2b runs> --out <dir>` reads the mixture against E2b's three
-  GAM arms and writes `vine_mixture_gamvine.csv`, one row per (d, n, GAM
-  arm). For the joint and the copula KL, each averaged over x within a
-  repetition first, it gives the paired difference mixture - GAM arm as mean
-  and SE over repetitions, and the repetitions in which the mixture is
-  lower. It reuses `analyze_mixture.py`'s loading and pairing, so it refuses
-  a `--with` run that does not hold the same cell seed and true log-density
-  at every (d, n, rep, x) both runs hold, or that shares no cell with the
-  mixture run: pass the E2b runs at the mixture run's d and n only. `--out`
-  has no default, since the mixture runs' `analysis/` folders are cited:
-
-  ```bash
-  A=scripts/paper/e10/analyze_mixture_gamvine.py
-  R=results
-  uv run --no-sync python $A $R/vine_study_mixture_2026-11-11 \
-      --with $R/vine_study_gamvine_2026-11-11b $R/vine_study_gamvine_n2000_2026-11-11b \
-      --out <dir>
-  uv run --no-sync python $A $R/vine_study_mixture_d10_2026-11-11 \
-      --with $R/vine_study_gamvine_d10_2026-11-11b --out <dir>
-  ```
-
-  At d = 10 the pairing crosses machines: the mixture ran on gpu053 and the
-  GAM vines here, on the same cells, whose truths and test points the check
-  finds equal bit for bit. While the d = 10 mixture run holds n = 1000 only,
-  `vine_study_gamvine_d10_n2000_2026-11-11b` shares no cell with it and is
-  refused. On 2026-11-12 both commands, from this branch, reproduced an
-  ad hoc computation from the same `metrics_by_x.parquet` files to the
-  fourth decimal, every mean, SE and count.
-- **Reusing quantile tables.** A pair copula in a vine reads each direction
-  twice at the same conditioning rows, for its density and then for its
-  h-function. Each `ConditionalMargin` now keeps its last table and returns
-  it for a repeat read. `scripts/paper/e10/check_table_reuse.py` checks that
-  this changes no TabPFN vine density bitwise, on one E2 cell and one E3d
-  sample, and measures the speed-up. It times three passes, off, on and off,
-  each starting with no table kept.
-  - On E2's cell d = 5, n = 1000, rep 0 (random arm, 5,000 points), from
-    a49337f into `results/e10_table_reuse_2026-11-11`: 52.8 s, 31.7 s and
-    52.7 s, 1.67x, joint and copula densities bitwise equal. That folder's
-    E3d timing is void: before 444ea50, each pass reused the tables the
-    previous pass had kept.
-  - On E3d's `decay`, d = 5, seed 101 (random structure, non-simplified,
-    20,000 points), from d9dc80e into
-    `results/e10_table_reuse_e3d_2026-11-11` (`--skip-e2 --e3d-folder
-    results/e3d_unknown_structure`): 93.2 s, 61.0 s and 95.0 s, 1.54x,
-    bitwise equal.
-  - On gpu053, E3d's `decay`, d = 10, seed 101 (2,000 points), from d9dc80e
-    into `results/e10_table_reuse_gpu053_2026-11-11`: 37.3 s, 23.5 s and
-    37.2 s, 1.58x, bitwise equal.
-- **Ran (d = 3 and 5)** here, from a clean worktree at d9dc80e, the tip of
-  E10's pull request (#51) before the base was merged into it, as one GPU
-  process (4 threads, `--workers 1 --resume --gpu-mem-fraction 0.9`) into
-  `results/vine_study_mixture_2026-11-11`. It ran in two passes: n = 500
-  and 1000 from 22:59 on 2026-11-11 to 01:33, then n = 2000, resuming the
-  first pass's cells, to 03:04, for 120 cells. The analysis:
-
-  ```bash
-  R=results
-  uv run --no-sync python scripts/paper/e10/analyze_mixture.py $R/vine_study_mixture_2026-11-11 \
-      --with $R/vine_2026-11-10 $R/vine_2026-11-11_selected $R/vine_n2000_2026-11-11
-  ```
-
-  It wrote `analysis/` with `vine_mixture.csv`, `vine_mixture_cells.csv` and
-  `vine_mixture_checks.json`: Jensen's bound holds in every cell (to
-  3e-17), and member 1 equals the selected arm bit for bit. The first
-  pass's own analysis named the n = 2000 run, which had no cell in common
-  with it yet, and was refused; its log is `logs/analyze_mixture_pass1.log`.
-  `logs/` also holds the launcher, `vine_two_pass.sh`, and
-  `provenance.txt`.
-- **Ran (d = 10)** on gpu053, as a whole experiment, from a checkout at
-  d9dc80e, into `vine_study_mixture_d10_2026-11-11`: one sample size at a
-  time, n = 1000, then 2000, then 500, each as one process
-  (`--workers 1 --resume --gpu-mem-fraction 0.9`, 4 threads) on a copy of
-  the config narrowed to that n (`config_n<n>.toml` in the run's folder).
-  Each n is analyzed as it finishes, against gpu053's own E2 runs at
-  d = 10, into `analysis_after_n1000`, then `analysis_after_n1000_2000`,
-  and `analysis` when all three are in. n = 1000 ran from 05:45 to 09:19 on
-  2026-11-12. The run's `logs/` holds the queue (`gpu053_queue_v2.sh`),
-  its log, and `provenance.txt`, and `env_gpu053.txt` records the machine.
-  The folder is copied unchanged into `results/`.
-  - n = 2000 ran from 09:21 to 13:56 and n = 500 from 13:57 to 17:18. Each
-    pass rewrote the run's tables from its own n's cells, so the analyses
-    after n = 2000 and after n = 500 were refused for want of shared cells
-    (`logs/analysis_n2000.log`, `logs/analysis_n500.log`), and
-    `analysis_after_n1000_2000/` is empty.
-  - `gpu053_mixture_final.sh` (in `logs/`) then checked that all 60 cells
-    were done, kept the last pass's `config.json` as
-    `logs/config_after_n500_pass.json`, rebuilt the tables with the full
-    config and `--resume` on the CPU, refitting no cell
-    (`logs/aggregate_all_n.log`, 17:27 to 17:35), and wrote `analysis/`
-    against both of gpu053's E2 runs at d = 10 (`logs/analysis_final.log`).
-    Jensen's bound holds in every cell (`joint_jensen_max` -0.41, -0.25 and
-    -0.18 at n = 500, 1000 and 2000), and member 1 equals the selected arm
-    bit for bit.
-  - Copied here at 17:39 (`logs/COPIED_FROM.txt`: every file outside
-    `cells/` has the same SHA-256 here as there). `analysis_gamvine/` was
-    written here, from 0ddf585, against E2b's GAM vines
-    (`analysis_gamvine/provenance.txt`).
-  - **Cited.** The paper cites `analysis/` and `analysis_gamvine/` (its
-    b6d8a59), so both are frozen: a new analysis of this run goes into a
-    folder of its own.
-
-## E11 — the chain-rule baseline
-
-Why a vine at all? The backend behind one Rosenblatt direction can condition
-on several scores and `x` at once, so the copula density can be written down
-directly by the chain rule along a variable order `pi`:
-`c(u | x) = prod_{k=2..d} f(u_pi(k) | u_pi(<k), x)`. There is no factor for
-`pi(1)`, since `U_pi(1) | x` is uniform on the copula scale. An order costs
-`d - 1` regressions and needs no structure. E11 runs this once, on cells
-that already exist, so it pairs with E2 and E10 (conditional) and with E3d
-and E10 on E3d (unconditional).
-
-- **The estimator.** `npcc.experiments.chain.ChainCopula`. Factor `k` is
-  the `ConditionalMargin` a `RosenblattBicop` builds for one direction:
-  `create_backend` on the controls' backend, transform, read-out, `eps`,
-  batch size and backend settings, with E1's
-  `tabpfn-quantiles-v3-probit` (probit, softmax temperature 1.0, the
-  default read-out). Its response is `u_pi(k)` and its features
-  `(u_pi(<k), x)`. The scores are prepared as a pair copula prepares its
-  own: clamped at `eps`, then through `feature_transform` (the identity
-  here). Each factor's density is read on the copula scale, the probit
-  Jacobian included. At d = 2 an order is one direction of the pair
-  copula, to rounding (`tests/experiments/test_chain.py`).
-- **The arm.** `chain` in the vine study (`vine_runner.py`), with
-  K = min(5, d!) distinct orders drawn uniformly at random (`chain_k = 5`):
-  - Order k is drawn from a NumPy generator seeded
-    `derive_seed(base_seed, "chain", d, rep, k)`, so the orders depend on
-    (d, rep) alone. Where order k's draw repeats an earlier order, the same
-    generator draws again until it is new (`chain.draw_orders`), as the
-    mixture's structures are distinct. Five draws from the six orders at
-    d = 3 repeat one with probability 0.91, which would weigh it twice.
-  - The orders were not always distinct: the runs from fa7aee3 drew each
-    order once and kept repeats. Every d = 10 cell of those runs has five
-    distinct orders, so its orders are this rule's bitwise; at d = 5, two
-    conditional repetitions (7 and 9) and one E3d cell (`decay`, seed 202)
-    repeated an order, and those runs are superseded by reruns under this
-    rule (below, and E11 on E3d in `scripts/paper/e3/README.md`), whose
-    other cells are the earlier runs' bitwise. A chain run's resume
-    signature records the rule, so a folder of the earlier draws is not
-    resumed.
-  - Factor f of order k has the torch seed
-    `derive_seed(cell_seed, "chain", estimator_id, k, f)`.
-  - The margins are fitted once, as every NPCC arm fits them, and shared by
-    the orders.
-  - Orders are fitted, evaluated and released one at a time.
-  - The mixture is scored as E10's is: `logsumexp` of the orders' copula
-    log-densities less `log K`, plus the margins'. Each order is also
-    scored on its own as `chain-m<k>`, and the mixture's rows carry the
-    orders' mean KL.
-  - Each runtime row records the orders and the factor seeds.
-- **Configs.** `configs/vine_study_chain.toml` (d = 5, here) and
-  `configs/vine_study_chain_d10.toml` (d = 10, on gpu053 as a whole
-  experiment) hold the `chain` arm alone at n = 1000. Every other key is
-  E2's, so each cell has E2's truth, training data and test points.
-- **Cost.** An order fits `d - 1` factors, against `d (d - 1)` directions
-  for a non-simplified vine. With five orders, the hermetic backend's count
-  of fits and predicted feature cells puts a chain cell at about one
-  `selected` vine at d = 5 and a little over half of one at d = 10: about a
-  fifth and an eighth of E10's mixture.
-- **Run.** Each run goes into its own folder, and the d = 10 one from a
-  checkout on gpu053, beside E2's and E10's d = 10 runs there:
-
-  ```bash
-  # Here, GPU: d = 5.
-  uv run --no-sync npcc-vinestudy --config configs/vine_study_chain.toml \
-      --out results/vine_study_chain_<TAG> --workers 1 --resume --gpu-mem-fraction 0.15
-  # gpu053: d = 10.
-  uv run --no-sync npcc-vinestudy --config configs/vine_study_chain_d10.toml \
-      --out results/vine_study_chain_d10_<TAG> --workers 1 --resume --gpu-mem-fraction 0.9
-  ```
-- **Analysis.** `scripts/paper/e11/analyze_chain.py <chain run> --with
-  <E2 runs> <E10 run>`:
-
-  ```bash
-  uv run --no-sync python scripts/paper/e11/analyze_chain.py results/vine_study_chain_<TAG> \
-      --with results/vine_2026-11-10 results/vine_2026-11-11_selected results/vine_study_mixture_<TAG>
-  uv run --no-sync python scripts/paper/e11/analyze_chain.py results/vine_study_chain_d10_<TAG> \
-      --with results/vine_d10_2026-11-11 results/vine_study_mixture_d10_<TAG>
-  ```
-
-  It refuses a run that does not pair, through E10's `others`: another
-  cell seed or mean true log-density at any shared (d, n, rep, x). Per
-  (d, n), it pairs by repetition on the cells every run holds, and writes
-  into `<run>/analysis/`:
-  - `chain.csv`: for the joint and the copula KL, the chain mixture
-    against E10's `mixture`, against `selected`, `oracle` and `random`, and
-    against its orders' mean and its best order (lowest per repetition).
-    Each comparison has the reference's mean, the paired difference with
-    its SE, and the repetitions the chain wins.
-  - `chain_cells.csv`: the same per cell, with the number of distinct
-    orders.
-  - `chain_checks.json`: the references found, the repetitions left out,
-    and Jensen's bound (`jensen_max` must be at most 0).
-- **Unconditional.** `scripts/paper/e3/e3d_chain.py` runs the same mixture
-  on E3d's samples, and `scripts/paper/e11/compare_e3d_chain.py` reads it
-  against E3d, E10 on E3d and E3e: see `scripts/paper/e3/README.md`, "E11
-  on E3d".
-- **Ran.**
-  - d = 3 and 5, n = 500, 1000 and 2000, under the distinct-order rule:
-    here, from the clean detached worktree at a33a773 (#56's tip), one GPU
-    process, 02:51 to 03:49 on 2026-11-13, with `--gpu-mem-fraction 0.9`,
-    into `results/vine_study_chain_d3_d5_2026-11-13` (`local_queue8b.sh` in
-    its `logs/`, with `COMMIT` and `env.txt`). Its config,
-    `config_d3_d5.toml` in the folder, is `configs/vine_study_chain.toml`
-    with `dims = [3, 5]` and `n = [500, 1000, 2000]`
-    (`logs/config_diff.txt`). Every cell has five distinct orders.
-    - At d = 5, n = 1000, the 18 repetitions whose orders were distinct in
-      the first run below are that run's bitwise (KL, copula KL and
-      log-likelihood, 540 rows), and repetitions 7 and 9 differ
-      (`logs/d5_n1000_against_first_run.txt`).
-    - Its analysis, against E2's `vine_2026-11-10`,
-      `vine_2026-11-11_selected` and `vine_n2000_2026-11-11` and E10's
-      `vine_study_mixture_2026-11-11`, all made here, is in its
-      `analysis/`. Every repetition pairs with every reference, and
-      Jensen's bound holds (`joint_jensen_max` -0.003 to -0.018).
-  - d = 5, n = 1000, the first run, superseded by the one above: here, from
-    the clean detached worktree at fa7aee3 (#54's tip),
-    one GPU process, 15:33 to 15:45 on 2026-11-12, with
-    `--gpu-mem-fraction 0.9`, into `results/vine_study_chain_2026-11-12`
-    (`local_queue7.sh` in its `logs/`, with `COMMIT` and `env.txt`). Its
-    analysis, against E2's `vine_2026-11-10` and `vine_2026-11-11_selected`
-    and E10's `vine_study_mixture_2026-11-11`, all made here, is in its
-    `analysis/`. All 20 repetitions pair with every reference at n = 1000,
-    and Jensen's bound holds (`joint_jensen_max` -0.016). `chain.csv` also
-    carries empty rows for the references' other (d, n), where the chain
-    run has no cell.
-  - d = 10, n = 1000: on gpu053, from a clean worktree there at fa7aee3
-    (shipped as a git bundle), by its queue's version 4
-    (`gpu053_queue_v4.sh` in `logs/`): 20 cells in 1376 s, 17:25 to 17:48
-    on 2026-11-12, into `vine_study_chain_d10_2026-11-12` there. Analyzed
-    there against gpu053's E2 at d = 10 (`vine_d10_2026-11-11`) and E10's
-    d = 10 mixture after its tables were rebuilt; Jensen's bound holds
-    (`joint_jensen_max` -0.058). Copied back with every file's SHA-256
-    unchanged (`logs/COPIED_FROM.txt`).
-  - d = 10, n = 500 and 2000: the same, by version 6
-    (`gpu053_queue_v6.sh`), 19:04 to 19:54, as one run on
-    `config_n500_n2000.toml` in its folder (the d = 10 config with
-    `n = [500, 2000]`, `logs/config_diff.txt`), into
-    `vine_study_chain_d10_n500_n2000_2026-11-12`. Analyzed there against
-    `vine_d10_2026-11-11`, `vine_d10_n2000_2026-11-11` and E10's d = 10
-    mixture: all 20 repetitions pair at both n, Jensen's bound holds
-    (-0.059 and -0.043). Copied back the same way.
-  - Every d = 10 cell has five distinct orders, so these runs follow the
-    distinct-order rule as they are.
-- **Cited** at the paper's 91e047e, and frozen: the `analysis/` of
-  `vine_study_chain_d3_d5_2026-11-13`, `vine_study_chain_d10_2026-11-12`
-  and `vine_study_chain_d10_n500_n2000_2026-11-12`, and the
-  `runtime_summary.parquet` of the two d = 10 runs (`tab:cost`). The
-  superseded `vine_study_chain_2026-11-12` is not cited. The methodology
-  names #56 (a33a773) for the distinct-order rule and the d = 2 test.
-- **Cost, per cell, on one machine.** From each run's
-  `runtime_summary.parquet` (fit plus density evaluation), at d = 5,
-  n = 1000, here: the chain 35.4 s (2.4 + 33.1), E10's mixture 179.9 s
-  (20.1 + 159.9), a ratio of 0.20. Both commits reuse a direction's last
-  quantile table (6e1d6a7). At d = 10, on gpu053: the chain 56.0 s, 64.6 s
-  and 75.3 s at n = 500, 1000 and 2000, E10's mixture 583.4 s, 622.5 s and
-  795.5 s, ratios of 0.10, 0.10 and 0.09.
-
-## E12 — total mass of the fitted vines
-
-How far is a fitted vine's total mass, the integral of its density, from 1?
-Nothing forces an NPCC pair copula, built from estimated conditional
-quantiles, or a vine of them, to integrate to 1. A density of mass `m`
-scores an excess NLL `-log m` lower than the same density renormalized, so
-part of a paired excess-NLL comparison can be mass rather than fit. E12
-estimates the mass of every fitted vine of the unconditional studies, and
-renormalizes the comparisons with VDC.
-
-- **Method.** Each E3 study scores its arms at 20,000 test points per cell,
-  drawn from the cell's true vine, and stores every arm's log-density there
-  (`cells/<arm>/<key>.npy`) and the truth's (`samples.npz`). The mean of
-  `f_hat / f` over those points is an importance-sampling estimate of
-  `f_hat`'s mass under the truth, unbiased when `f > 0` wherever
-  `f_hat > 0`. `scripts/paper/e12/mass_common.py` computes it with its
-  Monte Carlo SE, a median of 20 block means, a mean trimmed of the top
-  0.1%, the ESS share `(sum r)^2 / (n sum r^2)` and the largest ratios'
-  share. `mass_e3.py` (E3d, E3e, E10) and `mass_e3ac.py` (E3a, E3c) refit
-  nothing; `refit_mass.py` checks them by refitting (below).
-- **Studies.** E3a (pair copulas at n = 2,000 and 10,000), E3c (vines on
-  the true structure), E3d (unknown structure), E3e (its 2 x 2) and E10 on
-  E3d (mixtures). E2, like the other conditional studies, stores metrics per
-  cell and no per-point log-densities, so E12 covers only the unconditional
-  studies.
-- **The estimability rule.** The estimate errs where the fitted density
-  puts mass that the truth rarely samples, and the ESS share
-  `(sum r)^2 / (n sum r^2)` of the ratios is low there: E3d's parametric
-  vine, of mass exactly 1, reads 0.85 on average at `strong` d = 5 (median
-  ESS share 0.02, cells 0.54 to 1.14) and 0.04 at `strong` d = 10 (5e-4).
-  So, as the paper states it (`mass_common.py`):
-  - a cell's mass is reported only if its ESS share is at least 0.1
-    (`MIN_ESS_SHARE`);
-  - a row, an arm on one design at one d, only if at least 8 of its 10
-    cells pass (`MIN_PASSING` of every `OF_CELLS`: 4 of E3c's 5), and its
-    mass is then the mean over the passing cells;
-  - everything else is not estimable by importance sampling under the
-    truth: blank in the CSVs (`estimable` is False, per cell and per row)
-    and `not estimable` in the printed tables. The excess NLL, which does
-    not use the mass, stays.
-
-  Every row at `strong` d = 10 fails, with no passing cell. A paired
-  comparison is reported only where both arms' rows pass, its renormalized
-  differences taken over the cells where both arms' cells pass.
-- **Renormalized comparisons.** `excess_nll + log m` is the excess NLL of
-  the density divided by its mass. `paired.py` gives the paired difference
-  of excess NLL and of `-log m` between arms, and the difference once both
-  are renormalized; `vdc_pairs.py` gives NPCC against VDC on the true
-  structure and against the parametric vine, as reported, with the NPCC arm
-  renormalized, and with both.
-- **Commands** (from the repository root, on the CPU, in seconds; inputs
-  default to `results/`, see each script's `--help`):
-
-  ```bash
-  O=results/e12_vine_mass_<TAG>
-  uv run --no-sync python scripts/paper/e12/mass_e3.py --out $O
-  uv run --no-sync python scripts/paper/e12/mass_e3ac.py --out $O
-  for s in summarize final_tables paired vdc_pairs; do
-    uv run --no-sync python scripts/paper/e12/$s.py $O
-  done
-  ```
-
-- **Outputs**, in `$O`: `mass_e3_cells.csv` and `mass_e10_members.csv`
-  (E3d, E3e, E10, per cell and per E10 member) and `mass_e3ac_cells.csv`
-  (E3a and E3c, per cell), every estimate as computed; the same cells with
-  the rule applied, `mass_e3_cells_reported.csv` and
-  `mass_e3ac_cells_reported.csv`; `mass_e3_summary.csv` (per study folder,
-  design, d and arm); `final_table_e3d_e3e_e10.csv`, `final_table_e3c.csv`
-  and `final_table_e3a.csv` (the tables, also printed as Markdown);
-  `mass_paired.csv` and `mass_vdc_pairs.csv`. Each script's docstring lists
-  its columns.
-- **Studies still being written.** `mass_e3.py` reads every `.npy` present,
-  so a study that is still running is covered as far as it has gone. Rerun
-  the commands into a new `--out` once it has finished, and
-  `scripts/paper/e12/compare_runs.py <old> <new>` lists what changed, value
-  by value.
-- **Check by refitting.** `refit_mass.py` refits E3d's CatBoost arms
-  `tll-ns`, `random-ns` and `true-s` with b7702e1's code, the code that
-  fitted them (pass a checkout of it as `--code`, with its `src` first on
-  `PYTHONPATH`), and estimates their mass again with a defensive mixture
-  proposal, a third each from the truth, TLL and the uniform, 40,000 draws
-  each. On seeds 101, 202 and 303 of both designs at d = 5 and 10 (12 cells):
-  - every refit reproduces E3d's stored log-density to 8e-6 (float32);
-  - the controls hold: the truth reads 0.997 to 1.001 and TLL 0.996 to
-    1.002 everywhere, and the parametric vine 0.987 to 1.005 except at
-    `strong` d = 10 (0.93 to 0.96, where the proposal strains too);
-  - at d = 5, the CatBoost arms read 0.990 to 1.013, and the truth-only
-    estimate on E3d's test points is within 0.03 of that, but for one
-    `random-ns` cell that reads 1.16 +- 0.16 (truth-only 0.96);
-  - at `decay` d = 10, `tll-ns` reads 0.91 to 0.94, `random-ns` 0.93 to
-    0.97 and `true-s` 1.00, and the truth-only estimate is within 0.04;
-  - at `strong` d = 10, the arms read 0.83 to 1.17 (SE up to 0.18), where
-    the truth-only estimate gives 0.08 to 0.58.
-
-  On the refit's own draws, the weights `f_hat / q` have ESS shares of
-  0.24 to 0.62 at d = 5 (but 0.09 and 5e-4 on two `strong` cells), 0.03
-  to 0.22 at `decay` d = 10 and at most 0.007 at `strong` d = 10
-  (`logs/refit_ess.py`). A proposal this wide spreads its weights by
-  design, so the 0.1 of the truth-only rule does not carry over, and the
-  SEs measure the spread; but at `strong` d = 10 the parametric control's
-  0.93 to 0.96 and SEs up to 0.18 leave those masses unsettled.
-
-  ```bash
-  git worktree add --detach ../npcc-b7702e1 b7702e1
-  PYTHONPATH=../npcc-b7702e1/src OMP_NUM_THREADS=2 uv run --no-sync python \
-    scripts/paper/e12/refit_mass.py --code ../npcc-b7702e1 \
-    --variants tll-ns random-ns true-s --out $O --cells \
-    {decay,strong}_d{5,10}_s{101,202,303}
-  uv run --no-sync python scripts/paper/e12/show_refit.py $O/refit_results.jsonl
-  ```
-
-  It writes `refit_results.jsonl` (one line per cell for the controls and
-  one per arm) and `refit/<arm>_<cell>.npz` (the draws' log-densities,
-  43 MB for the 12 cells). A d = 5 cell takes about 2 min and a d = 10 cell
-  about 8 min, on two cores' worth of CPU.
-- **Ran** on 2026-11-12, from a clean worktree at f4cec42, on the CPU
-  (cores 12 to 15), into `results/e12_vine_mass_2026-11-12`. `COMMIT`
-  records both commits (the refits' `--code` at b7702e1, also clean),
-  `env.txt` the machine and packages, and `logs/` holds `provenance.txt`
-  (every command), the launchers `run_is.sh` and `run_refit.sh`, each
-  script's log, and `inputs.txt`, the cells each input folder held at the
-  start.
-  - The importance sampling and the tables took 7 s. E10's TabPFN arm at
-    `strong` d = 10 was still being written (4 of its 10 cells were
-    there), and E3e had no `strong` d = 10 cell; that setting is not
-    estimable, so the rest adds excess NLL only.
-  - The refits ran as two processes, in 33 min.
-  - The estimability rule: the summary and table stages ran again from a
-    clean worktree at 156f3bb (`logs/run_tables_156f3bb.sh`, their logs
-    suffixed `_156f3bb`), on the per-cell CSVs above, which they leave
-    unchanged (`logs/cells_sha256_before_156f3bb.txt`). The tables of the
-    first pass, at f4cec42, which blanked `strong` d = 10 only and averaged
-    every cell of a row, are kept in `logs/tables_f4cec42/`.
-- **Check against the scratch run.** These scripts are a peer session's
-  scratch scripts, adopted with the computation unchanged, and the paper's
-  first mass numbers came from that run. Its outputs are in
-  `logs/scratch_reference/`.
-  - `logs/compare_with_scratch.txt` compares every CSV value by value
-    (`compare_runs.py`) and diffs the printed tables. Every per-cell row
-    both runs hold agrees to every written digit: 871 E3d, E3e and E10
-    cells, 1,530 E10 members and 820 E3a and E3c cells. This run has 8 more
-    cells (40 member rows), all E10's at `strong` d = 10, written since.
-    The first pass's aggregates (`logs/tables_f4cec42/`) agree on every
-    row but those at `strong` d = 10, which it blanks and where it counts
-    the new cells.
-  - `logs/compare_refit_with_scratch.txt`: the 44 refit lines both runs
-    hold agree in every value but the seconds, and the 33 `.npz` files in
-    every array; `strong_d10_s303` is new.
-- **What it gives**, under the rule (in brackets, the mean over every cell
-  of the row, as in the first pass):
-  - Pair copulas (E3a): every cell passes; every estimator's mean mass is
-    0.9988 to 1.0000, at both sample sizes.
-  - TabPFN vines at d = 5: 0.988 to 1.004 on every reported arm of E3c,
-    E3d, E3e and E10 (0.990 to 1.004). The two beyond 0.01 of 1 are
-    `tll-ns` on `strong`, 0.988 with 9 of 10 cells (0.990), and `tll-s` on
-    `decay`, 0.990 with 8 (0.991); `tll-s` on `strong` is not estimable.
-  - TabPFN vines at `decay` d = 10: 1.008 to 1.031 on E3d, E3e and E10's
-    reported arms (1.015 to 1.033), and 1.002 on E3c with 4 of 5 cells
-    (1.015); `tll-s` is not estimable.
-  - VDC on the true structure at d = 10 (`decay`), every cell passing:
-    0.983 (E3d's `vdc_true`) and 0.978 (E3c's `vdc` and `vdc_own`).
-  - Paired NPCC - VDC excess NLL at `decay` d = 10, as reported on every
-    cell, then on the cells where both pass, as reported and with both
-    sides renormalized (`mass_vdc_pairs.csv`):
-    - E3c, TabPFN against VDC's pairs in the shared vine: -0.058; on 4 of
-      5 cells -0.062, then -0.032 (on all 5, -0.021);
-    - E3e's `true-ns` against `vdc_true`: -0.070; on 9 of 10 cells -0.072,
-      then -0.021 (on all 10, -0.021);
-    - E10's TabPFN mixture against `vdc_true`: +0.022; on 9 of 10 cells
-      +0.018, then +0.043 (on all 10, +0.059).
-- **Rerun**, once, after E3e's `strong` d = 10 had run on gpu053 and E10's
-  TabPFN arm there had all ten cells: the importance sampling and table
-  stages (not the refits, whose inputs did not change), from a clean
-  worktree at c09323f, on the CPU (cores 10 and 11) at 23:18 on 2026-11-12,
-  into `results/e12_vine_mass_rerun_2026-11-12` (`COMMIT`, `env.txt`,
-  `logs/` with `provenance.txt` and the launcher `v3_post.sh`, and a
-  `README.txt`). The first run's folder, which the paper cites, is kept as
-  it was. Every row the two share outside `strong` d = 10 is identical, and
-  `final_table_e3a.csv`, `final_table_e3c.csv` and the E3a and E3c cells
-  are identical files. At `strong` d = 10, 40 E3e cells (gpu053) and 6 E10
-  cells are new. No cell of any arm there passes the ESS rule (median ESS
-  share 0.00 to 0.01), so the setting stays not estimable and only its
-  excess NLL columns fill in. The supplement's source comment names this
-  folder at the paper's 3fee304, so it is frozen too.
-
-## E13 — how far selection is from the true structure
-
-The vine on the true structure beats the chain rule wherever both exist,
-and the chain beats E10's mixture, whose first member is the selected
-structure. E13 asks how much of the truth the selected structures recover,
-and whether a cheap criterion recovers more. Both scripts are on the
-`e13-structure-recovery` branch, not yet merged. Both run on the CPU only
-and fit nothing on a GPU. Both runs below, each with its `large_n/`, are
-cited at the paper's 91e047e (a source comment in the discussion), and
-frozen.
-
-- **E13, recovery.** `scripts/paper/e13/structure_recovery.py`. Every cell
-  with a vine mixture is covered: the conditional study at d = 3, 5 and 10,
-  with n = 500, 1000 and 2000, and E3d's `decay` and `strong` designs at
-  d = 5 and 10.
-  - An edge is its conditioned pair and conditioning set
-    (`e3d_structure`). Tree t's recovery is the share of the truth's tree-t
-    edges a structure has.
-  - It reads the structures the runs stored: the mixture's members, E2's
-    `selected` arm, and E3d's and E3e's `tll-ns`.
-  - It reselects with each pyvinecopulib tree criterion (`tau`, `rho`,
-    `hoeffd`, `mcor`, `cxi`, `joe`).
-  - In the conditional study, it adds a first tree built on `|tau|` averaged
-    over five equal-count bins of `x`.
-  - It correlates recovery with the selected-minus-true KL gap.
-  - `--large-n 20000` repeats the selections on 20,000 draws from each
-    truth.
-  - The conditional runs selected on TabPFN's fitted transforms. Reselecting
-    on those would need a GPU refit, so the script reselects on the true
-    ones, and `checks.json` compares the two.
-- **E13b, held-out likelihood.** `scripts/paper/e13/heldout_likelihood.py`,
-  on E3d only, where the truth is simplified on its own structure.
-  - Each cell has 16 candidates: the truth, the mixture's five stored
-    members, and 10 uniform R-vines from recorded seeds.
-  - Each candidate is scored by the held-out mean log-likelihood of a
-    simplified vine. The vine is fitted on a fixed 70% of the cell's sample
-    with TLL pairs (`tll`) or pyvinecopulib's parametric families
-    (`parametric`), and scored on the other 30%.
-  - `--sample test` scores on E3d's 20,000-point test samples instead.
-- **Ran** on 2026-11-12, here, from the clean worktree on that branch.
-  Each run used cores 4 to 11 at nice 15, one thread per worker, beside the
-  application run. Commands are in each folder's `logs/`, and the commits
-  in its `COMMIT`.
-  - `results/e13_structure_recovery_2026-11-12`: 15e768c, 220 cells in
-    116 s. Its `large_n/` is edaa555, 100 truths in 320 s.
-  - An earlier attempt at 0b38e0f stopped before writing anything:
-    pyvinecopulib's `joe` criterion raised "The graph may not contain an
-    edge with negative weight" on two `strong` d = 10 cells. 15e768c
-    records such a cell as `nan` and counts it in `n_failed`.
-  - `results/e13b_heldout_likelihood_2026-11-12`: 22c9d67, both scores on
-    the training samples in 1315 s. Its `large_n/` holds the test samples,
-    TLL only, in 501 s. The parametric score on the test samples would take
-    about a CPU-day and was not run.
-  - Each folder's `README.txt` lists its inputs and caveats.
-- **What it gives.**
-  - The selected structures recover little of the truth. The first tree
-    has 0.28 to 0.31 of the true edges at d = 10 in the conditional study
-    and 0.40 at d = 5, where a uniformly random spanning tree expects 2/d.
-    Over all trees, they recover about 0.08 and 0.20.
-  - No criterion and no binning changes recovery by more than about 0.04.
-    Neither do 20,000 draws: every pair is dependent at a similar strength,
-    so pairwise dependence cannot identify the first tree.
-  - Recovery explains about 10 to 30% of the variance of the KL gap across
-    repetitions.
-  - Offered among the 16 candidates, the truth has the best held-out score
-    in 40 of 40 cells with parametric pairs, 36 of 40 with TLL, and 40 of
-    40 with TLL on the test samples.
-  - A wrong structure costs a simplified vine 0.1 to 5.9 nats per
-    observation. E3e puts the cost to the non-simplified fit at 0.02 to
-    0.14.
-
-## E5 — the weather application (§4)
-
-Station-wise postprocessing of MeteoSwiss forecasts at 131 stations: margins
-per station and response, then copulas on their PITs, scored jointly on the
-measured triple (T, RH, p), with Td and w derived from it. The code is
-`npcc.experiments.application` and `scripts/paper/application/`, on the
-`application` branch (unpushed, unmerged); its
-`scripts/paper/application/README.md` holds the design, the data's source
-and the run record.
-
-- **Ran** on 2026-11-12 to 13, here, at dc09eaf
-  (`configs/application_triple.toml`): margins and the npcc mixtures on the
-  GPU, the classical arms on six CPU shards; finished 2026-11-13 02:51.
-  `paired_summary.py`, whose summaries were fixed before the run, wrote
-  `analysis/` from the same commit. Commands are in the folder's
-  `logs/provenance.txt`.
-- **Cited** at the paper's 7b101a7, and frozen:
-  `results/application_triple_2026-11-12` (`analysis/paired.csv`,
-  `analysis/pooled_means.csv`; `tables/margins_pooled.csv`,
-  `margins_by_station.csv`, `bounds_by_station.csv`,
-  `derivation_residuals.csv`, `copulas_timings.csv`; `env.txt`), and
-  `results/application_triple_smoke_2026-11-12/checks/order_dependence.csv`
-  from the station-0 smoke at 781314c.
-- `checks/pressure_shift.csv` in the full run's folder
-  (`application/pressure_shift.py` at b27acaa, on the same branch; its
-  `provenance.txt`) dates station 106's pressure step, which the robustness
-  check leaves out: -5.09 hPa on 2020-08-20, late in the training period,
-  and split means 4.58 hPa apart. Cited at the paper's 5e9e545, and frozen.
-- **The chain arms** (npcc-chain-tabpfn-quantiles-all and -time, the
-  order-averaged chain rule) ran on 2026-11-13 at f6c1173, on the
-  `application-chain` branch: dc09eaf with PR #56 merged in. They ran on the
-  TabPFN margins the full run stored, read as they are, at all 131 stations,
-  with no failed unit. Since `evaluate` rewrites a folder's `tables/`, which
-  the paper cites, they ran in a copy of the full run's folder,
-  `results/application_triple_chain_2026-11-13`, checked file by file
-  (`logs/copied_from_dc09eaf_run.sha256`). `paired_summary.py` wrote its
-  summaries to `analysis_with_chain/` there. The folder's logs record the
-  checks:
-  - every file of the full run's folder kept its SHA-256 (`queue9.log`);
-  - the dc09eaf arms' rows in the new `tables/` equal the full run's
-    (`against_dc09eaf_tables.txt`);
-  - every row of the cited `analysis/` reappears unchanged in
-    `analysis_with_chain/` (`analysis_against_dc09eaf.txt`).
-
-  `logs/arm_commits.txt` says which commit made which arms, and
-  `logs/provenance.txt` holds every command. The chain's prediction timings
-  and the mixtures' come from separate runs on the same GPU, the mixtures'
-  with the classical arms' CPU shards running beside them. **Cited** at the paper's
-  cee5f50, and frozen: `analysis_with_chain/paired.csv` (on every station and
-  without station 106), `analysis_with_chain/pooled_means.csv` and
-  `tables/copulas_timings.csv`.
-
-## E3 — comparison with VDC (§3.4)
-
-See `scripts/paper/e3/README.md` for VDC's environment, the weight check and
-the command behind every file in `results/e3_vdc/`. It also covers E3d,
-E3e (`results/e3e_simplification_2x2/`), E10 on E3d's truths
-(`results/e10_e3d_2026-11-11/`) and E11 on them. Its "The runs the paper
-cites" gives the commit and run behind every row: the NPCC arms of E3a to
-E3d are the probit rerun's (above), and the competitors' rows are reused
-from before E8.
-
-## E4 — numerical coherence (§3.7)
-
-- Accuracy and coherence, as two runs that differ only in estimators and
-  device; every row records the commit it ran from.
-  - The gradient boosters on CPU: `uv run --no-sync python
-    scripts/paper/e4/coherence.py --labels lightgbm-probit xgboost-probit
-    catboost-probit --n 500 2000 --reps 5 --sinkhorn 5 20 50 --device cpu
-    --part I/3 --out results/e4_coherence` for I in 0, 1, 2.
-  - TabPFN on the GPU: the same with `--labels tabpfn-quantiles-v3-probit`,
-    no `--device`, `--part I/2` for I in 0, 1, and `--out
-    results/e4_coherence/tabpfn`.
-- Projection-grid ablation: the same script with `--projection-grid 30 60`
-  scores the projection on both grid sizes from one fit per cell, at n = 2000
-  on E4's 20 cells (`--n 2000 --reps 5`), for LightGBM on CPU and TabPFN v3
-  on the GPU: `--sinkhorn 20` into `results/e4_projection_grid/<backend>`,
-  and `--sinkhorn 20 50 100` into
-  `results/e4_projection_grid_converge/<backend>`, with `<backend>` one of
-  `lightgbm` and `tabpfn`. Each folder's summary adds `projection_grid.csv`,
-  `projection_grid_change.csv` (the paired change from unprojected) and
-  `projection_grid_cost.csv`; the `proj_*` columns are the margin errors on
-  the projection grid itself.
-- Projection cost per distinct conditioning value, on an otherwise idle
-  device: the same script with `--cost-only`, which E6 runs.
-- Summary: `uv run --no-sync python scripts/paper/e4/summarize.py
-  results/e4_coherence`, which reads the parts in both folders, and the
-  same on each projection-grid folder.
-- **Ran** in the probit rerun (above), from b7702e1, which every row of
-  every part records:
-  - lane C, each process on one core with one thread: the boosters' three
-    coherence parts and LightGBM's two projection-grid runs, from 16:03 to
-    16:16 on 2026-11-10;
-  - lane B, on the vGPU: TabPFN's two coherence parts from 22:54, then its
-    two projection-grid runs from 23:19;
-  - the finish: `summarize.py` on `results/e4_coherence`,
-    `results/e4_projection_grid` and `results/e4_projection_grid_converge`.
-- **Cited**, and frozen:
-  - `e4_coherence/{directional,hfunc,projection,mass_tail}.csv`: §3.7 and
-    the supplement's `tab:coherence-directions` and
-    `tab:coherence-projection`, the projection rows at 20 iterations;
-  - `e4_projection_grid_converge/projection_grid_change.csv`: the finer
-    projection grid in the supplement's "Coherence diagnostics", at 100
-    iterations.
-
-  `results/e4_projection_grid` is not cited:
-  `results/e4_projection_grid_converge` scores 20 iterations too.
-
-### Superseded
-
-- From before E8, on logit, moved by the logit rerun into
-  `results/superseded_2026-11-06/`, each part recording its commit:
-  - `e4_coherence`: the boosters from 7909ed7, TabPFN from 7000ae3. E1c's
-    scenario code (2b319b7) was in the working tree but uncommitted; it
-    reproduces 7000ae3's seeds, draws and truths for these cells bit for
-    bit.
-  - `e4_projection_grid`: LightGBM from 4b83733, TabPFN from 7567717.
-  - `e4_projection_grid_converge`: TabPFN from 7a3150a, LightGBM from
-    2cc08f7.
-- The logit rerun's three folders (TAG 2026-11-09, 50d2ca5), moved by the
-  probit rerun into `results/superseded_2026-11-10/`.
-
-## E6 — clean timings
-
-`bash scripts/paper/e6/run_all.sh` runs every timing, one job at a time, into
-`results/e6_timing/`, and refuses to start while another process holds the
-GPU or the load average is 2 or more. The jobs, each after an untimed
-warm-up:
-
-- bivariate (`scripts/paper/e6/timing.py bivariate`): each Rosenblatt
-  direction's fit, density and h-function, and the pair's density, on E1's
-  clayton/linear cells at n in {200, 500, 1000, 2000}, 3 reps, for the six
-  main-text estimators; the gradient boosters once more on one thread
-  (`--gb-threads 1`);
-- the R competitors on the same cells, single-threaded, from their scripts'
-  own step timers: `configs/e6_timing_gamcopula.toml` (3 reps) and
-  `configs/e6_timing_boostcopula_cv.toml` (1 rep; its fit is deterministic
-  given the folds);
-- vines (`timing.py vine`): the vine runner's per-arm fit and evaluation at d
-  in {3, 5}, n in {500, 1000}, 3 reps;
-- the projection's cost per distinct conditioning value (E4's
-  `coherence.py --cost-only --projection-grid 30 60`) for TabPFN v3 and
-  LightGBM at n = 2000;
-- the unconditional comparison's timings (`scripts/paper/e3/e6_timing.sh`).
-
-`E6_REUSE_R=<earlier E6 folder>` copies that run's R competitor timings
-instead of rerunning them, since no npcc change touches them; each keeps the
-commit its own `provenance.jsonl` records, and `logs/provenance.txt` names
-the folder they came from.
-
-`scripts/paper/e6/consolidate.py` then writes `timings.csv`, one row per timed
-call with the device, CPU, thread settings and commit, and
-`timings_summary.csv`, the median seconds and the number of repetitions per
-section, method, setting, n, d, k, grid and stage.
-
-- **Ran** at the end of the probit rerun (above), from the main checkout at
-  b7702e1, into `results/e6_timing`, on 2026-11-11 from 03:11 to 04:09.
-  `e6_by_hand.sh` started it once the machine was idle (no GPU process,
-  load below 1.5), with `E6_REUSE_R=results/e6_timing_stopped_2026-11-06`.
-  The run's `logs/provenance.txt` records b7702e1, no uncommitted file and
-  that folder; `logs/steps.log` has each job's start, and `logs/` each
-  job's log. In `timings.csv`, the 64 rows of the R competitors record
-  725ac8c and every other row b7702e1.
-- **The R timings** come from `results/e6_timing_stopped_2026-11-06`, an E6
-  run from 725ac8c on 2026-11-06, stopped during its vine job: its
-  `r_gamcopula` and `r_boostcopula_cv` jobs ran from 06:47 to 07:27, one
-  thread each. Between 725ac8c and b7702e1, neither R script, neither
-  config, nor `npcc.experiments._external` changed.
-- **Cited**, and frozen: `timings_summary.csv`, sections bivariate, e3a
-  and e3d (from `e3_timing.csv`) and vine (d <= 5) in §3.6's `tab:cost`,
-  and projection in §3.7.
-- **Superseded:** the logit rerun's E6 (TAG 2026-11-09, 50d2ca5, with the
-  same R timings; its E3 step rerun at 8dc5761), moved by the probit rerun
-  into `results/superseded_2026-11-10/e6_timing_2026-11-09`; and that E3
-  step's first attempt, which failed at 04:13 on 2026-11-10, in
-  `results/superseded_2026-11-06/e6_timing_e3_failed_2026-11-10`.
-
-## E7a — choice of the read-out (supplement)
-
-The A/B that chose the quantile read-out, and its checks on exact quantiles,
-run from cb04041. Their scripts live in that commit's `scripts/qt_ab/`, whose
-README describes each one, and every output row records the commit. The
-exact-quantile checks and the tree and TabPFN runs come first (2026-11-09);
-the TabICLv2 and Nori run and `nori_probe.py` need the whole GPU and follow
-E6. Check the commit out to reproduce its four outputs into
-`results/qt_ab_2026-11/`. The supplement now cites two of them, the
-exact-quantile checks; E7a′ (below) supersedes the A/B and the Nori probe.
+**With the constant copulas.** The constant pass
+(`scripts/paper/constant_copulas/baobab.sbatch`) writes a copy of every
+cell it covers, its constant rows merged in, under a folder of its own:
+`$R/constant-20261226/s1` for Baobab's cells at d <= 10 (job 15430971,
+from 102ec49, the corrected evaluation; its package is
+`$R/constant-20261226-package`), and `$R/constant-20261226-s1vm2` for
+the first 55 of vm2's cells (vm2's pass from 102ec49, a copy of vm2's
+`~/rx/npcc/results/constant-20261226-vm2`). The d = 20 job and vm2's
+other cells will each get a later folder of their own. Each such folder
+joins the command above with `--constant C` and `--arm constant`: only
+the copies' constant rows are read, beside the cell the `--in` folders
+give, so an arm added to a cell after its copy was made (a one-direction
+vine from a later refit) is still read. A copy whose chain or
+independence scores differ from the cell's was made from other margins
+(a cell rerun whole since) and is not read, with a warning;
+`constant_overlays.csv` lists every copy with its `status` (`read`,
+`stale`, or `unheld`, a copy of a cell no `--in` folder holds, such as
+vm2's while vm2's own copies are not on Baobab). The same-card rebuild's
+own pass (see *Constant copulas*) is one more `--constant`, named by a
+`--supersede` pair as read in place of the main pass's copy of its cell:
+TabPFN's in `$R/constant-samecard-20261226-tabpfn/s1` (job 15431105,
+from 102ec49); Nori's, still to run, joins the same way. A superseded
+`--in` copy that holds an asked-for arm the copy read lacks is listed in
+`hidden_arms.csv`, with a warning. The command reads S2's summary
+(`--s2-summary`, written first by S2's command with the constant
+copulas) for Table S1-d's control:
 
 ```bash
-git checkout cb04041
-O=results/qt_ab_2026-11
-# Exact quantiles, on the CPU in seconds: exact_readout_bias.csv (the bias
-# each smoother adds) and exact_interpolation.csv (A.2, the interior).
-QT_AB_RESULTS=$O uv run --no-sync python scripts/qt_ab/exact_readout_bias.py
-QT_AB_RESULTS=$O uv run --no-sync python scripts/qt_ab/exact_interpolation.py
-# The paired A/B on E1's cells: the tree backends on the CPU, the in-context
-# learners on the GPU, then readout_choice.csv ("Choice of the read-out").
-OMP_NUM_THREADS=1 uv run --no-sync python scripts/qt_ab/ab.py \
-  --out $O/gb --workers 4
-uv run --no-sync python scripts/qt_ab/ab.py --out $O/tabpfn \
-  --estimators tabpfn-quantiles-v3-logit --device cuda --n 200 2000
-uv run --no-sync python scripts/qt_ab/ab.py --out $O/icl \
-  --estimators tabicl-logit nori-logit --device cuda --n 200 2000 \
-  --grids m21 m19 m41 --arms 'ma1|current' 'wh0.65|current'
-uv run --no-sync python scripts/qt_ab/readout_choice.py \
-  --runs $O/gb $O/tabpfn $O/icl --csv $O/readout_choice.csv
-# Nori's quantile head under the adopted read-out: nori_probe.csv (A.2).
-QT_AB_RESULTS=$O uv run --no-sync python scripts/qt_ab/nori_probe.py
+npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
+  --in $R/s1-vm2moved-nori-d10 --in $R/s1-vm2-folds10-rerun \
+  --in $R/s1-rebuild-samecard \
+  --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1=$R/s1-rebuild-samecard \
+  --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+  --constant $R/constant-20261226/s1 --constant $R/constant-20261226-s1vm2 \
+  --constant $R/constant-samecard-20261226-tabpfn/s1 \
+  --supersede $R/constant-20261226/s1=$R/constant-samecard-20261226-tabpfn/s1 \
+  --adopt vine-folds10 --adopt 20=vine-folds20 \
+  --arm vine-folds10-onedir --arm vine-folds20-onedir \
+  --arm vine-folds10-refit --arm vine-folds20-refit --arm constant \
+  --s2-summary summaries/s2 --out summaries/s1 \
+  --config configs/study_s1_tabicl.toml --config configs/study_s1_d20.toml \
+  --config configs/study_s1_tabpfn_nori.toml
 ```
 
-## E7a′ — the read-out under probit (supplement, E8)
+- **Figure S1-a** (KL against n, DGP x d panels, backend x decomposition and
+  independence): `figure_s1a.csv`, `metric = kl`, with `lo` and `hi` at
+  2 SE. Its `copula_kl` rows are the supplement's copula version, and the
+  whole file is the supplement's full table (every DGP x d x n x backend x
+  arm, mean and SE).
+- **Table S1-b** (chain - vine, paired): `table_s1b.csv`, and
+  `table_s1b_mass_corrected.csv` and `table_s1b_mass_cv_corrected.csv`;
+  the main text takes `n = 1000`, the supplement the other n; `copula_kl`
+  rows for the supplement. A replicate's mass counts only where its
+  importance ratios' ESS is at least a tenth of the test points, and an
+  entry's mass and corrected divergences are given where 80% of its
+  replicates pass; `mass_reporting.csv` gives, per DGP x d x n x backend
+  and for each arm, the replicates with a mass (`<arm>_units`), those
+  passing (`<arm>_estimable`) and whether the entry is reported
+  (`<arm>_reported`), from `mass.csv`'s full-mixture rows.
+- **Table S1-c** (each arm - the reference, the one-direction vine with
+  TabPFN, by backend x decomposition and d): `table_s1c.csv`, pooled over
+  DGPs and n as `dgp = all`, per DGP (pooled over n) for the supplement;
+  the gain over independence is `table_s1c_gain.csv`, pooled alike. A
+  replicate without the reference (a failed refit, or a one-direction
+  vine still to add) has no difference.
+- **Table S1-d** (the constant copulas, read with `--arm constant`):
+  `table_s1d.csv`, by DGP x d x n x backend, metric (`kl`, `copula_kl` for
+  the supplement) and constant copula (`arm`: `constant-vine`,
+  `constant-gaussian`, and `constant-tll-vine` for the supplement), each
+  constant copula less a conditional arm on the same margins, paired
+  within a replicate. `versus` names the conditional arm's role and
+  `versus_arm` the arm: `chain`; `onedir`, the one-direction vine of the
+  training read at that d (`vine-folds10-onedir`, `vine-folds20-onedir`);
+  `averaged_cv`, the averaged vine (`vine`) renormalized by its
+  control-variate mass, on the replicates where that mass is estimable
+  with its control. Columns: `units`, `mean`, `se`, `all_units` (the
+  replicates holding both arms as scored; an `averaged_cv` entry is
+  withheld below 80% of them), and `beyond_2se`, whether the mean is more
+  than 2 SE from zero. Positive means the conditional arm is the closer to
+  the truth. The constant copulas are densities, read as scored. The main
+  text takes n = 1000.
+  `table_s1d_s2.csv` (with `--s2-summary`): at S2's d = 5 and n = 500 and
+  2000, S1's difference less S2's (`table_s2_constant.csv`), by DGP,
+  backend, metric and constant copula, each role against the same role in
+  S2 (`s1_versus`, `s2_versus`): `chain`, `averaged_cv` (the vine basis
+  both studies share while S2 holds no one-direction vine) and, once an S2
+  summary reading a one-direction vine is given, `onedir`. Each study's
+  `*_versus_arm`, `*_units`, `*_mean` and `*_se` name and give its side,
+  then `mean` (S1 - S2), `se` (the two SEs combined as independent, the
+  studies not being paired) and `beyond_2se`, the plan's condition for
+  putting S1's gain down to the covariates. The same control for the vine
+  process at d = 5 and 10 is `table_s4d.csv` (S4-d).
+- **Margin KL by backend** (supplement): `s1_margin_kl.csv`, summed over
+  the variables, per cell and as `dgp = all`. It is the independence arm's
+  joint KL less its copula KL, so every cell has it.
+- **Copula KL per term** (supplement): `s1_copula_per_term.csv`, each arm's
+  copula KL per pair-copula edge, d(d-1)/2, and per chain factor, d-1;
+  `per_term` is the vine's per edge and the chain's per factor, and the
+  independence arm carries both for comparison.
+- **High-dimensional view**: `s1_high_d.csv`, for d >= 10, per DGP x d x n
+  x backend x metric, each arm beside the independence arm, with its paired
+  gain over independence on `gain_units` replicates (`gain`, `gain_lo`,
+  `gain_hi` at two SE): whether the vine still beats independence in every
+  DGP and at every n.
+- **The one-direction vine** (main text, S1-b): `vine-folds10-onedir` and
+  `vine-folds20-onedir`, read off one Rosenblatt direction of the vine, and
+  `vine-folds10-refit`, the averaged vine of a cell whose vine was rebuilt
+  to read it. Each is asked for with `--arm` (one flag per label; not asked
+  for, it is left out) and is its own arm in every per-arm table. The
+  one-direction vine is a density, so it is never corrected for mass; the
+  refit, a vine, is corrected by its own. A cell holding a one-direction
+  vine but not its adopted vine is refused, as any other training is.
+  `table_s1b_onedir.csv`: chain - one-direction vine, paired, by DGP x d x
+  n x backend and metric, with `reps` and `complete`; the mean and SE are
+  given only where all ten replicates hold it. This is S1-b's main
+  comparison. `table_s1b_onedir_vine.csv`: one-direction - averaged vine,
+  raw and with the averaged vine CV-corrected (`version`), withheld as in
+  the other corrected tables. In a rebuilt cell both sides come from the
+  rebuild: the averaged side is `vine-folds10-refit`, never the stored
+  `vine-folds10` (`rebuilt` counts those units). A cell whose refit has
+  `rebuild_check = fail` in the `arms` table is left out of both tables,
+  with a warning, and counted in each as `refit_failed`; its chain -
+  one-direction entry then falls short of ten replicates and shows no mean.
+  `--accept-refit KEY` (repeatable, never a default) reads the named cell's
+  failed refit all the same, in both tables, and `manifest.json` records
+  each accepted key under `accept_refit`. The own-sampler mass
+  (`sampler_mass`) enters no table.
+- **Which vine is the estimator** (first S1 read): the one-direction vine
+  less the averaged vine CV-corrected, paired within a replicate; positive
+  means averaging the two directions helps. The corrected KL is an upper
+  bound, which favors the one-direction vine. `table_s1_onedir_cv.csv`,
+  per DGP x d x n x backend and metric: `units`, the replicates that pass
+  the mass rule, `all_units`, `passes` (at least 80% of them), and `mean`
+  and `se` where it passes. `table_s1_onedir_cv_pooled.csv`, per backend,
+  d and metric: within a DGP, each replicate's mean over the n that pass
+  (`ns`), then its mean and SE over the replicates (`reps`), one row per
+  DGP; then `dgp = all`, the mean over those DGPs with their SEs combined
+  as independent, `dgps` naming them and `dgps_left_out` the DGPs with no
+  entry that passes. `metric = kl` is the joint KL, `copula_kl` the same
+  at the true PITs.
+- **Without the clipped points** (supplement; the check was fixed on
+  December 25, before the first S1 read): `table_s1_unclipped.csv`
+  repeats every paired comparison of the joint KL above (`table_s1b`, its
+  two mass-corrected versions, the one-direction tables, `table_s1c`,
+  `table_s1c_gain`, `table_s1d` and, with `--s2-summary`, `table_s1d_s2`
+  from both studies' points kept), and names the table each row repeats
+  in `table`. It leaves out each cell's test points
+  that have a fitted PIT outside [1e-6, 1 − 1e-6] in any coordinate,
+  where every copula clamps its arguments. Every arm of the cell (chain,
+  averaged and one-direction vine, constant copulas, independence) drops
+  the same points. A corrected row keeps each density's mass, which
+  depends on no test point. The fitted PITs are the `points` tables'
+  `u_<j>`; a cell without them has no row. The main tables keep every
+  point. `s1_clip_share.csv`, per d and learner: the share of test points
+  outside the interval, at the fitted PITs (`share_fitted`) and at the
+  true ones (`share_true`). The true share counts only the cells whose
+  `arms` rows carry `clipped_true`, as the constant copulas' pass writes
+  them (`true_cells` of `cells`), and is blank where no cell does.
 
-The A/B of E7a again, probit only, to fix the read-out for the probit
-rerun. It runs from ca4e52c on branch `qt-ab-probit`: cb04041 with two
-scripts-only commits. They add the in-context learners' probit labels, a
-chosen baseline for `readout_choice.py`, and E7a′'s selection rule
-(`report.py --relative-selection`). cb04041's
-package has this branch's read-out: its `src` differs only by a comment in
-`margin.py` and the `--labels` option.
+## S2, unconditional (supplement)
 
-- **Arms:** on E1's grid of 21 levels (`m21`), with the current tails:
-  - no smoothing (`ma0`), which still sorts each row and floors the slopes;
-  - the seven-cell moving average (`ma2`);
-  - the weighted smoother at bandwidth 0.65 (`wh0.65`, the library's).
-- **Backends:** the tree backends at n in {200, 500, 2000}; TabPFN v3,
-  TabICLv2 and Nori at n in {200, 2000}.
-- **Selection** (fixed before any probit rep 0-4 was read; see
-  `report.py`'s `relative_selection`):
-  - the score is each pair's relative change in held-out KL against `ma0`,
-    averaged per backend and n, then over those rows with equal weight, on
-    probit reps 0-4;
-  - the lowest score wins, unless a simpler arm (`ma0`, then `ma2`, then
-    `wh0.65`) is within 2 SE of it; IAE does not enter;
-  - a backend that the pick makes worse than its own best arm by more than
-    2 SE and more than 10% is flagged;
-  - the pick is then reported on reps 5-9.
-- **The held-out KL** is `_common.py`'s: 2000 draws, one per x on E1's
-  covariate range. It is not quite the runner's Monte Carlo KL, which takes
-  2000 draws at each of the 10 grid values of x, but both estimate the
-  x-averaged KL.
-
-Each run needs its own `--out` folder, since `ab.py` skips a cell whose file
-exists. Expected time on an idle machine: about 12 min for the trees on four
-cores, which can overlap the GPU runs; about 19 min for TabPFN and about
-23 min for TabICLv2 and Nori, one after the other.
+`$R/s2-8192` holds the cells on the 8192-point test design; the older
+`$R/s2` (4096 points) is superseded as a whole and is never an input. The
+TabICL cells rerun whole under the release's code supersede their copies.
+The vine is the one on 10 folds (`vine-folds10`), as in S1; the TLL vine
+is S2's reference and is kept as it is:
 
 ```bash
-git checkout ca4e52c
-O=results/qt_ab_probit_2026-11
-A=('ma0|current' 'ma2|current' 'wh0.65|current')
-# The ma arms are E1's read-out and wh the library's, bit for bit.
-uv run --no-sync python scripts/qt_ab/check_readouts.py
-OMP_NUM_THREADS=1 uv run --no-sync python scripts/qt_ab/ab.py \
-  --out $O/gb --workers 4 --grids m21 --arms "${A[@]}" \
-  --estimators lightgbm-probit xgboost-probit catboost-probit
-uv run --no-sync python scripts/qt_ab/ab.py --out $O/tabpfn --device cuda \
-  --n 200 2000 --grids m21 --arms "${A[@]}" \
-  --estimators tabpfn-quantiles-v3-probit
-uv run --no-sync python scripts/qt_ab/ab.py --out $O/icl --device cuda \
-  --n 200 2000 --grids m21 --arms "${A[@]}" \
-  --estimators tabicl-probit nori-probit
-# The selection on reps 0-4, one arm for every backend, then the table of
-# each arm against ma0 on reps 5-9.
-uv run --no-sync python scripts/qt_ab/report.py --out $O/gb $O/tabpfn $O/icl \
-  --baseline 'm21:ma0|current' \
-  --arms 'm21:ma2|current' 'm21:wh0.65|current' --relative-selection
-uv run --no-sync python scripts/qt_ab/readout_choice.py \
-  --runs $O/gb $O/tabpfn $O/icl --baseline 'm21:ma0|current' \
-  --arms 'm21:ma2|current' 'm21:wh0.65|current' --csv $O/readout_choice.csv
+npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
+  --supersede $R/s2-8192=$R/s2-8192-folds10-rerun --adopt vine-folds10 \
+  --out summaries/s2 \
+  --config configs/study_s2_tabicl.toml --config configs/study_s2_tabpfn_nori.toml
 ```
 
-- **Ran** from ca4e52c into `results/qt_ab_probit_2026-11` (`COMMIT`:
-  ca4e52c, clean; `events.log` has the timeline), on 2026-11-10 from 11:22
-  to 12:04. Three cells of the in-context run, written while the worktree
-  was being edited under the running process, recorded a dirty tree or
-  bed40f8; they were set aside in `icl_misstamped/` and rerun from ca4e52c,
-  so every row of `gb/`, `tabpfn/` and `icl/` records ca4e52c. The
-  supplement cites `readout_choice.csv` (`tab:readout-choice`, reps 5-9)
-  and `report_relative_selection.txt` (the selection, reps 0-4); §2.2 names
-  the read-out it chose.
-- **Nori under probit** (the supplement's A.2): `scripts/qt_ab/nori_probe.py`
-  at ca4e52c, on E1's cell clayton/linear, rep 0, at n = 200 and 2000, both
-  transforms. It ran on 2026-11-11 at 04:10, after the probit rerun's E6, from
-  a clean detached worktree at ca4e52c with `~/npcc/.venv`'s interpreter and
-  `PYTHONPATH` on the worktree's `src`, with `QT_AB_RESULTS` set to
-  `results/nori_probe_probit_2026-11-11`. That folder holds `COMMIT`
-  (ca4e52c, clean), `env.txt`, `nori_probe.log` and `nori_probe.csv`, whose
-  rows record ca4e52c; the supplement cites its probit rows. The launcher is
-  `results/rerun_2026-11-10/scripts/nori_after_e6_w.sh`.
-
-## The TabPFN temperature A/B (supplement, E8)
-
-TabPFN v3 at softmax temperature 1.0 against v3 at its checkpoint's 0.9,
-both under the adopted read-out (`m21:wh0.65|current`), on E1's cells for n
-in {200, 2000}, reps 0-9, probit. It runs from 42d8fda on `qt-ab-probit`,
-two scripts-only commits after ca4e52c: `ab.py`'s
-`tabpfn-quantiles-v3-temp1.0-probit`, and the rule below in `report.py
---compare-labels`. `src` is the same at both commits, so E7a′'s
-`tabpfn-quantiles-v3-probit` rows are the 0.9 side as they stand.
-
-- **Rule** (fixed before reps 0-4 were read; `report.py`'s
-  `relative_labels`):
-  - for each n, the mean over pairs (cell, rep) of the held-out KL
-    difference, 1.0 minus 0.9, divided by the mean held-out KL at 0.9: a
-    ratio of means, so that a pair with a near-zero KL cannot dominate;
-  - its SE is that of the mean difference over the same mean;
-  - pooled over n with equal weight, SE `sqrt(sum se_n^2) / N`;
-  - 1.0 is adopted unless the pooled score is above +2 SE, that is, unless
-    it is clearly worse. pdf IAE and reps 5-9 are reported and do not
-    decide.
-- **Result** (`report_temperature.txt`), as relative changes for 1.0 with
-  SE in parentheses:
-
-  | | n = 200 | n = 2000 | pooled |
-  |---|---|---|---|
-  | held-out KL, reps 0-4 | +8.3% (1.2%) | −4.4% (3.1%) | +1.9% (1.7%) |
-  | held-out KL, reps 5-9 | +1.6% (1.8%) | +4.1% (5.9%) | +2.8% (3.1%) |
-  | pdf IAE, reps 0-4 | +2.9% (0.6%) | +0.4% (1.5%) | +1.7% (0.8%) |
-  | pdf IAE, reps 5-9 | +0.9% (0.9%) | +1.8% (2.6%) | +1.4% (1.4%) |
-
-  The pooled score is 1.2 SE above zero, so 1.0 is adopted. It is not clearly
-  worse, but no pooled figure favors it: the case for 1.0 is that it applies
-  no scaling to any release, not that it fits better. E1's temperature
-  ablation measures the difference on the full grid.
-
-About 13 min on an idle machine.
+S2's reference is the constant copulas' TLL vine, `constant-tll-vine`, so
+every study shares one implementation. Its arms come from the constant
+pass's folder, `$R/constant-20261226/s2` (job 15430970, from 102ec49),
+read beside the cells as in S1 (`--constant`); the table is read with them, and without them its
+differences are blank. Run it before S1's command with the constant
+copulas, which reads its `table_s2_constant.csv` and
+`table_s2_unclipped.csv` (`--s2-summary`):
 
 ```bash
-git checkout 42d8fda
-O=results/qt_ab_probit_2026-11
-uv run --no-sync python scripts/qt_ab/ab.py --out $O/tabpfn_temp1.0 \
-  --device cuda --n 200 2000 --grids m21 --arms 'wh0.65|current' \
-  --estimators tabpfn-quantiles-v3-temp1.0-probit
-uv run --no-sync python scripts/qt_ab/report.py --out $O/tabpfn \
-  $O/tabpfn_temp1.0 --baseline 'm21:wh0.65|current' --compare-labels \
-  tabpfn-quantiles-v3-probit tabpfn-quantiles-v3-temp1.0-probit
+npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
+  --constant $R/constant-20261226/s2 \
+  --supersede $R/s2-8192=$R/s2-8192-folds10-rerun \
+  --adopt vine-folds10 --arm constant --out summaries/s2 \
+  --config configs/study_s2_tabicl.toml --config configs/study_s2_tabpfn_nori.toml
 ```
 
-**Ran** from 42d8fda on 2026-11-10, from 14:13 to 14:26, into
-`results/qt_ab_probit_2026-11/tabpfn_temp1.0`, whose rows all record
-42d8fda; `report_temperature.txt` beside it is the supplement's source.
-E1's temperature ablation, `results/study_2026-11-10_tabpfn_temperature`,
-is a separate run (E1).
+- **Table S2**: `table_s2.csv`, joint and copula KL per arm (chain and vine
+  per backend, `vine-tll`, the runner's own TLL vine on each backend's
+  transforms, the constant copulas, independence) by DGP x n, with
+  `diff_mean` and `diff_se`: the arm less `constant-tll-vine` on the same
+  backend's transforms, paired. `chain_vine*.csv` and `mass.csv` as above.
+- **The constant copulas against the chain and the vine** (Table S1-d's
+  control at d = 5): `table_s2_constant.csv`, as `table_s1d.csv` (see
+  S1), with `versus` `chain` and `averaged_cv`, the runs holding no
+  one-direction vine; read with `--arm vine-folds10-onedir`, a pass that
+  adds it gives the `onedir` rows too.
+- **Without the clipped points**: `table_s2_unclipped.csv` and
+  `s2_clip_share.csv`, as in S1. The comparisons are Table S2's paired
+  columns, the chain less vine tables and `table_s2_constant`.
 
-## The qnorm screen (TabPFN's conditioning feature)
+## Pseudo-observations for the constant copulas (S1, S2)
 
-**A screen only.** It asks whether TabPFN v3 fits better when the
-copula-scale score it conditions on reaches it as `qnorm(u) = Phi^{-1}(u)`
-rather than as `u`. Every TabPFN experiment above hands it `u`. Adopting
-`qnorm(u)` would mean rerunning all of them, which is the user's decision,
-not this screen's.
+The constant copulas are fitted on the training transforms the other
+copula estimators of a cell got, and evaluated at the cell's test
+transforms, the margins' and the truth's. `npcc-summary <study> --pseudo-obs`
+writes all three for every cell the study's summary reads, into a root of
+its own: the same `--in`, `--supersede`, `--adopt` and `--config`, so each
+cell comes from the copy whose scores are reported (the rerun's, where
+one supersedes the first run). It fits nothing and runs on a CPU. The
+training and test transforms are the cell's `copula_data.npz`; the true
+test transforms are drawn again from the cell's seeds, and checked against
+the truth's log densities the cell stored. A cell without
+`copula_data.npz` is listed as `unstored`, and one whose check fails is
+written under `failed/`, never under `cells/`, and the command exits with
+an error. Run it again into the same root once a rerun has finished.
+`tests/experiments/test_pseudo_obs.py` checks that these commands read the
+summaries' inputs:
 
-- **The setting.** `feature_transform` in the fit controls
-  (`FitControlsRosenblattBicop`) and in a config's `[[grid.estimators]]`
-  entry. It maps the conditioning score of each Rosenblatt direction (`u` for
-  `V | U, X`, `v` for `U | V, X`) after the clamp at `eps`. `"identity"`, the
-  default, leaves every fit as before, bit for bit, and enters no estimator
-  id. Covariates are never mapped. In a non-simplified vine, the
-  conditioning-set values `u_D` reach each pair among its covariates, so
-  they stay on the `u` scale: the pair cannot tell them from `x`.
-- **The arms.** E1's `tabpfn-quantiles-v3-probit` (v3, probit, softmax
-  temperature 1.0, E1's estimator id) and `tabpfn-quantiles-v3-qnorm-probit`,
-  the same with `feature_transform = "probit"`, an estimator id of its own.
-  Both are in `configs/qnorm_screen.toml`.
-- **The cells.** The two arms are paired on identical data:
-  - E1's 16 cells at reps 5-9, the reps E7a held out, 80 pairs. The config
-    is E1's grid with `first_rep = 5`, so rep 5 is E1's rep 5, and no
-    surfaces.
-  - E3a's nine copulas, five seeds each, at `n_train` 2000 and 10000: 90
-    pairs, from E3a's samples in `results/e3_vdc/e3a`, which the fits only
-    read (`e3a_npcc_fit.py --out`). These five seeds are all E3a has; they
-    are not held out.
-- **The metric.** Each study's pdf KL: E1's Monte Carlo KL averaged over a
-  cell's 10 x values, and E3a's KL at its 20,000 test points.
-- **The rule**, fixed before any result of the screen was read
-  (`scripts/paper/qnorm_screen/report.py`'s `verdict`):
-  - per pair, `d = KL(qnorm) - KL(u)`;
-  - a stratum is a study at one n: E1 at 200, 500, 1000 and 2000, E3a at
-    2000 and 10000;
-  - a group's score is the mean of `d` within each of its strata, averaged
-    over the strata with equal weight, with SE `sqrt(sum se_s^2) / S`;
-  - `qnorm(u)` is adopted only if the score over all pairs is below -2 SE
-    (a paired gain beyond 2 SE overall) and no n and no family has a score
-    above +2 SE (no loss beyond 2 SE). The n are 200, 500, 1000, 2000 and
-    10000. The families are E1's clayton and gaussian and E3a's seven; a
-    family in both studies is one group;
-  - otherwise `u` is kept. pdf IAE is reported the same way and does not
-    decide.
+```bash
+npcc-summary s1 --pseudo-obs --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
+  --in $R/s1-vm2moved-nori-d10 --in $R/s1-vm2-folds10-rerun \
+  --in $R/s1-rebuild-samecard \
+  --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1=$R/s1-rebuild-samecard \
+  --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+  --adopt vine-folds10 --adopt 20=vine-folds20 --out $R/pseudo-obs-20261225/s1 \
+  --config configs/study_s1_tabicl.toml --config configs/study_s1_d20.toml \
+  --config configs/study_s1_tabpfn_nori.toml
+npcc-summary s2 --pseudo-obs --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
+  --supersede $R/s2-8192=$R/s2-8192-folds10-rerun --adopt vine-folds10 \
+  --out $R/pseudo-obs-20261225/s2 \
+  --config configs/study_s2_tabicl.toml --config configs/study_s2_tabpfn_nori.toml
+```
 
-  The differences are absolute: E3a's independence copula has a KL below
-  its own Monte Carlo error, so a ratio to it would be noise.
-- **Why not E7a's harness.** E7a's and the temperature A/B's scripts
-  (`scripts/qt_ab/`) live on the `qt-ab-probit` branch, and replay quantile
-  read-outs on cb04041's package, which has no `feature_transform`. The
-  screen runs E1's own runner and E3a's own fit script instead, from this
-  branch.
-- **Run.** From a clean worktree at the pushed tip of the screen's PR, as
-  one GPU process at a time (`--workers 1`, 4 threads on cores 0-3, no
-  `PYTORCH_CUDA_ALLOC_CONF`):
+- `<root>/cells/<key>/pseudo_obs.npz`: `train`, `(n, d)`, the cell's
+  out-of-fold training transforms exactly as every copula estimator got
+  them; `test` and `test_true`, `(8192, d)`, the margins' and the truth's
+  transforms of the test points; `meta`, JSON, with the run folder the cell
+  was read from, the commit and device of its margins, `pit_folds` and
+  `clip`. Every value is stored as the estimators got it, already clamped
+  into `[1e-10, 1 - 1e-10]` by the runner (`clip`), so clamping there again
+  changes nothing.
+- `<root>/pseudo_obs_check.csv`: one row per cell, `status` (`pass`,
+  `fail`, `unstored`), and the largest differences between the truth drawn
+  again and the stored one (`true_copula_logpdf_diff`, `true_logpdf_diff`,
+  `x_diff`), and between `test` and the stored `u_<j>` where the cell has
+  them (`u_test_diff`); a cell passes when each is at most 1e-8.
+  `pseudo_obs_check.json` counts the cells per status.
+
+A forecasting cell (S3) is read the same way; its `train` holds the days
+before the test year with all `d` transforms, after the margins' warm-up.
+
+## S3, forecasting (main text, Section 3)
+
+Cells: `$R/s3-d3-20261223-probit` (d = 3) and `$R/s3-d5-20261224-probit`
+(d = 5); the quantile-grid study S3b (`configs/study_s3b.toml`, seeded as S3) as
+another `--in`. The configs run probit features, TS-ICL without test-time
+augmentation and `min_history = 64`, on reps 3-12 (`first_rep = 3` of 13):
+reps 0-2 chose the feature transform and the augmentation (see "S3's feature
+transform" below), so no run, resume or summary reads them. The logit run
+in `$R/s3-d3-20261223` (8 TimesFM cells) is superseded and cited nowhere.
+
+Three commits computed the d = 3 cells, all with the config
+`$R/s3-d3-20261223-probit.toml` (`study_s3_d3.toml` with the checkpoint
+paths) and the stored signature `08235324...`; every run is listed, with
+its Slurm job, source, shard and replicates, in
+`summaries/s3_2026-12-24/runs.tsv`:
+
+- 9d2a68c: replicate 3 at L = 365, one cell per backend (jobs 15409907,
+  15409909, 15409910). Its `src/` is identical to 9a72a20's; the later
+  commits only add the pilot's configs.
+- 9a72a20: the other 48 cells but TimesFM's at L = 730, replicates 4-12,
+  and all 20 S3b cells (`$R/s3b-20261223-probit.toml`).
+- 622dc5d: those nine, as a plain `--resume` (the runner with
+  `--skip-arms` and `--add-arm`). The add-arm change's acceptance tests are
+  i.i.d. and do not reach the forecasting path, so the two commits were
+  compared there: `src/npcc/core` is identical, the series and truth code
+  only moved from `_fit_series` into `_series_design`, and the member
+  seeds and copula settings are unchanged; `--list-cells` gives both the
+  same keys and shard positions. The nine store their copula data
+  (`copula_data.npz`), so an arm added later fits on their stored margins;
+  every other cell needs `--refit-margins` for it.
+
+**Recalibrated independence at d = 3** was added to all 60 cells in place,
+one cell per task (`recal-cell.sbatch` on shared-gpu, cards of 24 GB or
+more, nice 100), with the venv `$S/npcc-recal-ts-venv-7a1d7c4` (the lock
+of 9a72a20: torch 2.9.1+cu130, timesfm 3.0.2, tsicl 0.3.1, timestral
+1.0.0):
+
+```bash
+npcc-study --config $R/s3-d3-20261223-probit.toml \
+  --out $R/s3-d3-20261223-probit --add-arm recal --skip-arms chain,vine \
+  --refit-margins --format csv --device cuda --reps <rep> --shard <pos>/6
+```
+
+- 7a1d7c4: job 15412900, the pilot, replicate 3 at L = 365, one cell per
+  backend.
+- ff03b9e: job 15413034 (the other 27 cells at L = 365) and 15413035 (the
+  30 at L = 730). ff03b9e computes the same signature and shard positions
+  as 7a1d7c4, and on a scratch copy of the Timestral pilot cell gives its
+  recal joint KL to 3e-7 (job 15412927).
+
+51 cells refit their margins; each refit moved the summed margin KL by at
+most 3.9e-7, under the runner's 0.005 stop (`margin_refit.csv` in each
+cell). The nine 622dc5d cells used their stored margins. The cells' tables
+before the add are in `$R/s3-d3-20261223-probit.pre-recal-20261224-042949.tgz`
+(md5 6c9ee60236a86809275807233684bd1b).
+
+**The one-direction vine and recal at d = 3, one fit.** The d = 3 cells
+were computed before the one-direction output, and 51 of them store no
+transforms, so the one-direction vine came from a refit pass of its own
+into `$R/s3-d3-onedir-1b69cf6` (from 1b69cf6, `--add-arm vine:onedir
+--add-arm recal --refit-margins --refit-tolerance 0.001 --into ...`,
+one cell per task; `$R/onedir-1b69cf6/`). It fitted the margins again
+where none were stored, held at 0.001 on the summed margin KL, rebuilt
+the vine (`vine-refit`) beside its one-direction output and fitted recal
+again with its recalibrated PITs, each rebuild checked against the stored
+arm at 1e-3 (`rebuild_check`). The overlay (`python -m
+npcc.experiments.study.overlay`) copies each cell into a root of its own,
+`$R/s3-d3-onedir-overlay-<date>`, read in place of the cell with
+`--supersede`, and takes, arm by arm:
+
+| piece | from |
+|---|---|
+| `vine-onedir` (scores, pointwise, members, timing, arms) | the refit pass |
+| `recal` (every table's rows, replacing the cell's) | the refit pass |
+| `recal_pits.npz`, the transforms `V` | the refit pass |
+| `copula_data.npz`, the margins' transforms | the refit pass |
+| the chain, the averaged vine, independence, every other arm and file | the cell |
+
+```bash
+python -m npcc.experiments.study.overlay --in $R/s3-d3-20261223-probit \
+  --added $R/s3-d3-onedir-1b69cf6 --out $R/s3-d3-onedir-overlay-<date> \
+  --format csv --arm vine-onedir --arm recal --file recal_pits.npz \
+  --file copula_data.npz
+```
+
+The recalibrated reference is recal times `c(V)`, so recal and `V` come
+from one fit; a cell whose refit-pass copy lacks any of the four pieces is
+left out rather than mixed. The refit margins' test transforms equal the
+cell's `u_<j>` to 1e-9, which the constant pass checks, so the chain and
+the averaged vine stay on the margins the overlaid arms use. The recal
+arm read is therefore the refit pass's, not the in-place add's above;
+the two differ by at most 1e-3 on each cell's mean. At d = 5 the cells
+hold all of it (`vine-onedir` from the run, recal from `--add-arm recal`).
+
+**The constant copulas.** One CPU pass per d writes them into a folder
+of its own, read beside the cells with `--constant`
+(`$R/s3-constant-package`, from the commit in its `COMMIT`):
+
+```bash
+python -m npcc.experiments.study.constant --format csv \
+  --in $R/s3-d3-20261223-probit --in $R/s3-d3-onedir-overlay-<date> \
+  --supersede $R/s3-d3-20261223-probit=$R/s3-d3-onedir-overlay-<date> \
+  --d 3 --config $R/s3-d3-20261223-probit.toml --base-seed 317 \
+  --out $R/constant-s3-d3-<date>/s3
+python -m npcc.experiments.study.constant --format csv \
+  --in $R/s3-d5-20261224-probit --d 5 \
+  --config $R/s3-d5-20261224-probit.toml --base-seed 317 \
+  --out $R/constant-s3-d5-<date>/s3
+```
+
+The pair lists, the fitted and the recalibrated constant vines', are in
+`$R/constant-s3-d<d>-<date>-pairs`.
+
+```bash
+npcc-summary s3 --in $R/s3-d3-20261223-probit \
+  --in $R/s3-d3-onedir-overlay-<date> \
+  --supersede $R/s3-d3-20261223-probit=$R/s3-d3-onedir-overlay-<date> \
+  --in $R/s3-d5-20261224-probit --in $R/s3b-20261223-probit \
+  --constant $R/constant-s3-d3-<date>/s3 \
+  --constant $R/constant-s3-d5-<date>/s3 --arm vine-onedir \
+  --arm constant --out summaries/s3 \
+  --config configs/study_s3.toml --reps 3-12 --format csv
+```
+
+`--arm vine-onedir` reads the one-direction vine, S3's reference, and
+`--arm constant` the constant copulas, on the fitted and on the
+recalibrated transforms; without the first, `table_s3a.csv`'s `ref_*`
+columns are blank, with a warning.
+
+S3's cells hold CSV tables, which `--format csv` reads; without it the
+summary looks for Parquet and finds no finished cell.
+
+**Committed at d = 3:** `summaries/s3_2026-12-24/`, the command above
+with S3b as the second `--in` and without the d = 5 cells, which were
+still running (they go to a later folder):
+
+```bash
+npcc-summary s3 --in $R/s3-d3-20261223-probit \
+  --in $R/s3b-20261223-probit --out summaries/s3_2026-12-24 \
+  --config configs/study_s3.toml --reps 3-12 --format csv
+```
+
+run read-only on Baobab (`shared-cpu`, job 15414834) from 4866842; its
+`COMMIT` names the source, the inputs and their signatures.
+
+- **Table S3-a**: `table_s3a.csv` (KL by backend x arm and d x L, with the
+  gain over independence, `gain_*`, and the difference from TimesFM's
+  one-direction vine at L = 730, `ref_*`) and `table_s3a_chain_vine.csv`, with its
+  mass-corrected versions `chain_vine_mass_corrected.csv` and
+  `chain_vine_mass_cv_corrected.csv`. The recalibrated independence copula
+  (`recal`, added to the d = 3 cells with `--add-arm recal
+  --refit-margins` and to the d = 5 cells with `--add-arm recal`) has its
+  row in `table_s3a.csv` like every arm, and `table_s3a_recal.csv` gives,
+  at each d, its KL and the gains over it (`quantity`: `recal`, `chain -
+  recal`, `vine - recal`, `recal - independence`), paired within a series,
+  by backend x L and metric (`kl`, `copula_kl`);
+  `table_s3a_recal_pooled.csv` is the same with each series averaging its
+  two L. A d enters where every one of its cells holds recal; where only
+  some do, as while the add runs, that d is left out of both tables with a
+  warning. `table_s3a_backends.csv` gives TimesFM (`reference`) less each
+  other backend (`backend`), paired within a series, for every arm and
+  every gain over recal (`quantity`), by d x L and metric: `kl` is the
+  joint, so a gain over recal there is read at the fitted transforms, and
+  `copula_kl` reads at the true ones; `table_s3a_backends_pooled.csv` is
+  the same with each series averaging its two L.
+- **The constant copulas and the one-direction vine** (with `--arm
+  vine-onedir --arm constant`): `table_s3a_constant.csv`, by d x L x
+  backend, metric and `quantity`: `chain - vine-onedir`, and each constant
+  copula on the fitted transforms (`constant-vine`, `constant-gaussian`,
+  `constant-tll-vine`) and on the recalibrated ones (`constant-recal-vine`,
+  `constant-recal-gaussian`) less the chain and less the one-direction
+  vine, paired within a series; `units`, `mean`, `se`, `beyond_2se`. A
+  constant copula less a conditional arm is positive where the
+  conditional arm is the closer to the truth; on the recalibrated
+  transforms it is what varying dependence adds once the margins are
+  repaired, the comparison that decides the S3 sentence.
+  `table_s3a_constant_pooled.csv` is the same with each series averaging
+  its two L. These arms and comparisons also enter
+  `table_s3a_backends*.csv` and, as arms, `table_s3_length.csv`.
+- **Table S3-b** (margins by backend): `table_s3b_margins.csv`: the summed
+  margin KL for every cell (`variable = sum`), the spread of the training
+  transforms per variable (`pit_sd`), and, for cells that store them, the
+  margin KL and the test-transform spread per variable (`margin_kl`,
+  `test_pit_sd`). The per-variable columns enter the cells' `points` table
+  from this commit on; the d = 3 cells launched on 2026-12-23 do not have
+  them.
+- **S3 split** (main text and supplement): `table_s3_split.csv` (per
+  series: `table_s3_split_units.csv`), each arm's joint KL by d x L x
+  native levels x backend split into the margins' KL (`margin_kl`, summed;
+  `margin_kl_<j>` per variable where the cells store it, and their sum
+  `margin_kl_vars`, equal to `margin_kl`) and the copula's KL at the fitted
+  transforms (`copula_kl_fitted`, joint less margins), beside the copula's
+  KL at the true transforms (`copula_kl_true`). `copula_kl_fitted` may be
+  negative. `copula_kl_true` is not a ranking of forecasts: no forecast
+  attains it, since every forecast's copula is evaluated at its own fitted
+  transforms.
+- **Without the clipped points** (the plan's check on the clip):
+  `table_s3_unclipped.csv` repeats every paired comparison of the joint
+  KL above (`table_s3a`'s `gain_*` and `ref_*` columns, the chain less
+  vine tables and their corrected versions, `table_s3b_grid`, the recal,
+  backend and renormalized-vine tables and `table_s3_length`), as S1's
+  does, and names the table each row repeats in `table`;
+  `s3_clip_share.csv`, as in S1 but per d x L x native levels x backend,
+  the entries of the tables above, so each share counts only the cells of
+  its own entry: S3b's cells, read beside S3's, have rows of their own
+  under their native levels. A cell whose `points` table holds no
+  transforms and whose constant copulas flag none has no row.
+- **Errors.** Every table's SE is over the 10 series, the unit. Where a
+  check reads one series alone (`check_units.csv`, and rules 2 and 3 for a
+  cell with one replicate), its error over the test days is Newey-West at
+  lag 7, as the feature-transform pilot's, since successive one-step
+  forecasts are autocorrelated.
+- **Table S3b** (quantile grid): `table_s3b_grid.csv`, each native-level
+  subset (21 and 9 levels) less TS-ICL's 99 native levels (`native`, from
+  S3's own cells), paired; the native levels have no row of their own.
+  `summaries/s3_2026-12-24/` predates this and also lists them, each a
+  comparison with itself.
+- **The vine renormalized** (from the d = 5 folder on): `table_s3a.csv`'s
+  `cv_*` columns (see Mass, above), and
+  `table_s3a_vine_mass.csv`: by d x L x backend and metric, `vine`, `vine -
+  recal` (at each d the recal tables keep), `chain - vine` and
+  `independence - vine` (the vine's gain over independence), paired within
+  a series, raw and renormalized by the control-variate mass (`version`:
+  `raw`, `cv`), and chain - vine also with both arms corrected by their
+  plain masses (`plain`); `all_units` is the raw entry's series, and a
+  corrected entry is withheld below 80% of them.
+  `table_s3a_vine_mass_pooled.csv` is the same with each series averaging
+  its two L, over the series that have both.
+- **The context length's effect** (from the d = 5 folder on):
+  `table_s3_length.csv`, L = 730 less L = 365 (`long_length`,
+  `short_length`), paired within a series, by d x backend: the joint KL of
+  each arm (`quantity`: `chain`, `vine`, `recal`, `independence`), the
+  vine's also renormalized (`version`), and the margins' summed KL
+  (`margins`); `units`, `mean`, `se`, and `negative`, the number of series
+  whose difference is below zero.
+- **A1's backend** (supplement): `a1_backend.csv`, the plan's rule at d = 3
+  over reps 3-12, as amended by Experiments on 2026-12-24: among the
+  backends whose joint KL is within one paired SE of the best, the fastest
+  per whole cell on the RTX 3080, A1's card (the mean over L of each L's
+  mean over the cells run there; per forecast row over every card where a
+  backend has no 3080 cell at some L). A unit is one backend, L and
+  series, its joint KL the mean of the chain and vine mixtures at their
+  reported K; a series averages its two L, and the SE is that of the paired
+  difference to the best over the 10 series. Only S3's own cells time a
+  backend, on every native level. Per backend: `units`, `kl_mean`,
+  `diff_mean` and `diff_se` against the best, `seconds_per_row`, `device`,
+  `cells_<L>` and `minutes_per_cell_<L>`, `minutes_per_cell`,
+  `within_one_se`, `chosen`, and `verdict`. A cell's time is its own run's:
+  an arm added later, such as recal, runs on another card and is counted
+  apart (`added_seconds` in `cells.csv`). Until all 60 backend x L x rep
+  units are in, `chosen` is empty and `verdict` reads "verdict withheld: n
+  of 60 backend x L x rep units".
+
+## S3's feature transform: the pilot (supplement)
+
+`summaries/ft_pilot_2026-12-23/` (`pilot_table.csv`, `cells.csv`,
+`report.txt`, `COMMIT`) records which transform of the copula-scale features
+S3's forecasters condition on. Logit, which the first S3 configs named, was
+not a candidate: the paper's copula transform is probit, so the choice was
+between probit and identity.
+
+- **Design**: 18 cells, identity and probit x TimesFM, TS-ICL and
+  Timestral-209M x S3's series at reps 0-2 (d = 3, L = 365), the chain arm
+  only (k up to 5). `configs/pilot_ft_identity.toml` and
+  `configs/pilot_ft_probit.toml` are `study_s3_d3.toml` with only the
+  feature transform, the reps, the decompositions, L and the reference
+  changed. Both keep S3's name, so they face S3's truths and test days and
+  pair day by day. The cells ran from 92e5fa3 (`COMMIT`), each on one GPU,
+  mostly an A100 80GB; `cells.csv` gives each cell's runner scores, seconds
+  and device.
+- **Commands**: `bash scripts/paper/ft_pilot/launch.sh prep`, then `gpu`
+  (one Slurm job per cell, positions from `npcc-study --list-cells`), then
+  ```bash
+  python scripts/paper/ft_pilot/table.py --runs $R/ft-pilot-20261223 \
+    --summary summaries/ft_pilot_2026-12-23
+  ```
+  The cell folders, with the per-day `pointwise.csv` the table reads (about
+  3.5 MB per arm), stay on Baobab under `$R/ft-pilot-20261223/{identity,probit}`.
+- **Rule**, fixed before any result: the metric is the chain mixture's joint
+  KL at k = 5, and the difference is probit's less identity's, paired by
+  test day. Forecasting uses probit for every backend if probit beats
+  identity by more than 2 SE for at least one backend, with the same sign in
+  every series run, and is worse by more than 2 SE for none. Otherwise it
+  uses identity. One transform serves all three forecasters.
+- **SE**: Newey-West, lag 7, Bartlett weights, on the daily differences.
+  The autocovariances are taken within each series, so no lag crosses
+  one, and the pooled variance of the mean is sum_s T_s LRV_s / T^2.
+  `report.txt` also gives the i.i.d. SE. Experiments reproduced the table
+  and found the two wins beyond 2.8 SE at lags 14 and 30 as well.
+- **Verdict: probit.** It wins for TimesFM (z = -3.28) and Timestral
+  (z = -3.79), with the same sign in every series, and loses for none
+  (TS-ICL z = -1.81). PR #86 makes a vine's conditioning-set scores follow
+  the feature transform as a chain's do, so both arms see one scale.
+- **S3 reports on reps 3-12**: reps 0-2 chose the feature transform (and
+  TS-ICL's test-time augmentation), so S3's summaries leave them out.
+
+## S4, ablations (supplement)
+
+S4's four runs rerun S1's cells under S1's keys and seeds (configs
+`study_s4_k.toml`, `study_s4_svine.toml`, `study_s4_pit.toml`,
+`study_s4_pit5.toml`), so each is given its own label beside S1's. The
+10-fold training is adopted part by part: S1's and the K = 10 slice's
+`vine-folds10` read as their vine (Figure S4-b) and the simplified run's
+`svine-folds10` as its svine (Table S4-c), while the in-sample and 5-fold
+parts keep their own vine, so Table S4-a sets its three trainings side by
+side. S1's cells at d = 20 read their 20-fold vine, as in S1, rather than
+being refused for lacking a 10-fold one. S1's part is read from S1's five
+directories, with S1's three `--supersede` pairs:
+
+```bash
+npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
+  --in s1=$R/s1-vm2 --in s1=$R/s1-vm2moved-nori-d10 \
+  --in s1=$R/s1-vm2-folds10-rerun --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun --in k=$R/s4-k \
+  --in svine=$R/s4-svine --in pit=$R/s4-pit --in pit5=$R/s4-pit5 \
+  --adopt s1:vine-folds10 --adopt s1:20=vine-folds20 \
+  --adopt k:vine-folds10 --adopt svine:svine-folds10 --out summaries/s4
+```
+
+Every S4 part's replicate pairs with S1's cell of the same replicate, so
+the summary refuses while S1 lacks any of them (TabPFN's and Nori's
+replicates 0-4 come from vm2), naming what it lacks. `--allow-partial-s1`
+goes on with the replicates both hold; `s4_reps.csv` and the manifest's
+`s4_reps` give, per part, DGP, d, n and backend, the part's replicates
+(`reps`) and those S1 lacks (`s1_lacking`), so no backend's entries rest
+on fewer replicates without saying so. Run the committed summary without
+it, once S1 is complete.
+
+- **Table S4-a**: three trainings at k = 1 of the vine and of the chain
+  (`decomposition`), each complete, margins and copula alike. "In-sample"
+  is 1 fold for both (`insample`, the `pit` cells' own vine or chain,
+  pit_folds 1); "10 folds" is 10 for the h-functions alone, the margins
+  kept at 5 (`folds10`, S1's `vine-folds10` first member, from the copy
+  of each cell collect reads, so a rerun's where it supersedes); "5 folds"
+  is 5 for both (`folds5`, the `pit5` cells' vine or chain). The chain
+  reads the margins' transforms alone, which the 10-fold training leaves
+  at 5 folds, so its `folds10` is S1's own chain (first order) and its
+  `folds10-folds5` sets two fits of one training side by side. Arms are
+  picked by label and pit_folds, and each decomposition is paired on its
+  own units, under the same columns.
+  `table_s4a.csv`: each `comparison` (`insample-folds10`,
+  `insample-folds5`, `folds10-folds5`) paired over the units both its
+  trainings hold, with `units` per row and both levels (`left_mean`,
+  `right_mean`) on those same units; `not_run` counts the group's units
+  without one of the two by design (Nori at d = 10 has no 5-fold run,
+  `status = not run`), `missing` those lacking a cell that should exist.
+  `table_s4a_trainings.csv`: the three levels on the units all three hold,
+  which leaves Nori at d = 10 out of all three. `table_s4a_units.csv`:
+  every unit some training lacks, `held` / `missing` / `not run` in each.
+  `table_s4a_pit_sd.csv`: the spread of each margin's training transforms
+  by pit_folds (uniform: 0.289).
+- **Figure S4-b**: `figure_s4b.csv`, KL against the mixture size `k`: k = 1
+  to 5 from S1's stored members, 6 to 10 from the K = 10 slice, both over
+  the replicates S1 and the slice share, so one curve averages one set.
+  `s4b_agreement.csv` is `npcc.experiments.study.compare.member_agreement`
+  of the slice's members 1-5 against S1's, the largest |difference| of the
+  stored log ratios per cell and arm.
+- **Table S4-c** (non-simplified - simplified vine): `table_s4c.csv`, S1's
+  vine less the simplified vine, paired per replicate, and
+  `table_s4c_mass_corrected.csv` and `table_s4c_mass_cv_corrected.csv`
+  (the simplified-vine run has no chain, so its control-variate entries are
+  empty); `mass.csv` gives the simplified vines' masses.
+- **Recalibrated independence in S1** (supplement): `table_s4_recal.csv`,
+  from S1's cells, by DGP, d, n, backend and metric: recal's KL and,
+  paired by replicate, `recal - independence`, `chain - recal` and `vine -
+  recal` (`quantity`), the vine being the adopted `vine-folds10`. A group
+  enters where every one of its cells holds recal; where only some do, it
+  is left out with a warning. Recal was added to S1's TabPFN cells at n =
+  1000, d = 5 and 10, all three DGPs, replicates 0-9 (60 cells), in place,
+  with config `study_s1_tabpfn_nori.toml` and
 
   ```bash
-  WANT=<sha> TAG=<tag> setsid -f nohup \
-    bash <worktree>/scripts/paper/qnorm_screen/run.sh > qnorm_screen.out 2>&1
+  npcc-study --config configs/study_s1_tabpfn_nori.toml --out <S1 dir> \
+    --add-arm recal --skip-arms vine [--refit-margins] --device cuda \
+    --reps <rep> --shard <pos>/36
   ```
 
-  It refuses an existing `results/qnorm_screen_<TAG>`, a worktree that is
-  not clean or not at `WANT`, a package imported from elsewhere, and a busy
-  GPU. It writes `COMMIT`, `env.txt` and `logs/` (the launcher,
-  `provenance.txt` with every command, `steps.log`), then `e1/`, `e3a/`, and
-  `analysis/` with `pairs.csv`, `groups.csv` and `report.txt`, whose last
-  line is the verdict. A step that fails stops the run; its command in
-  `provenance.txt` resumes from its own checkpoints.
-- **Expected time:** about 1 h on an otherwise idle GPU. E1's cells take
-  about 10 s each per arm (E6's clean E3a pdf time, 5.8 s for 20,000
-  points, sets the holdout; the grid, h-functions and tau take the rest),
-  so 80 cells and two arms are about 27 min. E3a's fits take about 7 s at
-  `n_train` = 2000 and 12 s at 10000, so 90 fits and two arms are about
-  29 min. If it runs much longer, the baseline arm can be dropped and the
-  qnorm arm paired with E1's `results/study_2026-11-10` and E3a's stored
-  `tabpfn-quantiles-v3-probit` fits, both from b7702e1, whose
-  `src/npcc/core` this branch leaves as it was with the setting off: half
-  the time, at the cost of pairing across runs.
-- **Ran** on 2026-11-11 here, with `WANT=a42716a TAG=2026-11-11`, the tip
-  of the screen's pull request (#49), into `results/qnorm_screen_2026-11-11`:
-  E1's 80 cells from 18:51 to 19:16, E3a's 180 fits to 20:03, so 1 h 12 min
-  in all.
-- **Verdict: keep `u`.** `report.txt` closes with "KEEP u: gain overall
-  (z = -10.43), but loss beyond 2 SE in family frank". The overall score is
-  -0.00196 (SE 0.00019), and every n gains beyond 2 SE. The Frank family
-  (E3a's Frank copula at theta = 5, both `n_train`) loses: +0.00091 (SE
-  0.00016, z = +5.7), with `qnorm(u)` worse in all 10 of its pairs. By the
-  rule, `u` is kept.
+  `--skip-arms vine` leaves the vine pending where a cell holds it so;
+  `--refit-margins` is for a cell that stores no copula data, and stops
+  where the refit moves its summed margin KL by more than 0.005.
+  - Baobab, `$R/s1`, replicates 5-9 (30 cells), one task per cell
+    (`recal-cell.sbatch`, shared-gpu): jobs 15411407-15411434 from dc9199a
+    on the cells' stored margins, each after its cell's own chain-only
+    task; 15411598 and 15411599 from 7a1d7c4 on refit margins (mixture
+    and vine, d = 5, replicate 5, cells finished before the add-arm
+    runner; moves +9.2e-6 and +1.9e-7).
+  - vm2, `~/rx/npcc/results/s1`, replicates 0-4 (30 cells), from 7a1d7c4
+    (`~/recal-vm2.sh`, run per replicate by `~/recal-vm2-watch.sh` once
+    the replicate's six cells are done; each key is appended to
+    `~/recal-vm2.done`). Mixture, d = 5, replicate 0 was refit (move
+    -5.5e-18); the others hold their copula data.
+
+## S4-d, constant dependence (supplement)
+
+S4-d's truth is S1's simplified vine with every edge's shape set to the
+constant one, r(s) = 1/2, so that no pair copula depends on the
+covariates; the margins still move with x1 and x3. Config
+`study_s4d.toml`: TabPFN at d = 5 and 10, n = 1000, 10 replicates, the
+chain, the 10-fold vine (`vine-folds10`) with its one-direction density
+(`vine-folds10-onedir`) and the independence copula, 20 cells.
+
+**Pairing with S1.** The DGP `cvine` is `kind = "vine"` with
+`constant_dependence = true` and `seeds_from = { label = "vine", kind =
+"vine" }`, under `seed_name = "s1"`: its truth, training, test and member
+seeds are those of S1's vine cell of the same d and replicate (S1's base
+seed, 317). `draw_vine_dgp` draws the shapes before replacing them, so
+replicate r has S1's structure, families, rotations, margins, training
+covariates and uniforms, and test covariates and uniforms; only the
+responses differ, through the copula. `tests/experiments/test_study_s4d.py`
+checks this against `study_s1.toml` replicate by replicate, and the
+summary refuses a cell whose recorded seeds are not its S1 cell's.
+
+```bash
+npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
+  --in s1=$R/s1-vm2 --in s1=$R/s1-vm2-folds10-rerun \
+  --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun --in s4d=$R/s4d \
+  --adopt vine-folds10 --arm vine-folds10-onedir --out summaries/s4d \
+  --config configs/study_s4d.toml
+```
+
+**With the constant copulas.** S4-d's are fitted on vm2 right after its
+run, by `scripts/paper/constant_copulas/s4d_vm2.sh
+~/rx/npcc/results/constant-s4d-<date>` (the constant pass on
+`~/rx/npcc/results/s4d`, with `--adopt vine-folds10` and the true
+transforms drawn again from `configs/study_s4d.toml`), and copied to
+Baobab as `$R/constant-s4d-<date>`. Each part reads its constant passes
+beside its cells (`--constant LABEL=DIR`), S1's as S1's command does:
+
+```bash
+npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
+  --in s1=$R/s1-vm2 --in s1=$R/s1-vm2-folds10-rerun \
+  --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun --in s4d=$R/s4d \
+  --constant s1=$R/constant-20261226/s1 \
+  --constant s1=$R/constant-20261226-s1vm2 \
+  --constant s4d=$R/constant-s4d-<date> \
+  --adopt vine-folds10 --arm vine-folds10-onedir --arm constant \
+  --out summaries/s4d --config configs/study_s4d.toml
+```
+
+- **Table S4-d**: `table_s4d.csv`, by d, n, backend, metric and
+  `comparison`, each `B - A` for two arms both studies hold, `A` first in
+  the order chain, one-direction vine, averaged vine, independence, then
+  every other arm by name (the constant copulas, once their scores are
+  read): a positive value says `A` is the closer to the truth. `quantity`
+  is `s4d` and `s1`, the comparison paired within a replicate in each
+  study, and `s1 - s4d`, its difference across the two paired by
+  replicate. `beyond_2se` says whether the mean is more than two SE from
+  zero: on `s1 - s4d` rows of a constant copula less a conditional arm,
+  the plan's condition for putting S1's gain down to the covariates.
+  `table_s4d_arms.csv`: each arm's divergence in each study on the units
+  both hold. The averaged vine is read raw, with no mass correction.
+- `s4d_reps.csv` gives S4-d's replicates, those S1 lacks (the summary
+  refuses them unless `--allow-partial-s1`) and those whose seeds differ
+  from S1's (always refused).
+- **Without the clipped points**: `table_s4d_unclipped.csv` repeats
+  `table_s4d.csv`'s comparisons of the joint KL, each cell without its
+  clipped test points, the same for every arm of the cell, under
+  `table`; `s4d_clip_share.csv` gives the share per `study` (`s4d`,
+  `s1`), d and backend, over the cells paired.
+- The constant copulas (constant vine, Gaussian copula, TLL vine) are
+  fitted on the CPU from each cell's stored training pseudo-observations
+  (`s4d_vm2.sh`, above); their rows enter the comparisons as arms of their
+  own, by label, once they are in the cells' scores.
+
+## The vine's h-function folds: the screen (supplement)
+
+`summaries/vine_folds_screen_2026-12-24/` records why the vine's pair
+copulas may cross-fit their h-functions over more folds than the margins
+(`TRAININGS` in `npcc.experiments.study.runner`: `folds10`, `folds20`;
+opt-in by arm label, the study's training unchanged). S1's TabPFN vine at
+d = 20 had a copula KL of 17.70, against 7.49 for independence and 1.88 for
+the chain.
+
+- **Cause.** Each tree after the first is trained on the previous tree's
+  out-of-fold h-values, which come from fold models fitted on 4/5 of the rows,
+  and evaluated at test on h-values from the fit on all rows. The fold models'
+  errors and the full fit's agree only in part: overall normal-scale correlation
+  about 0.5 between the full fit and a fold model (0.50-0.53) and about 0.2
+  between fold models (0.18-0.22), at d = 10 with 5 folds (`error_corr.csv`).
+  Deeper trees are therefore trained on noisier, more spread arguments than they
+  meet, and they also learn the fold models' particular errors as if they were
+  signal, which the full fit does not repeat at test. The mismatch compounds
+  with depth: on an independence truth (`null_*.csv`) the vine's KL is 0.012,
+  0.097 and 9.60 at d = 5, 10, 20, the chain's 0.016, 0.012 and 0.066, and at
+  d = 20 almost all of it is in trees 6-18. More folds help because they bring
+  the fold models closer to the full fit, leaving fewer fold-specific errors to
+  learn (correlations 0.61-0.65 and 0.40-0.45 with 10 folds).
+- **Checks that cleared other causes**, with `cpu_checks.py`,
+  `folds_check.py` and `diag.py pair`: the conditioning columns of every
+  edge match the data; a vine of the DGP's exact pair copulas reproduces the
+  truth's density (KL 0 at d = 5 and 10); the out-of-fold rows line up with
+  their observations; a single pair with up to 22 conditioning features
+  stays near the truth (KL <= 0.0025).
+- **Stage 1** (null, d = 10, seeds 0-2, 2048 test points;
+  `stage1_candidates.csv`, `stage1_null_d10_arms.csv`,
+  `oracle_2x2_null_d10.csv`): rule (i) of `report.txt`. Only 10 and 20 folds
+  pass (1.10x and 0.96x the chain); rank-transformed pseudo-observations,
+  in-sample h-values, fold-averaged h-functions, another fold draw and each
+  single fold's models fail. The oracle 2 x 2 crosses estimated and true
+  conditional PITs as the deeper trees' training and test arguments; its
+  entries are vine KLs over the three seeds, against 0.017-0.029 for the
+  chain: estimated on both sides, the vine as it runs, 0.051-0.089;
+  estimated training and true test arguments, 0.016-0.034; true on both
+  sides, 0.027-0.031, level with the chain; true training and estimated
+  test arguments, 0.37-0.76.
+- **The d = 20 null** (`null_d20.csv`): vine 9.99, 10 folds 0.587, 20 folds
+  0.107, chain 0.059. The d = 20 true-structure oracles of S1's cell
+  (`oracle_cell_d20_r0.csv`) show the same split as the null.
+- **Stage 2** (`configs/study_vd_stage2_{tabpfn,tabicl}.toml`, reps 10-12,
+  which S1 does not draw, under S1's name and seeds; `cells.csv`,
+  `rule_ii.csv`, `rule_iii.csv`): every cell is computed without the vine
+  (`--skip-arms vine`), then `vine` and `vine-folds10` are added on the
+  stored margins (`--add-arm vine:folds10`), so the arms differ in the folds
+  alone. `vine-folds20` is added to the d = 10 cells by `add_d10.py`, which
+  limits `add_arms` to d = 10. The d = 20 cell (`study_vd_stage2_d20.toml`,
+  rep 10) carries all three, and `cell_d20_r10_trees.csv` is its per-tree
+  table from a refit outside the runner (`diag.py cell --rep 10`, 2048 test
+  points; diagnostic). Nori's d = 10 vine cell (`study_vd_stage2_nori.toml`,
+  rep 10) is a separate row; `single_cells.csv` pairs the arms of the d = 20
+  and Nori cells by test point.
+- **Results.** 10 folds pass rules (ii) and (iii): at d = 10 the copula KL
+  falls by 0.337 (SE 0.041) for TabICL and 0.195 (SE 0.032) for TabPFN, at
+  d = 5 it moves by -0.002 and +0.001 (within 2 SE), and the K = 1 cell costs
+  1.09-1.25x. 20 folds gain a further 0.027 (TabICL) and 0.013 (TabPFN) at
+  d = 10, more than 2 SE, but the TabICL cell costs 1.75x the original
+  (vine arm 1.84x), past rule (iii). In the d = 20 cell the copula KL is
+  15.35 (vine), 3.44 (10 folds), 2.18 (20 folds), 2.01 (chain) and 8.54
+  (independence); 20 folds cost 1.47x. Nori's d = 10 cell: 1.063 (vine),
+  0.821 (10 folds, paired SE 0.004), 0.948 (chain). The choice between
+  trainings is the authors' (npcc-paper PR #8); `TRAININGS` only makes each
+  one available by label.
+- **Commands.** The job scripts are in
+  `scripts/paper/vine_folds_screen/` (`job.sbatch` and `job_vd.sbatch` for
+  `diag.py`, `stage2*.sbatch` for the study runs), with the job ids and
+  sources in `COMMIT`. Then, on a CPU,
+  ```bash
+  python scripts/paper/vine_folds_screen/tables.py \
+    --diag /srv/beegfs/scratch/users/v/vattert/vine-d20-check \
+    --stage2 $R/vd-stage2 --summary summaries/vine_folds_screen_2026-12-24
+  ```
+  The diagnostic scripts are committed as they ran, apart from naming the
+  rule of one `noqa`, renaming one variable codespell reads as a typo, and
+  formatting them with ruff (as are `scripts/paper/tabicl_repro/`'s), which
+  leaves their parsed programs unchanged;
+  they are not held to the library's lint rules.
+
+## Constant copulas: the references and their criterion (main text and supplement)
+
+Constant (unconditional) copulas test whether the copula has to be
+conditional (npcc-paper PR #8, "Constant copulas"). The three are in
+`npcc.experiments.constant`, fitted once per cell on the training
+pseudo-observations the other arms get (S1 and S2: the n cross-fitted
+PITs; S3 and A1: every step before the test period with all d PITs, after
+the warm-up). Nothing is refitted within the test period. Both vines are
+fitted and evaluated by one recursion, `TreeVine`, tree by tree over the
+given structure: each pair copula is selected by `pyvinecopulib.Bicop` on
+its edge, every argument of every tree is clipped into `[1e-6, 1 - 1e-6]`
+(`EPS`, the default `eps` of `FitControlsRosenblattBicop`, the clamp of
+the chain's and the vine's pair copulas), and the pairs' log densities
+are added. pyvinecopulib's own recursion clamps at `1e-10` and multiplies
+densities; where no clamp acts the two agree (tested against
+`Vinecop.from_data` and `Vinecop.pdf`). The recalibrated PITs are clipped
+as well; the uniforms a draw is made from are not. The test points with a
+transform outside that interval are the same for every copula of the
+cell, the chain's and the vine's included, and are stored for the
+summary to count and to mask:
+- S1-S3, per cell and constant arm, in `arms`: `clipped_fitted` and
+  `clipped_true`, the test points with a coordinate outside, at the
+  margins' and at the truth's transforms (`clipped_true` missing where the
+  true transforms are not known);
+- S1-S3, per test point, in the constant arms' `pointwise` rows: `clipped`
+  and `clipped_true`, the same flags by `test_index` (a recalibrated arm's
+  flags are those of `V`);
+- A1, per test day, in `constant_log_scores`: `clipped`; per cell, in
+  `constant_checks`: `clipped_test_days`.
+
+A density of zero or one that is not finite is counted (`nonfinite_*`)
+and enters the scores as it is, never floored. So is a pair density at
+pyvinecopulib's floor, the smallest normal `float64` (log about -708),
+counted for the two vines at the test points and on the training rows:
+in S1-S3's `arms`, `floor_fitted`, `floor_true`, `floor_train` and
+`nonfinite_train`; in A1's `constant_checks`, `floor_<arm>`,
+`floor_train_<arm>` and `nonfinite_train_<arm>`. Every fitted pair copula
+of the two vines is stored: member, tree, edge, family, rotation and
+parameters, the TLL vine's family alone (S1-S3: each cell's
+`constant_pairs` table, gathered at the output's root; A1:
+`constant_pairs`), and the distinct parametric ones as
+`constant_pairs_parametric.csv` (`family, rotation, p1, p2, p3`, the
+families named as in `pv.BicopFamily`, TLL and independence left out),
+which an exact-density check reads.
+
+- **The constant vine** (`constant-vine`, main tables): the equal-weight
+  mixture of simplified vines on the cell's vine-arm structures, at most
+  five (all three at d = 3), without covariates. Each pair family is
+  selected among `FAMILIES`, pyvinecopulib's default families without the
+  four BB families (below), parametric and TLL, by `SELECTION_CRITERION`. The criterion is an explicit argument everywhere,
+  and every output records it.
+- **The Gaussian copula** (`constant-gaussian`, main tables): the
+  correlation of the normal scores.
+- **The TLL vine** (`constant-tll-vine`, supplement, densities only): TLL
+  pairs on the first (Dissmann's) structure. S2's table uses it, so every
+  study shares one implementation; its clip at `1e-6` is the one the S2
+  runner's own TLL vine used.
+
+**The criterion.** The screen
+(`scripts/paper/const_copula_screen/const_copulas.py`, committed as it ran
+on 2026-12-25, with its logs `orch_const_a.log` and `orch_const_b.log`)
+compared the candidates on 30 synthetic truths, by divergence at the true
+PITs. Its `bic1` and `bic5` candidates set no `selection_criterion`, so they
+used pyvinecopulib 1.0.0's default, `"aic"`: the screen compared AIC vine
+fits with the TLL vine and the Gaussian copula, not BIC ones.
+`screen_criteria.py` reruns it with the same truths and seeds, every
+criterion named: `aic1`/`aic5` are the screen's `bic1`/`bic5`, and
+`bic1`/`bic5` are true BIC fits. `rule.py` applies the plan's rule (PR #8
+at 6eeb750), fixed before the rerun was read:
+- per truth, `bic5 - aic5`, averaged over n for the i.i.d. truths;
+- per stratum (process x d), the mean over truths, with weights 2 for each
+  of the six i.i.d. strata and 1 for each of the two series strata;
+- the estimate `sum w mean / 14`, with SE `sqrt(sum w^2 s^2 / m) / 14`;
+- BIC only if the estimate is below -2 SE, AIC otherwise.
+
+**Result: AIC** (`rule.txt`). BIC - AIC = +0.0043, SE 0.0027, against a
+threshold of -0.0055; the mean difference is positive in all eight strata.
+The rerun's `aic1`/`aic5` give back the screen's logged `bic1`/`bic5` in
+all 14 groups within 0.0005, the logs' rounding (`reproduced.csv`), which
+confirms that the screen's "bic" was AIC. No training or test point of the
+screen's truths lies outside `[1e-6, 1 - 1e-6]`, so its clip at `1e-10`
+does not bear on the rule. `SELECTION_CRITERION = "aic"` in
+`npcc.experiments.constant` writes the result out, so that no change of
+pyvinecopulib's default can change it. The per-truth differences are also
+in `scripts/paper/const_copula_screen/truths.csv`.
+
+**The corrected evaluation (2026-12-26).** The first S1 pass
+(`$R/constant-20261225`, job 15430491) gave the constant vine non-finite
+log densities in a quarter of the cells. Every one was NaN. All came from
+pyvinecopulib 1.0.0's BB1, rotated by 270 degrees, with its first
+parameter at about 0, at arguments inside `[1e-6, 1 - 1e-6]`. Its density
+there is NaN, and `Bicop.select` skips a point whose density is NaN, so
+the broken family won the selection. Experiments found more such cases in
+BB1, BB6, BB7 and BB8: NaN, a density at the floor of `float64`, wrong
+finite values, and a BB8 h-function of 1 where the exact one is `1e-5`.
+`reproducer.py` prints each case beside its exact value (`exact_bb.py`,
+300-digit arithmetic), for upstream. That pass is superseded and is not
+read.
+
+The coordinator fixed the rules before the corrected screen ran:
+1. The four BB families leave the candidates in every study, unless the
+   averaged constant vine without them is worse by more than 2 SE than
+   with them, under AIC.
+2. Then AIC against BIC on the remaining list, by the plan's rule.
+
+`screen_corrected.py` draws the screen's 30 truths (48 fits) again and
+fits and evaluates every vine with `TreeVine`. "With the BB families"
+means pyvinecopulib's fits as they are, with a BB pair's library value
+replaced by its exact one wherever the library's is broken: a density
+that is not finite or at the floor, or an h-function that is not finite
+or at 0 or 1. `rule_corrected.py` applies both rules (job 15430883, 16
+CPUs, 11 min):
+- **Rule 1, BB out.** Without minus with = +0.0008, SE 0.0009, against a
+  threshold of +0.0019.
+- **Rule 2, AIC.** BIC - AIC = +0.0059, SE 0.0026, against a threshold of
+  -0.0051.
+- **Counts.**
+  - Without the BB families: no training or test point has a pair log
+    density that is not finite or at the floor.
+  - With them: one NaN training row (one fit). The AIC fits hold 824 BB
+    pairs (46 of 48 fits), the BIC fits 241 (37 fits). One h-function value
+    was replaced, and it was wrong, in one AIC fit; no density was.
+  - A finite library value away from the floor was kept, so a wrong one is
+    not counted.
+
+`summaries/const_copula_screen_corrected_2026-12-26/` holds:
+- `fits.csv`, `truths.csv` (per truth, both differences), `strata.csv`,
+  `groups.csv`, `counts.csv`, `rule.txt`;
+- `pairs_parametric.csv`: the distinct parametric pair copulas of the
+  final list's AIC and BIC fits;
+- `pairs_parametric_aic.csv`: the AIC fits' alone, for the exact-density
+  check;
+- `COMMIT`.
+
+```bash
+CUDA_VISIBLE_DEVICES="" python scripts/paper/const_copula_screen/screen_corrected.py SCREEN 16
+python scripts/paper/const_copula_screen/rule_corrected.py SCREEN summaries/const_copula_screen_corrected_2026-12-26
+python scripts/paper/const_copula_screen/reproducer.py
+```
+
+`summaries/const_copula_screen_2026-12-25/` holds:
+- `fits.csv`: one row per fit;
+- `truths.csv`, `strata.csv`, `groups.csv`: the 14 groups, with each group's
+  winner;
+- `rule.txt`;
+- `reproduced.csv`: the rerun's AIC beside the screen's logged "bic";
+- `mass.txt`;
+- `COMMIT`.
+
+Commands (CPU):
+
+```bash
+# the rerun: one shared-cpu job, 8 cores ($R/wsconst-screen-20261225/screen.sbatch)
+CUDA_VISIBLE_DEVICES="" python scripts/paper/const_copula_screen/screen_criteria.py fits.csv 8
+python scripts/paper/const_copula_screen/rule.py fits.csv summaries/const_copula_screen_2026-12-25
+python scripts/paper/const_copula_screen/mass.py summaries/const_copula_screen_2026-12-25/mass.txt
+```
+
+**Mass.** `mass.py` fits the constant copulas on the screen's first d = 3
+series truth. It integrates them over the cube by Gauss-Hermite in normal
+scores (60^3 nodes) and by the midpoint rule (100^3), the TLL vine's TLL
+pairs included. The Gauss-Hermite masses are 1.000006 for the BIC vine,
+1.000028 for the AIC vine, 1.000032 for the TLL vine and 1.000000 for the
+Gaussian copula. The midpoint rule misses the corners and
+gives 1.0002-1.0028. `tests/experiments/test_constant.py` checks the same
+on every test run.
+
+**S1, S2, S3.** The constant arms are added to finished cells, never
+writing into the run, from each cell's `pseudo_obs.npz` (`train`, `test`
+and, where known, `test_true`) or else its `copula_data.npz`. The cells
+are chosen as `npcc-summary` chooses them. The summaries read each output
+folder with `--constant OUT` and `--arm constant` (the S1 and S2 commands
+above), the constant rows beside the cells the `--in` folders give,
+never a copy in a cell's place; the constant arms are
+densities, so no mass of theirs is estimated or corrected for, and
+their pass's clip flags (`pointwise`'s `clipped`) mark the points the
+sensitivity check leaves out:
+
+```bash
+python -m npcc.experiments.study.constant --in $R/<run> [--in $R/<rerun> \
+  --supersede $R/<run>=$R/<rerun> --adopt vine-folds10] \
+  --config configs/<study>.toml --base-seed 317 --out $R/<run>-constant
+npcc-summary <study> ... --constant $R/<run>-constant --arm constant
+```
+
+`--config` and `--base-seed` draw the true test PITs again, checked against
+the truth's copula log density stored in `points`, where a cell did not
+store them. Without them a cell gets the joint divergence alone. In S3 a
+cell holding `recal_pits.npz` (`train`, `test`, `test_true`: `V = F(U | Z)`
+under recalibrated independence) and the `recal` arm also gets
+`constant-recal-vine` and `constant-recal-gaussian`, whose density is
+recal's times `c(V)`. The arms are `constant-*` (decomposition
+`constant`); `constant.json` lists the cells written, those left out and
+the criterion. `--pseudo-obs ROOT` reads each cell's transforms from the
+root `npcc-summary --pseudo-obs` wrote (and leaves out a cell it lacks, or
+one written from another run folder); `--d` keeps some dimensions.
+
+The jobs, in `scripts/paper/constant_copulas/`:
+- `baobab.sbatch SRC OUT COMMIT [D]`: S1 at the dimensions `D` ("5 10"
+  by default; "20" for the d = 20 job, once their pseudo-observations are
+  written), then S2 when `D` holds 5, from
+  `$R/pseudo-obs-20261225/{s1,s2}`, with the summaries' `--in`,
+  `--supersede` and `--adopt` (shared-cpu, 16 CPUs, 32 GB). vm2's cells,
+  whose transforms stayed on vm2, are left out and listed in
+  `OUT/s1/constant.json`. A vm2 folder (`$R/s1-vm2`,
+  `$R/s1-vm2moved-nori-d10`, `$R/s1-vm2-folds10-rerun`) is read only if
+  it holds a `cells` folder, and a `--supersede` pair only if both of its
+  folders do, as in the pseudo-observations job: before vm2's copies
+  reach Baobab, the job reads Baobab's folders alone instead of failing
+  (job 15430484 failed so; 15430491 ran guarded).
+  After the corrected evaluation, the pass was run again in full into
+  `$R/constant-20261226` from 102ec49 (S2: job 15430970, 180 cells; S1 at
+  d = 5 and 10: job 15430971, 405 cells), with the package
+  `$R/constant-20261226-package` (`s1.sbatch`, `s2.sbatch`, their logs);
+  `$R/constant-20261225` is superseded and not read.
+- `s1_vm2.sh OUT EXCLUDED`: vm2's S1 cells on vm2, inside the agents'
+  slice, with the true transforms drawn again from
+  `configs/study_s1_tabpfn_nori.toml`. `EXCLUDED` lists the keys Baobab
+  covers (its `written`, and `$R/s1-vm2moved-nori-d10`'s cells). Its
+  first pass, from 102ec49, wrote 55 cells into vm2's
+  `~/rx/npcc/results/constant-20261226-vm2`, read from
+  `~/rx/npcc/results/s1` and copied to `$R/constant-20261226-s1vm2`.
+
+**The same-card rebuild.** The constant pass reads each cell's transforms
+from the pseudo-observations, and leaves out a cell whose
+pseudo-observations were written from another run folder than the copy
+it chose. `$R/pseudo-obs-20261225/s1` was written without
+`$R/s1-rebuild-samecard`, so its two cells (mixture, d = 10, n = 1000,
+rep 5; TabPFN and Nori) hold the A100 copy's transforms. The official
+pass, which also leaves the rebuild out, fits the constant copulas on the
+A100 copy, consistently. The S1 command reads the rebuild's cell and,
+beside it, those constant rows: the rebuild kept the stored margins, so
+the copy's chain and independence scores are the rebuild's and the copy
+is read. The rebuild's own pass is read in its place where it has run.
+Adding the rebuild to the constant pass alone, without new
+pseudo-observations, would leave its cells out of the pass (listed in
+`constant.json`). `samecard.sbatch` runs the
+two steps for one cell: the pseudo-observations of every finished cell
+of `$R/s1-rebuild-samecard` into `OUT/pseudo-obs/s1` (the pass's
+check must pass), then the constant pass on that root for `KEY` alone
+(`--cells`) into `OUT/s1`. Run it from an archive with its `COMMIT`
+(shared-cpu, 2 CPUs, under 30 minutes):
+
+```bash
+K=iid__mixture-4db11428.6b53d86b__d10__n1000
+cd $R/constant-samecard-logs
+# TabPFN (job 15431105, from 102ec49: both cells' checks pass)
+sbatch $SRC/scripts/paper/constant_copulas/samecard.sbatch $SRC \
+  $R/constant-samecard-20261226-tabpfn COMMIT ${K}__tabpfn-quantiles__pf5__r5
+# Nori, once its rebuild (job 15424454) has finished
+sbatch $SRC/scripts/paper/constant_copulas/samecard.sbatch $SRC \
+  $R/constant-samecard-<date>-nori COMMIT ${K}__nori__pf5__r5
+```
+
+The S1 command with the constant copulas then reads each output folder
+`O` with `--constant O/s1 --supersede $R/constant-20261226/s1=O/s1`: both
+constant folders hold the cell, and the pair says which is read.
+TabPFN's first such folder, `$R/constant-samecard-20261225-tabpfn` (job
+15430591, from fdcf14c), fitted the constant vine with the BB families
+before the corrected evaluation; it is superseded by
+`$R/constant-samecard-20261226-tabpfn` and not read. That folder's
+non-constant rows are the rebuild's own, value for value.
+
+**A1.** `npcc-application constant` adds the constant copulas to the
+finished cells, from `predictions.npz` and `draws.npz`, writing only into
+`--out`:
+- the log score on every test day (`constant_log_scores`);
+- 100 draws at each of the 52 scored dates from `common_uniforms`, for the
+  constant vine and the Gaussian copula: the choice picks the vine's member, the levels go through the copula's
+  inverse Rosenblatt transform, and the draw goes through the margins'
+  quantile function. The draws are scored as the other arms are (energy,
+  both variogram scores, the derived CRPS), with their own margins and
+  under the independence arm's (`constant_draw_scores`, `margins`);
+- `summary_added_after_l365_constant_{paired,station_scores,checks}`, which
+  `npcc-summary a1` passes through as `a1_added_after_l365_constant_*`.
+  These pair the constant copulas with the vine mixture the cells stored,
+  which is the AVERAGED vine (`vine-mixture-averaged`) once the
+  one-direction pass is read, so they are not the main comparison and are
+  not cited for it. The constant copulas less the one-direction vine
+  mixture are `table_a1a_supplement.csv` (every test day) and
+  `table_a1a_rh_lt100.csv` (without the days at 100% relative humidity).
+  The checks' `training_days_with_pseudo_obs` is the training days with
+  pseudo-observations, the days the constant copulas are fitted to: every
+  training day but each station's first 65 (`min_history` 64 and one
+  pending row), which have no forecast and so no PIT. At L = 365 that is
+  178,492 = 187,007 - 131 x 65, 65 at every station (at 11 stations the
+  65 span up to 76 calendar days, around missing observations). It is not
+  the case counts' `training_days`.
+
+The margins' quantile function is the read-out's `QuantileTable`, rebuilt
+from the stored quantiles at TimesFM's knots (0.1 to 0.9, `--knots`) with
+no smoothing, no slope floor and no clip at the margin's `eps` (a stored
+knot may lie beyond it, as RH 99.99990% at s094's 0.9 knot). Two checks refuse a cell before any
+score: the rebuilt table must give back all 239 stored quantiles of every
+test day within `1e-9 (1 + |q|)`, and the independence copula sent through
+the same path must give back the independence arm's stored float32 draws
+within `1e-5 (1 + |x|)`. `--check-only` runs these two checks alone on
+every selected cell, reading no score and writing nothing, and exits 1
+unless all pass. The final both-L job,
+`scripts/paper/a1_additions/job.sbatch`, runs the stage after `collect`:
+
+```bash
+npcc-application constant --config $R/a1-prepared/application_a1.toml \
+  --backend timesfm --format csv --run $R/a1-timesfm-20261224 \
+  --out OUT/constant --require-complete \
+  --knots 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 --workers 4
+```
+
+**Samplers.** `constant_samplers(u_train, structures)` (S1, S3) and
+`npcc.experiments.application.constant.constant_samplers_at(cell_dir)` (A1;
+the configuration from `NPCC_A1_CONFIG`) give `constant-vine` and
+`constant-gaussian` as maps from rows of uniforms to draws (`n_uniforms`,
+`simulate(n, uniforms)`: the `d` levels, then, for the vine, the member's
+choice), for the figure of Kendall's tau.
+
+## TabICL's reproducibility on one card (supplement)
+
+`summaries/tabicl_repro_2026-12-24/` (`pairs.csv`, `runs.csv`, `runs.tsv`,
+`report.txt`, `COMMIT`): one d = 10, K = 1 TabICL vine cell fitted five
+times on text-analytics-vm2, with and without the shared network of #124,
+and with TabICL's free-memory reads pinned or not. Pinned, shared and private
+are bit-identical; unpinned, a run that started beside another job's memory
+differs by up to 0.060 per point, because TabICL sizes its batches from the
+free GPU memory. Table: `python scripts/paper/tabicl_repro/table.py --root
+<run folders> --runs summaries/tabicl_repro_2026-12-24/runs.tsv --summary
+summaries/tabicl_repro_2026-12-24`.
+
+## S5, cost (main text, Section 3)
+
+```bash
+npcc-summary s5 --in $R/s5-6e1ffd2 --out summaries/s5 \
+  --config configs/study_s5.toml --adopt vine-folds10 --adopt 20=vine-folds20
+```
+
+- **Figure S5**: `figure_s5.csv`, per backend, decomposition, d and n, the
+  seconds of fitting (`fit`) and of the test evaluation (`eval`), the
+  regressions fitted and the seconds per regression; `decomposition =
+  margins` rows are the margins'. `eval` is the one evaluation of the test
+  points the paper reports, at the fitted transforms (`copula_eval`); the
+  cells also time an evaluation at the true transforms
+  (`copula_eval_true`), a simulation's diagnostic, which is left out.
+  `device_name` names the GPU: every S5 cell runs on one card type, an
+  NVIDIA RTX 3090 (24 GB), or the A100 80 GB for all 22 if the first cell
+  has not started by 2027-01-02 12:00, with the card to itself, though other
+  jobs may share the node. All 22 cells run at one commit, 6e1ffd2, from
+  `$R/s5-prepared-6e1ffd2/`; `$R/s5` (at f79e0f4) is not part of S5 and is
+  never passed to `--in`. A cell is always computed in one process from its
+  start; one that reaches its time limit is rerun with a longer one, and a
+  cell that reaches 12 hours is left out of the figure. S5 fits the
+  vine with the training adopted at each d, `vine-folds10` at d <= 10 and
+  `vine-folds20` at d = 20 in the cells; `--adopt` reads both as
+  `decomposition = vine`, `training` naming which.
+
+## A1, rolling weather forecasts (main text, Section 4)
+
+```bash
+npcc-summary a1 --in <A1 run, one per backend> --out summaries/a1 \
+  --format csv
+```
+
+The A1 run stores its cells' tables as CSV, hence `--format csv`.
+
+- **One row, one density** (December 25, before L = 730 was read).
+  `vine-mixture` and `vine` (member 0) are the one-direction vines, the
+  normalized density the draws follow. Their energy, variogram and
+  derived-variable CRPS come from those draws at both L. Their log score
+  comes from the one-direction pass (`npcc-application onedir`, read with
+  `--onedir ONEDIR` by `npcc-application collect` and `npcc-summary a1`),
+  which runs at L = 730 alone: it is filled at L = 730 and blank at L =
+  365 (`note = not computed`). The averaged vines' log scores are
+  `vine-mixture-averaged` and `vine-averaged` at both L, unranked
+  (`ranked = False`); they have no draw scores. With `--onedir`, a cell at
+  L = 730 the pass has not reached is refused, while one at L = 365 is
+  read with the vine's log score blank. Without it, every vine log score
+  is blank and the averaged ones keep their own names. No table names the
+  averaged density `vine`: a `summary_*` table from a run folder or from a
+  collect without `--onedir` (its `selection.json` says
+  `vine_log_score = averaged`) has the vine arms of its log-score rows
+  renamed to `*-averaged` as it passes through, and its draw-score rows
+  left as they are.
+- **Table A1-a** (main text at L = 730 alone; L = 365 in the supplement):
+  `table_a1a.csv`, per score and arm at L = 730, the mean over station
+  means, with `diff_chain_mean`, the arm less the chain mixture paired by
+  station (`chain_pairs`), and its 95% interval (`diff_chain_low`,
+  `diff_chain_high`). That is the paper's column. **Sign**: every
+  difference is the row's arm minus the reference, and every score is
+  negatively oriented, so a positive difference means worse than the
+  reference; each row says so in `sign`. It holds the log score
+  (`joint_nll`, every test day) of the vine mixture, the chain mixture,
+  vine and chain member 0, both constant copulas (`constant-vine`,
+  `constant-gaussian`), recal and independence; and the draw scores on the
+  scored days (`energy`, `variogram_centered`,
+  `crps_dew_point_temperature`, `crps_water_vapor_mixing_ratio`) of the
+  vine and chain mixtures, the constant copulas and independence. A blank
+  entry keeps its row, with `note = not computed`. The constant copulas'
+  levels are the constant stage's
+  `summary_added_after_l365_constant_station_scores`.
+  `table_a1a_supplement.csv`: the same layout at both L (`main` true for
+  the main table's rows), with `diff_mean`, the arm less the one-direction
+  vine mixture (`pairs`, `diff_low`, `diff_high`), beside the chain
+  mixture's; blank where the one-direction vine mixture has no score, so
+  for the log score at L = 365. Then every other entry at both L: the
+  averaged vines' log scores, the uncentered `variogram`, the `_all`
+  versions over the five variables, `constant-tll-vine` and the margins'
+  `crps_*`. The averaged vine is never a reference.
+  **Intervals**: the application's date-block bootstrap, resampled jointly
+  over the stations (`date_block_interval`), on the per-issue differences
+  of the issues both arms hold. They need per-issue scores beside the
+  summaries, and the A1 job stages them in its `stage` folder: the cells'
+  log and draw scores, collect's `rescored_draws` (`variogram_centered`)
+  and the constant stage's `constant_log_scores` and
+  `constant_draw_scores`. An entry without them has a blank interval. The
+  application's own intervals come through in its `summary_*` tables as
+  `a1_<name>.csv`. A constant copula's table is read with its vine log
+  score named `*-averaged`, since the constant stage pairs with the
+  cells' averaged vine whatever collect read.
+- **Figure A1-b**: its source is `a1_station_recal.csv` (the
+  application's `summary_station_recal`, passed through): per station and
+  L, each arm less the recalibrated independence copula, `diff = minuend -
+  subtrahend` with `subtrahend = recal`, so a negative value is a gain over
+  recal (the independence row is the other way round, `recal -
+  independence`). Collected with `--onedir`, its vine mixture is the
+  one-direction vine. `figure_a1b.csv`, per station and L, is the log-score
+  gain of the vine and chain mixtures over plain independence (the vine's
+  blank where its one-direction log score is), the reference of Table
+  A1-a.
+- **Supplement**: `a1_margins.csv` (per L and variable: CRPS, log score
+  and the margins' test transforms in ten bins, `pit_bin_0` to
+  `pit_bin_9`), `a1_margins_application.csv` (the application's own
+  `summary_margins`: CRPS, log score, the transforms' mean, SD, central 50
+  % and outer 10 % shares and KS distance) and `a1_violations.csv` (share
+  of draws breaking each physical check, Td > T among them). An
+  application table whose name the summary's own takes comes through with
+  `_application` appended.
+- **Paired intervals**: `a1_paired.csv`, per L and score, `primary` less
+  `reference` with its date-block interval (500 replicates, seed 2026).
+  The vine mixture less every other arm comes first, with
+  `added_after_l365` false, except its `joint_nll` rows read through the
+  one-direction pass (L = 730 in the final job), which are true, as in
+  Table A1-a: that density was computed after the L = 365 results. The rows added after the L = 365 results, with
+  `added_after_l365` true, follow: the chain mixture less independence on
+  `joint_nll` (every test day), `energy`, `variogram` and the derived
+  variables' CRPS; the chain mixture less its first member (`chain`) on
+  `joint_nll`, mirroring the vine's row; and `variogram_centered`, each
+  variable less its training mean and divided by its training SD (the rows
+  of `series.training_rows()`), for vine − chain, vine − independence and
+  chain − independence. The marker says when a row was added: for chain −
+  independence and chain − first order the arms and scores were fixed
+  before the results and only the interval is new, while
+  `variogram_centered` is the one score whose definition is new (as the
+  paper's Appendix D says). It is the main table's variogram score;
+  `variogram`, divided only, is the version fixed first and goes to the
+  supplement. The levels of `variogram_centered` come in `table_a1a.csv`
+  (rows with `added_after_l365` true, from the application's
+  `summary_added_after_l365_station_scores`; L = 365's in
+  `table_a1a_supplement.csv`) and in `a1_scores.csv`.
+  `a1_paired_recal.csv` holds every arm less recalibrated independence on
+  the log score.
+- **Case counts**: `a1_case_counts.csv`, per L, one `part = station` row
+  per station (training, test and scored days, each with its days of
+  relative humidity exactly 100 in the published data, and the test and
+  scored days before row 2L, in the chain's warm-up) and one `part =
+  overall` row (totals, stations, least and most days per station, distinct
+  scored dates); added after the L = 365 results, every row
+  `added_after_l365 = True`. Its `training_days` is the training days,
+  every one: 187,007 at L = 365, 1,271 to 1,434 per station, the count the
+  paper cites. The constant copulas are fitted to fewer, the training days
+  with pseudo-observations (`training_days_with_pseudo_obs` in the constant
+  stage's checks, 178,492), and `check.py` prints both, with the
+  difference per station.
+- **Added after the L = 365 results** (supplement; named
+  `a1_added_after_l365_*.csv`, each row `added_after_l365 = True`), all
+  from what the cells stored (draws, members, log scores) and the
+  published data, with no new fit or draw:
+  - `crps_margins`: the CRPS of T, RH and p from the draws (`crps_sample`,
+    each in its own unit), chain − independence, vine − independence and
+    vine − chain, with each side's mean.
+  - `same_margins`: each mixture's draws re-ranked onto the independence
+    arm's values per variable (ranks by a stable sort, ties by draw index),
+    dew point and mixing ratio derived again from the new triples; energy,
+    both variogram scores and the derived CRPS, same three differences.
+    `margins_crps_max_abs_diff` is the largest gap of a T, RH or p CRPS
+    from independence's, zero by construction.
+  - `variogram_pairs` (per L, station and pair: `distance`, the gap
+    between the training means in training SDs, and each arm's term of
+    the uncentered variogram score) and `variogram_shares` (per L and
+    pair: the distance's mean, minimum and maximum, and each arm's share of
+    the score).
+  - `members`: per L, one `part = station` row per station with the
+    number of distinct members of each mixture, `vine_members` (the vine
+    mixture keeps distinct structures only, so it may hold fewer than k)
+    and `chain_members` (orders), counted in the cells' `members` tables
+    with no refit; one `part = overall` row with `stations`, each
+    decomposition's least and most members, the most a station can hold
+    (`*_members_possible`: min(k, d!) orders, min(k, N_d) structures, 3 at
+    d = 3) and the stations holding fewer (`*_members_below_possible`),
+    and `k`.
+  - `logscore_rh_lt100`: the log score's paired differences and date-block
+    intervals on the test days whose relative humidity, as the data
+    publishes it (read as for `a1_case_counts.csv`), is below 100.
+    `mirrors` names the table each row repeats: `paired` (the vine mixture
+    less every other arm, the chain mixture less independence and less its
+    first member) or `paired_recal` (each arm less recal, recal less
+    independence, under `primary` and `reference`). `n_cases` counts the
+    days kept and `n_cases_all` every test day, so their difference is
+    `test_rh100` of the case counts. Collected with `--onedir`, the vine
+    mixture is the one-direction vine. It holds the run's arms alone; every
+    arm, the constant copulas included, less the chain mixture and less the
+    one-direction vine on these days is `npcc-summary a1`'s
+    `table_a1a_rh_lt100`.
+  - `saturated_days`: the station-days the published humidity puts at 100,
+    which `npcc-summary a1` leaves out for `table_a1a_rh_lt100`.
+  - `checks`: per L, the energy score's largest change under centering,
+    and each rescored score's largest gap from the stored one. The summary
+    refuses to write when a T, RH or p CRPS differs between arms under the
+    same margins, when centering moves the energy score beyond rounding,
+    or when a rescored score, or a station's sum of pair terms, is off the
+    stored score by more than `1e-5 (1 + |stored|)`.
+- **Reading the rescored tables.** They need the data and the
+  configuration, so `npcc-application` writes them, in `run` or in
+  `collect`, which reads a selection's finished cells and writes nothing
+  in the run folder; `npcc-summary a1` passes them through. To summarize
+  cells that sit beside others not to be read, give `npcc-summary a1` a
+  folder whose `cells/` holds links to those cells alone and whose
+  `summary_*` files are `collect`'s. `npcc-application ready` checks the
+  run's signature and that every selected cell is finished and holds
+  recal, computing nothing, and `collect --require-complete` refuses a
+  partial selection before any summary. The final summary over both L is
+  one CPU job (shared-cpu, 4 CPUs, 32 GB, 6 h), from a `git archive` of
+  the commit unpacked in `SRC`, with the full commit in `SRC/COMMIT`:
+  ```bash
+  cd $R && sbatch $SRC/scripts/paper/a1_additions/job.sbatch $SRC OUT COMMIT \
+    [ONEDIR]
+  ```
+  It exports `NPCC_COMMIT=COMMIT` and `PYTHONPATH=$SRC/src`, refuses a
+  `COMMIT` other than `SRC/COMMIT` or an `OUT` that exists, and runs the
+  following; given `ONEDIR`, the one-direction pass's folder for the run,
+  the collect and the summary read it with `--onedir ONEDIR`, and the
+  stage links the run's `manifest.json` and collect's `selection.json`:
+  ```bash
+  npcc-application constant --config $R/a1-prepared/application_a1.toml \
+    --backend timesfm --format csv --run $R/a1-timesfm-20261224 \
+    --check-only --knots 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9
+  npcc-application ready --config $R/a1-prepared/application_a1.toml \
+    --backend timesfm --format csv --run $R/a1-timesfm-20261224
+  npcc-application collect --config $R/a1-prepared/application_a1.toml \
+    --backend timesfm --format csv --run $R/a1-timesfm-20261224 \
+    --out OUT/collect --require-complete
+  # OUT/stage: cells/ linked to the run's, and collect's summary_*.csv
+  npcc-summary a1 --in OUT/stage --out OUT/a1 --format csv
+  python $SRC/scripts/paper/a1_additions/check.py OUT/a1
+  ```
+  `check.py` prints each added value beside the one stated for L = 365:
+  among them, the stations with fewer vine members than a station can hold
+  (three at d = 3, below k = 5: s005, s043 and
+  s110 with two at L = 365; at L = 730 a partial read had s003, s014 and
+  s043 below three, one of them at one), the chain's orders where they
+  vary, and each RH < 100 difference beside its value on every test day.
+
+## Figure: Kendall's tau against Z (main text)
+
+The plan's "Figure: Kendall's tau against Z": for the truth, the chain, the
+one-direction vine and both constant copulas, the Kendall's tau of two
+variables given Z, from joint draws. `python -m npcc.experiments.tau_figure`
+writes one panel per call as a tidy `panel_<a|b|c>.csv` (panel, estimator,
+pair, z, day, month, tau, n_draws, units), beside `panel_<x>.json` (the
+pair, seeds, commit) and, in panels (a) and (b), `panel_<x>_pairs.csv`, the
+truth's standard deviation over the points of every pair, from which the
+pair shown is chosen. `scripts/paper/tau_figure/plot.py --a --b --c --out`
+draws the figure from the three tables. The constant copulas are fitted
+by `constant_samplers` on the cell's training transforms and its vine's
+structures (S1, S3), and by `constant_samplers_at` per station (A1, on
+`--a1-config` or `NPCC_A1_CONFIG`); `--no-constants` leaves them out.
+
+- **(a)** `scripts/paper/tau_figure/s1_vm2.sh SRC OUT`, on
+  text-analytics-vm2, the card of the cell's vine, once the S1 loop has
+  released the GPU. It rebuilds the chain and `vine-folds10` of
+  `iid__vine-b30df83c.8e98e99c__d5__n1000__tabpfn-quantiles__pf5__r0` on
+  its stored transforms (`npcc.experiments.study.runner.rebuild_arms`,
+  which writes nothing into the run) and draws only if both rebuilt
+  mixtures' mean test log densities are within 0.001 of the stored ones
+  (`checks.json` holds both means and the largest change at a point).
+- **(b)** `sbatch scripts/paper/tau_figure/s3.sbatch SRC OUT COMMIT` on
+  Baobab, an RTX 3080 like the cell's chain and vine: series 3, TimesFM,
+  L = 730 of `$R/s3-d3-20261223-probit`. That cell stored no transforms, so
+  its margins are fitted again and must match the stored test log densities
+  within 0.001 on the mean, per margin and summed, before the chain and the
+  vine are rebuilt under the same check.
+- **(c)** `scripts/paper/tau_figure/a1.sh SRC OUT L [SUMMARY]`, CPU only,
+  from the draws `$R/a1-timesfm-20261224` stored. L = 365 runs at any time;
+  L = 730 is refused until the final A1 summary (`npcc-summary a1`'s
+  `table_a1a` and `a1_added_after_l365_constant_station_scores`) covers
+  both context lengths and both constant copulas.
+
+Every script takes `--dry-run`, which checks the inputs and prints the
+cost projected from the stored cell's timing, and fits nothing.
+
+## Earlier results kept here
+
+- `summaries/qnorm_screen_2026-11-11/` (`pairs.csv`, `groups.csv`,
+  `report.txt`, `COMMIT`): the screen of TabPFN's conditioning feature, run
+  on 2026-11-11 by the November bivariate runner at a42716a, the tip of
+  PR #49. `scripts/paper/README.md` at 524daf1 carries its run line, rule
+  and verdict, and regenerates it (`scripts/paper/qnorm_screen/run.sh`,
+  `report.py` and `configs/qnorm_screen.toml` at that commit). Verdict:
+  keep u (identity); qnorm(u) gains overall (z = -10.43) but loses by more
+  than 2 SE in the Frank family. It is the recorded reason for S1's and
+  S2's `feature_transform = "identity"`.

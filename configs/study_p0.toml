@@ -1,0 +1,29 @@
+# P0, the timing pilot: one cell per tabular backend and d, chain and vine,
+# n = 1000, on the simplified vine DGP. Its timing rows (fit and test
+# evaluation apart) size S1's repetitions and S5's grid, and its
+# prefix_summary -- every two arms' paired differences on the nested first
+# 2^11 to 2^14 test points -- picks the size of the test design.
+#
+# d = 20 is not run here. TabPFN's d = 20 timing comes from S1's cell at
+# the vine DGP, n = 1000, rep 0 (study_s1_d20_rep0.toml), on a Baobab A100
+# 80 GB, whose timing rows name the device; that cell scores 2^13 test
+# points, with prefixes 2^11 and 2^12. TabICL and Nori run in S1 at d <= 10
+# only, so they have no d = 20 timing.
+
+[study]
+name = "p0"
+settings = ["iid"]
+d = [5, 10]
+n = [1000]
+reps = 1
+backends = ["tabpfn-quantiles", "tabicl", "nori"]
+test_points = 16384
+test_prefixes = [2048, 4096, 8192]
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "vine"

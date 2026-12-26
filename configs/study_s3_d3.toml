@@ -1,0 +1,42 @@
+# The d = 3 part of S3 (study_s3.toml), run first. It keeps S3's name, so
+# its cells are S3's own, under the same seeds and signature: run the full
+# config into the same output directory afterwards and it resumes on them.
+#
+# Replicates 0-2 chose two of these settings and are never scored here:
+# the feature transform, probit, by the pilot in summaries/ft_pilot_2026-12-23
+# (scripts/paper/README.md), and TS-ICL's test-time augmentation, "none" (the
+# adapter's own, src/npcc/core/backends/tsicl.py), per the WS-AUD probe on
+# rep 0. first_rep = 3 keeps them out of every run, resume and summary: the
+# study's replicates are 3-12, under the seeds and keys they have at reps =
+# 13. Every forecaster waits for 64 observed steps before it forecasts
+# (min_history = 64, as A1).
+
+[study]
+name = "s3"
+settings = ["forecasting"]
+d = [3]
+n = [1460]
+reps = 13
+first_rep = 3
+backends = ["timestral", "tsicl", "timesfm"]
+feature_transform = "probit"
+
+[study.forecasting]
+context_lengths = [365, 730]
+test_steps = 365
+history = "pit"
+
+[study.backend_kwargs]
+timestral = { model_path = "~/.cache/npcc/timestral-209m", min_history = 64 }
+tsicl = { model_path = "~/.cache/npcc/tsicl-v2.ckpt", min_history = 64 }
+timesfm = { model_path = "~/.cache/npcc/timesfm-3.0-pytorch", min_history = 64 }
+
+[[study.dgps]]
+label = "seasonal"
+kind = "seasonal"
+
+# The summaries' reference: TimesFM's vine at the longer window.
+[study.reference]
+backend = "timesfm"
+decomposition = "vine"
+context_length = 730

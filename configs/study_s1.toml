@@ -1,0 +1,40 @@
+# S1, the conditional i.i.d. study: the mixture, simplified vine and
+# non-simplified vine DGPs, chain and vine (K = 5) on each tabular backend,
+# against the independence copula on the same margins. TabICL and Nori run at
+# d = 5 and 10 only, TabPFN at every d. The cells run replicate-major, so a
+# run cut short leaves whole replicates. The repetitions are
+# settled by the timing pilot P0; the test design is 2^13 Sobol points, with
+# the nested first 2^11 and 2^12 also scored. Should the vine at d = 20
+# get fewer repetitions, set decomposition_max_d = { vine = 10 } here and run
+# it from a copy with d = [20], decompositions = ["vine"] and fewer reps.
+#
+# study_s1_d20_rep0.toml is this grid's TabPFN cell at the vine DGP, d = 20,
+# n = 1000, rep 0, run first: a change to any setting the signature hashes
+# here must be made there too, or this config cannot resume on its cell.
+
+[study]
+name = "s1"
+settings = ["iid"]
+d = [5, 10, 20]
+n = [500, 1000, 2000]
+reps = 10
+backends = ["tabpfn-quantiles", "tabicl", "nori"]
+backend_max_d = { tabicl = 10, nori = 10 }
+test_points = 8192
+test_prefixes = [2048, 4096]
+
+[[study.dgps]]
+label = "mixture"
+kind = "mixture"
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+
+[[study.dgps]]
+label = "nsvine"
+kind = "nsvine"
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "vine"

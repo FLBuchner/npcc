@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from typing import cast
 
 import pytest
@@ -9,6 +10,7 @@ import torch
 from pyvinecopulib.core import ControlsLike
 
 from npcc.core import (
+  ConditionalMargin,
   FitControlsRosenblattBicop,
   FitControlsRosenblattVinecop,
   InvalidBackendKwargsError,
@@ -16,7 +18,9 @@ from npcc.core import (
   RosenblattBicop,
   Transform,
   UnknownBackendError,
+  create_backend,
 )
+from npcc.core._crossfit import PIT_FOLDS
 
 
 def test_bicop_controls_defaults() -> None:
@@ -93,6 +97,7 @@ def test_to_dict_contains_all_settings() -> None:
     sinkhorn_iters=5,
     projection_grid_size=51,
     cdf_n_int=16,
+    pit_folds=3,
   )
 
   settings = controls.to_dict()
@@ -109,6 +114,7 @@ def test_to_dict_contains_all_settings() -> None:
     "sinkhorn_iters": 5,
     "projection_grid_size": 51,
     "cdf_n_int": 16,
+    "pit_folds": 3,
   }
 
 
@@ -185,3 +191,16 @@ def test_none_means_the_default_for_the_composite_settings() -> None:
 
   # And it survives the round trip a foreign `ControlsLike` takes.
   assert RosenblattBicop(controls).backend_kwargs == {}
+
+
+def test_every_fold_count_default_is_the_same() -> None:
+  """The controls, the registry and a margin default to one fold count.
+
+  The default was written out at each of these, so changing it in one place
+  would have left a margin built by the registry with another fold count than
+  one built directly, and the controls with a third.
+  """
+  assert FitControlsRosenblattBicop().pit_folds == PIT_FOLDS
+  for function in (ConditionalMargin.__init__, create_backend):
+    default = inspect.signature(function).parameters["pit_folds"].default
+    assert default == PIT_FOLDS

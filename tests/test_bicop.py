@@ -282,7 +282,7 @@ def test_projection_keeps_the_mass_of_a_flat_extrapolating_backend() -> None:
   where a fitted backend extrapolates flat and its density is orders of
   magnitude off. Those rows were scaled up as much, and the interpolated
   scalings carried that to every query near the edge: the projected density
-  integrated to about 3.6 here, and E1's CatBoost fits to up to 4.8.
+  integrated to about 3.6 here.
   """
   margin_keys = MarginOptions.__annotations__
   registry.register_backend(
@@ -961,9 +961,8 @@ class TestTheBicopBaseContract:
   ) -> None:
     """The study sweeps the projection over one fit and must not refit.
 
-    `sinkhorn_iters` moved from a per-call keyword onto the controls, so the
-    sweep in `npcc.experiments.runner` now writes the setting between
-    evaluations. That only works because nothing about the projection is
+    `sinkhorn_iters` is a setting on the controls, so a sweep over it writes
+    the setting between evaluations. That only works because nothing about the projection is
     fixed at fit time, and a sweep that silently returned the unprojected
     density would compare a setting against itself.
     """

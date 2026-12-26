@@ -1,0 +1,30 @@
+# Stage 2 of the vine-fold check: S1's i.i.d. grid at K = 1, d = 5 and 10,
+# n = 1000, on tabpfn-quantiles alone, for replicates 10-12, which S1 does not draw
+# (run with --reps 10-12). The study's name is S1's, so each replicate's
+# truth, training sample and test points are the ones S1 would draw. Cells
+# are computed with --skip-arms vine; the vine is then added on the stored
+# margins as vine (the study's 5 folds) and vine-folds10 (or vine-folds20),
+# so the two differ in the h-functions' folds alone.
+
+[study]
+name = "s1"
+settings = ["iid"]
+d = [5, 10]
+n = [1000]
+reps = 13
+backends = ["tabpfn-quantiles"]
+k_max = 1
+test_points = 8192
+test_prefixes = [2048, 4096]
+
+[[study.dgps]]
+label = "mixture"
+kind = "mixture"
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+
+[[study.dgps]]
+label = "nsvine"
+kind = "nsvine"

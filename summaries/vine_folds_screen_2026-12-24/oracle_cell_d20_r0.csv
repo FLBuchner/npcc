@@ -1,0 +1,6 @@
+fit,kl,t0,t1-t5,t6+
+"A: Dissmann structure, margins' PITs (S1 member 0 refit)",17.393,,,
+"B: true structure, true PITs, cascade test",10.712,,,
+"B: true structure, true PITs, true test arguments",11.3935,0.419549,0.694625,10.2794
+"O: each edge trained on its true conditional PITs, cascade test",9.11214,0.419549,2.45378,6.23881
+"O: each edge trained on its true conditional PITs, true test arguments",1.44583,0.419549,0.623208,0.403073

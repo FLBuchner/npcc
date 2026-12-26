@@ -1,0 +1,40 @@
+# S2, the unconditional check: S1's DGPs at x = (1/2, ..., 1/2) -- a
+# covariate fixed_x leaves out sits at 1/2 -- the ICL estimators on
+# unconditional margins and, in each backend's cell, a TLL vine on the same
+# margins' out-of-fold transforms, so it differs from the ICL arms in the
+# copula alone.
+
+[study]
+name = "s2"
+settings = ["unconditional"]
+d = [5]
+n = [500, 2000]
+reps = 10
+backends = ["tabpfn-quantiles", "tabicl", "nori"]
+references = ["tll"]
+# The test design is S1's: 2^13 Sobol points, with the nested first 2^11 and
+# 2^12 also scored.
+test_points = 8192
+test_prefixes = [2048, 4096]
+# The seed of the auxiliary N(0, 1) feature each ICL margin is fitted on: a
+# tabular learner drops a constant feature and cannot be fitted on none.
+noise_feature_seed = 0
+
+[[study.dgps]]
+label = "mixture"
+kind = "mixture"
+unconditional_params = { fixed_x = {} }
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+unconditional_params = { fixed_x = {} }
+
+[[study.dgps]]
+label = "nsvine"
+kind = "nsvine"
+unconditional_params = { fixed_x = {} }
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "vine"

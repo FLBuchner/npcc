@@ -1,0 +1,5 @@
+fits.csv: screen_criteria.py at 4da2699cacfd6bea25acbffbe276b619d36dd426 (unchanged since 3dbc0b0),
+  Baobab job 15428063 (shared-cpu, 8 workers, pyvinecopulib 1.0.0, num_threads=1 per fit), 48 fits, 0 errors, 582 s.
+truths.csv, strata.csv, groups.csv, reproduced.csv, rule.txt: rule.py as committed beside this folder's commit,
+  run on fits.csv.
+mass.txt: mass.py as committed, on text-analytics-vm2 (CPU), clip 1e-6.

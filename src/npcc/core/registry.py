@@ -5,14 +5,16 @@ conditional-density model from.
 
 A *factory* is any callable that accepts the common construction kwargs
 (``transform``, ``quantile_table_config``, ``eps``, ``device``,
-``batch_size``) plus arbitrary backend-specific keyword arguments, and returns a
+``batch_size``, ``pit_folds``, ``noise_feature_seed``) plus arbitrary
+backend-specific keyword
+arguments, and returns a
 :class:`~npcc.core.margin.ConditionalMargin`.
 
 Built-in backends are registered lazily: the factory imports its backend
 module (and, for the optional-extra backends, its third-party
 dependency) only when the backend is actually requested, so ``import
-npcc`` and :func:`available_backends` never import NGBoost / TabICL /
-LightGBM.
+npcc`` and :func:`available_backends` never import TabICL, Nori, TimesFM,
+TS-ICL or Timestral.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from typing import Any, cast
 
 import torch
 
+from npcc.core._crossfit import PIT_FOLDS
 from npcc.core._transform import Transform
 from npcc.core.errors import (
   InvalidBackendKwargsError,
@@ -35,6 +38,17 @@ from npcc.core.margin import ConditionalMargin, QuantileTableConfig
 BackendFactory = Callable[..., ConditionalMargin]
 
 ONE_STEP_BATCH_SIZE = 16
+
+#: The ``backend_kwargs`` every one-step forecaster accepts: its checkpoint
+#: and the settings of
+#: :class:`~npcc.core.backends._history.OneStepMargin`'s windows.
+ONE_STEP_KWARGS: Mapping[str, type] = {
+  "model_path": str,
+  "context_length": int,
+  "history_columns": int,
+  "pending_rows": int,
+  "min_history": int,
+}
 
 _JSON_SCALARS = (bool, int, float, str)
 
@@ -48,12 +62,22 @@ class BackendSpec:
   opt-out backend. A mapping restricts the keys a study config may pass to its
   own, and checks each value against the type it names, so typos fail at
   config-load time instead of hours into a run. ``n_range`` is the backend's
-  documented sample-size range.
+  documented sample-size range. It bounds every fit the backend makes, and a
+  margin cross-fitting its fitted rows' transforms over ``pit_folds`` folds
+  fits each fold's backend on about ``(pit_folds - 1) / pit_folds`` of its
+  rows: a lower bound of 300 asks for 375 rows at five folds.
 
-  A backend requiring chronological history cannot fit shuffled rows.
-  Support for missing slots is separate, as some sequence models require
-  complete histories. A declared batch size overrides the device default
-  when the caller leaves batch size unset.
+  A backend requiring chronological history reads its fit rows as a time
+  series, oldest first: a row's context is the rows before it, never a set of
+  exchangeable cases, so it cannot fit shuffled rows. Its pseudo-observations
+  at the fitted rows are prequential -- each row's PIT is forecast from the
+  rows before it alone, through ``fitted_cdf`` -- so no response is ever in
+  its own context, and that is what makes such a backend usable at every
+  level of any decomposition. Support for missing slots is separate, as some
+  sequence models require complete histories; a backend without it refuses a
+  fit row whose response is missing, and its margin class declares the same
+  ``supports_missing_history``. A declared batch size overrides the device
+  default when the caller leaves batch size unset.
   """
 
   factory: BackendFactory
@@ -73,6 +97,10 @@ class BackendSpec:
 
 
 _REGISTRY: dict[str, BackendSpec] = {}
+
+#: The ``"module:Class"`` adapter of every built-in backend, by name, so the
+#: adapter's own declarations can be read beside its spec's.
+_BUILTIN_TARGETS: dict[str, str] = {}
 
 
 def register_backend(
@@ -173,12 +201,18 @@ def create_backend(
   device: str | torch.device | None,
   batch_size: int | None,
   backend_kwargs: Mapping[str, Any] | None = None,
+  pit_folds: int = PIT_FOLDS,
+  noise_feature_seed: int | None = None,
 ) -> ConditionalMargin:
   """Instantiate the backend registered under ``name``.
 
   ``backend_kwargs`` are validated against the backend's :class:`BackendSpec`
   (unknown or mis-typed keys raise :class:`InvalidBackendKwargsError`) and then
-  forwarded to the factory alongside the common construction kwargs.
+  forwarded to the factory alongside the common construction kwargs, which
+  include ``pit_folds``, the fold count of
+  :meth:`~npcc.core.margin.ConditionalMargin.fitted_cdf`, and
+  ``noise_feature_seed``, the seed of the auxiliary feature an unconditional
+  margin is fitted on; see :class:`~npcc.core.margin.ConditionalMargin`.
   """
   spec = backend_spec(name)
   kwargs = dict(backend_kwargs or {})
@@ -189,6 +223,8 @@ def create_backend(
     eps=eps,
     device=device,
     batch_size=spec.default_batch_size if batch_size is None else batch_size,
+    pit_folds=pit_folds,
+    noise_feature_seed=noise_feature_seed,
     **kwargs,
   )
 
@@ -228,15 +264,17 @@ def _register_builtin(
   kwarg_types : mapping of str to type, optional
       Forwarded to :func:`register_backend`.
   supports_missing_history : bool
-      Allow all-missing rows in historical windows.
+      Allow fit rows with a missing response, gaps in a chronological
+      history. Mirrors the adapter class's ``supports_missing_history``.
   requires_chronological_history : bool
-      Require rows in temporal order.
+      Read fit rows as a time series, oldest first; see :class:`BackendSpec`.
   default_batch_size : int, optional
       Inference batch size when the caller does not specify one.
   n_range : tuple, optional
       Forwarded to :func:`register_backend`.
   """
   module_name, class_name = target.split(":")
+  _BUILTIN_TARGETS[name] = target
 
   if install_hint is None and extra is not None:
     install_hint = (
@@ -268,19 +306,6 @@ def _register_builtin(
   )
 
 
-_FINETUNE_KWARGS: dict[str, type] = {
-  "epochs": int,
-  "learning_rate": float,
-  "early_stopping": bool,
-}
-_PYTABKIT_KWARGS: dict[str, type] = {
-  "hpo": bool,
-  "n_cv": int,
-  "n_refit": int,
-  "random_state": int,
-  "n_epochs": int,
-}
-
 # TabPFN model version (v2.5 / v3) is a hyperparameter, not a distinct
 # backend: pass `backend_kwargs = { model_version = "v2.5" }` (default v3).
 _register_builtin(
@@ -289,20 +314,6 @@ _register_builtin(
   kwarg_types={"model_kwargs": dict, "model_version": str},
   n_range=(None, 100_000),
 )
-# Fine-tuning is native to the core `tabpfn` package (no extra).
-_register_builtin(
-  "tabpfn-finetune",
-  "npcc.core.backends.tabpfn_finetune:FinetunedTabPFNBackend",
-  kwarg_types={
-    **_FINETUNE_KWARGS,
-    "ce_loss_weight": float,
-    "crps_loss_weight": float,
-    "crls_loss_weight": float,
-    "mse_loss_weight": float,
-    "mae_loss_weight": float,
-  },
-  n_range=(None, 50_000),
-)
 _register_builtin(
   "timesfm",
   "npcc.core.backends.timesfm:TimesFMBackend",
@@ -310,11 +321,7 @@ _register_builtin(
   supports_missing_history=True,
   requires_chronological_history=True,
   default_batch_size=ONE_STEP_BATCH_SIZE,
-  kwarg_types={
-    "model_path": str,
-    "context_length": int,
-    "history_columns": int,
-  },
+  kwarg_types=ONE_STEP_KWARGS,
 )
 _register_builtin(
   "tsicl",
@@ -323,84 +330,16 @@ _register_builtin(
   supports_missing_history=True,
   requires_chronological_history=True,
   default_batch_size=ONE_STEP_BATCH_SIZE,
-  kwarg_types={
-    "model_path": str,
-    "context_length": int,
-    "history_columns": int,
-  },
+  kwarg_types=ONE_STEP_KWARGS,
 )
 _register_builtin(
-  "ngboost",
-  "npcc.core.backends.ngboost:NGBoostBackend",
-  extra="ngboost",
-  kwarg_types={
-    "n_estimators": int,
-    "learning_rate": float,
-    "minibatch_frac": float,
-    "random_state": int,
-  },
-)
-_register_builtin(
-  "lightgbm",
-  "npcc.core.backends.lightgbm_quantile:LightGBMQuantileBackend",
-  extra="lightgbm",
-  kwarg_types={
-    "n_estimators": int,
-    "learning_rate": float,
-    "max_depth": int,
-    "num_leaves": int,
-    "min_child_samples": int,
-    "min_child_weight": float,
-    "subsample": float,
-    "subsample_freq": int,
-    "colsample_bytree": float,
-    "reg_alpha": float,
-    "reg_lambda": float,
-    "n_jobs": int,
-    "random_state": int,
-  },
-)
-_register_builtin(
-  "xgboost",
-  "npcc.core.backends.xgboost_quantile:XGBoostQuantileBackend",
-  extra="xgboost",
-  kwarg_types={
-    "n_estimators": int,
-    "learning_rate": float,
-    "max_depth": int,
-    "min_child_weight": float,
-    "subsample": float,
-    "colsample_bytree": float,
-    "reg_alpha": float,
-    "reg_lambda": float,
-    "n_jobs": int,
-    "random_state": int,
-  },
-)
-_register_builtin(
-  "catboost",
-  "npcc.core.backends.catboost_quantile:CatBoostQuantileBackend",
-  extra="catboost",
-  kwarg_types={
-    "iterations": int,
-    "learning_rate": float,
-    "depth": int,
-    "l2_leaf_reg": float,
-    "thread_count": int,
-    "random_seed": int,
-  },
-)
-_register_builtin(
-  "pytabkit-realmlp",
-  "npcc.core.backends.pytabkit:PyTabKitRealMLPBackend",
-  extra="pytabkit",
-  kwarg_types=_PYTABKIT_KWARGS,
-)
-_register_builtin(
-  "pytabkit-tabm",
-  "npcc.core.backends.pytabkit:PyTabKitTabMBackend",
-  extra="pytabkit",
-  kwarg_types=_PYTABKIT_KWARGS,
+  "timestral",
+  "npcc.core.backends.timestral:TimestralBackend",
+  extra="timestral",
+  supports_missing_history=True,
+  requires_chronological_history=True,
+  default_batch_size=ONE_STEP_BATCH_SIZE,
+  kwarg_types=ONE_STEP_KWARGS,
 )
 # Nori's NoriRegressor kwargs are model-release-specific; left unrestricted.
 _register_builtin(
@@ -418,12 +357,5 @@ _register_builtin(
   "npcc.core.backends.tabicl:TabICLBackend",
   extra="tabicl",
   kwarg_types={"model_kwargs": dict},
-  n_range=(300, 48_000),
-)
-_register_builtin(
-  "tabicl-finetune",
-  "npcc.core.backends.tabicl_finetune:FinetunedTabICLBackend",
-  extra="tabicl",
-  kwarg_types=_FINETUNE_KWARGS,
   n_range=(300, 48_000),
 )

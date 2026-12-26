@@ -1,31 +1,21 @@
-"""Simulation-study tooling for npcc.
+"""Experiment tooling for npcc: the simulation study and the application.
 
 Requires the ``experiments`` extra (``pandas``, ``matplotlib``). The core
 package (``import npcc``) does not import this subpackage, so it stays light.
 
-Typical use::
+The simulation study of the paper's three settings is
+:mod:`npcc.experiments.study`, run from a TOML file::
 
-    from npcc.experiments import GridConfig, RunConfig, run_study
-    metric, quantities, diagnostics, runtime, wall = run_study(grid, run)
+    npcc-study --config configs/study_s1.toml --out results/s1
 
-or via the CLI: ``npcc-simstudy --config study.toml --out results/``.
+the weather application is :mod:`npcc.experiments.application`, run by
+``npcc-application``, and the paper's tables come from the finished cells of
+both through :mod:`npcc.experiments.summary`, run by ``npcc-summary``.
 """
 
 from __future__ import annotations
 
-from npcc.experiments.config import GridConfig, RunConfig, load_grid
-from npcc.experiments.runner import aggregate_study_outputs, run_study
-from npcc.experiments.vine_config import VineGridConfig, load_vine_grid
-from npcc.experiments.vine_runner import aggregate_vine_outputs, run_vine_study
+from npcc.experiments._study import RunConfig
+from npcc.experiments.study import StudyConfig, load_study, run_study
 
-__all__ = [
-  "GridConfig",
-  "RunConfig",
-  "VineGridConfig",
-  "aggregate_study_outputs",
-  "aggregate_vine_outputs",
-  "load_grid",
-  "load_vine_grid",
-  "run_study",
-  "run_vine_study",
-]
+__all__ = ["RunConfig", "StudyConfig", "load_study", "run_study"]

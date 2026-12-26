@@ -1,0 +1,6 @@
+truths 30, strata 8, weight 14
+estimate (bic5 - aic5) 0.004254
+se 0.002745
+rule: bic if estimate < -2 se (-0.005490); else aic
+decision aic
+largest gap from the screen's logs (aic read as its bic) 0.0005

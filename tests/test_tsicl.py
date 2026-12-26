@@ -19,6 +19,7 @@ from npcc import (
   create_backend,
 )
 from npcc.core.backends._history import OneStepMargin
+from tests.conftest import TSICL_HORIZON, ARForecaster, FakeTSICL
 
 if TYPE_CHECKING:
   from pathlib import Path
@@ -63,16 +64,18 @@ def test_one_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
       quantile_levels: list[float],
       **kwargs: object,
     ) -> tuple[None, torch.Tensor]:
-      assert kwargs["prediction_length"] == 1
+      assert kwargs["prediction_length"] == TSICL_HORIZON
       assert kwargs["allow_covar_forecast"] is False
       assert kwargs["allow_auto_complete"] is False
-      assert covars[:, -1, -1].isnan().all()
+      assert covars[:, -TSICL_HORIZON:, -1].isnan().all()
       calls.append((inputs, covars))
       p = inputs.new_tensor(quantile_levels)
       assert len(p) == 99
-      values = covars[:, -1, 0, None] + torch.special.ndtri(p)
+      values = covars[:, -TSICL_HORIZON, 0, None] + torch.special.ndtri(p)
       assert isinstance(values, torch.Tensor)
-      return None, values[:, None, None, :]
+      out = values[:, None, None, :].expand(-1, 1, TSICL_HORIZON, -1).clone()
+      out[:, :, 1:] = torch.nan
+      return None, out
 
   fake = ModuleType("tsicl")
   monkeypatch.setattr(fake, "TSICL", Fake, raising=False)
@@ -102,7 +105,9 @@ def test_one_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         equal_nan=True,
       )
       torch.testing.assert_close(
-        features[:, :-1], x[-4:].expand_as(features[:, :-1]), equal_nan=True
+        features[:, :-TSICL_HORIZON],
+        x[-4:].expand_as(features[:, :-TSICL_HORIZON]),
+        equal_nan=True,
       )
     assert isinstance(margin, OneStepMargin)
     targets = torch.stack((y, y + 20))
@@ -112,7 +117,7 @@ def test_one_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(calls) == 3
     torch.testing.assert_close(calls[-1][0], targets[:, -4:], equal_nan=True)
     torch.testing.assert_close(
-      calls[-1][1][:, :-1], histories[:, -4:], equal_nan=True
+      calls[-1][1][:, :-TSICL_HORIZON], histories[:, -4:], equal_nan=True
     )
     with pytest.raises(ValueError, match="aligned"):
       margin.forecast_windows(targets, histories[:1], query[:2])
@@ -125,12 +130,60 @@ def test_one_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert loads == [path]
     with pytest.raises(ValueError, match="placeholders"):
       margin.icdf(p, x=query + 1)
+    with pytest.raises(TypeError, match="context_length"):
+      create_backend(
+        "tsicl",
+        transform="identity",
+        quantile_table_config=QuantileTableConfig(),
+        eps=1e-6,
+        device="cpu",
+        batch_size=None,
+        backend_kwargs={"model_path": str(path)},
+      )
     with pytest.raises(ValueError, match="two finite"):
       margin.fit(y[-2:], x=x[-2:])
     with pytest.raises(ValueError, match="observed"):
       margin.fit(y, x=x.roll(-1, 0))
   finally:
     sys.modules.pop(name, None)
+
+
+def test_horizon_repeats_the_query(fake_tsicl: dict[str, object]) -> None:
+  """The padded horizon must carry the query alone, and step 1 alone is read.
+
+  The v2 checkpoint does not use a known covariate observed at a single
+  horizon step, so the adapter forecasts several steps and keeps the first.
+  Every later step's known covariates must equal the query's exactly, never
+  a later row's, and its past-only ones must be missing; the targets must be
+  the window alone, with no value past it; and the later steps' forecasts,
+  which the fake makes ``NaN``, must not reach the result.
+  """
+  margin = create_backend(
+    "tsicl",
+    transform="identity",
+    quantile_table_config=QuantileTableConfig(smoothing=0),
+    eps=1e-6,
+    device="cpu",
+    batch_size=2,
+    backend_kwargs={**fake_tsicl, "context_length": 6, "history_columns": 1},
+  )
+  assert isinstance(margin, OneStepMargin)
+  gen = torch.Generator().manual_seed(3)
+  targets = torch.randn((2, 6), generator=gen)
+  features = torch.randn((2, 6, 3), generator=gen)
+  queries = torch.randn((2, 3), generator=gen, dtype=torch.float64)
+  queries[:, -1] = 0
+  result = margin.forecast_windows(targets, features, queries)
+  inputs, covars = FakeTSICL.calls[-1]
+  assert torch.equal(inputs, targets)
+  assert covars.shape == (2, 6 + TSICL_HORIZON, 3)
+  assert torch.equal(covars[:, :6], features)
+  pad = queries[:, None, :2].float().expand(-1, TSICL_HORIZON, -1)
+  assert torch.equal(covars[:, 6:, :2], pad)
+  assert covars[:, 6:, 2].isnan().all()
+  phi, beta = ARForecaster.phi, ARForecaster.beta
+  median = phi * targets[:, -1].double() + beta * queries[:, 0].float().double()
+  torch.testing.assert_close(result[:, 49], median)
 
 
 def test_checkpoint_pair() -> None:
@@ -145,7 +198,11 @@ def test_checkpoint_pair() -> None:
   cov = torch.randn((32, 3), generator=gen)
   controls = FitControlsRosenblattBicop(
     backend="tsicl",
-    backend_kwargs={"model_path": path, "history_columns": 2},
+    backend_kwargs={
+      "model_path": path,
+      "context_length": 64,
+      "history_columns": 2,
+    },
     feature_transform="logit",
     batch_size=2,
   )
@@ -172,7 +229,11 @@ def test_checkpoint_windows(backend: str) -> None:
     eps=1e-6,
     batch_size=2,
     quantile_table_config=QuantileTableConfig(smoothing=0),
-    backend_kwargs={"model_path": path, "history_columns": 1},
+    backend_kwargs={
+      "model_path": path,
+      "context_length": 64,
+      "history_columns": 1,
+    },
   )
   assert isinstance(margin, OneStepMargin)
   gen = torch.Generator().manual_seed(7)

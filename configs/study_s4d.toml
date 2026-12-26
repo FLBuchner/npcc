@@ -1,0 +1,43 @@
+# S4-d, constant dependence: S1's simplified vine DGP with every edge's
+# shape replaced by the constant one, r(s) = 1/2, so that no pair copula
+# depends on the covariates; the margins still move with x1 and x3. TabPFN
+# at d = 5 and 10, n = 1000, 10 replicates.
+#
+# The DGP takes its seeds from S1's vine (seeds_from, under seed_name "s1"),
+# and draw_vine_dgp draws the shapes before replacing them, so replicate r
+# has S1's structure, families, rotations, margins, training covariates and
+# uniforms, test covariates and test uniforms, and members: only the
+# responses differ, through the copula. tests/experiments/test_study_s4d.py
+# checks it against study_s1.toml. Its cells pair with S1's vine cells of
+# the same replicate (npcc-summary s4d).
+#
+# The vine is fitted with S1's adopted training, 10 folds for the
+# h-functions (vine-folds10), and its one-direction density,
+# vine-folds10-onedir, is read off the same evaluation. The chain and the
+# independence copula are S1's. The constant copulas are fitted later, on
+# the CPU, on each cell's stored training pseudo-observations.
+
+[study]
+name = "s4d"
+seed_name = "s1"
+settings = ["iid"]
+d = [5, 10]
+n = [1000]
+reps = 10
+backends = ["tabpfn-quantiles"]
+trainings = { vine = "folds10" }
+outputs = { vine = ["onedir"] }
+test_points = 8192
+test_prefixes = [2048, 4096]
+
+[[study.dgps]]
+label = "cvine"
+kind = "vine"
+params = { constant_dependence = true }
+seeds_from = { label = "vine", kind = "vine" }
+
+# The run's own scores summary; the vine carries its training's label,
+# vine-folds10, so the chain is the arm every other is read against there.
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "chain"

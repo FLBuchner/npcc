@@ -1,0 +1,30 @@
+# S4, out-of-sample against in-sample pseudo-observations: pit_folds = 1 on
+# the simplified vine DGP, against S1's pit_folds = 5 cells. One member per
+# decomposition (for the vine, Dissmann's structure), compared with S1's
+# stored k = 1 scores: in-sample transforms are a property of the margins
+# and the h-functions, not of the mixture, and one member costs a fifth of
+# five. Named "s1", with S1's test design, so its truths, training samples
+# and test points are S1's and every difference is paired by replicate.
+# k_max enters the signature, so this runs into an output directory of its
+# own. The pits table of each cell holds the spread of its in-sample
+# training transforms; S1's holds the out-of-fold ones.
+
+[study]
+name = "s1"
+settings = ["iid"]
+d = [5, 10]
+n = [500, 2000]
+reps = 10
+backends = ["tabpfn-quantiles", "tabicl", "nori"]
+pit_folds = [1]
+k_max = 1
+test_points = 8192
+test_prefixes = [2048, 4096]
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "vine"

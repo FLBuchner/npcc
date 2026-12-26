@@ -1,0 +1,11 @@
+training rows 1396; structures: the three vines at d = 3; clip 1e-06
+criterion bic: vine pair families bb7 2, bb8 1, gumbel 2, student 4
+  gauss-hermite 60^3   vine       mass 1.000006
+  gauss-hermite 60^3   gaussian   mass 1.000000
+  gauss-hermite 60^3   tll-vine   mass 1.000032
+  midpoint 100^3       vine       mass 1.002366
+  midpoint 100^3       gaussian   mass 1.000237
+  midpoint 100^3       tll-vine   mass 1.001065
+criterion aic: vine pair families student 4, tawn 5
+  gauss-hermite 60^3   vine       mass 1.000028
+  midpoint 100^3       vine       mass 1.002786

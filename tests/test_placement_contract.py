@@ -25,8 +25,8 @@ from pyvinecopulib.core.extend import prepare_covariates
 from npcc.core import (
   FitControlsRosenblattBicop,
   RosenblattBicop,
+  RosenblattDist,
   RosenblattVinecop,
-  RosenblattVinedist,
 )
 from npcc.core._placement import TensorPlacement, resolve_device
 from tests.conftest import NormalQuantileBackend
@@ -92,7 +92,7 @@ def _estimators(device: str) -> dict[str, TensorPlacement]:
     "bicop": RosenblattBicop(controls),
     "margin": NormalQuantileBackend(transform="identity", device=device),
     "vinecop": vinecop,
-    "vinedist": RosenblattVinedist(vinecop, margins),
+    "vinedist": RosenblattDist(vinecop, margins),
   }
 
 

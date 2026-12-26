@@ -132,6 +132,9 @@ class TabPFNQuantileBackend(ConditionalMargin):
       Forwarded to :class:`~npcc.core.margin.ConditionalMargin`.
   """
 
+  #: TabPFN drops a constant feature and cannot be fitted on none.
+  requires_features = True
+
   model_: Any | None
 
   def __init__(

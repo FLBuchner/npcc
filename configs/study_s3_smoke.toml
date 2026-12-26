@@ -1,0 +1,24 @@
+# A smoke run of S3's forecasting cells: one short series at d = 3, a short
+# window and two members per mixture, on Timestral, the fastest forecaster.
+# Minutes on a GPU; it checks the pipeline, not the numbers.
+
+[study]
+name = "s3-smoke"
+settings = ["forecasting"]
+d = [3]
+n = [96]
+reps = 1
+backends = ["timestral"]
+k_max = 2
+feature_transform = "probit"
+
+[study.forecasting]
+context_lengths = [32]
+test_steps = 16
+
+[study.backend_kwargs]
+timestral = { model_path = "~/.cache/npcc/timestral-209m" }
+
+[[study.dgps]]
+label = "seasonal"
+kind = "seasonal"

@@ -1,0 +1,18 @@
+# WS-TABICL acceptance: one S1-like TabICL vine cell at d = 10, n = 1000,
+# with a single member (K = 1), fitted once with the shared network and once
+# without, on the same card.
+[study]
+name = "ws-tabicl-accept"
+settings = ["iid"]
+d = [10]
+n = [1000]
+reps = 1
+backends = ["tabicl"]
+decompositions = ["vine"]
+k_max = 1
+test_points = 8192
+test_prefixes = [2048, 4096]
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"

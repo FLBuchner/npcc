@@ -1,0 +1,39 @@
+# Feature-transform pilot, identity arm (its twin is pilot_ft_probit.toml).
+# Not a study of record: it decides which transform of the copula-scale
+# features S3's forecasting runs use, under a rule fixed before any result.
+#
+# It is study_s3_d3.toml with only these changed: feature_transform (here
+# "identity"; logit is not a candidate), reps (rep 0 to 2), context_lengths
+# (L = 365 alone), decompositions (the chain arm alone) and, as no vine is
+# fitted, the summaries' reference (TimesFM's chain). The name stays "s3", so
+# both twins draw S3's own truths, series and test days, and their scores are
+# paired day by day. Run each twin into an output directory of its own.
+
+[study]
+name = "s3"
+settings = ["forecasting"]
+d = [3]
+n = [1460]
+reps = 3
+backends = ["timestral", "tsicl", "timesfm"]
+decompositions = ["chain"]
+feature_transform = "identity"
+
+[study.forecasting]
+context_lengths = [365]
+test_steps = 365
+history = "pit"
+
+[study.backend_kwargs]
+timestral = { model_path = "~/.cache/npcc/timestral-209m" }
+tsicl = { model_path = "~/.cache/npcc/tsicl-v2.ckpt" }
+timesfm = { model_path = "~/.cache/npcc/timesfm-3.0-pytorch" }
+
+[[study.dgps]]
+label = "seasonal"
+kind = "seasonal"
+
+[study.reference]
+backend = "timesfm"
+decomposition = "chain"
+context_length = 365

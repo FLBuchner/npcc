@@ -1,0 +1,4 @@
+seed,chain_kl,cascade_train/cascade_test,true_train/cascade_test,cascade_train/true_test,true_train/true_test
+0,0.0165052,0.0887745,0.372052,0.0343866,0.0307115
+1,0.0274275,0.0598081,0.669588,0.0155393,0.0267606
+2,0.0292828,0.0511486,0.760178,0.0158719,0.0286139

@@ -1,0 +1,3620 @@
+"""The simulation studies' tables and figure inputs, S1 to S5 and S4-d.
+
+Each builder takes the collected cells of one study
+(:func:`~npcc.experiments.summary.collect.collect`) and returns the tables
+the paper's experiment plan fixes for it, by name, as long tables: one row
+per entry and metric (``kl``, the joint divergence from the truth, or
+``copula_kl``, the copula's alone at the true transforms).
+
+**Units.** The unit of replication is the replicate: one truth, one
+training sample and one test design -- in S3 one simulated series. Every
+entry is the mean over the units present, ``units`` says how many, and
+``se`` is their standard deviation over the square root of ``units``
+(``nan`` below two). The test-point error is inside each unit's value.
+Differences between arms are paired within a unit. An entry pooled over
+DGPs or ``n`` first averages each unit's differences over the pooled cells,
+``cells`` of them, then summarizes over units. A partial set of cells gives
+the same tables with fewer units.
+
+**Arms.** A cell's arms are named by ``arm``: its decomposition, ``chain``,
+``vine`` or ``independence``, with ``-<copula backend>`` appended where the
+copula backend is not the cell's margin backend (``vine-tll``). Every arm of
+a cell shares its margins. Each mixture is scored at its full size and the
+full test design, except in the curve over the mixture size (S4).
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
+from pathlib import Path
+from types import MappingProxyType
+from typing import cast
+
+import numpy as np
+import pandas as pd
+
+from npcc.experiments._study import read_table
+from npcc.experiments.study.compare import member_agreement
+from npcc.experiments.summary.collect import (
+  ADOPTABLE,
+  CLIP_EPS,
+  CONSTANT,
+  Collected,
+  clipped_points,
+  pointwise_masses,
+  unclipped_divergences,
+)
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+  "CONSTANT_VERSUS",
+  "INDEPENDENCE",
+  "MIN_REPORTED_SHARE",
+  "NORMALIZED",
+  "ONEDIR_SUFFIX",
+  "REFERENCES",
+  "REFIT_SUFFIX",
+  "S1_REPS",
+  "S2_CONTROL_VERSUS",
+  "S2_REFERENCE",
+  "S4A_COMPARISONS",
+  "S4A_FOLDS5_MAX_D",
+  "S4A_TRAININGS",
+  "S4D_DGPS",
+  "S4_PARTS",
+  "VINE_KINDS",
+  "against",
+  "cell_costs",
+  "clip_share",
+  "constant_table",
+  "describe",
+  "full_scores",
+  "mass_reporting",
+  "mass_tables",
+  "onedir_cv_tables",
+  "pool",
+  "s1_tables",
+  "s2_control",
+  "s2_tables",
+  "s3_tables",
+  "s4_replicates",
+  "s4_tables",
+  "s4d_replicates",
+  "s4d_tables",
+  "s5_tables",
+  "unclipped_scores",
+]
+
+INDEPENDENCE = "independence"
+
+#: The arms whose fitted copula integrates to one: the chain's factors, the
+#: recalibrated independence copula's and the independence copula are each
+#: a density, so their mass is one and the control-variate correction leaves
+#: them as scored. So are the constant copulas (decomposition
+#: :data:`~npcc.experiments.summary.collect.CONSTANT`: ``constant-vine``,
+#: ``constant-gaussian``, ``constant-tll-vine``, ``constant-recal-vine``,
+#: ``constant-recal-gaussian``), whose mass is not estimated at all: they
+#: are as scored on every replicate, in both corrections. Every other arm
+#: -- the vine in any training -- is corrected by its own.
+NORMALIZED: tuple[str, ...] = ("chain", "recal", INDEPENDENCE, CONSTANT)
+
+#: S2's reference: the constant copulas' TLL vine (``constant-tll-vine``),
+#: the one implementation every study shares, read with ``--arm constant``.
+S2_REFERENCE: Mapping[str, object] = {
+  "decomposition": CONSTANT,
+  "copula_backend": "tll-vine",
+}
+
+#: The suffix of a one-direction vine's label, such as
+#: ``vine-folds10-onedir``: one Rosenblatt direction of the vine, a density
+#: whose mass is one, so it is never corrected, plain or control-variate.
+ONEDIR_SUFFIX = "-onedir"
+#: The suffix of a refit-averaged vine's label, such as
+#: ``vine-folds10-refit``: the averaged vine of a rebuilt cell, read against
+#: its one-direction vine in place of the stored one.
+REFIT_SUFFIX = "-refit"
+#: The replicates S1 runs in every cell; an entry of chain less the
+#: one-direction vine is shown only with all of them.
+S1_REPS: tuple[int, ...] = tuple(range(10))
+
+#: Which vine a study's reference is (column ``vine_kind``, see
+#: :func:`_with_vine_kind`): ``onedir``, the one-direction vine of the training
+#: read as the vine, or ``averaged``, that vine itself.
+VINE_KINDS: tuple[str, ...] = ("onedir", "averaged")
+
+#: Each study's reference arm for paired differences, as fixed by the plan:
+#: the vine with TabPFN in S1, S2 and S4, and the vine with TimesFM at
+#: ``L = 730`` on every native level in S3; the vine is the one-direction
+#: one in S1 and S3 and the averaged one in S2 and S4, where the runs hold
+#: no other. A table that names its own comparison uses that one instead,
+#: such as S2's (:data:`S2_REFERENCE`).
+REFERENCES: Mapping[str, Mapping[str, object]] = MappingProxyType(
+  {
+    "s1": {
+      "backend": "tabpfn-quantiles",
+      "vine_kind": "onedir",
+      "copula_backend": "tabpfn-quantiles",
+    },
+    "s2": {
+      "backend": "tabpfn-quantiles",
+      "vine_kind": "averaged",
+      "copula_backend": "tabpfn-quantiles",
+    },
+    "s3": {
+      "backend": "timesfm",
+      "vine_kind": "onedir",
+      "copula_backend": "timesfm",
+      "context_length": 730,
+      "native_levels": "native",
+    },
+    "s4": {
+      "backend": "tabpfn-quantiles",
+      "vine_kind": "averaged",
+      "copula_backend": "tabpfn-quantiles",
+    },
+  }
+)
+
+#: The axes of a cell besides the replicate, in the order tables list them.
+_CELL_AXES: tuple[str, ...] = (
+  "setting",
+  "dgp",
+  "d",
+  "n",
+  "backend",
+  "pit_folds",
+  "context_length",
+  "native_levels",
+)
+#: What pairs two arms: one replicate of one DGP, ``d`` and ``n``.
+_UNIT: tuple[str, ...] = ("setting", "dgp", "d", "n", "rep")
+
+
+def _normalized(decomposition: pd.Series) -> pd.Series:
+  """Whether each arm's mass is one: :data:`NORMALIZED` or one-direction."""
+  listed = decomposition.astype(str).isin(NORMALIZED).to_numpy(dtype=bool)
+  onedir = _onedir(decomposition).to_numpy(dtype=bool)
+  return pd.Series(listed | onedir, index=decomposition.index)
+
+
+def _constant(decomposition: pd.Series) -> pd.Series:
+  """Whether each arm is a constant copula, whose mass is exactly one."""
+  return pd.Series(
+    (decomposition.astype(str) == CONSTANT).to_numpy(dtype=bool),
+    index=decomposition.index,
+  )
+
+
+def _onedir(decomposition: pd.Series) -> pd.Series:
+  """Whether each arm is a one-direction vine (:data:`ONEDIR_SUFFIX`)."""
+  ends = decomposition.astype(str).str.endswith(ONEDIR_SUFFIX)
+  return pd.Series(ends.to_numpy(dtype=bool), index=decomposition.index)
+
+
+def _with_vine_kind(
+  scores: pd.DataFrame, collected: Collected, failed: pd.DataFrame | None = None
+) -> pd.DataFrame:
+  """``scores`` with ``vine_kind``: which of :data:`VINE_KINDS` a row is.
+
+  ``averaged`` is the vine on the cell's own backend, read in the training
+  adopted at its ``d`` and part; ``onedir`` is that training's
+  one-direction vine, ``<adopted label>-onedir`` (``vine-onedir`` where
+  the study's own training is read), so a cell that also holds another
+  training's one-direction vine still has one reference. A one-direction
+  vine of a refit in ``failed`` (:func:`_failed_refits`) is of the failed
+  rebuild and is no reference. Every other row has none.
+  """
+  if scores.empty:
+    return scores.assign(vine_kind=pd.Series(dtype=object))
+  expected = collected.expected_labels()
+  parts = (
+    scores["part"].astype(str)
+    if "part" in scores.columns
+    else pd.Series("", index=scores.index)
+  )
+  read = [
+    expected.get((part, cell), {}).get("vine", "vine")
+    for part, cell in zip(parts, scores["cell"].astype(str), strict=True)
+  ]
+  label = scores["decomposition"].astype(str)
+  own = (scores["copula_backend"] == scores["backend"]).to_numpy(dtype=bool)
+  onedir = (
+    label == pd.Series(read, index=scores.index) + ONEDIR_SUFFIX
+  ).to_numpy(dtype=bool, copy=True)
+  if failed is not None and not failed.empty:
+    onedir &= ~scores["cell"].isin(set(failed["cell"])).to_numpy(dtype=bool)
+  kind = np.full(len(scores), None, dtype=object)
+  kind[(label == "vine").to_numpy(dtype=bool) & own] = "averaged"
+  kind[onedir & own] = "onedir"
+  return scores.assign(vine_kind=kind)
+
+
+def _present(frame: pd.DataFrame, columns: Sequence[str]) -> list[str]:
+  """The entries of ``columns`` that ``frame`` has, in order."""
+  return [c for c in columns if c in frame.columns]
+
+
+def _arm(frame: pd.DataFrame) -> pd.Series:
+  """Each row's arm name; see the module's notes."""
+  own = frame["copula_backend"].isin(["none"]) | (
+    frame["copula_backend"] == frame["backend"]
+  )
+  suffix = "-" + frame["copula_backend"].astype(str)
+  name = frame["decomposition"].astype(str)
+  return pd.Series(name.where(own, name + suffix), index=frame.index)
+
+
+def full_scores(scores: pd.DataFrame) -> pd.DataFrame:
+  """Each arm's score at its full mixture size and the full test design.
+
+  Parameters
+  ----------
+  scores : pandas.DataFrame
+      The ``scores`` table of the collected cells.
+
+  Returns
+  -------
+  pandas.DataFrame
+      The rows at each cell's largest ``n_test`` and each arm's largest
+      ``k``, with an ``arm`` column.
+  """
+  if scores.empty:
+    return scores
+  frame = scores[
+    scores["n_test"] == scores.groupby("cell")["n_test"].transform("max")
+  ]
+  arm = ["cell", "decomposition", "copula_backend"]
+  frame = frame[frame["k"] == frame.groupby(arm)["k"].transform("max")].copy()
+  frame["arm"] = _arm(frame)
+  return cast("pd.DataFrame", frame.reset_index(drop=True))
+
+
+def describe(
+  frame: pd.DataFrame, by: Sequence[str], value: str = "value"
+) -> pd.DataFrame:
+  """The mean of ``value`` over units within each group, and its error.
+
+  Parameters
+  ----------
+  frame : pandas.DataFrame
+      One row per unit and group.
+  by : sequence of str
+      The group columns; those ``frame`` lacks are left out.
+  value : str, default="value"
+      The column summarized.
+
+  Returns
+  -------
+  pandas.DataFrame
+      The groups with ``units``, ``mean`` and ``se``; ``se`` is ``nan``
+      for a group of one unit.
+  """
+  keys = _present(frame, by)
+  if frame.empty:
+    return pd.DataFrame(columns=[*keys, "units", "mean", "se"])
+  out = cast(
+    "pd.DataFrame",
+    frame.groupby(keys, as_index=False, dropna=False, sort=True).agg(
+      units=(value, "size"), mean=(value, "mean"), sd=(value, "std")
+    ),
+  )
+  out["se"] = out["sd"] / np.sqrt(out["units"])
+  return out.drop(columns="sd")
+
+
+def against(
+  frame: pd.DataFrame,
+  reference: Mapping[str, object],
+  on: Sequence[str],
+) -> pd.DataFrame:
+  """Every row's value less its unit's reference value, as ``diff``.
+
+  Parameters
+  ----------
+  frame : pandas.DataFrame
+      Scores with a ``value`` column.
+  reference : mapping of str to object
+      The column values that pick the reference rows.
+  on : sequence of str
+      The columns a row shares with its reference: the unit and the axes
+      held fixed in the comparison. Those ``frame`` lacks are left out.
+
+  Returns
+  -------
+  pandas.DataFrame
+      The rows that have a reference, with ``reference`` and ``diff``.
+  """
+  if frame.empty:
+    empty = frame.assign(
+      reference=pd.Series(dtype=float), diff=pd.Series(dtype=float)
+    )
+    return empty
+  keys = _present(frame, on)
+  mask = pd.Series(True, index=frame.index)
+  for column, wanted in reference.items():
+    if column in frame.columns:
+      mask &= frame[column] == wanted
+  ref = frame.loc[mask, [*keys, "value"]].rename(columns={"value": "reference"})
+  paired = frame.merge(ref, on=keys, how="inner")
+  paired["diff"] = paired["value"] - paired["reference"]
+  return paired
+
+
+def pool(
+  frame: pd.DataFrame,
+  by: Sequence[str],
+  value: str = "diff",
+  unit: Sequence[str] = ("rep",),
+) -> pd.DataFrame:
+  """Average each unit over the cells ``by`` leaves out, then describe.
+
+  Parameters
+  ----------
+  frame : pandas.DataFrame
+      One row per unit and cell.
+  by : sequence of str
+      The group columns kept.
+  value : str, default="diff"
+      The column pooled.
+  unit : sequence of str, default=("rep",)
+      What a unit is, within a group.
+
+  Returns
+  -------
+  pandas.DataFrame
+      :func:`describe` of the per-unit means, with ``cells``, the number of
+      unit-cell values pooled into the group.
+  """
+  keys = _present(frame, by)
+  if frame.empty:
+    return pd.DataFrame(columns=[*keys, "units", "mean", "se", "cells"])
+  per_unit = cast(
+    "pd.DataFrame",
+    frame.groupby([*keys, *unit], as_index=False, dropna=False).agg(
+      value=(value, "mean"), cells=(value, "size")
+    ),
+  )
+  out = describe(per_unit, keys)
+  cells = per_unit.groupby(keys, as_index=False, dropna=False)["cells"].sum()
+  return out.merge(cells, on=keys, how="left")
+
+
+def _pairing(*extra: str) -> list[str]:
+  """The unit, the metric and the test size, plus ``extra`` held fixed."""
+  return [*_UNIT, "metric", "n_test", *extra]
+
+
+def _gain(scores: pd.DataFrame) -> pd.DataFrame:
+  """``gain``: the independence copula's divergence less each arm's."""
+  fixed = _pairing("backend", "pit_folds", "context_length", "native_levels")
+  paired = against(scores, {"decomposition": INDEPENDENCE}, fixed)
+  paired = paired[paired["decomposition"] != INDEPENDENCE].copy()
+  paired["gain"] = -paired["diff"]
+  return cast("pd.DataFrame", paired)
+
+
+def _chain_minus_vine(scores: pd.DataFrame) -> pd.DataFrame:
+  """``diff``: each chain's divergence less the vine's on its backends."""
+  fixed = _pairing(
+    "backend", "pit_folds", "context_length", "native_levels", "copula_backend"
+  )
+  pair = scores[scores["decomposition"].isin(["chain", "vine"])]
+  paired = against(pair, {"decomposition": "vine"}, fixed)
+  return cast("pd.DataFrame", paired[paired["decomposition"] == "chain"])
+
+
+def _margin_kl(scores: pd.DataFrame) -> pd.DataFrame:
+  """The margins' divergence, summed over the variables, per cell.
+
+  The independence copula's joint log ratio is the margins' log-density
+  less the truth's, and its copula log ratio is minus the true copula's,
+  so the difference of its two divergences is the mean over the test points
+  of the true marginal log-densities less the fitted ones: the sum over the
+  variables of each margin's divergence from the true margin.
+  """
+  indep = scores[scores["decomposition"] == INDEPENDENCE]
+  keys = [*_present(indep, ("cell", *_CELL_AXES, "rep")), "n_test"]
+  # A groupby keeps the iid cells' missing forecasting axes without the
+  # Cartesian product of the keys a pivot table builds when told to keep them.
+  wide = (
+    indep.groupby([*keys, "metric"], dropna=False)["value"]
+    .mean()
+    .unstack("metric")
+    .reset_index()
+  )
+  if "kl" not in wide or "copula_kl" not in wide:
+    return pd.DataFrame(columns=[*keys, "value"])
+  wide["value"] = wide["kl"] - wide["copula_kl"]
+  return cast("pd.DataFrame", wide.drop(columns=["kl", "copula_kl"]))
+
+
+def _with_bounds(frame: pd.DataFrame) -> pd.DataFrame:
+  """``lo`` and ``hi``: the mean less and plus two standard errors."""
+  frame = frame.copy()
+  frame["lo"] = frame["mean"] - 2.0 * frame["se"]
+  frame["hi"] = frame["mean"] + 2.0 * frame["se"]
+  return frame
+
+
+_ARM_BY: tuple[str, ...] = (
+  "dgp",
+  "d",
+  "n",
+  "backend",
+  "pit_folds",
+  "context_length",
+  "native_levels",
+  "arm",
+  "decomposition",
+  "copula_backend",
+  "metric",
+)
+
+
+def cell_costs(collected: Collected) -> pd.DataFrame:
+  """Each finished cell's wall time and peak memory, from its timing rows.
+
+  Parameters
+  ----------
+  collected : Collected
+      The cells.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per cell: its axes, ``seconds`` summed over the steps of its
+      own run, ``gpu_peak_mb`` and ``rss_peak_mb``, the largest over them,
+      ``device_name``, every device they ran on, and ``added_seconds``,
+      summed over the steps of the arms added to it later (0 where none
+      was). An added arm runs in another job, often on another device, so
+      its steps are kept out of the run's wall time and devices.
+  """
+  timing = collected.tables.get("timing", pd.DataFrame())
+  if timing.empty:
+    return pd.DataFrame()
+  keys = _present(timing, ("cell", "part", *_CELL_AXES, "rep"))
+  added = _added_rows(collected, timing)
+  out = cast(
+    "pd.DataFrame",
+    timing[~added]
+    .groupby(keys, as_index=False, dropna=False)
+    .agg(
+      seconds=("seconds", "sum"),
+      gpu_peak_mb=("gpu_peak_alloc_mb", "max"),
+      rss_peak_mb=("rss_mb", "max"),
+      device_name=(
+        "device_name",
+        lambda s: "+".join(sorted({str(v) for v in s})),
+      ),
+    ),
+  )
+  extra = timing[added].groupby("cell")["seconds"].sum()
+  out["added_seconds"] = out["cell"].map(extra).fillna(0.0)
+  return out
+
+
+def _added_rows(collected: Collected, timing: pd.DataFrame) -> pd.Series:
+  """Which timing rows belong to an arm added to its cell after the run.
+
+  A cell's ``arms`` table marks such an arm ``added``; its timing rows carry
+  the arm's label as their ``decomposition``.
+  """
+  arms = collected.tables.get("arms", pd.DataFrame())
+  none = pd.Series(False, index=timing.index)
+  if arms.empty or "added" not in arms.columns or "decomposition" not in timing:
+    return none
+  flag = arms["added"].astype(str).str.lower() == "true"
+  marked = set(
+    zip(
+      arms.loc[flag, "cell"].astype(str),
+      arms.loc[flag, "decomposition"].astype(str),
+      strict=True,
+    )
+  )
+  if not marked:
+    return none
+  pairs = zip(
+    timing["cell"].astype(str), timing["decomposition"].astype(str), strict=True
+  )
+  return pd.Series([pair in marked for pair in pairs], index=timing.index)
+
+
+#: A mass is reported for an arm in a cell only if at least this share of its
+#: replicates pass the ESS rule, as the mean over those that do (E12's rule).
+MIN_REPORTED_SHARE = 0.8
+
+
+def mass_tables(
+  collected: Collected, scores: pd.DataFrame
+) -> dict[str, pd.DataFrame]:
+  """Each fitted copula's mass, and the divergences corrected by it.
+
+  Parameters
+  ----------
+  collected : Collected
+      The cells of one part, with their ``pointwise`` tables.
+  scores : pandas.DataFrame
+      :func:`full_scores` of the cells.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``mass_units``: per replicate, arm and member (or ``"mixture"``),
+      :func:`~npcc.experiments.summary.collect.pointwise_masses`' row,
+      with ``cv_estimable`` and ``control_ok``, whether its control passes
+      the ESS rule.
+      ``mass``: per cell, arm and member, ``units``, ``estimable`` (how many
+      pass the ESS rule), ``cv_estimable`` (how many pass it with their
+      control, the cell's chain mixture on the same copula backend, also
+      passing it), the median ESS share, and the mean and error of the
+      plain estimate over the estimable replicates (``mean``, ``se``) and
+      of the control-variate one over those estimable with their control
+      (``mean_cv``, ``se_cv``), each ``nan`` unless at least
+      :data:`MIN_REPORTED_SHARE` of the replicates count.
+      The plain mean is skewed low on a design of a few thousand points;
+      ``mass_side`` sets it beside the chain's, whose mass is one: per
+      cell, each arm's full-mixture mass, plain (column ``<arm>``) and
+      controlled (``<arm>_cv``).
+      ``corrected``: the full-mixture scores with ``value`` replaced by
+      ``value + log(mass)`` -- the divergence of the renormalized density
+      -- every arm by its own plain mass, on the replicates where it is
+      estimable; a chain's plain mass shares its sampling error with a
+      vine's, so their difference is read with both corrected. A
+      one-direction vine (:data:`ONEDIR_SUFFIX`) is never corrected and
+      keeps its ``value`` on every replicate.
+      ``corrected_cv``: the same with the control-variate mass, on the
+      replicates whose control passes the ESS rule, an arm in
+      :data:`NORMALIZED` or a one-direction vine as scored (its mass is
+      one) and every other arm
+      only where its own mass is also estimable. Empty without pointwise
+      tables.
+  """
+  masses = pointwise_masses(collected)
+  cells = collected.tables.get("cells", pd.DataFrame())
+  if masses.empty or cells.empty:
+    return {}
+  axes = [*_present(cells, ("cell", *_CELL_AXES)), "rep"]
+  units = masses.merge(cells[axes], on="cell", how="inner")
+  units["arm"] = _arm(units)
+  units["control_ok"] = _control_passes(units)
+  units["cv_estimable"] = units["estimable"] & units["control_ok"]
+  units["ok_mass"] = units["mass"].where(units["estimable"])
+  units["ok_mass_cv"] = units["mass_cv"].where(units["cv_estimable"])
+  by = [*_present(units, _CELL_AXES[1:]), "arm", "member"]
+  table = cast(
+    "pd.DataFrame",
+    units.groupby(by, as_index=False, dropna=False, sort=True).agg(
+      units=("mass", "size"),
+      estimable=("estimable", "sum"),
+      cv_estimable=("cv_estimable", "sum"),
+      ess_share=("ess_share", "median"),
+      mean=("ok_mass", "mean"),
+      sd=("ok_mass", "std"),
+      mean_cv=("ok_mass_cv", "mean"),
+      sd_cv=("ok_mass_cv", "std"),
+    ),
+  )
+  table["se"] = table["sd"] / np.sqrt(table["estimable"])
+  table["se_cv"] = table["sd_cv"] / np.sqrt(table["cv_estimable"])
+  table = table.drop(columns=["sd", "sd_cv"])
+  floor = MIN_REPORTED_SHARE * table["units"]
+  table.loc[table["estimable"] < floor, ["mean", "se"]] = math.nan
+  table.loc[table["cv_estimable"] < floor, ["mean_cv", "se_cv"]] = math.nan
+  units = units.drop(columns=["ok_mass", "ok_mass_cv"])
+  return {
+    "mass_units": units,
+    "mass": table,
+    "mass_side": _mass_side(table),
+    **_corrections(scores, units),
+  }
+
+
+def _corrections(
+  scores: pd.DataFrame, units: pd.DataFrame
+) -> dict[str, pd.DataFrame]:
+  """``scores`` on the densities renormalized by each mass.
+
+  ``units`` is :func:`mass_tables`' ``mass_units``; the returned
+  ``corrected`` and ``corrected_cv`` are as there. The mass is the
+  density's, whatever test points ``scores`` averages over.
+  """
+  mixture = units[units["member"] == "mixture"].assign(
+    ok_mass=lambda f: f["mass"].where(f["estimable"]),
+    ok_mass_cv=lambda f: f["mass_cv"].where(f["cv_estimable"]),
+  )
+  on = ["cell", "decomposition", "copula_backend"]
+  # A constant copula has no mass row: it joins as scored.
+  plain = scores.merge(
+    mixture[[*on, "ok_mass"]], on=on, how="left", indicator="held"
+  )
+  onedir = _onedir(plain["decomposition"]) & (plain["held"] == "both")
+  constant = _constant(plain["decomposition"])
+  plain = plain[constant | onedir | plain["ok_mass"].notna()].copy()
+  exact = _onedir(plain["decomposition"]) | _constant(plain["decomposition"])
+  plain["value"] = plain["value"] + np.log(plain["ok_mass"].where(~exact, 1.0))
+  plain = plain.drop(columns="held")
+  controlled = scores.merge(
+    mixture[[*on, "ok_mass_cv", "control_ok"]], on=on, how="left"
+  )
+  normalized = _normalized(controlled["decomposition"])
+  keep = _constant(controlled["decomposition"]) | (
+    controlled["control_ok"].eq(True)
+    & (normalized | controlled["ok_mass_cv"].notna())
+  )
+  controlled = controlled[keep].copy()
+  factor = controlled["ok_mass_cv"].where(~normalized[keep], 1.0)
+  controlled["value"] = controlled["value"] + np.log(factor)
+  return {
+    "corrected": cast("pd.DataFrame", plain.drop(columns="ok_mass")),
+    "corrected_cv": cast(
+      "pd.DataFrame", controlled.drop(columns=["ok_mass_cv", "control_ok"])
+    ),
+  }
+
+
+def _control_passes(units: pd.DataFrame) -> pd.Series:
+  """Whether each row's control passes the ESS rule.
+
+  The control of a mass is the cell's chain mixture on the same copula
+  backend, and for the independence copula the cell's first chain, as in
+  :func:`~npcc.experiments.summary.collect.pointwise_masses`. A
+  control-variate correction uses the control's mean, so a replicate whose
+  control fails the rule has no control-variate mass, and an arm without a
+  control has none either.
+  """
+  keys = _present(units, ("part", "cell"))
+  chains = units[
+    (units["decomposition"] == "chain") & (units["member"] == "mixture")
+  ].sort_values([*keys, "copula_backend"])
+  own = chains[[*keys, "copula_backend", "estimable"]].rename(
+    columns={"estimable": "own"}
+  )
+  first = chains.drop_duplicates(keys)[[*keys, "estimable"]].rename(
+    columns={"estimable": "first"}
+  )
+  frame = (
+    units[[*keys, "copula_backend", "decomposition"]]
+    .merge(own, on=[*keys, "copula_backend"], how="left")
+    .merge(first, on=keys, how="left")
+  )
+  passes = frame["own"].where(
+    frame["decomposition"] != INDEPENDENCE, frame["first"]
+  )
+  return pd.Series(passes.eq(True).to_numpy(), index=units.index)
+
+
+def mass_reporting(mass: pd.DataFrame) -> pd.DataFrame:
+  """Which full mixtures' masses are reported, and on how many replicates.
+
+  Parameters
+  ----------
+  mass : pandas.DataFrame
+      :func:`mass_tables`' ``mass``.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per cell's axes (DGP, ``d``, ``n``, backend and the rest it
+      has), and for each arm with a mass: ``<arm>_units``, the replicates
+      with one, ``<arm>_estimable``, those passing the ESS rule,
+      ``<arm>_reported``, whether at least :data:`MIN_REPORTED_SHARE` of
+      them do, so that the arm's plain mass and the plain-corrected
+      divergences are given, and ``<arm>_cv_estimable`` and
+      ``<arm>_cv_reported``, the same for the control-variate mass, which
+      needs the arm and its control, the chain, both to pass: for the vine,
+      the replicates where the chain and the vine pass. Empty without
+      masses.
+  """
+  if mass.empty:
+    return pd.DataFrame()
+  mixture = mass[mass["member"] == "mixture"].copy()
+  floor = MIN_REPORTED_SHARE * mixture["units"]
+  mixture["reported"] = mixture["estimable"] >= floor
+  mixture["cv_reported"] = mixture["cv_estimable"] >= floor
+  quantities = ("units", "estimable", "reported", "cv_estimable", "cv_reported")
+  axes = _present(mixture, _CELL_AXES[1:])
+  wide = mixture.pivot_table(
+    index=axes,
+    columns="arm",
+    values=list(quantities),
+    aggfunc="first",
+  )
+  arms = sorted({arm for _, arm in wide.columns})
+  columns = [(q, arm) for arm in arms for q in quantities]
+  wide = wide.reindex(columns=columns)
+  wide.columns = [f"{arm}_{q}" for q, arm in columns]
+  return cast("pd.DataFrame", wide.reset_index())
+
+
+def _mass_side(table: pd.DataFrame) -> pd.DataFrame:
+  """The full mixtures' masses side by side, one row per cell.
+
+  The chain is normalized, so its plain mass shows how far the skewed
+  importance ratios pull the plain mean below one on that design; the
+  independence copula's is the same check with a mass of exactly one.
+  """
+  mixture = table[table["member"] == "mixture"]
+  if mixture.empty:
+    return pd.DataFrame()
+  keys = [c for c in mixture.columns if c in _CELL_AXES]
+  plain = mixture.groupby([*keys, "arm"], dropna=False)["mean"].first()
+  controlled = mixture.groupby([*keys, "arm"], dropna=False)["mean_cv"].first()
+  wide = pd.concat(
+    [
+      plain.unstack("arm"),
+      controlled.unstack("arm").add_suffix("_cv"),
+    ],
+    axis=1,
+  )
+  units = mixture.groupby(keys, dropna=False)["units"].max().rename("units")
+  return wide.join(units).reset_index()
+
+
+def _reported(
+  corrected: pd.DataFrame, raw: pd.DataFrame, by: Sequence[str]
+) -> pd.DataFrame:
+  """A corrected table, ``nan`` where too few replicates have a mass.
+
+  ``raw`` is the same table on every replicate; an entry is kept where at
+  least :data:`MIN_REPORTED_SHARE` of its replicates are corrected.
+  """
+  keys = _present(raw, by)
+  counts = raw[[*keys, "units"]].rename(columns={"units": "all_units"})
+  out = corrected.merge(counts, on=keys, how="right")
+  out["units"] = out["units"].fillna(0).astype(int)
+  shy = out["units"] < MIN_REPORTED_SHARE * out["all_units"]
+  out.loc[shy, ["mean", "se"]] = math.nan
+  return out
+
+
+#: The versions of a divergence: as scored, and on the density renormalized
+#: by the plain or the control-variate mass, with the :func:`mass_tables`
+#: table each is read from.
+_MASS_VERSIONS: tuple[tuple[str, str | None], ...] = (
+  ("raw", None),
+  ("plain", "corrected"),
+  ("cv", "corrected_cv"),
+)
+
+
+def _with_mass_columns(
+  table: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  by: Sequence[str],
+) -> pd.DataFrame:
+  """``table`` with each entry's divergence on its renormalized density.
+
+  ``cv_units``, ``cv_mean`` and ``cv_se``, by the control-variate mass:
+  the mean over the replicates where :func:`mass_tables`' ``corrected_cv``
+  has the arm, ``nan`` where they are fewer than
+  :data:`MIN_REPORTED_SHARE` of the entry's ``units``. An arm in
+  :data:`NORMALIZED` reads as its raw divergence on those replicates.
+  """
+  if "corrected_cv" not in masses:
+    return table
+  keys = _present(table, by)
+  corrected = describe(masses["corrected_cv"], keys)
+  part = _reported(corrected, table[[*keys, "units"]], keys)
+  part = part[[*keys, "units", "mean", "se"]].rename(
+    columns={c: f"cv_{c}" for c in ("units", "mean", "se")}
+  )
+  return table.merge(part, on=keys, how="left")
+
+
+def _withhold(table: pd.DataFrame, keys: Sequence[str]) -> pd.DataFrame:
+  """A table by ``version``, ``nan`` where a corrected entry is too thin.
+
+  ``all_units`` is the raw entry's ``units`` within the same ``keys``; a
+  corrected entry with fewer than :data:`MIN_REPORTED_SHARE` of them has
+  its ``mean`` and ``se`` withheld, as in every mass-corrected table.
+  """
+  columns = _present(table, keys)
+  raw = table[table["version"] == "raw"][[*columns, "units"]]
+  out = table.merge(
+    raw.rename(columns={"units": "all_units"}), on=columns, how="left"
+  )
+  shy = (out["version"] != "raw") & (
+    out["units"] < MIN_REPORTED_SHARE * out["all_units"]
+  )
+  out.loc[shy, ["mean", "se"]] = math.nan
+  return out
+
+
+def _chain_vine_versions(
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  by: Sequence[str],
+) -> dict[str, pd.DataFrame]:
+  """Chain less vine raw, and on the densities renormalized by each mass.
+
+  Each replicate's divergences are corrected before the difference is
+  taken and averaged, and only replicates whose two masses are estimable
+  enter a corrected entry.
+  """
+  raw = describe(_chain_minus_vine(scores), by, "diff")
+  out = {"raw": raw}
+  for name in ("corrected", "corrected_cv"):
+    if name in masses:
+      diff = describe(_chain_minus_vine(masses[name]), by, "diff")
+      out[name] = _reported(diff, raw, by)
+  return out
+
+
+def s1_tables(
+  collected: Collected,
+  *,
+  accept_refits: Collection[str] = (),
+  s2: Mapping[str, pd.DataFrame] | None = None,
+) -> dict[str, pd.DataFrame]:
+  """S1, the conditional i.i.d. study: Figure S1-a and Tables S1-b to S1-d.
+
+  Parameters
+  ----------
+  collected : Collected
+      S1's cells.
+  accept_refits : collection of str, default=()
+      Keys of cells whose refit-averaged vine failed its rebuild check and
+      is read all the same; every other such cell is left out of both
+      one-direction tables.
+  s2 : mapping of str to pandas.DataFrame, or None, default=None
+      S2's summary tables by name, for the control of Table S1-d: its
+      ``table_s2_constant`` and, for the check without the clipped points,
+      its ``table_s2_unclipped``. ``None`` writes no control.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``figure_s1a``: each arm's divergence by DGP, ``d``, ``n`` and backend,
+      with ``lo`` and ``hi`` at two standard errors -- every cell, so it is
+      also the supplement's full table, and the copula versions are its
+      ``copula_kl`` rows; where the cells hold pointwise tables, with
+      each arm's divergence on its density renormalized by the
+      control-variate mass beside it (``cv_units``, ``cv_mean``,
+      ``cv_se``), withheld as in the mass tables and raw for an arm in
+      :data:`NORMALIZED`.
+      ``table_s1b``: chain less vine, paired, by DGP,
+      ``d``, ``n`` and backend. ``table_s1c``: each arm less the reference
+      (:data:`REFERENCES`: the one-direction vine with TabPFN), paired, by
+      backend, decomposition and ``d``,
+      per DGP pooled over ``n`` and, as ``dgp = "all"``, pooled over DGPs
+      and ``n``. ``table_s1c_gain``: the gain over independence on the same
+      margins, pooled alike. ``s1_margin_kl``: the margins' divergence,
+      summed over the variables, by DGP, ``d``, ``n`` and backend, and as
+      ``dgp = "all"`` pooled over DGPs and ``n``. ``mass`` and
+      ``mass_units``: see :func:`mass_tables`; ``mass_reporting``: see
+      :func:`mass_reporting`; ``table_s1b_mass_corrected``
+      and ``table_s1b_mass_cv_corrected``: chain less vine after each
+      replicate's mixtures are renormalized by their plain or
+      control-variate mass. ``s1_copula_per_term``: the copula rows of
+      ``figure_s1a`` with the divergence per pair-copula edge,
+      ``d (d - 1) / 2`` of them, and per chain factor, ``d - 1``, for
+      every arm, and ``per_term``, the vine's per edge and the chain's per
+      factor. ``s1_high_d``: for ``d >= 10``, by DGP, ``d``, ``n``, backend
+      and metric, each arm's divergence beside independence's, and its
+      paired gain over independence on ``gain_units`` replicates, with
+      ``gain_lo`` and ``gain_hi`` at two standard errors over them.
+      Where the cells hold a one-direction vine (:data:`ONEDIR_SUFFIX`):
+      ``table_s1b_onedir``, chain less the one-direction vine (``arm``),
+      both normalized and read as scored, paired, by DGP, ``d``, ``n``,
+      backend and metric, with ``reps`` and ``complete``, whether they are
+      all of :data:`S1_REPS`; ``mean`` and ``se`` are withheld otherwise.
+      ``table_s1b_onedir_vine``: the one-direction vine less the averaged
+      vine, raw and with the averaged vine corrected by its
+      control-variate mass (``version`` ``raw`` or ``cv``), withheld as in
+      the mass tables; a cell holding a refit-averaged vine
+      (:data:`REFIT_SUFFIX`) is read against it, never against its stored
+      vine, ``rebuilt`` counting those units. A cell whose refit failed
+      its rebuild check, unless in ``accept_refits``, is left out of both
+      one-direction tables, with a warning, and counted in each as
+      ``refit_failed``. ``table_s1_onedir_cv`` and
+      ``table_s1_onedir_cv_pooled``: the corrected comparison by entry and
+      pooled by backend and ``d``, see :func:`onedir_cv_tables`.
+      Where the cells hold the constant copulas: ``table_s1d``, Table
+      S1-d, each constant copula less the chain, the one-direction vine
+      and the averaged vine (:func:`constant_table`); with ``s2``,
+      ``table_s1d_s2``, its difference from S2's at S2's ``d`` and ``n``
+      (:func:`s2_control`).
+      ``table_s1_unclipped``: every comparison above of the joint
+      divergence again, without each cell's test points that have a
+      fitted transform outside ``[CLIP_EPS, 1 - CLIP_EPS]``, the same
+      points for every arm (:func:`unclipped_scores`), its rows under
+      ``table``, the table they repeat. ``s1_clip_share``: the share of
+      those points, fitted and true, by ``d`` and margin backend
+      (:func:`clip_share`).
+  """
+  scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
+  if scores.empty:
+    return {}
+  arms = collected.tables.get("arms", pd.DataFrame())
+  failed = _failed_refits(arms, accept_refits)
+  scores = _with_vine_kind(scores, collected, failed)
+  out = {"figure_s1a": _with_bounds(describe(scores, _ARM_BY))}
+  masses = mass_tables(collected, scores)
+  if masses:
+    out["figure_s1a"] = _with_mass_columns(out["figure_s1a"], masses, _ARM_BY)
+    out["mass"] = masses["mass"]
+    out["mass_units"] = masses["mass_units"]
+    out["mass_side"] = masses["mass_side"]
+    out["mass_reporting"] = mass_reporting(masses["mass"])
+  out.update(_s1_comparisons(scores, masses, failed))
+  out.update(_unclipped("s1", collected, scores, masses, failed))
+  if s2 is not None and "table_s1d" in out:
+    out["table_s1d_s2"] = s2_control(
+      out["table_s1d"], s2.get("table_s2_constant", pd.DataFrame())
+    )
+    out["table_s1_unclipped"] = _with_unclipped_control(
+      out["table_s1_unclipped"], s2.get("table_s2_unclipped", pd.DataFrame())
+    )
+  out["s1_copula_per_term"] = _copula_per_term(out["figure_s1a"])
+  out["s1_high_d"] = _high_d(out["figure_s1a"], scores)
+  margin = _margin_kl(scores)
+  out["s1_margin_kl"] = pd.concat(
+    [
+      describe(margin, ("dgp", "d", "n", "backend")),
+      pool(margin, ("d", "backend"), "value").assign(dgp="all"),
+    ],
+    ignore_index=True,
+  )
+  return out
+
+
+def _s1_comparisons(
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  failed: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+  """S1's paired comparisons of ``scores``: see :func:`s1_tables`."""
+  out: dict[str, pd.DataFrame] = {}
+  by_s1b = ("dgp", "d", "n", "backend", "copula_backend", "metric")
+  out["table_s1b"] = describe(_chain_minus_vine(scores), by_s1b, "diff")
+  if masses:
+    versions = _chain_vine_versions(scores, masses, by_s1b)
+    out["table_s1b_mass_corrected"] = versions["corrected"]
+    out["table_s1b_mass_cv_corrected"] = versions["corrected_cv"]
+  if _onedir(scores["decomposition"]).any():
+    out["table_s1b_onedir"] = _s1b_onedir(scores, failed)
+    out["table_s1b_onedir_vine"] = _onedir_vine(scores, masses, failed)
+    out.update(onedir_cv_tables(scores, masses, failed))
+  versus = against(scores, REFERENCES["s1"], _pairing("pit_folds"))
+  out["table_s1c"] = _per_dgp_and_all(
+    versus, ("d", "backend", "arm", "metric"), "diff"
+  )
+  out["table_s1c_gain"] = _per_dgp_and_all(
+    _gain(scores), ("d", "backend", "arm", "metric"), "gain"
+  )
+  if _constant(scores["decomposition"]).any():
+    out["table_s1d"] = constant_table(scores, masses.get("corrected_cv"))
+  return out
+
+
+def _with_unclipped_control(
+  unclipped: pd.DataFrame, s2_unclipped: pd.DataFrame
+) -> pd.DataFrame:
+  """S1's check without the clipped points, with the control's rows.
+
+  The control (:func:`s2_control`) is computed again from both studies'
+  ``table_s1d`` and ``table_s2_constant`` rows of the check, its rows
+  under ``table = "table_s1d_s2"``.
+  """
+  if unclipped.empty or s2_unclipped.empty or "table" not in s2_unclipped:
+    return unclipped
+  s1 = unclipped[unclipped["table"] == "table_s1d"]
+  s2 = s2_unclipped[s2_unclipped["table"] == "table_s2_constant"]
+  control = s2_control(s1, s2)
+  if control.empty:
+    return unclipped
+  return pd.concat(
+    [unclipped, control.assign(table="table_s1d_s2")], ignore_index=True
+  )
+
+
+#: The conditional arms a constant copula is read against, by role
+#: (column ``versus``): the chain, the one-direction vine, and the averaged
+#: vine renormalized by its control-variate mass (``averaged_cv``), the one
+#: vine basis S1 and S2 share while S2 holds no one-direction vine.
+CONSTANT_VERSUS: tuple[str, ...] = ("chain", "onedir", "averaged_cv")
+
+#: The entries of the constant copulas' comparisons.
+_CONSTANT_BY: tuple[str, ...] = (
+  "dgp",
+  "d",
+  "n",
+  "backend",
+  "metric",
+  "arm",
+  "versus",
+  "versus_arm",
+)
+
+
+def _versus_mask(scores: pd.DataFrame, role: str) -> pd.Series:
+  """The rows of ``scores`` that play ``role`` (:data:`CONSTANT_VERSUS`)."""
+  if role == "chain":
+    column, wanted = "arm", "chain"
+  else:
+    column, wanted = "vine_kind", role.removesuffix("_cv")
+  plays = (scores[column] == wanted).to_numpy(dtype=bool)
+  return pd.Series(plays, index=scores.index)
+
+
+def _constant_pairs(
+  constant: pd.DataFrame, others: pd.DataFrame, role: str
+) -> pd.DataFrame:
+  """Each constant copula less the arm of its cell playing ``role``."""
+  keys = _present(
+    others, _pairing("backend", "pit_folds", "context_length", "native_levels")
+  )
+  other = others.loc[_versus_mask(others, role), [*keys, "arm", "value"]]
+  other = other.rename(columns={"arm": "versus_arm", "value": "reference"})
+  paired = constant.merge(other, on=keys, how="inner", validate="many_to_one")
+  paired["diff"] = paired["value"] - paired["reference"]
+  return paired.assign(versus=role)
+
+
+def constant_table(
+  scores: pd.DataFrame,
+  corrected_cv: pd.DataFrame | None = None,
+  versus: Sequence[str] = CONSTANT_VERSUS,
+) -> pd.DataFrame:
+  """Each constant copula less each conditional arm of its cell, paired.
+
+  Parameters
+  ----------
+  scores : pandas.DataFrame
+      :func:`full_scores` of the cells, with ``vine_kind``
+      (:func:`_with_vine_kind`).
+  corrected_cv : pandas.DataFrame or None, default=None
+      :func:`mass_tables`' ``corrected_cv``, the averaged vine's
+      divergence on its density renormalized by the control-variate mass,
+      for the role ``averaged_cv``; ``None`` leaves that role out.
+  versus : sequence of str, default=CONSTANT_VERSUS
+      The roles read, among :data:`CONSTANT_VERSUS`; a role no cell holds
+      has no row.
+
+  Returns
+  -------
+  pandas.DataFrame
+      By DGP, ``d``, ``n``, margin backend, metric, constant copula
+      (``arm``, such as ``constant-vine``), ``versus`` and the arm playing
+      it (``versus_arm``, such as ``vine-folds10-onedir``): ``units``,
+      ``mean`` and ``se`` of the constant copula's divergence less the
+      other arm's, paired within a replicate on the same margins, so that
+      a positive value says the conditional arm is the closer to the
+      truth; ``all_units``, the replicates holding both arms as scored,
+      and ``beyond_2se``, whether the mean is more than two of its
+      standard errors from zero. A constant copula is a density and is
+      read as scored; an ``averaged_cv`` entry is on the replicates whose
+      vine mass is estimable with its control, and withheld below
+      :data:`MIN_REPORTED_SHARE` of ``all_units``.
+  """
+  columns = [*_present(scores, _CONSTANT_BY), "units", "mean", "se"]
+  if scores.empty:
+    return pd.DataFrame(columns=[*columns, "all_units", "beyond_2se"])
+  constant = scores[_constant(scores["decomposition"]).to_numpy(dtype=bool)]
+  tables = []
+  for role in versus:
+    raw = describe(
+      _constant_pairs(constant, scores, role), _CONSTANT_BY, "diff"
+    )
+    if not role.endswith("_cv"):
+      tables.append(raw.assign(all_units=raw["units"]))
+      continue
+    if corrected_cv is None or corrected_cv.empty:
+      continue
+    if "vine_kind" not in corrected_cv.columns:
+      continue
+    table = describe(
+      _constant_pairs(constant, corrected_cv, role), _CONSTANT_BY, "diff"
+    )
+    keys = _present(raw, [c for c in _CONSTANT_BY if c != "versus_arm"])
+    reported = _reported(table, raw.drop(columns="versus_arm"), keys)
+    # An entry with no corrected replicate takes the arm's name from raw.
+    named = raw[[*keys, "versus_arm"]].rename(columns={"versus_arm": "named"})
+    reported = reported.merge(named, on=keys, how="left")
+    reported["versus_arm"] = reported["versus_arm"].fillna(reported["named"])
+    tables.append(reported.drop(columns="named"))
+  if not tables:
+    return pd.DataFrame(columns=[*columns, "all_units", "beyond_2se"])
+  table = pd.concat(tables, ignore_index=True)
+  # A withheld entry's blanks come back from the merge as objects.
+  for column in ("mean", "se", "units", "all_units"):
+    table[column] = pd.to_numeric(table[column], errors="coerce")
+  table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
+  return table
+
+
+#: S2's role each role of S1's constant comparisons is set against in the
+#: control: the same one. S2 holds no one-direction vine until its pass on
+#: it is read, so until then the vine is compared on the averaged vine
+#: renormalized by its control-variate mass alone.
+S2_CONTROL_VERSUS: Mapping[str, str] = MappingProxyType(
+  {role: role for role in CONSTANT_VERSUS}
+)
+
+
+def s2_control(s1: pd.DataFrame, s2: pd.DataFrame) -> pd.DataFrame:
+  """S1's constant-copula differences less S2's, at S2's ``d`` and ``n``.
+
+  S2's truths are S1's processes at a fixed covariate value, so where the
+  copula cannot depend on the covariates, S2's difference is what the
+  constant copula loses for other reasons; S1's exceeding it by more than
+  two standard errors is the plan's condition for putting S1's gain down
+  to the covariates. The two studies are not paired, so their errors
+  combine as independent.
+
+  Parameters
+  ----------
+  s1 : pandas.DataFrame
+      S1's :func:`constant_table`.
+  s2 : pandas.DataFrame
+      S2's :func:`constant_table`.
+
+  Returns
+  -------
+  pandas.DataFrame
+      By DGP, ``d``, ``n``, margin backend, metric, constant copula
+      (``arm``) and S1's role (``s1_versus``) set against S2's
+      (``s2_versus``, :data:`S2_CONTROL_VERSUS`): each study's
+      ``versus_arm``, ``units``, ``mean`` and ``se`` (prefixed ``s1_``
+      and ``s2_``), ``mean``, S1's less S2's, ``se``, the root of the sum
+      of their squared errors, and ``beyond_2se``.
+  """
+  on = ["dgp", "d", "n", "backend", "metric", "arm"]
+  stats = ["versus_arm", "units", "mean", "se"]
+  columns = [
+    *on,
+    "s1_versus",
+    "s2_versus",
+    *(f"s1_{c}" for c in stats),
+    *(f"s2_{c}" for c in stats),
+    "mean",
+    "se",
+    "beyond_2se",
+  ]
+  if s1.empty or s2.empty:
+    return pd.DataFrame(columns=columns)
+  left = s1[[*on, "versus", *stats]].rename(
+    columns={"versus": "s1_versus", **{c: f"s1_{c}" for c in stats}}
+  )
+  left["s2_versus"] = left["s1_versus"].map(S2_CONTROL_VERSUS)
+  right = s2[[*on, "versus", *stats]].rename(
+    columns={"versus": "s2_versus", **{c: f"s2_{c}" for c in stats}}
+  )
+  table = left.merge(right, on=[*on, "s2_versus"], how="inner")
+  # S2's table is read back from its CSV, where a withheld entry is blank.
+  for column in ("s1_mean", "s1_se", "s2_mean", "s2_se"):
+    table[column] = pd.to_numeric(table[column], errors="coerce")
+  table["mean"] = table["s1_mean"] - table["s2_mean"]
+  table["se"] = np.sqrt(table["s1_se"] ** 2 + table["s2_se"] ** 2)
+  table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
+  return cast("pd.DataFrame", table[columns].reset_index(drop=True))
+
+
+def unclipped_scores(
+  collected: Collected, scores: pd.DataFrame
+) -> pd.DataFrame:
+  """The joint divergences of ``scores`` without the clipped test points.
+
+  Parameters
+  ----------
+  collected : Collected
+      The cells, with their ``points`` and ``pointwise`` tables.
+  scores : pandas.DataFrame
+      :func:`full_scores` of the cells.
+
+  Returns
+  -------
+  pandas.DataFrame
+      The ``kl`` rows of ``scores`` whose cell has the transforms in its
+      ``points`` table, ``value`` over the test points with no fitted
+      transform outside ``[CLIP_EPS, 1 - CLIP_EPS]``
+      (:func:`~npcc.experiments.summary.collect.unclipped_divergences`),
+      the same points for every arm of a cell, with ``n_kept`` beside
+      ``n_test`` and ``se`` blank.
+  """
+  kept = unclipped_divergences(collected)
+  if kept.empty or scores.empty:
+    return pd.DataFrame(columns=[*scores.columns, "n_kept"])
+  on = ["cell", "decomposition", "copula_backend"]
+  joint = scores[scores["metric"] == "kl"].drop(columns="value")
+  out = joint.merge(
+    kept[[*on, "n_kept", "value"]], on=on, how="inner", validate="one_to_one"
+  )
+  out["se"] = math.nan
+  return cast("pd.DataFrame", out)
+
+
+def clip_share(
+  collected: Collected,
+  study: str,
+  eps: float = CLIP_EPS,
+  by: Sequence[str] = ("d", "backend"),
+) -> pd.DataFrame:
+  """The share of test points outside ``[eps, 1 - eps]``, fitted and true.
+
+  Parameters
+  ----------
+  collected : Collected
+      The cells of one study, with their ``points`` tables.
+  study : str
+      The study's name, written in the ``study`` column.
+  eps : float, default=CLIP_EPS
+      As in :func:`~npcc.experiments.summary.collect.clipped_points`.
+  by : sequence of str, default=("d", "backend")
+      The cell axes of an entry, those of the tables whose points the share
+      describes, so that each entry counts the cells of its own table
+      entry and no other; those the cells lack are left out.
+
+  Returns
+  -------
+  pandas.DataFrame
+      Per entry of ``by``: ``cells``, ``points``,
+      ``clipped_fitted`` and ``share_fitted``, at the margins'
+      transforms (the ``points`` tables' ``u_<j>``); ``true_cells``,
+      ``true_points``, ``clipped_true`` and ``share_true``, at the true
+      transforms, over the cells whose ``arms`` rows count them
+      (``clipped_true``, written by the constant copulas' pass at
+      ``CLIP_EPS``), blank without one.
+  """
+  cells = collected.tables.get("cells", pd.DataFrame())
+  axes = list(by) if cells.empty else _present(cells, by)
+  keys = ["study", *axes]
+  columns = [
+    *keys,
+    "cells",
+    "points",
+    "clipped_fitted",
+    "share_fitted",
+    "true_cells",
+    "true_points",
+    "clipped_true",
+    "share_true",
+  ]
+  counts = clipped_points(collected, eps)
+  if counts.empty or cells.empty:
+    return pd.DataFrame(columns=columns)
+  frame = counts.merge(
+    cells[["cell", *axes]].drop_duplicates("cell"),
+    on="cell",
+    how="inner",
+  )
+  arms = collected.tables.get("arms", pd.DataFrame())
+  true = pd.Series(math.nan, index=frame.index)
+  if "clipped_true" in arms.columns:
+    counted = arms.dropna(subset=["clipped_true"])
+    per_cell = counted.groupby("cell")["clipped_true"].max()
+    true = frame["cell"].map(per_cell).astype(float)
+  frame = frame.assign(
+    study=study,
+    clipped_true=true,
+    true_points=frame["n_test"].where(true.notna()),
+  )
+  table = cast(
+    "pd.DataFrame",
+    frame.groupby(keys, as_index=False, sort=True, dropna=False).agg(
+      cells=("cell", "size"),
+      points=("n_test", "sum"),
+      clipped_fitted=("clipped_fitted", "sum"),
+      true_cells=("clipped_true", "count"),
+      true_points=("true_points", "sum"),
+      clipped_true=("clipped_true", "sum"),
+    ),
+  )
+  table["share_fitted"] = table["clipped_fitted"] / table["points"]
+  known = table["true_cells"] > 0
+  table["share_true"] = (table["clipped_true"] / table["true_points"]).where(
+    known
+  )
+  table.loc[~known, ["true_points", "clipped_true"]] = math.nan
+  return cast("pd.DataFrame", table[columns])
+
+
+def _unclipped(
+  study: str,
+  collected: Collected,
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  failed: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+  """The sensitivity check without the clipped points, and the clip share.
+
+  ``table_<study>_unclipped`` holds every paired comparison of the joint
+  divergence that the study's main tables hold, computed again on
+  :func:`unclipped_scores`, its rows under ``table``, the main table they
+  repeat; a mass-corrected comparison keeps each density's mass, which
+  does not depend on the points scored. ``<study>_clip_share`` is
+  :func:`clip_share`. Both are empty without the transforms.
+  """
+  trimmed = unclipped_scores(collected, scores)
+  out = {f"{study}_clip_share": clip_share(collected, study)}
+  if trimmed.empty:
+    out[f"table_{study}_unclipped"] = pd.DataFrame(columns=["table"])
+    return out
+  units = masses.get("mass_units") if masses else None
+  corrected: Mapping[str, pd.DataFrame] = {}
+  if units is not None and not units.empty:
+    corrected = _corrections(trimmed, units)
+  if study == "s1":
+    tables = _s1_comparisons(trimmed, corrected, failed)
+  else:
+    tables = _s2_comparisons(trimmed, corrected)
+  frames = [
+    frame.assign(table=name)
+    for name, frame in tables.items()
+    if not frame.empty
+  ]
+  out[f"table_{study}_unclipped"] = (
+    pd.concat(frames, ignore_index=True)
+    if frames
+    else pd.DataFrame(columns=["table"])
+  )
+  return out
+
+
+#: What pairs two arms of one cell on one copula backend.
+_ARM_PAIRING: tuple[str, ...] = (
+  "backend",
+  "pit_folds",
+  "context_length",
+  "native_levels",
+  "copula_backend",
+)
+#: The entries of the one-direction tables.
+_ONEDIR_BY: tuple[str, ...] = (
+  "dgp",
+  "d",
+  "n",
+  "backend",
+  "copula_backend",
+  "arm",
+  "metric",
+)
+
+
+def _s1b_onedir(scores: pd.DataFrame, failed: pd.DataFrame) -> pd.DataFrame:
+  """Chain less the one-direction vine, shown only on every replicate.
+
+  Both are densities, so neither is corrected for mass. A cell in
+  ``failed`` (:func:`_failed_refits`) is left out, its one-direction vine
+  being of the failed rebuild. An entry whose replicates are not all of
+  :data:`S1_REPS` keeps its ``units`` and ``reps`` but withholds ``mean``
+  and ``se``, so a partial entry cannot read as the main comparison.
+  """
+  keys = _present(scores, _pairing(*_ARM_PAIRING))
+  chain = scores[scores["decomposition"] == "chain"]
+  onedir = scores[_onedir(scores["decomposition"])]
+  onedir = onedir[~onedir["cell"].isin(set(failed["cell"]))]
+  paired = onedir.merge(
+    chain[[*keys, "value"]].rename(columns={"value": "chain"}),
+    on=keys,
+    how="inner",
+  )
+  paired["diff"] = paired["chain"] - paired["value"]
+  table = describe(paired, _ONEDIR_BY, "diff")
+  if paired.empty:
+    return table.assign(reps="", complete=False)
+  groups = _present(paired, _ONEDIR_BY)
+  held = paired.groupby(groups, dropna=False)["rep"]
+  reps = pd.concat(
+    [
+      held.agg(lambda r: _rep_ranges(r.astype(int).tolist())).rename("reps"),
+      held.agg(lambda r: set(r.astype(int)) == set(S1_REPS)).rename("complete"),
+    ],
+    axis=1,
+  ).reset_index()
+  table = table.merge(reps, on=groups, how="left")
+  table.loc[~table["complete"].astype(bool), ["mean", "se"]] = math.nan
+  return _count_failed(table, scores, failed)
+
+
+def _count_failed(
+  table: pd.DataFrame, scores: pd.DataFrame, failed: pd.DataFrame
+) -> pd.DataFrame:
+  """``refit_failed``: each entry's cells left out for a failed refit."""
+  onedir = scores[_onedir(scores["decomposition"])]
+  lost = onedir[onedir["cell"].isin(set(failed["cell"]))]
+  table = table.assign(refit_failed=0)
+  if lost.empty:
+    return table
+  entries = _present(lost, _ONEDIR_BY)
+  counts = lost.groupby(entries, dropna=False).size().rename("lost")
+  table = table.merge(counts.reset_index(), on=entries, how="left")
+  table["refit_failed"] = table["lost"].fillna(0).astype(int)
+  return table.drop(columns="lost")
+
+
+def _failed_refits(
+  arms: pd.DataFrame, accepted: Collection[str] = ()
+) -> pd.DataFrame:
+  """The refit-averaged vines whose rebuild check failed, by cell.
+
+  A cell in ``accepted`` is read all the same and is not listed; each
+  failed refit left out is named in a warning, and an accepted key that
+  names no failed refit is warned about as a likely mistake.
+  """
+  columns = ["cell", "decomposition", "copula_backend"]
+  if arms.empty or "rebuild_check" not in arms.columns:
+    failed = pd.DataFrame(columns=columns)
+  else:
+    refit = arms["decomposition"].astype(str).str.endswith(REFIT_SUFFIX)
+    failed = arms[refit & (arms["rebuild_check"] == "fail")][columns]
+    failed = failed.drop_duplicates()
+  keys = set(failed["cell"].astype(str))
+  stray = sorted(set(accepted) - keys)
+  if stray:
+    logger.warning(
+      "S1: --accept-refit names %d cells with no failed refit: %s",
+      len(stray),
+      ", ".join(stray),
+    )
+  failed = failed[~failed["cell"].astype(str).isin(set(accepted))]
+  if not failed.empty:
+    logger.warning(
+      "S1: %d refit-averaged vines failed their rebuild check; their cells "
+      "are left out of both one-direction tables: %s",
+      len(failed),
+      ", ".join(sorted(failed["cell"].astype(str))),
+    )
+  return cast("pd.DataFrame", failed.reset_index(drop=True))
+
+
+def _onedir_vine_pairs(
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  failed: pd.DataFrame,
+) -> pd.DataFrame:
+  """Each replicate's one-direction vine less its averaged vine, as ``diff``.
+
+  The averaged vine is the cell's refit-averaged vine where it holds one,
+  so a rebuilt cell compares two vines of one rebuild, and the adopted vine
+  otherwise. A refit in ``failed`` (:func:`_failed_refits`) is left out,
+  its cell then having no pair, never read against the stored vine.
+  Corrected (``version = "cv"``), the averaged vine's divergence is on its
+  density renormalized by its control-variate mass (:func:`mass_tables`),
+  on the replicates where that mass is estimable, the one-direction vine's
+  as scored; ``version = "raw"`` reads both as scored.
+  """
+  cells = scores["cell"].drop_duplicates().to_numpy()
+  averaged = pd.Series("vine", index=cells, dtype=object)
+  refits = scores[
+    scores["decomposition"].astype(str).str.endswith(REFIT_SUFFIX)
+  ]
+  averaged.update(refits.groupby("cell")["decomposition"].first())
+  on = ["cell", "decomposition", "copula_backend"]
+  frames = []
+  for version, frame in (("raw", scores), ("cv", masses.get("corrected_cv"))):
+    if frame is None or frame.empty:
+      continue
+    marked = frame.merge(failed.assign(failed=True), on=on, how="left")
+    frame = frame[~marked["failed"].eq(True).to_numpy()]
+    keys = _present(frame, _pairing(*_ARM_PAIRING))
+    onedir = frame[_onedir(frame["decomposition"])]
+    vine = frame[
+      frame["decomposition"].astype(str) == frame["cell"].map(averaged)
+    ]
+    reference = vine[[*keys, "value", "decomposition"]].rename(
+      columns={"value": "reference", "decomposition": "averaged"}
+    )
+    paired = onedir.merge(reference, on=keys, how="inner")
+    paired["diff"] = paired["value"] - paired["reference"]
+    paired["rebuilt"] = (
+      paired["averaged"].astype(str).str.endswith(REFIT_SUFFIX)
+    )
+    frames.append(paired.assign(version=version))
+  if not frames:
+    return pd.DataFrame()
+  return cast("pd.DataFrame", pd.concat(frames, ignore_index=True))
+
+
+def _onedir_vine(
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  failed: pd.DataFrame,
+) -> pd.DataFrame:
+  """The one-direction vine less the averaged vine, raw and CV-corrected.
+
+  The pairs are :func:`_onedir_vine_pairs`'; a corrected entry is withheld
+  as in every mass-corrected table.
+  """
+  by = (*_ONEDIR_BY, "version")
+  paired = _onedir_vine_pairs(scores, masses, failed)
+  if paired.empty:
+    return pd.DataFrame(columns=[*by, "units", "mean", "se"])
+  table = describe(paired, by, "diff")
+  groups = _present(paired, by)
+  rebuilt = paired.groupby(groups, as_index=False, dropna=False)[
+    "rebuilt"
+  ].sum()
+  table = table.merge(rebuilt, on=groups, how="left")
+  table = _count_failed(table, scores, failed)
+  return _withhold(table, _ONEDIR_BY)
+
+
+#: The entries of the one-direction against corrected vine comparison,
+#: pooled over DGPs and ``n`` in ``table_s1_onedir_cv_pooled``.
+_ONEDIR_POOLED_BY: tuple[str, ...] = (
+  "backend",
+  "copula_backend",
+  "d",
+  "arm",
+  "metric",
+)
+
+
+def onedir_cv_tables(
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  failed: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+  """The one-direction vine less the mass-corrected averaged vine.
+
+  Each replicate's one-direction vine less its averaged vine renormalized
+  by the control-variate mass (:func:`_onedir_vine_pairs`, ``version =
+  "cv"``), paired within the replicate: positive where averaging the two
+  directions helps. An entry (DGP, ``d``, ``n``, backend) passes the mass
+  rule where at least :data:`MIN_REPORTED_SHARE` of its replicates have
+  the pair; only the replicates that have it count. The corrected KL is an
+  upper bound, which favors the one-direction vine.
+
+  Parameters
+  ----------
+  scores : pandas.DataFrame
+      :func:`full_scores` of S1's cells.
+  masses : mapping of str to pandas.DataFrame
+      :func:`mass_tables` of the same cells.
+  failed : pandas.DataFrame
+      :func:`_failed_refits`, whose cells are left out.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``table_s1_onedir_cv``: per entry and metric, ``units``, the
+      replicates that have the pair, ``all_units``, those with the raw
+      pair, ``passes``, the mass rule, and ``mean`` and ``se`` over the
+      ``units``, withheld where the rule fails. ``table_s1_onedir_cv_pooled``:
+      per backend, ``d`` and metric, one row per DGP with an entry that
+      passes -- in each replicate the mean over the values of ``n`` that
+      pass, then its ``mean`` and ``se`` over the replicates (``reps``),
+      ``ns`` naming those values -- and one with ``dgp = "all"``, the mean
+      over those DGPs with their errors combined as independent,
+      ``reps`` the fewest of theirs, ``dgps`` naming them and
+      ``dgps_left_out`` those with no entry that passes. ``metric = "kl"`` is the joint divergence and ``copula_kl``
+      the copula's at the true PITs. Both empty without a corrected pair.
+  """
+  pairs = _onedir_vine_pairs(scores, masses, failed)
+  if pairs.empty or not (pairs["version"] == "cv").any():
+    return {}
+  entry = _present(pairs, _ONEDIR_BY)
+  raw = describe(pairs[pairs["version"] == "raw"], entry, "diff")
+  cv = pairs[pairs["version"] == "cv"]
+  table = _reported(describe(cv, entry, "diff"), raw, entry)
+  table["passes"] = table["units"] >= MIN_REPORTED_SHARE * table["all_units"]
+  table["passes"] = table["passes"] & (table["units"] > 0)
+  passing = table.loc[table["passes"], entry]
+  kept = cv.merge(passing, on=entry, how="inner")
+  pooled_by = _present(pairs, _ONEDIR_POOLED_BY)
+  per_rep = cast(
+    "pd.DataFrame",
+    kept.groupby([*pooled_by, "dgp", "rep"], as_index=False, dropna=False)[
+      "diff"
+    ].mean(),
+  )
+  per_dgp = describe(per_rep, (*pooled_by, "dgp"), "diff").rename(
+    columns={"units": "reps"}
+  )
+  ns = (
+    passing.groupby([*pooled_by, "dgp"], dropna=False)["n"]
+    .agg(lambda n: ",".join(str(int(v)) for v in sorted(set(n))))
+    .rename("ns")
+    .reset_index()
+  )
+  per_dgp = per_dgp.merge(ns, on=[*pooled_by, "dgp"], how="left")
+  every = table[[*pooled_by, "dgp"]].drop_duplicates()
+  rows: list[dict[str, object]] = []
+  for key, group in every.groupby(pooled_by, dropna=False):
+    values = dict(zip(pooled_by, key, strict=True))
+    mask = np.ones(len(per_dgp), dtype=bool)
+    for column, value in values.items():
+      mask &= (per_dgp[column] == value).to_numpy()
+    held = per_dgp[mask]
+    used = sorted(str(g) for g in held["dgp"])
+    left_out = sorted(set(map(str, group["dgp"])) - set(used))
+    k = len(held)
+    rows.append(
+      {
+        **values,
+        "dgp": "all",
+        "reps": int(held["reps"].min()) if k else 0,
+        "mean": float(held["mean"].mean()) if k else math.nan,
+        "se": float(np.sqrt((held["se"] ** 2).sum()) / k) if k else math.nan,
+        "dgps": ",".join(used),
+        "dgps_left_out": ",".join(left_out),
+      }
+    )
+  pooled = pd.concat([per_dgp, pd.DataFrame(rows)], ignore_index=True)
+  return {
+    "table_s1_onedir_cv": table,
+    "table_s1_onedir_cv_pooled": pooled,
+  }
+
+
+def _copula_per_term(arms: pd.DataFrame) -> pd.DataFrame:
+  """The copula divergence per vine edge and per chain factor."""
+  out = arms[arms["metric"] == "copula_kl"].drop(columns=["lo", "hi"])
+  d = out["d"].astype(float)
+  edges = d * (d - 1.0) / 2.0
+  factors = d - 1.0
+  out = out.assign(
+    per_edge=out["mean"] / edges,
+    se_per_edge=out["se"] / edges,
+    per_factor=out["mean"] / factors,
+    se_per_factor=out["se"] / factors,
+  )
+  terms = np.select(
+    [out["decomposition"] == "vine", out["decomposition"] == "chain"],
+    [edges, factors],
+    default=np.nan,
+  )
+  out["per_term"] = out["mean"] / terms
+  return cast("pd.DataFrame", out.reset_index(drop=True))
+
+
+#: The smallest dimension of the high-dimensional view of S1.
+HIGH_D = 10
+
+
+def _high_d(arms: pd.DataFrame, scores: pd.DataFrame) -> pd.DataFrame:
+  """Each arm beside independence for ``d >= HIGH_D``, with its gain."""
+  cell = ["dgp", "d", "n", "backend", "metric"]
+  big = arms[arms["d"] >= HIGH_D]
+  indep = big[big["arm"] == INDEPENDENCE][[*cell, "mean"]].rename(
+    columns={"mean": "independence"}
+  )
+  rows = big[big["arm"] != INDEPENDENCE][[*cell, "arm", "units", "mean", "se"]]
+  gains = _gain(scores)
+  gains = gains[gains["d"] >= HIGH_D]
+  gain = describe(gains, (*cell, "arm"), "gain")
+  gain = gain[[*cell, "arm", "units", "mean", "se"]].rename(
+    columns={"units": "gain_units", "mean": "gain", "se": "gain_se"}
+  )
+  out = rows.merge(indep, on=cell, how="left").merge(
+    gain, on=[*cell, "arm"], how="left"
+  )
+  out["gain_lo"] = out["gain"] - 2.0 * out["gain_se"]
+  out["gain_hi"] = out["gain"] + 2.0 * out["gain_se"]
+  return cast(
+    "pd.DataFrame", out.sort_values([*cell, "arm"]).reset_index(drop=True)
+  )
+
+
+def _per_dgp_and_all(
+  frame: pd.DataFrame, by: Sequence[str], value: str
+) -> pd.DataFrame:
+  """Pool per DGP over ``n``, then over DGPs and ``n`` as ``dgp = "all"``."""
+  per_dgp = pool(frame, ("dgp", *by), value)
+  pooled = pool(frame, by, value).assign(dgp="all")
+  return pd.concat([per_dgp, pooled], ignore_index=True)
+
+
+def _mass_outputs(
+  masses: Mapping[str, pd.DataFrame], scores: pd.DataFrame, by: Sequence[str]
+) -> dict[str, pd.DataFrame]:
+  """The mass tables and the raw and mass-corrected chain less vine."""
+  if not masses:
+    return {}
+  versions = _chain_vine_versions(
+    scores, masses, (*by, "copula_backend", "metric")
+  )
+  return {
+    "mass": masses["mass"],
+    "mass_units": masses["mass_units"],
+    "mass_side": masses["mass_side"],
+    "mass_reporting": mass_reporting(masses["mass"]),
+    "chain_vine": versions["raw"],
+    "chain_vine_mass_corrected": versions["corrected"],
+    "chain_vine_mass_cv_corrected": versions["corrected_cv"],
+  }
+
+
+def s2_tables(collected: Collected) -> dict[str, pd.DataFrame]:
+  """S2, the unconditional study: Table S2.
+
+  Parameters
+  ----------
+  collected : Collected
+      S2's cells.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``table_s2``: each arm's divergence by DGP, ``n`` and margin backend,
+      with ``diff_mean`` and ``diff_se``, the arm less the constant TLL vine
+      (:data:`S2_REFERENCE`) fitted on the same backend's transforms,
+      paired; without it in the cells, the differences are blank. ``mass``, ``mass_units``,
+      ``chain_vine`` and ``chain_vine_mass_corrected``: as in S1.
+      ``table_s2_constant``: where the cells hold the constant copulas,
+      each less the chain, the CV-corrected averaged vine and, where the
+      cells hold it, the one-direction vine (:func:`constant_table`), the
+      control of S1's Table S1-d.
+      ``table_s2_unclipped`` and ``s2_clip_share``: as in S1, the
+      comparisons being ``table_s2``'s paired columns, the chain less
+      vine tables and ``table_s2_constant``.
+  """
+  scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
+  if scores.empty:
+    return {}
+  scores = _with_vine_kind(scores, collected)
+  by = ("dgp", "d", "n", "backend", "arm", "metric")
+  means = describe(scores, by)
+  masses = mass_tables(collected, scores)
+  comparisons = _s2_comparisons(scores, masses)
+  keys = _present(means, by)
+  out = {"table_s2": means.merge(comparisons["table_s2"], on=keys, how="left")}
+  if "table_s2_constant" in comparisons:
+    out["table_s2_constant"] = comparisons["table_s2_constant"]
+  out.update(_mass_outputs(masses, scores, ("dgp", "d", "n", "backend")))
+  out.update(_unclipped("s2", collected, scores, masses, pd.DataFrame()))
+  return out
+
+
+def _s2_comparisons(
+  scores: pd.DataFrame, masses: Mapping[str, pd.DataFrame]
+) -> dict[str, pd.DataFrame]:
+  """S2's paired comparisons of ``scores``: see :func:`s2_tables`.
+
+  ``table_s2`` holds only the paired columns, each arm less
+  :data:`S2_REFERENCE`;
+  ``chain_vine``, its corrected versions and ``table_s2_constant`` are as
+  in :func:`s2_tables`.
+  """
+  by = ("dgp", "d", "n", "backend", "arm", "metric")
+  versus = against(scores, S2_REFERENCE, _pairing("backend", "pit_folds"))
+  out = {
+    "table_s2": describe(versus, by, "diff").rename(
+      columns={"units": "pairs", "mean": "diff_mean", "se": "diff_se"}
+    )
+  }
+  versions = _chain_vine_versions(
+    scores, masses, ("dgp", "d", "n", "backend", "copula_backend", "metric")
+  )
+  out["chain_vine"] = versions["raw"]
+  for name, table in (
+    ("corrected", "chain_vine_mass_corrected"),
+    ("corrected_cv", "chain_vine_mass_cv_corrected"),
+  ):
+    if name in versions:
+      out[table] = versions[name]
+  if _constant(scores["decomposition"]).any():
+    out["table_s2_constant"] = constant_table(
+      scores, masses.get("corrected_cv")
+    )
+  return out
+
+
+def _points_margins(collected: Collected, keys: pd.Series) -> pd.DataFrame:
+  """Per-variable margin divergences and test-transform spreads, per cell.
+
+  They come from the ``points`` columns ``margin_logpdf_<j>``,
+  ``true_margin_logpdf_<j>`` and ``u_<j>``, which a cell computed before
+  they were stored does not have; such a cell contributes no row.
+  """
+  rows: list[dict[str, object]] = []
+  for key in keys:
+    points = read_table(collected.cell_dir(str(key)) / "points", collected.fmt)
+    j = 0
+    while f"margin_logpdf_{j}" in points.columns:
+      fitted = points[f"margin_logpdf_{j}"].to_numpy(dtype=float)
+      true = points.get(f"true_margin_logpdf_{j}")
+      u = points.get(f"u_{j}")
+      rows.append(
+        {
+          "cell": key,
+          "variable": j,
+          "margin_kl": math.nan
+          if true is None
+          else float(np.mean(true.to_numpy(dtype=float) - fitted)),
+          "test_pit_sd": math.nan
+          if u is None
+          else float(np.std(u.to_numpy(dtype=float), ddof=1)),
+        }
+      )
+      j += 1
+  return pd.DataFrame(rows)
+
+
+def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
+  """S3, forecasting: Tables S3-a, S3-b and S3b, and the A1 backend choice.
+
+  Parameters
+  ----------
+  collected : Collected
+      S3's cells, and S3b's for the quantile grid; the unit is the series.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``table_s3a``: each arm's divergence by ``d``, ``L`` and backend on
+      every native level, with ``gain_mean`` and ``gain_se`` over
+      independence and ``ref_mean`` and ``ref_se`` against the vine with
+      TimesFM at ``L = 730``, and, where the cells hold pointwise tables,
+      the divergence on the density renormalized by the control-variate
+      mass (``cv_units``, ``cv_mean``, ``cv_se``; raw for an arm in
+      :data:`NORMALIZED`, withheld as in the mass tables).
+      ``table_s3a_chain_vine``: chain less vine.
+      ``table_s3b_margins``: the margins' summed divergence per backend,
+      ``d`` and ``L``; with ``variable``, per variable where the cells
+      stored it, and the spread of the training and test transforms.
+      ``table_s3b_grid``: each subset of the native levels' divergence
+      less that of every native level, paired, by backend, decomposition,
+      ``d`` and ``L``; the native levels themselves have no row. ``table_s3_split``: each arm's joint divergence split, by
+      ``d``, ``L``, native levels and backend (S3 and S3b alike), into the
+      margins' (``margin_kl``, summed, and ``margin_kl_<j>`` per variable
+      where the cells stored it) and the copula's at the fitted transforms
+      (``copula_kl_fitted``, joint less margins), beside the copula's at the
+      true transforms (``copula_kl_true``); each with its ``_se``.
+      ``margin_kl_vars`` is the per-variable sum, equal to ``margin_kl``.
+      ``table_s3_split_units``: the same per series.
+      ``table_s3a_recal``: at each ``d`` whose cells all hold the
+      recalibrated independence copula, its divergence and the paired
+      ``chain - recal``, ``vine - recal`` and ``recal - independence`` by
+      ``L`` and backend, as ``quantity``; a ``d`` where only some cells hold
+      it is left out, with a warning;
+      ``table_s3a_recal_pooled``: the same with each series averaging its
+      ``L``, over the series that have every one.
+      ``table_s3a_constant``: by ``d``, ``L``, backend, metric and
+      ``quantity``, the chain less the one-direction vine (read with
+      ``--arm vine-onedir``) and each constant copula, on the fitted and
+      on the recalibrated transforms, less the chain and less the
+      one-direction vine, paired within a series, with ``beyond_2se``;
+      ``table_s3a_constant_pooled``: the same with each series averaging
+      its ``L``, over the series that have every one.
+      ``table_s3a_backends``: TimesFM less each other backend (column
+      ``backend``; ``reference`` names TimesFM), paired within a series,
+      by ``d``, ``L``, metric and ``quantity``: each arm's divergence
+      (``chain``, ``vine``, ``vine-onedir``, ``recal``, ``independence``
+      and the constant copulas), each gain over recal and each
+      comparison of ``table_s3a_constant``; ``kl`` reads at the fitted transforms, ``copula_kl`` at the
+      true ones. ``table_s3a_backends_pooled``: the same with each series
+      averaging its two ``L``.
+      ``table_s3a_vine_mass``: the vine against each other arm, raw and
+      on its renormalized density (``version`` ``raw`` or ``cv``, and
+      ``plain`` for ``chain - vine``, both arms corrected), by ``d``,
+      ``L``, backend and metric: ``vine``, ``vine - recal`` (at the ``d``
+      the recal tables keep), ``chain - vine`` and
+      ``independence - vine``, the vine's gain over independence, paired
+      within a series; a corrected entry is on the series whose masses are
+      estimable (:func:`mass_tables`), ``all_units`` the raw entry's, and
+      withheld below :data:`MIN_REPORTED_SHARE` of them.
+      ``table_s3a_vine_mass_pooled``: the same with each series averaging
+      its ``L``, over the series that have every one.
+      ``table_s3_length``: the longest ``L`` less the shortest
+      (``long_length``, ``short_length``), paired within a series, by
+      ``d``, backend and ``quantity``: the joint divergence of each arm,
+      the vine's also in each corrected ``version``, and the margins'
+      summed divergence (``margins``); ``negative`` counts the series whose
+      difference is below zero.
+      ``a1_backend``: see :func:`a1_backend_choice`. ``mass``,
+      ``mass_units``, ``chain_vine`` and ``chain_vine_mass_corrected``: as
+      in S1.
+  """
+  scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
+  if scores.empty:
+    return {}
+  scores = _with_vine_kind(scores, collected)
+  by = ("d", "context_length", "native_levels", "backend", "arm", "metric")
+  native = scores[scores["native_levels"] == "native"]
+  if not native["vine_kind"].eq("onedir").any():
+    logger.warning(
+      "S3: no cell holds the one-direction vine (--arm vine-onedir), the "
+      "reference; table_s3a's ref_* columns are blank"
+    )
+  means = describe(native, by)
+  masses = mass_tables(collected, native)
+  comparisons = _s3_comparisons(native, scores, masses)
+  keys = _present(means, by)
+  table = means.merge(comparisons.pop("table_s3a"), on=keys, how="left")
+  out = {"table_s3a": _with_mass_columns(table, masses, by)}
+  out.update(_mass_outputs(masses, native, _S3_BY))
+  out.update(comparisons)
+  out["table_s3b_margins"] = _s3_margins(collected, native)
+  split = _split_units(collected, scores)
+  out["table_s3_split_units"] = split
+  out["table_s3_split"] = _describe_split(split)
+  out["a1_backend"] = a1_backend_choice(collected, native)
+  out.update(_s3_unclipped(collected, scores, masses))
+  return out
+
+
+#: The entries of S3's per-cell comparisons, besides the arm and metric.
+_S3_BY: tuple[str, ...] = ("d", "context_length", "native_levels", "backend")
+
+
+def _s3_comparisons(
+  native: pd.DataFrame,
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+) -> dict[str, pd.DataFrame]:
+  """S3's paired comparisons: see :func:`s3_tables`.
+
+  ``native`` holds the scores on every native level, ``scores`` those of
+  every set of levels (for the quantile grid), and ``masses`` is
+  :func:`mass_tables`' output or, in the check without the clipped points,
+  its corrections of the points kept. ``table_s3a`` holds only its paired
+  columns, the gain over independence and the difference from the
+  reference.
+  """
+  by = (*_S3_BY, "arm", "metric")
+  gain = describe(_gain(native), by, "gain").rename(
+    columns={"units": "gain_units", "mean": "gain_mean", "se": "gain_se"}
+  )
+  versus = against(native, REFERENCES["s3"], _pairing())
+  ref = describe(versus, by, "diff").rename(
+    columns={"units": "ref_units", "mean": "ref_mean", "se": "ref_se"}
+  )
+  keys = _present(gain, by)
+  out = {"table_s3a": gain.merge(ref, on=keys, how="outer")}
+  out["table_s3a_chain_vine"] = describe(
+    _chain_minus_vine(native), (*_S3_BY, "metric"), "diff"
+  )
+  versions = _chain_vine_versions(
+    native, masses, (*_S3_BY, "copula_backend", "metric")
+  )
+  out["chain_vine"] = versions["raw"]
+  for name, table in (
+    ("corrected", "chain_vine_mass_corrected"),
+    ("corrected_cv", "chain_vine_mass_cv_corrected"),
+  ):
+    if name in versions:
+      out[table] = versions[name]
+  grid = against(
+    scores[scores["decomposition"] != INDEPENDENCE],
+    {"native_levels": "native"},
+    _pairing("backend", "context_length", "decomposition", "copula_backend"),
+  )
+  grid = grid[grid["native_levels"] != "native"]
+  out["table_s3b_grid"] = describe(
+    grid,
+    ("d", "context_length", "backend", "native_levels", "arm", "metric"),
+    "diff",
+  )
+  kept = _recal_dims(native)
+  units = _s3_units(native, kept)
+  out.update(_s3_recal(units))
+  out.update(_s3_constant(units))
+  out.update(_s3_backends(units))
+  out.update(_s3_vine_mass(_s3_mass_units(native, masses, kept)))
+  out["table_s3_length"] = _s3_length(native, masses)
+  return out
+
+
+def _s3_unclipped(
+  collected: Collected,
+  scores: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+) -> dict[str, pd.DataFrame]:
+  """S3's check without the clipped points, and the clip share.
+
+  As :func:`_unclipped`: ``table_s3_unclipped`` holds every comparison of
+  :func:`_s3_comparisons` of the joint divergence again on
+  :func:`unclipped_scores`, its rows under ``table``; ``s3_clip_share``
+  is :func:`clip_share` by the entries of the tables, :data:`_S3_BY`, so
+  that S3b's cells, told apart by their native levels, have rows of their
+  own.
+  """
+  out = {"s3_clip_share": clip_share(collected, "s3", by=_S3_BY)}
+  trimmed = unclipped_scores(collected, scores)
+  if trimmed.empty:
+    out["table_s3_unclipped"] = pd.DataFrame(columns=["table"])
+    return out
+  units = masses.get("mass_units") if masses else None
+  corrected: Mapping[str, pd.DataFrame] = {}
+  if units is not None and not units.empty:
+    corrected = _corrections(trimmed, units)
+  native = trimmed[trimmed["native_levels"] == "native"]
+  tables = _s3_comparisons(native, trimmed, corrected)
+  frames = [
+    frame.assign(table=name)
+    for name, frame in tables.items()
+    if not frame.empty
+  ]
+  out["table_s3_unclipped"] = (
+    pd.concat(frames, ignore_index=True)
+    if frames
+    else pd.DataFrame(columns=["table"])
+  )
+  return out
+
+
+#: The quantities of the recal tables: the arm, then each paired difference
+#: as ``(name, minuend, subtrahend)``.
+_RECAL = "recal"
+_RECAL_PAIRS: tuple[tuple[str, str, str], ...] = (
+  ("chain - recal", "chain", _RECAL),
+  ("vine - recal", "vine", _RECAL),
+  ("recal - independence", _RECAL, INDEPENDENCE),
+)
+#: The quantities read only where every cell of a ``d`` holds recal.
+_RECAL_QUANTITIES: tuple[str, ...] = (
+  _RECAL,
+  *(name for name, _, _ in _RECAL_PAIRS),
+)
+
+
+def _recal_dims(native: pd.DataFrame) -> list[object]:
+  """The ``d`` whose cells all hold recal; a warning for each partial one.
+
+  Where only some cells of a ``d`` hold recal, its entries and the gains
+  over it would be read off fewer series than the other arms' at the same
+  ``d``, so that ``d`` is left out, with a warning naming how many cells
+  hold it.
+  """
+  holding = native.groupby("d")["cell"].nunique()
+  with_recal = native[native["arm"] == _RECAL].groupby("d")["cell"].nunique()
+  kept: list[object] = []
+  for d, cells in holding.items():
+    held = int(with_recal.get(d, 0))
+    if held == cells:
+      kept.append(d)
+    elif held:
+      logger.warning(
+        "S3 at d = %s: recal is left out of the recal tables; %d of its %d "
+        "cells hold it",
+        d,
+        held,
+        cells,
+      )
+  return kept
+
+
+#: S3's one-direction vine, read with ``--arm vine-onedir``.
+_S3_ONEDIR = f"vine{ONEDIR_SUFFIX}"
+#: S3's constant copulas: on the fitted transforms, and on the recalibrated
+#: ones (``constant-recal-*``), whose density is recal's times ``c(V)``.
+_S3_CONSTANTS: tuple[str, ...] = (
+  "constant-vine",
+  "constant-gaussian",
+  "constant-tll-vine",
+  "constant-recal-vine",
+  "constant-recal-gaussian",
+)
+#: The arms whose divergences S3's per-series quantities hold.
+_S3_ARMS: tuple[str, ...] = (
+  "chain",
+  "vine",
+  _S3_ONEDIR,
+  _RECAL,
+  INDEPENDENCE,
+  *_S3_CONSTANTS,
+)
+#: S3's paired comparisons of the chain with the one-direction vine and of
+#: each constant copula with both, as ``(name, minuend, subtrahend)``: a
+#: constant copula less a conditional arm is positive where the conditional
+#: arm is the closer to the truth. On the recalibrated transforms it is
+#: what varying dependence adds once the margins are repaired.
+_S3_PAIRS: tuple[tuple[str, str, str], ...] = (
+  (f"chain - {_S3_ONEDIR}", "chain", _S3_ONEDIR),
+  *(
+    (f"{constant} - {arm}", constant, arm)
+    for constant in _S3_CONSTANTS
+    for arm in ("chain", _S3_ONEDIR)
+  ),
+)
+
+
+def _s3_units(native: pd.DataFrame, kept: Collection[object]) -> pd.DataFrame:
+  """Each series' arms and paired differences, one row per quantity.
+
+  One row per series, backend, ``L``, metric and ``quantity``: the arms'
+  divergences (:data:`_S3_ARMS`), then each paired difference of
+  :data:`_RECAL_PAIRS` and :data:`_S3_PAIRS` whose two arms the series
+  holds. Recal and the gains over it are kept only at the ``d`` in
+  ``kept``.
+  """
+  frame = native[native["arm"].isin(_S3_ARMS)]
+  if frame.empty:
+    return pd.DataFrame()
+  wide, keys = _series_wide(frame)
+  for name, minuend, subtrahend in (*_RECAL_PAIRS, *_S3_PAIRS):
+    wide[name] = (
+      wide[minuend] - wide[subtrahend]
+      if {minuend, subtrahend} <= set(wide.columns)
+      else np.nan
+    )
+  quantities = [
+    *(arm for arm in _S3_ARMS if arm in wide.columns),
+    *(name for name, _, _ in (*_RECAL_PAIRS, *_S3_PAIRS)),
+  ]
+  long = wide.melt(
+    id_vars=keys, value_vars=quantities, var_name="quantity"
+  ).dropna(subset=["value"])
+  recal = long["quantity"].isin(_RECAL_QUANTITIES)
+  return cast("pd.DataFrame", long[~recal | long["d"].isin(kept)])
+
+
+def _s3_constant(units: pd.DataFrame) -> dict[str, pd.DataFrame]:
+  """The quantities of :data:`_S3_PAIRS`, by ``L`` and pooled over it."""
+  names = [name for name, _, _ in _S3_PAIRS]
+  long = units[units["quantity"].isin(names)] if not units.empty else units
+  if long.empty:
+    return {}
+  by = ("d", "context_length", "native_levels", "backend", "metric", "quantity")
+  pooled = _pool_lengths(long, ("backend", "quantity"))
+  pooled_by = [b for b in by if b != "context_length"]
+  out = {
+    "table_s3a_constant": describe(long, by),
+    "table_s3a_constant_pooled": describe(pooled, pooled_by),
+  }
+  for table in out.values():
+    table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
+  return out
+
+
+def _pool_lengths(long: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
+  """Each series averaged over its ``L``, kept only with every one.
+
+  A series enters with every ``L`` the frame holds, so that each pooled
+  entry weighs the lengths alike; ``by`` names the columns that, with the
+  series, identify an entry.
+  """
+  series = [
+    k
+    for k in _present(long, (*_UNIT, "metric", "pit_folds", "native_levels"))
+    if k not in by
+  ]
+  groups = [*series, *_present(long, by)]
+  lengths = long.groupby(groups, dropna=False)["context_length"].transform(
+    "nunique"
+  )
+  complete = long[lengths == long["context_length"].nunique()]
+  return cast(
+    "pd.DataFrame",
+    complete.groupby(groups, as_index=False, dropna=False)["value"].mean(),
+  )
+
+
+def _series_wide(frame: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+  """One row per series, backend, ``L`` and metric; a column per arm."""
+  unit = _pairing("backend", "pit_folds", "context_length", "native_levels")
+  keys = _present(frame, unit)
+  wide = (
+    frame.groupby([*keys, "arm"], dropna=False)["value"]
+    .mean()
+    .unstack("arm")
+    .reset_index()
+  )
+  return cast("pd.DataFrame", wide), keys
+
+
+#: The vine's quantities read raw and renormalized, as ``(name, minuend,
+#: subtrahend)``; the subtrahend ``None`` reads the arm itself.
+_VINE_QUANTITIES: tuple[tuple[str, str, str | None], ...] = (
+  ("vine", "vine", None),
+  ("vine - recal", "vine", _RECAL),
+  ("chain - vine", "chain", "vine"),
+  ("independence - vine", INDEPENDENCE, "vine"),
+)
+
+
+def _s3_mass_units(
+  native: pd.DataFrame,
+  masses: Mapping[str, pd.DataFrame],
+  kept: Collection[object],
+) -> pd.DataFrame:
+  """Each series' vine quantities in every version, one row per quantity.
+
+  A corrected version reads the arms of :func:`mass_tables`' table, so a
+  series whose vine mass is not estimable has no corrected row; ``cv``
+  gives every quantity, ``plain`` only ``chain - vine``, where both arms'
+  plain masses share their sampling error. ``vine - recal`` is kept only
+  at the ``d`` in ``kept``.
+  """
+  frames: list[pd.DataFrame] = []
+  for version, name in _MASS_VERSIONS:
+    frame = native if name is None else masses.get(name)
+    if frame is None:
+      continue
+    frame = frame[frame["arm"].isin(_S3_ARMS)]
+    if frame.empty or "vine" not in set(frame["arm"]):
+      continue
+    wide, keys = _series_wide(frame)
+    names = []
+    for quantity, minuend, subtrahend in _VINE_QUANTITIES:
+      if minuend not in wide or (
+        subtrahend is not None and subtrahend not in wide
+      ):
+        continue
+      if version == "plain" and quantity != "chain - vine":
+        continue
+      base = 0.0 if subtrahend is None else wide[subtrahend]
+      wide[quantity] = wide[minuend] - base
+      names.append(quantity)
+    long = wide.melt(id_vars=keys, value_vars=names, var_name="quantity")
+    frames.append(long.dropna(subset=["value"]).assign(version=version))
+  if not frames:
+    return pd.DataFrame()
+  long = pd.concat(frames, ignore_index=True)
+  recal = long["quantity"] == "vine - recal"
+  return cast("pd.DataFrame", long[~recal | long["d"].isin(kept)])
+
+
+def _s3_vine_mass(units: pd.DataFrame) -> dict[str, pd.DataFrame]:
+  """The vine's quantities raw and renormalized, by ``L`` and pooled."""
+  if units.empty:
+    return {}
+  by = ("d", "context_length", "native_levels", "backend", "metric", "quantity")
+  pooled_by = [b for b in by if b != "context_length"]
+  pooled = _pool_lengths(units, ("backend", "quantity", "version"))
+  return {
+    "table_s3a_vine_mass": _withhold(describe(units, (*by, "version")), by),
+    "table_s3a_vine_mass_pooled": _withhold(
+      describe(pooled, (*pooled_by, "version")), pooled_by
+    ),
+  }
+
+
+def _s3_length(
+  native: pd.DataFrame, masses: Mapping[str, pd.DataFrame]
+) -> pd.DataFrame:
+  """The longest context length less the shortest, paired by series.
+
+  Every arm's joint divergence, the vine's also on its renormalized
+  density, and the margins' summed divergence (:func:`_margin_kl`), each
+  differenced within one series, backend and set of native levels.
+  """
+  frames: list[pd.DataFrame] = []
+  for version, name in _MASS_VERSIONS:
+    frame = native if name is None else masses.get(name)
+    if frame is None:
+      continue
+    arms = _S3_ARMS if name is None else ("vine",)
+    frame = frame[frame["arm"].isin(arms) & (frame["metric"] == "kl")]
+    frames.append(frame.assign(quantity=frame["arm"], version=version))
+  margins = _margin_kl(native)
+  if not margins.empty:
+    frames.append(
+      margins.assign(quantity="margins", version="raw", metric="kl")
+    )
+  long = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+  by = ("d", "native_levels", "backend", "metric", "quantity")
+  if long.empty or long["context_length"].nunique() < 2:
+    return pd.DataFrame(columns=[*by, "version", "units", "mean", "se"])
+  lengths = sorted(long["context_length"].unique())
+  short, longest = lengths[0], lengths[-1]
+  # Each cell is read at its full test design (full_scores), so n_test is
+  # no key: a series pairs its two cells whatever size each recorded.
+  keys = _present(
+    long, (*_UNIT, "metric", "backend", "pit_folds", "native_levels")
+  )
+  wide = (
+    long.groupby(
+      [*keys, "quantity", "version", "context_length"], dropna=False
+    )["value"]
+    .mean()
+    .unstack("context_length")
+  )
+  diff = (wide[longest] - wide[short]).dropna().rename("value").reset_index()
+  table = describe(diff, (*by, "version"))
+  groups = _present(diff, (*by, "version"))
+  negative = (
+    diff.assign(negative=diff["value"] < 0)
+    .groupby(groups, as_index=False, dropna=False)["negative"]
+    .sum()
+  )
+  table = table.merge(negative, on=groups, how="left")
+  table = _withhold(table, by)
+  return table.assign(long_length=longest, short_length=short)
+
+
+def _s3_recal(units: pd.DataFrame) -> dict[str, pd.DataFrame]:
+  """Tables S3-a's recal rows: the arm and the gains over it, by L and pooled.
+
+  Each series' four arms are paired within one backend, ``L`` and metric:
+  the chain and the vine on the backend's own transforms, the recalibrated
+  independence copula and the independence copula. Pooled, a series
+  averages its values over the ``L`` it has, and enters only with every
+  ``L`` the table holds, so that each pooled entry weighs the lengths
+  alike. Only the ``d`` whose cells all hold recal enter
+  (:func:`_recal_dims`).
+  """
+  if units.empty:
+    return {}
+  long = units[units["quantity"].isin(_RECAL_QUANTITIES)]
+  if long.empty:
+    return {}
+  by = ("d", "context_length", "native_levels", "backend", "metric", "quantity")
+  pooled = _pool_lengths(long, ("backend", "quantity"))
+  pooled_by = [b for b in by if b != "context_length"]
+  return {
+    "table_s3a_recal": describe(long, by),
+    "table_s3a_recal_pooled": describe(pooled, pooled_by),
+  }
+
+
+def _s3_backends(units: pd.DataFrame) -> dict[str, pd.DataFrame]:
+  """The reference backend less each other backend, paired by series.
+
+  Every quantity of :func:`_s3_units` -- each arm's divergence and each
+  gain over recal, joint (``kl``, at the fitted transforms) and copula
+  (``copula_kl``, at the true ones) -- is differenced between S3's
+  reference backend, TimesFM, and each other backend within one series,
+  ``L`` and metric, so that the series' level, shared by the backends,
+  drops out of the error. Pooled, a series averages its two ``L`` first.
+  """
+  reference = str(REFERENCES["s3"]["backend"])
+  if units.empty or reference not in set(units["backend"]):
+    return {}
+  frames = {}
+  for name, frame in (
+    ("table_s3a_backends", units),
+    (
+      "table_s3a_backends_pooled",
+      _pool_lengths(units, ("backend", "quantity")),
+    ),
+  ):
+    keys = _present(
+      frame,
+      (*_UNIT, "pit_folds", "context_length", "native_levels", "metric"),
+    )
+    keys.append("quantity")
+    wide = frame.pivot_table(
+      index=keys, columns="backend", values="value", aggfunc="first"
+    )
+    rows = []
+    for backend in wide.columns:
+      if backend == reference:
+        continue
+      diff = (wide[reference] - wide[backend]).dropna().rename("value")
+      rows.append(diff.reset_index().assign(backend=backend))
+    if not rows:
+      continue
+    diffs = pd.concat(rows, ignore_index=True)
+    by = _present(
+      diffs,
+      ("d", "context_length", "native_levels", "backend", "metric", "quantity"),
+    )
+    frames[name] = describe(diffs, by).assign(reference=reference)
+  return frames
+
+
+def _s3_margins(collected: Collected, native: pd.DataFrame) -> pd.DataFrame:
+  """Table S3-b: summed and per-variable margin divergences, PIT spreads."""
+  by = ("d", "context_length", "backend")
+  summed = describe(_margin_kl(native), by).assign(variable="sum")
+  frames: list[pd.DataFrame] = [summed]
+  cells = collected.tables.get("cells", pd.DataFrame())
+  keys = (
+    cells.loc[cells["native_levels"] == "native", "cell"]
+    if not cells.empty
+    else pd.Series(dtype=str)
+  )
+  per_variable = _points_margins(collected, keys)
+  if not per_variable.empty:
+    axes = cells[[*_present(cells, ("cell", *_CELL_AXES)), "rep"]]
+    per_variable = per_variable.merge(axes, on="cell")
+    for column in ("margin_kl", "test_pit_sd"):
+      part = describe(per_variable, (*by, "variable"), column)
+      frames.append(part.assign(quantity=column))
+  pits = collected.tables.get("pits", pd.DataFrame())
+  if not pits.empty and "native_levels" in pits.columns:
+    pits = pits[pits["native_levels"] == "native"]
+    frames.append(
+      describe(pits, (*by, "variable"), "sd").assign(quantity="pit_sd")
+    )
+  frames[0] = frames[0].assign(quantity="margin_kl")
+  return pd.concat(frames, ignore_index=True)
+
+
+#: The quantities of the S3 split of a joint divergence, in table order.
+_SPLIT = ("joint_kl", "margin_kl", "copula_kl_fitted", "copula_kl_true")
+
+
+def _split_units(collected: Collected, scores: pd.DataFrame) -> pd.DataFrame:
+  """Each arm's joint divergence split into margins and copula, per unit.
+
+  Every arm of a cell shares its margins, whose divergence is the
+  independence arm's joint less copula divergence; the rest of an arm's
+  joint divergence is its copula's at the fitted transforms, and may be
+  negative. The copula's divergence at the true transforms is reported
+  beside it.
+  """
+  if scores.empty:
+    return pd.DataFrame()
+  keys = _present(scores, ("cell", *_CELL_AXES, "rep"))
+  wide = (
+    scores.groupby([*keys, "arm", "metric"], dropna=False)["value"]
+    .mean()
+    .unstack("metric")
+    .reset_index()
+  )
+  if "kl" not in wide or "copula_kl" not in wide:
+    return pd.DataFrame()
+  margins = _margin_kl(scores).rename(columns={"value": "margin_kl"})
+  wide = wide.merge(margins[[*keys, "margin_kl"]], on=keys, how="left")
+  wide = wide.rename(columns={"kl": "joint_kl", "copula_kl": "copula_kl_true"})
+  wide["copula_kl_fitted"] = wide["joint_kl"] - wide["margin_kl"]
+  per_variable = _points_margins(collected, wide["cell"].drop_duplicates())
+  if not per_variable.empty:
+    by_variable = (
+      per_variable.set_index(["cell", "variable"])["margin_kl"]
+      .unstack("variable")
+      .rename(columns=lambda j: f"margin_kl_{j}")
+    )
+    wide = wide.merge(by_variable, left_on="cell", right_index=True, how="left")
+    columns = list(by_variable.columns)
+    wide["margin_kl_vars"] = wide[columns].sum(axis=1, min_count=1)
+  return cast("pd.DataFrame", wide)
+
+
+def _describe_split(units: pd.DataFrame) -> pd.DataFrame:
+  """Mean and error over series of every quantity of the split."""
+  if units.empty:
+    return pd.DataFrame()
+  by = _present(
+    units, ("d", "context_length", "native_levels", "backend", "arm")
+  )
+  values = [
+    *_SPLIT,
+    *sorted(c for c in units.columns if c.startswith("margin_kl_")),
+  ]
+  out = cast(
+    "pd.DataFrame",
+    units.groupby(by, as_index=False, dropna=False).size(),
+  ).rename(columns={"size": "units"})
+  for value in values:
+    part = describe(units, by, value)[[*by, "mean", "se"]]
+    part = part.rename(columns={"mean": value, "se": f"{value}_se"})
+    out = out.merge(part, on=by, how="left")
+  return out
+
+
+#: The backends, context lengths and series A1's backend rule is taken over.
+A1_RULE_BACKENDS: tuple[str, ...] = ("timesfm", "timestral", "tsicl")
+A1_RULE_LENGTHS: tuple[int, ...] = (365, 730)
+A1_RULE_REPS: tuple[int, ...] = tuple(range(3, 13))
+#: The dimension of A1, the only one the rule reads.
+A1_RULE_D = 3
+#: The card whose whole-cell wall times order the backends by speed: the one
+#: A1 runs on.
+A1_RULE_DEVICE = "NVIDIA GeForce RTX 3080"
+
+
+def a1_backend_choice(
+  collected: Collected, native: pd.DataFrame
+) -> pd.DataFrame:
+  """The plan's rule for A1's backend, applied to the S3 cells there are.
+
+  Among the backends whose joint KL is within one paired standard error of
+  the best, the rule takes the fastest: the least mean whole-cell wall
+  time on :data:`A1_RULE_DEVICE`, the mean over ``L`` of each ``L``'s mean
+  over the cells run there, or, for a backend with no such cell at some
+  ``L``, the least wall time per forecast row over all its cells. A unit is one
+  backend, ``L`` and series at d = 3; its joint KL is the mean of the chain
+  and vine mixtures at their reported ``K``. Each series' value for a
+  backend averages its units over both ``L``, and each backend is paired
+  with the best over the series. The verdict is given only once all
+  ``len(A1_RULE_BACKENDS) * len(A1_RULE_LENGTHS) * len(A1_RULE_REPS)``
+  units are in.
+
+  Parameters
+  ----------
+  collected : Collected
+      S3's cells, for their timing rows.
+  native : pandas.DataFrame
+      :func:`full_scores` of the cells on every native level.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per backend: ``units`` (backend, ``L`` and series),
+      ``kl_mean``, ``diff_mean`` and ``diff_se`` against the best,
+      ``seconds_per_row`` -- the cells' wall time over their rows, training
+      and test, on any device --, ``device`` (:data:`A1_RULE_DEVICE`),
+      ``cells_<L>`` and ``minutes_per_cell_<L>`` -- the cells run there at
+      each ``L`` and their mean wall time --, ``minutes_per_cell``, their
+      mean over ``L``, ``within_one_se``, ``chosen`` (``None`` while the
+      verdict is withheld) and ``verdict``, one line for the table.
+  """
+  joint = native[
+    (native["metric"] == "kl")
+    & native["decomposition"].isin(["chain", "vine"])
+    & (native["d"] == A1_RULE_D)
+    & native["backend"].isin(A1_RULE_BACKENDS)
+    & native["context_length"].isin(A1_RULE_LENGTHS)
+    & native["rep"].isin(A1_RULE_REPS)
+  ]
+  if joint.empty:
+    return pd.DataFrame()
+  unit = ["backend", "context_length", "dgp", "rep"]
+  arms = joint.groupby(unit, as_index=False).agg(
+    value=("value", "mean"), arms=("decomposition", "nunique")
+  )
+  units = arms[arms["arms"] == 2]
+  expected = len(A1_RULE_BACKENDS) * len(A1_RULE_LENGTHS) * len(A1_RULE_REPS)
+  per_series = cast(
+    "pd.DataFrame",
+    units.groupby(["backend", "dgp", "rep"], as_index=False)["value"].mean(),
+  )
+  means = per_series.groupby("backend")["value"].mean()
+  best = str(means.idxmin())
+  wide = per_series.set_index(["dgp", "rep", "backend"])["value"].unstack(
+    "backend"
+  )
+  costs = cell_costs(collected)
+  cells = collected.tables.get("cells", pd.DataFrame())
+  rows: list[dict[str, object]] = []
+  for backend, mean in means.items():
+    diff = (wide[backend] - wide[best]).dropna()
+    se = (
+      float(diff.std(ddof=1) / math.sqrt(len(diff)))
+      if len(diff) > 1
+      else math.nan
+    )
+    gap = float(diff.mean()) if len(diff) else math.nan
+    rows.append(
+      {
+        "backend": backend,
+        "units": int(units["backend"].eq(backend).sum()),
+        "kl_mean": float(mean),
+        "diff_mean": gap,
+        "diff_se": se,
+        "seconds_per_row": _seconds_per_row(costs, cells, str(backend)),
+        "within_one_se": backend == best
+        or (bool(np.isfinite(se)) and gap <= se),
+      }
+    )
+  table = pd.DataFrame(rows)
+  table = table.merge(_device_minutes(costs), on="backend", how="left")
+  table["device"] = A1_RULE_DEVICE
+  if len(units) < expected:
+    table["chosen"] = None
+    table["verdict"] = (
+      f"verdict withheld: {len(units)} of {expected} backend x L x rep units"
+    )
+    return table
+  eligible = table[table["within_one_se"]]
+  timed = bool(eligible["minutes_per_cell"].notna().all())
+  fastest = eligible.sort_values(
+    "minutes_per_cell" if timed else "seconds_per_row",
+    kind="stable",
+    na_position="last",
+  )
+  chosen = str(fastest["backend"].iloc[0])
+  table["chosen"] = table["backend"] == chosen
+  speed = f"per cell on the {A1_RULE_DEVICE}" if timed else "per row"
+  table["verdict"] = (
+    f"{chosen}: the fastest {speed} within one paired SE of the best, {best}"
+  )
+  return table
+
+
+def _device_minutes(costs: pd.DataFrame) -> pd.DataFrame:
+  """Each backend's mean whole-cell minutes on the rule's card, by ``L``.
+
+  One row per backend: ``cells_<L>`` and ``minutes_per_cell_<L>`` for each
+  of :data:`A1_RULE_LENGTHS`, and ``minutes_per_cell``, the mean over them,
+  ``nan`` unless every ``L`` has a cell run on :data:`A1_RULE_DEVICE`
+  alone. Only S3's own cells count, on every native level.
+  """
+  columns = [
+    "backend",
+    *(
+      f"{name}_{length}"
+      for length in A1_RULE_LENGTHS
+      for name in ("cells", "minutes_per_cell")
+    ),
+    "minutes_per_cell",
+  ]
+  if costs.empty or "context_length" not in costs.columns:
+    return pd.DataFrame(columns=columns)
+  mine = _native(
+    costs[
+      (costs["device_name"] == A1_RULE_DEVICE)
+      & (costs["d"] == A1_RULE_D)
+      & costs["context_length"].isin(A1_RULE_LENGTHS)
+    ]
+  )
+  if mine.empty:
+    return pd.DataFrame(columns=columns)
+  stats = mine.groupby(["backend", "context_length"])["seconds"].agg(
+    ["size", "mean"]
+  )
+  backends = sorted(set(costs["backend"]))
+  lengths = list(A1_RULE_LENGTHS)
+  size = stats["size"].unstack("context_length")
+  size = size.reindex(index=backends, columns=lengths).fillna(0).astype(int)
+  mean = stats["mean"].unstack("context_length") / 60.0
+  mean = mean.reindex(index=backends, columns=lengths)
+  out = pd.DataFrame(index=pd.Index(backends, name="backend"))
+  for length in lengths:
+    out[f"cells_{length}"] = size[length]
+    out[f"minutes_per_cell_{length}"] = mean[length]
+  out["minutes_per_cell"] = mean.mean(axis=1, skipna=False)
+  return cast("pd.DataFrame", out.reset_index()[columns])
+
+
+def _native(frame: pd.DataFrame) -> pd.DataFrame:
+  """The rows of cells on every native level, where the frame says."""
+  if "native_levels" not in frame.columns:
+    return frame
+  return cast("pd.DataFrame", frame[frame["native_levels"] == "native"])
+
+
+def _seconds_per_row(
+  costs: pd.DataFrame, cells: pd.DataFrame, backend: str
+) -> float:
+  """A backend's wall time over its rows, training and test, at d = 3.
+
+  Only S3's own cells count, on every native level: a quantile-grid cell
+  (S3b) forecasts fewer levels, so it would make its backend look faster.
+  """
+  if costs.empty or cells.empty:
+    return math.nan
+  mine = _native(
+    cells[(cells["backend"] == backend) & (cells["d"] == A1_RULE_D)]
+  )
+  rows = (mine["n"].astype(float) + mine["n_test"].astype(float)).sum()
+  spent = costs.loc[costs["cell"].isin(mine["cell"]), "seconds"].sum()
+  return float(spent / rows) if rows else math.nan
+
+
+#: Table S4-a's three trainings at ``k = 1`` of each decomposition, by
+#: decomposition and name: the part they are read from, the arm's label and
+#: the cell's ``pit_folds``. The in-sample vine is the S4 cells' own; S1's
+#: ``vine-folds10`` fits its copula on 10 folds of transforms from margins
+#: fitted on 5; the extra run fits both on 5 folds. The chain reads the
+#: margins' transforms alone, which the 10-fold training leaves at 5 folds,
+#: so its ``folds10`` is S1's own chain, from the cells the vine's is read
+#: from, and ``folds10 - folds5`` sets two fits of one training side by side.
+S4A_TRAININGS: dict[str, dict[str, tuple[str, str, int]]] = {
+  "vine": {
+    "insample": ("pit", "vine", 1),
+    "folds10": ("s1", "vine-folds10", 5),
+    "folds5": ("pit5", "vine", 5),
+  },
+  "chain": {
+    "insample": ("pit", "chain", 1),
+    "folds10": ("s1", "chain", 5),
+    "folds5": ("pit5", "chain", 5),
+  },
+}
+
+#: The names of S4-a's trainings, the same for every decomposition.
+_S4A_NAMES: tuple[str, ...] = ("insample", "folds10", "folds5")
+#: The trainings read from S4's own runs, whose units are S4-a's: S1's
+#: cells, at axes the runs do not cover too, are read where they match one.
+_S4A_OWN: tuple[str, ...] = ("insample", "folds5")
+
+#: Table S4-a's comparisons, each a training less another, paired by unit.
+S4A_COMPARISONS: tuple[tuple[str, str], ...] = (
+  ("insample", "folds5"),
+  ("insample", "folds10"),
+  ("folds10", "folds5"),
+)
+
+#: What a training's row is matched on across S4-a's three sources: the
+#: decomposition, the cell's axes but its ``pit_folds``, its replicate and
+#: its test design.
+_S4A_MATCH: tuple[str, ...] = (
+  "decomposition",
+  "setting",
+  "dgp",
+  "d",
+  "n",
+  "backend",
+  "rep",
+  "n_test",
+)
+
+
+def _reads_as(collected: Collected, label: str, d: int) -> str | None:
+  """The label an arm's rows carry once read, or ``None`` if left out.
+
+  An adopted training reads as its decomposition; where the part and ``d``
+  adopt another training of the same decomposition, the arm is not read.
+  """
+  base = label.partition("-")[0]
+  part = collected.labels()[0] if not collected.sources.empty else None
+  adopted = collected.adopted(base, d, part) if base in ADOPTABLE else None
+  if adopted is None:
+    return label
+  return base if adopted == label else None
+
+
+def _s4a_rows(parts: Mapping[str, Collected]) -> pd.DataFrame:
+  """Each training's ``k = 1`` rows of each decomposition on its backend.
+
+  Each arm is picked by its label as read: S1's ``vine-folds10`` reads as
+  ``vine`` where S1's part adopts it, and the in-sample and 5-fold parts'
+  own ``vine`` as itself, so S4-a sets the three side by side whatever the
+  collection adopts. Every row's ``decomposition`` is then the one of
+  :data:`S4A_TRAININGS` it was picked for.
+  """
+  frames: list[pd.DataFrame] = []
+  for decomposition, trainings in S4A_TRAININGS.items():
+    for training, (label, arm, folds) in trainings.items():
+      part = parts.get(label)
+      if part is None:
+        continue
+      scores = _top(part.tables.get("scores", pd.DataFrame()))
+      if scores.empty:
+        continue
+      read = {d: _reads_as(part, arm, int(d)) for d in scores["d"].unique()}
+      picked = scores[
+        (scores["decomposition"] == scores["d"].map(read))
+        & (scores["copula_backend"] == scores["backend"])
+        & (scores["pit_folds"] == folds)
+        & (scores["k"] == 1)
+      ]
+      frames.append(
+        picked.assign(decomposition=decomposition, training=training)
+      )
+  if not frames:
+    return pd.DataFrame()
+  return pd.concat(frames, ignore_index=True)
+
+
+#: The largest ``d`` S4-a's 5-fold run fits each backend at, as
+#: ``configs/study_s4_pit5.toml``'s ``backend_max_d`` says: a unit above it
+#: has no 5-fold training by design, rather than a missing one.
+S4A_FOLDS5_MAX_D: Mapping[str, int] = MappingProxyType({"nori": 5})
+
+#: A unit's state in one of S4-a's trainings, in ``table_s4a_units``.
+HELD, MISSING, NOT_RUN = "held", "missing", "not run"
+
+
+def _s4a_units(rows: pd.DataFrame) -> pd.DataFrame:
+  """Each unit an S4 run holds, with its state in every training."""
+  match = list(_S4A_MATCH)
+  own = rows[rows["training"].isin(_S4A_OWN)]
+  units = cast("pd.DataFrame", own[match].drop_duplicates())
+  units = units.reset_index(drop=True)
+  limit = units["backend"].map(dict(S4A_FOLDS5_MAX_D))
+  planned = limit.isna() | (units["d"] <= limit)
+  for training in _S4A_NAMES:
+    has = rows.loc[rows["training"] == training, match].drop_duplicates()
+    units = units.merge(has.assign(**{training: HELD}), on=match, how="left")
+    units[training] = units[training].fillna(MISSING)
+  units["folds5"] = units["folds5"].where(
+    planned | (units["folds5"] == HELD), NOT_RUN
+  )
+  return units
+
+
+def _s4a_tables(parts: Mapping[str, Collected]) -> dict[str, pd.DataFrame]:
+  """Table S4-a, each comparison on the units both of its trainings hold.
+
+  A unit is one an S4 run holds (:data:`_S4A_OWN`); S1's cells enter
+  where they match one. A comparison is paired over the units both its
+  trainings hold, and the levels set beside it are over those same units.
+  The three-way levels are
+  over the units all three hold, so a unit without a 5-fold run by design
+  (:data:`S4A_FOLDS5_MAX_D`) is in the comparison of the other two alone.
+  Each group counts the units a comparison lacks as ``not_run``, by design,
+  or ``missing``, a cell that should be there and is not.
+  """
+  rows = _s4a_rows(parts)
+  if rows.empty:
+    return {}
+  match = list(_S4A_MATCH)
+  group = ["decomposition", "dgp", "d", "n", "backend"]
+  units = _s4a_units(rows)
+  if units.empty:
+    return {}
+  states = rows.merge(units, on=match, how="inner")
+  value = [*match, "metric", "value"]
+  tables: list[pd.DataFrame] = []
+  for left, right in S4A_COMPARISONS:
+    paired = (
+      states.loc[states["training"] == left, value]
+      .merge(
+        states.loc[states["training"] == right, value],
+        on=[*match, "metric"],
+        suffixes=("_left", "_right"),
+      )
+      .assign(diff=lambda f: f["value_left"] - f["value_right"])
+    )
+    by = [*group, "metric"]
+    table = describe(paired, by, "diff")
+    sides = paired.groupby(by, as_index=False).agg(
+      left_mean=("value_left", "mean"), right_mean=("value_right", "mean")
+    )
+    table = table.merge(sides, on=by, how="left") if not table.empty else table
+    pair = units[[left, right]]
+    lacking = units[group].assign(
+      not_run=(pair == NOT_RUN).any(axis=1),
+      missing=~(pair == NOT_RUN).any(axis=1) & (pair == MISSING).any(axis=1),
+    )
+    counts = lacking.groupby(group, as_index=False)[
+      ["not_run", "missing"]
+    ].sum()
+    metrics = rows[["metric"]].drop_duplicates()
+    table = counts.merge(metrics, how="cross").merge(table, on=by, how="left")
+    table["units"] = table["units"].fillna(0).astype(int)
+    table["status"] = np.where(
+      (table["units"] == 0) & (table["not_run"] > 0), NOT_RUN, ""
+    )
+    tables.append(
+      table.assign(comparison=f"{left}-{right}", left=left, right=right)
+    )
+  complete = (units[list(_S4A_NAMES)] == HELD).all(axis=1)
+  three = states.merge(units.loc[complete, match], on=match, how="inner")
+  levels = describe(three, (*group, "training", "metric"))
+  lacking = units.loc[~complete]
+  dropped = (
+    lacking.assign(
+      not_run=(lacking[list(_S4A_NAMES)] == NOT_RUN).any(axis=1),
+    )
+    .groupby(group, as_index=False)["not_run"]
+    .agg(not_run="sum", lacking="size")
+  )
+  dropped["missing"] = dropped["lacking"] - dropped["not_run"]
+  levels = levels.merge(
+    dropped.drop(columns="lacking"), on=group, how="left"
+  ).fillna({"not_run": 0, "missing": 0})
+  return {
+    "table_s4a": pd.concat(tables, ignore_index=True),
+    "table_s4a_trainings": levels,
+    "table_s4a_units": units[
+      ~(units[list(_S4A_NAMES)] == HELD).all(axis=1)
+    ].reset_index(drop=True),
+  }
+
+
+#: The parts of S4's inputs: S1's cells, and the four reruns of them.
+S4_PARTS: tuple[str, ...] = ("s1", "k", "svine", "pit", "pit5")
+
+
+def _restrict(collected: Collected, keys: Collection[str]) -> Collected:
+  """The cells of ``collected`` whose keys are in ``keys``."""
+  wanted = set(keys)
+  tables = {
+    name: frame[frame["cell"].isin(wanted)].reset_index(drop=True)
+    if "cell" in frame.columns
+    else frame
+    for name, frame in collected.tables.items()
+  }
+  sources = collected.sources[collected.sources["cell"].isin(wanted)]
+  superseded = collected.superseded
+  if not superseded.empty:
+    superseded = superseded[superseded["cell"].isin(wanted)]
+    superseded = superseded.reset_index(drop=True)
+  return replace(
+    collected,
+    tables=tables,
+    sources=sources.reset_index(drop=True),
+    superseded=superseded,
+  )
+
+
+def _member_agreement(s1: Collected, rerun: Collected) -> pd.DataFrame:
+  """Each rerun cell's members against the copy of S1's cell collect read.
+
+  A key may be finished in more than one of S1's directories, one copy
+  superseded by a rerun; each pair of directories is compared on the cells
+  read from both, so a superseded copy never enters. Each arm reads as S1's
+  collection reads it, its adopted training as its decomposition.
+  """
+  label = s1.labels()[0] if not s1.sources.empty else None
+  kept = s1.sources.merge(rerun.sources, on="cell", suffixes=("_s1", "_k"))
+  pairs = kept[["source_s1", "source_k"]].drop_duplicates()
+  frames: list[pd.DataFrame] = []
+  for base, other in pairs.itertuples(index=False):
+    cells = kept.loc[
+      (kept["source_s1"] == base) & (kept["source_k"] == other), "cell"
+    ]
+    agreement = member_agreement(
+      Path(str(base)), Path(str(other)), base_fmt=s1.fmt, other_fmt=rerun.fmt
+    )
+    if agreement.empty:
+      continue
+    mine = cast("pd.DataFrame", agreement[agreement["cell"].isin(cells)])
+    frames.append(s1.select(mine, part=label))
+  if not frames:
+    return pd.DataFrame()
+  return pd.concat(frames, ignore_index=True)
+
+
+def _top(scores: pd.DataFrame) -> pd.DataFrame:
+  """Every mixture size of every arm on the full test design, named."""
+  if scores.empty:
+    return scores
+  top = scores[
+    scores["n_test"] == scores.groupby("cell")["n_test"].transform("max")
+  ].copy()
+  top["arm"] = _arm(top)
+  return cast("pd.DataFrame", top)
+
+
+def s4_tables(
+  collected: Collected, *, partial_s1: bool = False
+) -> dict[str, pd.DataFrame]:
+  """S4, the ablations: Tables S4-a and S4-c, Figure S4-b, from S1's cells.
+
+  S4's runs rerun S1's cells under S1's keys and seeds, so each comes as
+  its own part (:data:`S4_PARTS`): ``s1`` for S1's output directories (an
+  unlabeled input counts as ``s1``), ``k`` for the ``K = 10`` slice,
+  ``svine`` for the simplified vine, ``pit`` for the in-sample transforms
+  and ``pit5`` for the vine fitted on 5 folds throughout. Each is paired
+  with S1's cells of the same replicate. Table S4-a reads S1's
+  ``vine-folds10``, an arm of another training, so the collection must ask
+  for it (``--arm vine-folds10``).
+
+  Every replicate of an S4 part is paired with S1's cell of the same
+  replicate, so S1 must hold each of them (:func:`s4_replicates`). Where
+  it lacks some, as while S1's cells are still being computed, the
+  summary is refused unless ``partial_s1`` is set; then each table pairs
+  the replicates both hold and ``s4_reps`` names them, per part and
+  backend. Never would a backend's entries silently rest on fewer
+  replicates than the part ran.
+
+  Parameters
+  ----------
+  collected : Collected
+      The parts' cells.
+  partial_s1 : bool, default=False
+      Whether to summarize the pairs there are when S1 lacks some of the
+      parts' replicates, instead of refusing.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``s4_reps``: see :func:`s4_replicates`.
+      ``table_s4_recal``: the recalibrated independence copula in S1's
+      cells that hold it, see :func:`_s4_recal`.
+      ``table_s4a``: three trainings at ``k = 1`` of the vine and of the
+      chain (:data:`S4A_TRAININGS`; "10 folds" for the h-functions alone,
+      the margins at 5, which for the chain is S1's own; "5 folds" for
+      both; in-sample, 1 for both), each less another
+      (:data:`S4A_COMPARISONS`), paired over the units both hold, with both
+      levels (``left_mean``, ``right_mean``) on those units, by
+      decomposition, DGP, ``d``, ``n``, backend and ``comparison``; ``not_run`` and
+      ``missing`` count the group's units the comparison lacks by design
+      and otherwise, and ``status`` reads ``not run`` where it has none by
+      design. ``table_s4a_trainings``: the three levels on the units all
+      three hold. ``table_s4a_units``: every unit some training lacks, its
+      state in each (``held``, ``missing``, ``not run``).
+      ``table_s4a_pit_sd``: the spread of each margin's training transforms
+      by ``pit_folds`` (uniform: 0.289). ``figure_s4b``: each mixture's
+      divergence against its size ``k``, from S1's stored members up to
+      ``k = 5`` and from the ``K = 10`` slice beyond, both over the
+      replicates both hold. ``s4b_agreement``:
+      :func:`~npcc.experiments.study.compare.member_agreement` of the
+      slice's members against S1's. ``table_s4c``: the vine less the
+      simplified vine (non-simplified less simplified), paired, raw and as
+      ``table_s4c_mass_corrected`` and ``table_s4c_mass_cv_corrected``;
+      ``mass`` of the simplified vines.
+  """
+  labels = collected.labels()
+  s1 = collected.part("s1" if "s1" in labels else "")
+  parts = {label: collected.part(label) for label in labels}
+  reps = s4_replicates(collected)
+  lacking = reps[reps["s1_lacking_units"] > 0] if not reps.empty else reps
+  if not lacking.empty and not partial_s1:
+    listed = "; ".join(
+      f"{row['part']}: {row['backend']} {row['dgp']} d = {row['d']} "
+      f"n = {row['n']} reps {row['s1_lacking']}"
+      for row in lacking.to_dict(orient="records")
+    )
+    raise ValueError(
+      "S4 must pair every replicate of its parts with S1's cell of the same "
+      f"replicate; S1 lacks {int(lacking['s1_lacking_units'].sum())}: "
+      f"{listed}. Summarize once S1 holds them, or pass --allow-partial-s1 "
+      "to pair the replicates both hold, named in s4_reps.csv and the "
+      "manifest"
+    )
+  if not lacking.empty:
+    logger.warning(
+      "S4: S1 lacks %d replicates the parts ran; each table pairs the "
+      "replicates both hold, listed in s4_reps.csv",
+      int(lacking["s1_lacking_units"].sum()),
+    )
+  s1_scores = _top(s1.tables.get("scores", pd.DataFrame()))
+  out: dict[str, pd.DataFrame] = {}
+  if not reps.empty:
+    out["s4_reps"] = reps
+  recal = _s4_recal(s1)
+  if not recal.empty:
+    out["table_s4_recal"] = recal
+
+  out.update(_s4a_tables({**parts, "s1": s1}))
+  if "pit" in parts:
+    pit = parts["pit"]
+    pits = pd.concat(
+      [
+        pit.tables.get("pits", pd.DataFrame()),
+        s1.tables.get("pits", pd.DataFrame()),
+      ],
+      ignore_index=True,
+    )
+    if not pits.empty:
+      within = pit.tables["cells"][
+        ["dgp", "d", "n", "backend"]
+      ].drop_duplicates()
+      pits = pits.merge(within, on=["dgp", "d", "n", "backend"], how="inner")
+      out["table_s4a_pit_sd"] = describe(
+        pits, ("dgp", "d", "n", "backend", "pit_folds", "variable"), "sd"
+      )
+
+  curve = (
+    s1_scores[
+      (s1_scores["decomposition"] != INDEPENDENCE)
+      & ~s1_scores["decomposition"].isin(collected.arms)
+      & (s1_scores["k"] <= 5)
+    ]
+    if not s1_scores.empty
+    else s1_scores
+  )
+  if "k" in parts:
+    slice_scores = _top(parts["k"].tables.get("scores", pd.DataFrame()))
+    beyond = slice_scores[
+      (slice_scores["decomposition"] != INDEPENDENCE) & (slice_scores["k"] > 5)
+    ]
+    # One curve over one set of replicates: those S1 and the slice share.
+    unit = _present(beyond, ("dgp", "d", "n", "backend", "rep"))
+    shared = (
+      beyond[unit]
+      .drop_duplicates()
+      .merge(curve[unit].drop_duplicates(), on=unit)
+    )
+    curve = pd.concat(
+      [curve.merge(shared, on=unit), beyond.merge(shared, on=unit)],
+      ignore_index=True,
+    )
+    agreement = _member_agreement(s1, parts["k"])
+    if not agreement.empty:
+      out["s4b_agreement"] = agreement
+  if not curve.empty:
+    out["figure_s4b"] = _with_bounds(
+      describe(curve, ("dgp", "d", "n", "backend", "arm", "k", "metric"))
+    )
+
+  if "svine" in parts:
+    svine = parts["svine"]
+    keys = set(svine.sources["cell"])
+    paired_s1 = _restrict(s1, keys)
+    simple = full_scores(svine.tables.get("scores", pd.DataFrame()))
+    full = full_scores(paired_s1.tables.get("scores", pd.DataFrame()))
+    by = ("dgp", "d", "n", "backend", "metric")
+    raw = _vine_less_svine(pd.concat([simple, full], ignore_index=True), by)
+    out["table_s4c"] = raw
+    s_mass = mass_tables(svine, simple)
+    v_mass = mass_tables(paired_s1, full)
+    if s_mass and v_mass:
+      out["mass"] = s_mass["mass"]
+      for name, table in (
+        ("corrected", "table_s4c_mass_corrected"),
+        ("corrected_cv", "table_s4c_mass_cv_corrected"),
+      ):
+        both = pd.concat([s_mass[name], v_mass[name]], ignore_index=True)
+        out[table] = _reported(_vine_less_svine(both, by), raw, by)
+  return out
+
+
+#: What pairs an S4 part's cell with S1's: one replicate of one DGP, ``d``,
+#: ``n`` and margin backend; the part's own ``pit_folds`` may differ.
+_S4_PAIRING: tuple[str, ...] = ("setting", "dgp", "d", "n", "backend", "rep")
+
+
+def _rep_ranges(reps: Collection[int]) -> str:
+  """Replicates as runs, such as ``0-4,7``; empty for none."""
+  ordered = sorted({int(r) for r in reps})
+  runs: list[str] = []
+  start = previous = None
+  for rep in [*ordered, None]:
+    if rep is not None and previous is not None and rep == previous + 1:
+      previous = rep
+      continue
+    if start is not None:
+      runs.append(f"{start}" if start == previous else f"{start}-{previous}")
+    start = previous = rep
+  return ",".join(runs)
+
+
+def s4_replicates(collected: Collected) -> pd.DataFrame:
+  """Which replicates each S4 part ran, and which of them S1 lacks.
+
+  Parameters
+  ----------
+  collected : Collected
+      The parts' cells, S1's among them (the ``s1`` part, or unlabeled).
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per part other than S1's and per DGP, ``d``, ``n`` and
+      backend: ``reps`` and ``units``, the replicates of the part's
+      finished cells, and ``s1_lacking`` and ``s1_lacking_units``, those
+      of them S1 holds no finished cell of (or refused for want of an
+      adopted training), as runs such as ``0-4``. Empty with no part but
+      S1's.
+  """
+  labels = collected.labels()
+  base = "s1" if "s1" in labels else ""
+  columns = [
+    "part",
+    "dgp",
+    "d",
+    "n",
+    "backend",
+    "reps",
+    "units",
+    "s1_lacking",
+    "s1_lacking_units",
+  ]
+  s1_cells = collected.part(base).tables.get("cells", pd.DataFrame())
+  rows: list[dict[str, object]] = []
+  for label in labels:
+    if label in (base, "s1", ""):
+      continue
+    cells = collected.part(label).tables.get("cells", pd.DataFrame())
+    if cells.empty:
+      continue
+    key = _present(cells, _S4_PAIRING)
+    held = (
+      s1_cells[_present(s1_cells, key)].drop_duplicates()
+      if not s1_cells.empty
+      else pd.DataFrame(columns=key)
+    )
+    mine = cells[key].drop_duplicates()
+    paired = mine.merge(held.assign(_held=True), on=key, how="left")
+    paired["_held"] = paired["_held"].eq(True)
+    group = [k for k in key if k not in ("setting", "rep")]
+    for values, frame in paired.groupby(group, sort=True):
+      axes = dict(zip(group, cast("tuple[object, ...]", values), strict=True))
+      missing = frame.loc[~frame["_held"], "rep"]
+      rows.append(
+        {
+          "part": label,
+          **axes,
+          "reps": _rep_ranges(frame["rep"]),
+          "units": len(frame),
+          "s1_lacking": _rep_ranges(missing),
+          "s1_lacking_units": len(missing),
+        }
+      )
+  return pd.DataFrame(rows, columns=columns)
+
+
+#: S4-d's DGP label, and the label of S1's DGP each of its cells pairs with.
+S4D_DGPS: Mapping[str, str] = MappingProxyType({"cvine": "vine"})
+
+#: What pairs an S4-d cell with S1's: one replicate of one ``d``, ``n`` and
+#: margin backend, S1's DGP read through :data:`S4D_DGPS`.
+_S4D_UNIT: tuple[str, ...] = ("setting", "d", "n", "backend", "rep")
+
+#: The seeds an S4-d cell must share with its S1 cell: everything but the
+#: torch seed, which hashes the cell's own key.
+_S4D_SEEDS: tuple[str, ...] = ("truth_seed", "train_seed", "test_seed")
+
+
+def _s4d_order(arm: str) -> tuple[int, str]:
+  """Where an arm sits in S4-d's comparisons: the conditional ones first."""
+  if arm == "chain":
+    return (0, arm)
+  if arm.endswith(ONEDIR_SUFFIX):
+    return (1, arm)
+  if arm.partition("-")[0] in ADOPTABLE:
+    return (2, arm)
+  if arm == INDEPENDENCE:
+    return (3, arm)
+  return (4, arm)
+
+
+def _s4d_parts(collected: Collected) -> tuple[Collected, Collected]:
+  """S1's part and S4-d's."""
+  labels = collected.labels()
+  if "s4d" not in labels:
+    raise ValueError(
+      f"S4-d must read its own cells under the label s4d; got the parts "
+      f"{labels}: pass --in s4d=DIR beside S1's --in s1=DIR"
+    )
+  s1 = collected.part("s1" if "s1" in labels else "")
+  return s1, collected.part("s4d")
+
+
+def _s4d_cells(s1: Collected, s4d: Collected) -> pd.DataFrame:
+  """Each S4-d cell beside its S1 cell, matched on :data:`_S4D_UNIT`."""
+  mine = s4d.tables.get("cells", pd.DataFrame())
+  theirs = s1.tables.get("cells", pd.DataFrame())
+  if mine.empty:
+    return pd.DataFrame()
+  mine = mine.assign(s1_dgp=mine["dgp"].map(S4D_DGPS))
+  unknown = sorted(set(mine.loc[mine["s1_dgp"].isna(), "dgp"]))
+  if unknown:
+    raise ValueError(
+      f"S4-d's cells must be of a DGP in {dict(S4D_DGPS)}; got {unknown}"
+    )
+  seeds = [c for c in _S4D_SEEDS if c in mine.columns and c in theirs.columns]
+  key = list(_S4D_UNIT)
+  left = mine[[*key, "dgp", "s1_dgp", "cell", *seeds]]
+  if theirs.empty:
+    right = pd.DataFrame(columns=[*key, "s1_dgp", "s1_cell", *seeds])
+  else:
+    right = theirs[[*key, "dgp", "cell", *seeds]].rename(
+      columns={"dgp": "s1_dgp", "cell": "s1_cell"}
+    )
+  paired = left.merge(
+    right, on=[*key, "s1_dgp"], how="left", suffixes=("", "_s1")
+  )
+  paired["held"] = paired["s1_cell"].notna()
+  agree = pd.Series(True, index=paired.index)
+  for column in seeds:
+    agree &= paired[column] == paired[f"{column}_s1"]
+  # Unknown where S1 lacks the cell or either side records no seed.
+  known = paired["held"] & bool(seeds)
+  paired["seeds_agree"] = agree.astype(object).where(known, None)
+  return cast("pd.DataFrame", paired)
+
+
+def s4d_replicates(cells: pd.DataFrame) -> pd.DataFrame:
+  """Which replicates S4-d ran, which S1 lacks, and whose seeds differ.
+
+  Parameters
+  ----------
+  cells : pandas.DataFrame
+      Each S4-d cell beside its S1 cell, with ``held`` and ``seeds_agree``.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per DGP, ``d``, ``n`` and backend: ``reps`` and ``units``,
+      S4-d's finished replicates; ``s1_lacking`` and ``s1_lacking_units``,
+      those S1 holds no finished cell of; ``seeds_differ``, those whose
+      truth, training or test seed is not S1's, as runs such as ``0-4``.
+  """
+  columns = [
+    "dgp",
+    "s1_dgp",
+    "d",
+    "n",
+    "backend",
+    "reps",
+    "units",
+    "s1_lacking",
+    "s1_lacking_units",
+    "seeds_differ",
+  ]
+  if cells.empty:
+    return pd.DataFrame(columns=columns)
+  rows: list[dict[str, object]] = []
+  group = ["dgp", "s1_dgp", "d", "n", "backend"]
+  for values, frame in cells.groupby(group, sort=True):
+    axes = dict(zip(group, cast("tuple[object, ...]", values), strict=True))
+    lacking = frame.loc[~frame["held"], "rep"]
+    differ = frame.loc[frame["seeds_agree"].eq(False), "rep"]
+    rows.append(
+      {
+        **axes,
+        "reps": _rep_ranges(frame["rep"]),
+        "units": len(frame),
+        "s1_lacking": _rep_ranges(lacking),
+        "s1_lacking_units": len(lacking),
+        "seeds_differ": _rep_ranges(differ),
+      }
+    )
+  return pd.DataFrame(rows, columns=columns)
+
+
+def s4d_tables(
+  collected: Collected, *, partial_s1: bool = False
+) -> dict[str, pd.DataFrame]:
+  """S4-d, constant dependence, each replicate paired with S1's.
+
+  S4-d's truth is S1's simplified vine with every pair copula's shape set
+  to the constant one, drawn from S1's seeds, so replicate ``r`` shares
+  S1's structure, families, rotations, margins, covariates and test
+  uniforms. Its cells come as the part ``s4d`` and S1's as ``s1`` (or
+  unlabeled); each S4-d cell pairs with S1's cell of the DGP
+  :data:`S4D_DGPS` names, at its ``d``, ``n``, backend and replicate. A
+  cell whose seeds are not its S1 cell's is refused: it would pair two
+  unrelated truths.
+
+  Every comparison is ``B - A`` for two arms both parts hold, ``A`` before
+  ``B`` in the order chain, one-direction vine, averaged vine, independence,
+  then every other arm by name, such as the constant copulas: a positive
+  value says that ``A`` is the closer to the truth. It is computed within
+  a replicate in each part, and its difference across the parts,
+  ``s1 - s4d``, is paired by replicate: what the comparison gains where the
+  dependence moves with the covariates over where it does not.
+
+  Parameters
+  ----------
+  collected : Collected
+      S1's cells and S4-d's.
+  partial_s1 : bool, default=False
+      Whether to pair the replicates both hold when S1 lacks some of
+      S4-d's, instead of refusing.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``s4d_reps``: see :func:`s4d_replicates`. ``table_s4d_arms``: each
+      arm's divergence in each ``part`` on the units both parts hold, by
+      ``d``, ``n``, backend, metric and arm. ``table_s4d``: by ``d``,
+      ``n``, backend, metric and ``comparison``, the ``quantity`` ``s4d``,
+      ``s1`` and ``s1 - s4d``, each with ``units``, ``mean`` and ``se``,
+      and ``beyond_2se``, whether the mean is more than two of its
+      standard errors from zero. ``table_s4d_unclipped``: ``table_s4d``
+      again without each cell's clipped test points, the same for every
+      arm of a cell (:func:`unclipped_scores`), its rows under ``table``;
+      ``s4d_clip_share``: the share of those points per ``study``
+      (``s4d``, ``s1``), ``d`` and backend (:func:`clip_share`), over the
+      cells paired.
+  """
+  s1, s4d = _s4d_parts(collected)
+  cells = _s4d_cells(s1, s4d)
+  out: dict[str, pd.DataFrame] = {"s4d_reps": s4d_replicates(cells)}
+  if cells.empty:
+    return out
+  differ = cells[cells["seeds_agree"].eq(False)]
+  if not differ.empty:
+    raise ValueError(
+      "S4-d's cells must draw with their S1 cell's seeds; "
+      f"{len(differ)} do not: {sorted(differ['cell'])}. Run S4-d from "
+      "configs/study_s4d.toml with S1's base seed"
+    )
+  lacking = cells[~cells["held"]]
+  if not lacking.empty and not partial_s1:
+    raise ValueError(
+      "S4-d must pair every replicate with S1's cell of the same replicate; "
+      f"S1 lacks {len(lacking)}: {sorted(lacking['cell'])}. Summarize once "
+      "S1 holds them, or pass --allow-partial-s1 to pair the replicates "
+      "both hold, named in s4d_reps.csv"
+    )
+  if not lacking.empty:
+    logger.warning(
+      "S4-d: S1 lacks %d replicates; each table pairs those both hold",
+      len(lacking),
+    )
+  held = cells[cells["held"]]
+  mine = full_scores(s4d.tables.get("scores", pd.DataFrame()))
+  theirs = full_scores(s1.tables.get("scores", pd.DataFrame()))
+  if mine.empty or theirs.empty or held.empty:
+    return out
+  out.update(_s4d_comparisons(mine, theirs, held))
+  if "table_s4d" not in out:
+    return out
+  s1_held = _restrict(s1, set(held["s1_cell"]))
+  s4d_held = _restrict(s4d, set(held["cell"]))
+  out["s4d_clip_share"] = pd.concat(
+    [clip_share(s4d_held, "s4d"), clip_share(s1_held, "s1")],
+    ignore_index=True,
+  )
+  trimmed = _s4d_comparisons(
+    unclipped_scores(s4d_held, mine), unclipped_scores(s1_held, theirs), held
+  )
+  out["table_s4d_unclipped"] = (
+    trimmed["table_s4d"].assign(table="table_s4d")
+    if "table_s4d" in trimmed
+    else pd.DataFrame(columns=["table"])
+  )
+  return out
+
+
+def _s4d_comparisons(
+  mine: pd.DataFrame, theirs: pd.DataFrame, held: pd.DataFrame
+) -> dict[str, pd.DataFrame]:
+  """S4-d's arms and comparisons from each part's scores (:func:`s4d_tables`).
+
+  ``mine`` and ``theirs`` are S4-d's and S1's scores, ``held`` the S4-d
+  cells beside the S1 cell they pair with; empty where the parts share no
+  arm on a unit.
+  """
+  out: dict[str, pd.DataFrame] = {}
+  unit = ["d", "n", "backend", "rep", "metric"]
+  frames = []
+  for part, scores, cell in (("s4d", mine, "cell"), ("s1", theirs, "s1_cell")):
+    if scores.empty:
+      return out
+    keep = scores[scores["cell"].isin(set(held[cell]))]
+    frames.append(keep[[*unit, "arm", "value"]].assign(part=part))
+  long = pd.concat(frames, ignore_index=True)
+  wide = long.pivot_table(
+    index=[*unit, "arm"], columns="part", values="value", aggfunc="first"
+  )
+  if not {"s4d", "s1"} <= set(wide.columns):
+    return out
+  both = wide.dropna().reset_index()
+  if both.empty:
+    return out
+  levels = both.melt(
+    id_vars=[*unit, "arm"], value_vars=["s4d", "s1"], var_name="part"
+  )
+  out["table_s4d_arms"] = describe(
+    levels, ("d", "n", "backend", "metric", "part", "arm")
+  )
+  arms = sorted(set(both["arm"]), key=_s4d_order)
+  per_part = {
+    part: both.pivot_table(
+      index=unit, columns="arm", values=part, aggfunc="first"
+    )
+    for part in ("s4d", "s1")
+  }
+  rows = []
+  for i, first in enumerate(arms):
+    for second in arms[i + 1 :]:
+      gain = {
+        part: frame[second] - frame[first] for part, frame in per_part.items()
+      }
+      gain["s1 - s4d"] = gain["s1"] - gain["s4d"]
+      for quantity, values in gain.items():
+        rows.append(
+          values.dropna()
+          .rename("value")
+          .reset_index()
+          .assign(comparison=f"{second} - {first}", quantity=quantity)
+        )
+  if not rows:
+    return out
+  table = describe(
+    pd.concat(rows, ignore_index=True),
+    ("d", "n", "backend", "metric", "comparison", "quantity"),
+  )
+  table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
+  out["table_s4d"] = table
+  return out
+
+
+#: The quantities of S4's recal table: the arm, then each paired difference
+#: as ``(name, minuend, subtrahend)``.
+_S4_RECAL_PAIRS: tuple[tuple[str, str, str], ...] = (
+  ("recal - independence", "recal", INDEPENDENCE),
+  ("chain - recal", "chain", "recal"),
+  ("vine - recal", "vine", "recal"),
+)
+
+
+def _s4_recal(s1: Collected) -> pd.DataFrame:
+  """The recalibrated independence copula in S1's cells, paired by replicate.
+
+  Its divergence and, paired within a replicate, ``recal - independence``,
+  ``chain - recal`` and ``vine - recal`` (the vine read as the study's, so
+  the adopted ``vine-folds10`` where the summary adopts it), as
+  ``quantity``, by DGP, ``d``, ``n``, backend and metric. A group enters
+  where every one of its cells holds recal, so that recal's entries rest on
+  the replicates the other arms' do; a group where only some do is left
+  out, with a warning.
+  """
+  scores = full_scores(s1.tables.get("scores", pd.DataFrame()))
+  if scores.empty or not scores["arm"].eq("recal").any():
+    return pd.DataFrame()
+  group = _present(scores, ("dgp", "d", "n", "backend", "pit_folds"))
+  cells = scores.groupby(group)["cell"].nunique()
+  holding = (
+    scores[scores["arm"] == "recal"]
+    .groupby(group)["cell"]
+    .nunique()
+    .reindex(cells.index, fill_value=0)
+  )
+  whole = holding.eq(cells)
+  for where, held in holding[~whole & holding.gt(0)].items():
+    logger.warning(
+      "S4: recal is left out of %s = %s; %d of its %d cells hold it",
+      ", ".join(group),
+      where,
+      held,
+      cells[where],
+    )
+  kept = whole[whole].index.to_frame(index=False)
+  frame = scores.merge(kept, on=group)
+  frame = frame[frame["arm"].isin(["recal", INDEPENDENCE, "chain", "vine"])]
+  unit = _present(frame, (*_UNIT, "backend", "pit_folds", "metric"))
+  wide = frame.pivot_table(
+    index=unit, columns="arm", values="value", aggfunc="first"
+  )
+  quantities = {"recal": wide["recal"]}
+  for name, minuend, subtrahend in _S4_RECAL_PAIRS:
+    if {minuend, subtrahend} <= set(wide.columns):
+      quantities[name] = wide[minuend] - wide[subtrahend]
+  long = pd.concat(
+    [
+      values.dropna().rename("value").reset_index().assign(quantity=name)
+      for name, values in quantities.items()
+    ],
+    ignore_index=True,
+  )
+  return describe(
+    long, ("dgp", "d", "n", "backend", "pit_folds", "metric", "quantity")
+  )
+
+
+def _vine_less_svine(scores: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
+  """Table S4-c: the vine's divergence less the simplified vine's."""
+  if scores.empty:
+    return pd.DataFrame()
+  pair = scores[scores["decomposition"].isin(["vine", "svine"])]
+  versus = against(
+    pair,
+    {"decomposition": "svine"},
+    _pairing("backend", "pit_folds", "copula_backend"),
+  )
+  return describe(versus[versus["decomposition"] == "vine"], by, "diff")
+
+
+#: The timing steps of a copula fit and of its test evaluation. The paper
+#: reports one evaluation of the test points, the one at the fitted
+#: transforms; ``copula_eval_true``, at the true ones, is a diagnostic only a
+#: simulation can run, and is left out.
+_FIT_STEPS: tuple[str, ...] = ("structure", "copula_fit")
+_EVAL_STEPS: tuple[str, ...] = ("copula_eval",)
+
+
+def s5_tables(collected: Collected) -> dict[str, pd.DataFrame]:
+  """S5, cost: Figure S5's input, from the timing rows.
+
+  Parameters
+  ----------
+  collected : Collected
+      S5's cells, all on one GPU.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``figure_s5``: per backend, decomposition, ``training``, ``d`` and
+      ``n``, the wall time of fitting every member, of evaluating them on
+      the test points at the fitted transforms (not again at the true
+      ones), the regressions fitted and the seconds per
+      regression, each the mean over units; ``margins`` rows give the
+      margins' fit and evaluation. An arm of another training, labeled
+      ``<decomposition>-<training>`` in the cells (S5's vine is
+      ``vine-folds10``), is read as its decomposition, its training in
+      ``training``, so a chain is set beside the vine whatever trained it;
+      so is the vine adopted at each ``d`` (:attr:`Collected.adopt`), such
+      as 10 folds at ``d <= 10`` and 20 at ``d = 20``.
+  """
+  timing = collected.tables.get("timing", pd.DataFrame())
+  if timing.empty:
+    return {}
+  timing = timing.copy()
+  timing["part"] = np.select(
+    [
+      timing["step"].isin(_FIT_STEPS),
+      timing["step"].isin(_EVAL_STEPS),
+      timing["step"].eq("margin_fit"),
+      timing["step"].isin(["copula_data", "margin_eval"]),
+    ],
+    ["fit", "eval", "fit", "eval"],
+    default="other",
+  )
+  timing["decomposition"] = timing["decomposition"].where(
+    timing["step"].isin(_FIT_STEPS + _EVAL_STEPS), "margins"
+  )
+  label = timing["decomposition"].astype(str).str.partition("-")
+  timing["decomposition"] = label[0]
+  timing["training"] = label[2]
+  if collected.adopt and "d" in timing.columns:
+    # An adopted vine reads as "vine" already; its training is the adopted
+    # one at the cell's d.
+    adopted = (label[0] == "vine") & (label[2] == "")
+    trained = timing["d"].map(lambda d: collected.training_at(int(d)))
+    timing["training"] = label[2].where(~adopted, trained)
+  keys = [
+    "cell",
+    *_present(timing, ("dgp", "d", "n", "backend", "rep")),
+    "device_name",
+    "decomposition",
+    "training",
+  ]
+  timing = timing[timing["part"] != "other"]
+  wide = timing.pivot_table(
+    index=keys, columns="part", values="seconds", aggfunc="sum", fill_value=0.0
+  ).reset_index()
+  regressions = cast(
+    "pd.DataFrame",
+    timing[timing["part"] == "fit"]
+    .groupby(keys, as_index=False)["regressions"]
+    .sum(min_count=1),
+  )
+  wide = wide.merge(regressions, on=keys, how="left")
+  wide["seconds_per_regression"] = wide["fit"] / wide["regressions"]
+  by = ("dgp", "d", "n", "backend", "device_name", "decomposition", "training")
+  frames = [
+    describe(wide, by, column).assign(quantity=column)
+    for column in ("fit", "eval", "regressions", "seconds_per_regression")
+    if column in wide.columns
+  ]
+  return {"figure_s5": pd.concat(frames, ignore_index=True)}

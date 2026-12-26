@@ -1,0 +1,33 @@
+# S4's out-of-fold side at one member: study_s4_pit.toml's cells with S1's
+# pit_folds = 5, so the in-sample arm (pit_folds = 1, k = 1) faces an
+# out-of-fold arm also fitted at k = 1. Named "s1", with S1's test design,
+# so its truths, training samples, test points and member seeds are S1's and
+# every difference is paired by replicate; its keys are S1's own. k_max
+# enters the signature, so a resume into S1's output directory is refused and
+# this runs into one of its own; a summary reads it as a part of its own
+# beside S1's, never merged with it. pit_folds is a cell axis, not a
+# hashed setting, so its signature is S4-pit's: the manifest check would not
+# catch this config pointed at S4-pit's directory, but the keys (pf5 here,
+# pf1 there) never meet. Nori is left out at d = 10, as in the ablation's
+# budget.
+
+[study]
+name = "s1"
+settings = ["iid"]
+d = [5, 10]
+n = [500, 2000]
+reps = 10
+backends = ["tabpfn-quantiles", "tabicl", "nori"]
+backend_max_d = { nori = 5 }
+pit_folds = [5]
+k_max = 1
+test_points = 8192
+test_prefixes = [2048, 4096]
+
+[[study.dgps]]
+label = "vine"
+kind = "vine"
+
+[study.reference]
+backend = "tabpfn-quantiles"
+decomposition = "vine"

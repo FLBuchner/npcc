@@ -1,0 +1,29 @@
+d,native_levels,backend,metric,quantity,units,mean,se,reference
+3,native,timestral,copula_kl,chain,10,-0.15491201772389443,0.020656565822326525,timesfm
+3,native,timestral,copula_kl,chain - recal,10,0.12599770653651202,0.022763330659112846,timesfm
+3,native,timestral,copula_kl,independence,10,0.0,0.0,timesfm
+3,native,timestral,copula_kl,recal,10,-0.28090972426040645,0.019036430789477313,timesfm
+3,native,timestral,copula_kl,recal - independence,10,-0.28090972426040645,0.019036430789477313,timesfm
+3,native,timestral,copula_kl,vine,10,-0.0994333388079909,0.01955787938656415,timesfm
+3,native,timestral,copula_kl,vine - recal,10,0.18147638545241554,0.02404385953704557,timesfm
+3,native,timestral,kl,chain,10,-0.2541827191917856,0.015369965917028194,timesfm
+3,native,timestral,kl,chain - recal,10,-0.08901781719441403,0.011842656064142539,timesfm
+3,native,timestral,kl,independence,10,-0.2573638503744843,0.01115708841368507,timesfm
+3,native,timestral,kl,recal,10,-0.16516490199737155,0.010478695151897213,timesfm
+3,native,timestral,kl,recal - independence,10,0.09219894837711273,0.01077901763542247,timesfm
+3,native,timestral,kl,vine,10,-0.1929584048987976,0.017878247989311712,timesfm
+3,native,timestral,kl,vine - recal,10,-0.027793502901426032,0.012677357941659558,timesfm
+3,native,tsicl,copula_kl,chain,10,0.08380849777051211,0.012354812194790428,timesfm
+3,native,tsicl,copula_kl,chain - recal,10,0.012886140868205604,0.010096027788566898,timesfm
+3,native,tsicl,copula_kl,independence,10,0.0,0.0,timesfm
+3,native,tsicl,copula_kl,recal,10,0.0709223569023065,0.008184242226711567,timesfm
+3,native,tsicl,copula_kl,recal - independence,10,0.0709223569023065,0.008184242226711583,timesfm
+3,native,tsicl,copula_kl,vine,10,0.10934890374726854,0.013072819426556236,timesfm
+3,native,tsicl,copula_kl,vine - recal,10,0.038426546844962044,0.010230377778113283,timesfm
+3,native,tsicl,kl,chain,10,-0.10371652281832992,0.016394142506534454,timesfm
+3,native,tsicl,kl,chain - recal,10,-0.006773399268545541,0.008957442373267125,timesfm
+3,native,tsicl,kl,independence,10,0.024165697668537257,0.01888061261889621,timesfm
+3,native,tsicl,kl,recal,10,-0.09694312354978436,0.013721475063190196,timesfm
+3,native,tsicl,kl,recal - independence,10,-0.12110882121832159,0.017528666297777728,timesfm
+3,native,tsicl,kl,vine,10,-0.12411532578061749,0.015226037347622661,timesfm
+3,native,tsicl,kl,vine - recal,10,-0.027172202230833126,0.008429031026227244,timesfm

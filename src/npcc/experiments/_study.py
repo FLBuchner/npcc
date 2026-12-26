@@ -1,4 +1,4 @@
-"""The harness both studies run on: checkpointed sweeps, tables, the CLI.
+"""The harness the studies run on: checkpointed sweeps, tables, the CLI.
 
 A study is a list of cells, each of which computes a fixed set of row tables
 from its own seeds. :func:`sweep` runs the pending ones, checkpoints each cell's
@@ -22,9 +22,10 @@ import json
 import logging
 import os
 import subprocess
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import fields
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
@@ -33,15 +34,63 @@ from typing import Any, Protocol, TypeVar, cast
 import pandas as pd
 import torch
 
-from npcc.experiments.config import GridConfig, RunConfig
-from npcc.experiments.covariate_config import CovariateGridConfig
-from npcc.experiments.vine_config import VineGridConfig
-
 logger = logging.getLogger(__name__)
 
 pd.options.future.infer_string = False
 
 Rows = list[dict[str, Any]]
+
+
+@dataclass
+class RunConfig:
+  """Run-level options of a study, not part of what a cell computes.
+
+  Attributes
+  ----------
+  out : pathlib.Path
+      The output directory.
+  device : str, or None, default=None
+      The torch device; ``None`` leaves it to the study.
+  workers : int, default=1
+      Cells computed at once, in threads.
+  base_seed : int, default=317
+      The seed every cell's seeds are derived from.
+  fmt : {"parquet", "csv"}, default="parquet"
+      The tables' format.
+  gpu_mem_fraction : float, or None, default=None
+      The share of the GPU's memory this process may allocate.
+  shard : tuple of int, or None, default=None
+      ``(index, count)``: compute only the cells whose position in the
+      study's fixed order is ``index`` modulo ``count``, and stop before
+      collecting the tables.
+  """
+
+  out: Path
+  device: str | None = None
+  workers: int = 1
+  base_seed: int = 317
+  fmt: str = "parquet"
+  gpu_mem_fraction: float | None = None
+  shard: tuple[int, int] | None = None
+
+  def __post_init__(self) -> None:
+    if self.workers < 1:
+      raise ValueError(f"workers must be >= 1; got {self.workers}")
+    if self.shard is not None:
+      index, count = self.shard
+      if not 0 <= index < count:
+        raise ValueError(
+          f"shard must be I/K with 0 <= I < K; got {index}/{count}"
+        )
+    if self.fmt not in {"csv", "parquet"}:
+      raise ValueError(f"fmt must be 'csv' or 'parquet'; got {self.fmt!r}")
+    if self.gpu_mem_fraction is not None and not (
+      0.0 < self.gpu_mem_fraction <= 1.0
+    ):
+      raise ValueError(
+        f"gpu_mem_fraction must be in (0, 1]; got {self.gpu_mem_fraction}"
+      )
+
 
 SUMMARY_STATS: tuple[str, ...] = (
   "rep_mean",
@@ -155,8 +204,54 @@ def memory_usage() -> dict[str, float]:
 # ---------------------------------------------------------------------------
 
 
+def replace_file(path: Path, write: Callable[[Path], object]) -> None:
+  """Write ``path`` whole: through a file beside it, renamed into place.
+
+  Array tasks share one output directory, and a reader may open a file at any
+  moment; writing it in place would let that reader see it truncated or half
+  written. ``write`` fills a temporary file of a name no other writer draws,
+  in the same directory so the rename stays on one file system, and
+  :func:`os.replace` swaps it in, so a reader sees the old file or the new
+  one. A failed write leaves the old file and removes the temporary one.
+
+  Parameters
+  ----------
+  path : pathlib.Path
+      The file to write.
+  write : callable
+      Writes the new content to the path it is given.
+  """
+  fd, name = tempfile.mkstemp(
+    dir=path.parent, prefix=f".{path.name}.", suffix=".partial"
+  )
+  os.close(fd)
+  partial = Path(name)
+  try:
+    write(partial)
+    os.replace(partial, path)
+  except BaseException:
+    partial.unlink(missing_ok=True)
+    raise
+
+
+def replace_text(path: Path, text: str) -> None:
+  """Write ``text`` to ``path`` whole, as :func:`replace_file` does.
+
+  Parameters
+  ----------
+  path : pathlib.Path
+      The file to write.
+  text : str
+      Its new content.
+  """
+  replace_file(path, lambda partial: partial.write_text(text))
+
+
 def write_table(df: pd.DataFrame, base: Path, fmt: str) -> None:
   """Write ``df`` to ``base`` with the ``.parquet``/``.csv`` suffix for ``fmt``.
+
+  The table is replaced whole (:func:`replace_file`): adding an arm rewrites
+  a finished cell's tables while a summary may be reading them.
 
   Parameters
   ----------
@@ -168,9 +263,14 @@ def write_table(df: pd.DataFrame, base: Path, fmt: str) -> None:
       ``"parquet"`` or ``"csv"``.
   """
   if fmt == "parquet":
-    df.to_parquet(base.with_suffix(".parquet"), index=False)
+    replace_file(
+      base.with_suffix(".parquet"),
+      lambda path: df.to_parquet(path, index=False),
+    )
   else:
-    df.to_csv(base.with_suffix(".csv"), index=False)
+    replace_file(
+      base.with_suffix(".csv"), lambda path: df.to_csv(path, index=False)
+    )
 
 
 def read_table(base: Path, fmt: str) -> pd.DataFrame:
@@ -186,7 +286,7 @@ def read_table(base: Path, fmt: str) -> pd.DataFrame:
   Returns
   -------
   pandas.DataFrame
-      The table.
+      The table; an empty frame for a table written without columns.
   """
   path = base.with_suffix(".parquet" if fmt == "parquet" else ".csv")
   if not path.exists():
@@ -198,9 +298,14 @@ def read_table(base: Path, fmt: str) -> pd.DataFrame:
   # field, which is how `to_csv` writes a missing value, reads as missing:
   # pandas' other defaults would turn a label such as "null" or "NA" into
   # NaN, and every groupby would drop its rows.
-  return pd.read_csv(
-    path, float_precision="round_trip", keep_default_na=False, na_values=[""]
-  )
+  try:
+    return pd.read_csv(
+      path, float_precision="round_trip", keep_default_na=False, na_values=[""]
+    )
+  except pd.errors.EmptyDataError:
+    # `to_csv` writes a frame without columns as a bare line ending, which
+    # the parser refuses: a summary of a run with no score is one.
+    return pd.DataFrame()
 
 
 def write_tables(
@@ -263,6 +368,10 @@ def guard_manifest(
 ) -> None:
   """Write the study signature, or on a resume, check it first.
 
+  Array tasks of one run share ``out`` and each calls this on start, so the
+  manifest is replaced whole (:func:`replace_text`): a task never reads it
+  half written. A resume, the common case, only reads it.
+
   Parameters
   ----------
   out : pathlib.Path
@@ -287,7 +396,8 @@ def guard_manifest(
         f"the {study} study's grid signature must match the checkpoint in "
         f"{out} to resume; use a fresh --out or drop --resume"
       )
-  path.write_text(json.dumps({"signature": signature}, indent=2))
+    return
+  replace_text(path, json.dumps({"signature": signature}, indent=2))
 
 
 def sweep(
@@ -330,8 +440,8 @@ def sweep(
   frames : list of pandas.DataFrame
       Every cell's rows, one table per entry of ``tables``. Each cell's rows
       become a frame as soon as they are computed or read back, rather than a
-      dict per row: on a quarter of E1's cells, frames read back in a fifth
-      of the time and with two thirds of the memory.
+      dict per row, which keeps reading a large study back fast and its
+      memory bounded.
   wall : float
       Seconds spent computing the pending cells.
   """
@@ -431,56 +541,6 @@ def summary_stats(
   return cast("pd.DataFrame", stats)
 
 
-def summarize(
-  df: pd.DataFrame,
-  metrics: Sequence[str],
-  group: Sequence[str],
-  *,
-  x_axes: Sequence[str],
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-  """Fixed-``x`` metrics summarized over repetitions, per ``x`` and over it.
-
-  Parameters
-  ----------
-  df : pandas.DataFrame
-      One row per ``(group, rep, x)``, one column per metric.
-  metrics : sequence of str
-      The metric columns.
-  group : sequence of str
-      The columns that identify an estimate.
-  x_axes : sequence of str
-      The columns that identify an evaluation ``x``.
-
-  Returns
-  -------
-  by_x : pandas.DataFrame
-      Per ``(group, x_axes, metric)``: the metric summarized over repetitions.
-  over_x : pandas.DataFrame
-      Per ``(group, metric)``: the metric averaged over ``x`` within each
-      repetition, then summarized over repetitions.
-  """
-  by_x: list[pd.DataFrame] = []
-  over_x: list[pd.DataFrame] = []
-  for metric in metrics:
-    g = summary_stats(df, [*group, *x_axes], metric)
-    g["metric"] = metric
-    by_x.append(g)
-    averaged = df.groupby([*group, "rep"], as_index=False, dropna=False).agg(
-      value=(metric, "mean")
-    )
-    g = summary_stats(averaged, list(group), "value")
-    g["metric"] = metric
-    over_x.append(g)
-  return pd.concat(by_x, ignore_index=True), pd.concat(
-    over_x, ignore_index=True
-  )
-
-
-# ---------------------------------------------------------------------------
-# Command line
-# ---------------------------------------------------------------------------
-
-
 def _shard(text: str) -> tuple[int, int]:
   """Parse ``--shard I/K`` into ``(I, K)``."""
   index, sep, count = text.partition("/")
@@ -511,7 +571,7 @@ def study_parser(prog: str, description: str) -> argparse.ArgumentParser:
     "--config",
     required=True,
     type=Path,
-    help="TOML file with a [grid] table defining the sweep.",
+    help="TOML file with the [study] table defining the sweep.",
   )
   p.add_argument(
     "--out",
@@ -574,7 +634,7 @@ def study_parser(prog: str, description: str) -> argparse.ArgumentParser:
   return p
 
 
-def start(args: argparse.Namespace) -> RunConfig:
+def start(args: argparse.Namespace, record_in: Path | None = None) -> RunConfig:
   """Configure the process for a parsed study command line.
 
   The CUDA allocator is left at torch's default. Expandable segments would
@@ -593,6 +653,9 @@ def start(args: argparse.Namespace) -> RunConfig:
   ----------
   args : argparse.Namespace
       Parsed by a :func:`study_parser`.
+  record_in : pathlib.Path, or None, optional
+      Where to append the provenance line instead, created if need be: the
+      root a command writes into when it only reads the output directory.
 
   Returns
   -------
@@ -613,14 +676,28 @@ def start(args: argparse.Namespace) -> RunConfig:
     shard=args.shard,
   )
   run.out.mkdir(parents=True, exist_ok=True)
+  target = run.out if record_in is None else record_in
+  target.mkdir(parents=True, exist_ok=True)
   record = {
     "started": datetime.now().astimezone().isoformat(timespec="seconds"),
     "options": vars(args),
     **code_provenance(),
   }
-  with (run.out / "provenance.jsonl").open("a") as f:
+  with (target / "provenance.jsonl").open("a") as f:
     f.write(json.dumps(record, default=str) + "\n")
   return run
+
+
+def _copied_commit(root: Path) -> str | None:
+  """The commit a source tree copied out of a checkout says it holds."""
+  named = os.environ.get("NPCC_COMMIT")
+  if named:
+    return named
+  marker = root / "COMMIT"
+  if not marker.is_file():
+    return None
+  lines = marker.read_text().split()
+  return lines[0] if lines else None
 
 
 def code_provenance(
@@ -630,7 +707,11 @@ def code_provenance(
 
   Both are ``None`` unless ``module`` sits at ``src/npcc/experiments`` of a git
   checkout's work tree -- an installed wheel, say, records nothing rather than
-  the commit of whatever repository happens to enclose it.
+  the commit of whatever repository happens to enclose it. A source tree
+  copied out of a checkout, as a cluster job runs, has no history to ask: its
+  commit is the ``NPCC_COMMIT`` environment variable, which the job that
+  copied it sets, or else the first line of the ``COMMIT`` file the copy
+  holds at its root, and its uncommitted files are unknown.
 
   Parameters
   ----------
@@ -640,9 +721,10 @@ def code_provenance(
   Returns
   -------
   dict
-      ``npcc_commit``, the checkout's ``HEAD``, and ``uncommitted``, the
-      tracked files under ``src``, ``configs`` and ``r_methods`` that differ
-      from it.
+      ``npcc_commit``, the checkout's ``HEAD``, or else ``NPCC_COMMIT``, or
+      else the copy's ``COMMIT`` file, ``None`` without any of them; and
+      ``uncommitted``, the tracked files under ``src``, ``configs`` and
+      ``r_methods`` that differ from it.
   """
   root = module.resolve().parents[3]
 
@@ -661,7 +743,7 @@ def code_provenance(
 
   top = git("rev-parse", "--show-toplevel")
   if top is None or Path(top.strip()).resolve() != root:
-    return {"npcc_commit": None, "uncommitted": None}
+    return {"npcc_commit": _copied_commit(root), "uncommitted": None}
   # Each porcelain line is two status columns, a space and the path. The
   # first column is a space for a file changed but not staged, so the output
   # is split into lines without stripping it.
@@ -704,41 +786,3 @@ def sorted_frame(frame: pd.DataFrame, by: list[str]) -> pd.DataFrame:
   if frame.empty:
     return frame
   return frame.sort_values(by).reset_index(drop=True)
-
-
-def config_echo(
-  grid: GridConfig | VineGridConfig | CovariateGridConfig,
-  run: RunConfig,
-  wall: float,
-) -> dict[str, Any]:
-  """The resolved configuration of a finished run, as written to JSON.
-
-  Parameters
-  ----------
-  grid : GridConfig, VineGridConfig or CovariateGridConfig
-      The swept grid.
-  run : RunConfig
-      The run-level options.
-  wall : float
-      Seconds the sweep took.
-
-  Returns
-  -------
-  dict
-      ``grid`` (every field, each estimator with its ``estimator_id``),
-      ``run`` (every option but the output directory) and ``wall_seconds``.
-  """
-  grid_echo: dict[str, Any] = {
-    f.name: getattr(grid, f.name) for f in fields(grid)
-  }
-  grid_echo["estimators"] = [
-    {"label": e.label, "estimator_id": e.estimator_id, **e.canonical_dict()}
-    for e in grid.estimators
-  ]
-  return {
-    "grid": grid_echo,
-    "run": {
-      f.name: getattr(run, f.name) for f in fields(run) if f.name != "out"
-    },
-    "wall_seconds": wall,
-  }
