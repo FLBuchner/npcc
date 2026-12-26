@@ -34,8 +34,9 @@ of knots at the backend's native levels -- TimesFM's 0.1 to 0.9, which
 are among those levels -- and its quantile function depends on the knots
 alone. :func:`margin_quantiles` builds that table again from the stored
 values at the knots, on the margin's own scale and transform, with no
-smoothing and no slope floor (the stored knots are already smoothed and
-floored), and evaluates its quantile function, the one ``inverse_margins``
+smoothing, no slope floor and no clip at the margin's ``eps`` (the stored
+knots are already smoothed and floored, after that clip), and evaluates its
+quantile function, the one ``inverse_margins``
 reaches through ``ConditionalMargin.icdf``. Two checks refuse a cell
 before any score: the rebuilt table must give back every stored quantile
 of every test day (:data:`QUANTILE_TOLERANCE`), and the independence
@@ -144,6 +145,13 @@ ARM_NAMES: dict[str, str] = {
 #: How far a rebuilt table may be from a stored quantile, relative to
 #: ``1 + |q|``: float64 rounding of the same arithmetic.
 QUANTILE_TOLERANCE = 1e-9
+#: How far from an end of a bounded support a stored knot is kept when the
+#: table is rebuilt: ``float64``'s resolution, so that the transform stays
+#: finite at a knot stored on the end itself. The margin clips at its own
+#: ``eps`` before it smooths and floors its knots on the modeled scale, so
+#: a stored knot may lie between ``eps`` and the end, and a clip at ``eps``
+#: would move it and every quantile interpolated from it.
+_KNOT_CLIP = float(torch.finfo(torch.float64).eps)
 #: The arms each constant copula is paired with, the chain first: it is the
 #: main comparison (npcc-paper PR #8, "Constant copulas").
 _REFERENCES = ("chain-mixture", "vine-mixture", INDEPENDENCE)
@@ -255,7 +263,7 @@ def margin_quantiles(quantiles: np.ndarray, knots: np.ndarray) -> _Tables:
     values = torch.as_tensor(quantiles[:, columns, j] / spec.scale)
     tables.append(
       QuantileTable(
-        transform.forward(transform.clip(values, spec.eps)),
+        transform.forward(transform.clip(values, _KNOT_CLIP)),
         limit=spec.quantile_table_config.normal_limit,
         levels=levels,
         transform=transform,

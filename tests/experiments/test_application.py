@@ -19,6 +19,8 @@ from scipy import stats
 
 from npcc import RosenblattMixture, RosenblattVinecop, forecast_at
 from npcc.core import registry
+from npcc.core._quantile_table import QuantileTable
+from npcc.core._transform import resolve_transform
 from npcc.core.mixture import _structure_key
 from npcc.experiments.application import cli
 from npcc.experiments.application import constant as app_constant
@@ -30,6 +32,7 @@ from npcc.experiments.application.derived import (
 )
 from npcc.experiments.application.forecast import (
   ARMS,
+  LEVELS,
   MARGINS,
   RECAL,
   SAMPLED,
@@ -1421,6 +1424,53 @@ def test_the_rebuilt_read_out_is_the_margins_quantile_function(
   )
   expected = inverse_margins(series, margins, uniforms, rows, "cpu")[..., :3]
   np.testing.assert_allclose(rebuilt.icdf(uniforms), expected, rtol=1e-9)
+
+
+def test_a_stored_knot_beyond_the_margins_clip_is_rebuilt_where_it_is() -> None:
+  """A stored knot between the margin's ``eps`` and 1 must not be moved.
+
+  The margin clips at ``eps`` before it smooths and floors its knots, so a
+  floored knot may lie closer to an end than ``eps``: A1's station 94 at
+  ``L = 365`` stores relative humidity 99.99990% at the 0.9 knot. A rebuild
+  that clipped the stored knots at ``eps`` again would move that knot and
+  every quantile interpolated from it, and the check against the stored
+  quantiles would refuse the cell.
+  """
+  knots = np.arange(1, 10) / 10.0
+  levels = torch.as_tensor(knots, dtype=torch.float64)
+  probit = stats.norm.ppf(knots)
+  by_variable = [
+    10.0 + 3.0 * probit,
+    100.0
+    * np.array(
+      [0.85, 0.95, 0.98, 0.994, 0.998, 0.9994, 0.99987, 0.99998, 0.99999904]
+    ),
+    950.0 + 5.0 * probit,
+  ]
+  assert by_variable[1][-1] / MARGINS[1].scale > 1.0 - MARGINS[1].eps
+  stored = np.empty((1, len(LEVELS), len(MARGINS)))
+  for j, (spec, values) in enumerate(zip(MARGINS, by_variable, strict=True)):
+    transform = resolve_transform(spec.transform)
+    table = QuantileTable(
+      transform.forward(torch.as_tensor(values[None, :] / spec.scale)),
+      limit=spec.quantile_table_config.normal_limit,
+      levels=levels,
+      transform=transform,
+      eps=spec.eps,
+      smoothing=0.0,
+      min_slope=0.0,
+    )
+    stored[0, :, j] = (
+      table.icdf(torch.as_tensor(LEVELS[None, :])).numpy()[0] * spec.scale
+    )
+  rebuilt = app_constant.margin_quantiles(stored, knots)
+  grid = np.broadcast_to(LEVELS[None, :, None], stored.shape)
+  np.testing.assert_allclose(
+    rebuilt.icdf(grid),
+    stored,
+    rtol=0.0,
+    atol=app_constant.QUANTILE_TOLERANCE,
+  )
 
 
 def test_the_constant_copulas_are_added_to_finished_cells(
