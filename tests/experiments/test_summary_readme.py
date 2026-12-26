@@ -31,12 +31,18 @@ def _const(value: float, k: int = 1, m: int = 8) -> np.ndarray:
 
 
 def _command(
-  study: str, runs: Path, out: Path, *, constant: bool = False
+  study: str,
+  runs: Path,
+  out: Path,
+  *,
+  constant: bool = False,
+  s2_summary: Path | None = None,
 ) -> list[str]:
   """The README's ``npcc-summary STUDY`` command, on ``runs`` and ``out``.
 
   The first one, or with ``constant`` the first that reads the constant
-  copulas (``--arm constant``).
+  copulas (``--arm constant``); its ``--s2-summary``, if any, reads
+  ``s2_summary``.
   """
   text = README.read_text()
   for block in text.split("```bash\n")[1:]:
@@ -51,6 +57,9 @@ def _command(
       argv = shlex.split(line)[1:]
       at = argv.index("--out")
       argv[at + 1] = str(out)
+      if "--s2-summary" in argv:
+        assert s2_summary is not None, "the command reads S2's summary"
+        argv[argv.index("--s2-summary") + 1] = str(s2_summary)
       return argv
   raise AssertionError(f"the README has no npcc-summary {study} command")
 
@@ -199,33 +208,67 @@ def test_s1_reads_one_vine_across_d_from_the_readme_command(
   assert len(manifest["superseded"]) == 4
 
 
+def _s2_constant(runs: Path) -> None:
+  """S2's cells, replicate 2 rerun, and the constant pass's copies."""
+  for rep in (0, 1, 2):
+    base = {
+      **_arms("chain", value=0.5),
+      **_arms("vine-folds10"),
+      ("vine", "tll"): (_const(0.3), _const(0.15)),
+    }
+    for folder in ("s2-8192", "s2-8192-folds10-rerun")[: 1 + (rep == 2)]:
+      write_cell(
+        runs / folder,
+        base,
+        pending=[("vine", TABPFN)],
+        rep=rep,
+        setting="unconditional",
+      )
+    write_cell(
+      runs / "constant-20261226" / "s2",
+      {**base, ("constant", "tll-vine"): (_const(0.35), _const(0.15))},
+      pending=[("vine", TABPFN)],
+      rep=rep,
+      setting="unconditional",
+    )
+
+
 def test_s1_reads_the_constant_copulas_beside_the_same_card_rebuild(
   tmp_path: Path,
 ) -> None:
-  """The constant pass writes copies of the cells it covers. S1's README
-  command with the constant copulas must read those copies in place of
-  every input's, but not in place of the same-card rebuild, which the pass
-  did not see: its copy of that cell is the A100's, and reading it would
-  bring back the other card's one-direction vine. The rebuild's own
-  constant pass must win over the rebuild. Without a supersede pair for
-  one input the summary would refuse a key held twice."""
+  """The constant passes write copies of the cells they cover: Baobab's
+  pass of 2026-12-26 for Baobab's cells, moved ones included, and vm2's
+  for vm2's copies. S1's README command with the constant copulas must
+  read those copies in place of every input's, but not in place of the
+  same-card rebuild, which the passes did not see: their copy of that
+  cell is the A100's, and reading it would bring back the other card's
+  one-direction vine. The rebuild's own constant pass must win over the
+  rebuild. Without a supersede pair for one input the summary would
+  refuse a key held twice. It reads S2's summary for Table S1-d's
+  control, and names it in the manifest."""
   runs, out = tmp_path / "R", tmp_path / "s1"
   _s1(runs)
   base = {**_arms("chain", value=0.5, k=5), **_arms("vine-folds10", k=5)}
   constant = {("constant", "vine"): (_const(0.35), _const(0.1))}
-  for rep, onedir in ((0, None), (1, 0.9), (2, None)):
+  for folder, rep, onedir in (
+    ("constant-20261226/s1", 0, None),
+    ("constant-20261226/s1", 1, 0.9),
+    ("constant-20261226/s1", 2, None),
+    ("constant-20261226/s1", 3, 0.3),
+    ("constant-20261226-s1vm2", 5, None),
+  ):
     arms = {**base, **constant}
     if onedir is not None:
       arms.update(_arms("vine-folds10-onedir", value=onedir))
     write_cell(
-      runs / "constant-20261225" / "s1",
+      runs / folder,
       arms,
       pending=[("vine", TABPFN)],
       rep=rep,
       d=10,
       n=1000,
     )
-  folder = runs / "constant-samecard-20261225-tabpfn" / "s1"
+  folder = runs / "constant-samecard-20261226-tabpfn" / "s1"
   # The rebuild's own pass: its copy, with the rebuild's one-direction vine.
   write_cell(
     folder,
@@ -235,15 +278,27 @@ def test_s1_reads_the_constant_copulas_beside_the_same_card_rebuild(
     d=10,
     n=1000,
   )
-  assert cli.main(_command("s1", runs, out, constant=True)) == 0
+  _s2_constant(runs)
+  s2 = tmp_path / "s2"
+  assert cli.main(_command("s2", runs, s2, constant=True)) == 0
+  argv = _command("s1", runs, out, constant=True, s2_summary=s2)
+  assert cli.main(argv) == 0
   figure = pd.read_csv(out / "figure_s1a.csv")
   kl = figure[figure["metric"] == "kl"]
   held = kl[kl["arm"] == "constant-vine"]
-  assert held["units"].tolist() == [3]
+  assert held["units"].tolist() == [5]
   onedir = kl[kl["arm"] == "vine-folds10-onedir"]
   assert onedir["mean"].tolist() == pytest.approx([0.3])
   vine = kl[kl["arm"] == "vine"]
   assert vine.groupby("d")["units"].max().to_dict() == {10: 6, 20: 2}
+  s1d = pd.read_csv(out / "table_s1d.csv")
+  s1d = s1d[s1d["metric"] == "kl"].set_index("versus")
+  assert s1d.loc["onedir", "units"] == 2
+  assert s1d.loc["onedir", "mean"] == pytest.approx(0.35 - 0.3)
+  assert s1d.loc["chain", "units"] == 5
+  assert (out / "table_s1d_s2.csv").exists()
+  manifest = json.loads((out / "manifest.json").read_text())
+  assert manifest["s2_summary"]["dir"] == str(s2.resolve())
 
 
 def test_s2_reads_the_ten_fold_vine_and_keeps_the_tll_reference(
@@ -294,7 +349,7 @@ def test_s2_reads_the_ten_fold_vine_and_keeps_the_tll_reference(
       ("constant", "tll-vine"): (_const(0.35), _const(0.15)),
     }
     write_cell(
-      runs / "constant-20261225" / "s2",
+      runs / "constant-20261226" / "s2",
       arms,
       pending=[("vine", TABPFN)],
       rep=rep,

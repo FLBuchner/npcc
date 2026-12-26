@@ -55,7 +55,7 @@ from npcc.experiments.summary.simulation import (
   s5_tables,
 )
 
-__all__ = ["BUILDERS", "main", "progress"]
+__all__ = ["BUILDERS", "S2_CONTROL_TABLES", "main", "progress"]
 
 logger = logging.getLogger("npcc.experiments")
 
@@ -173,6 +173,30 @@ def _projections(path: Path | None) -> pd.DataFrame | None:
   if path is None:
     return None
   return pd.read_csv(path, sep="\t" if path.suffix == ".tsv" else ",")
+
+
+#: The tables of S2's summary that S1's control reads.
+S2_CONTROL_TABLES: tuple[str, ...] = ("table_s2_constant", "table_s2_unclipped")
+
+
+def _s2_summary(folder: Path) -> dict[str, pd.DataFrame]:
+  """The tables of S2's summary folder that S1's control reads, by name."""
+  return {
+    name: pd.read_csv(folder / f"{name}.csv")
+    for name in S2_CONTROL_TABLES
+    if (folder / f"{name}.csv").exists()
+  }
+
+
+def _s2_manifest(folder: Path) -> dict[str, object]:
+  """Where S1's control came from: S2's folder and its summary's commit."""
+  path = folder / "manifest.json"
+  written = json.loads(path.read_text()) if path.exists() else {}
+  return {
+    "dir": str(folder.resolve()),
+    "npcc_commit": written.get("npcc_commit"),
+    "written": written.get("written"),
+  }
 
 
 def _commit_groups(commits: pd.DataFrame) -> list[dict[str, object]]:
@@ -336,6 +360,18 @@ def main(argv: list[str] | None = None) -> int:
     ),
   )
   parser.add_argument(
+    "--s2-summary",
+    type=Path,
+    default=None,
+    metavar="DIR",
+    help=(
+      "s1 only: S2's summary folder (npcc-summary s2 --out), whose "
+      "table_s2_constant.csv is the control of Table S1-d: "
+      "table_s1d_s2.csv sets S1's differences beside S2's at d = 5, "
+      "and the check without the clipped points repeats it."
+    ),
+  )
+  parser.add_argument(
     "--pseudo-obs",
     action="store_true",
     help=(
@@ -436,6 +472,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.error("--allow-partial-s1 is for s4 and s4d alone")
   if args.accept_refits and args.study != "s1":
     parser.error("--accept-refit is for s1 alone")
+  if args.s2_summary is not None and args.study != "s1":
+    parser.error("--s2-summary is for s1 alone")
+  s2 = None if args.s2_summary is None else _s2_summary(args.s2_summary)
+  if s2 is not None and "table_s2_constant" not in s2:
+    parser.error(
+      "--s2-summary must name a folder holding table_s2_constant.csv, "
+      "written by npcc-summary s2 --arm constant; got "
+      f"{args.s2_summary}"
+    )
   if args.onedir is not None and not application:
     parser.error("--onedir is for a1 alone")
   try:
@@ -452,7 +497,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.study == "s4d":
       tables = s4d_tables(collected, partial_s1=args.allow_partial_s1)
     elif args.study == "s1":
-      tables = s1_tables(collected, accept_refits=args.accept_refits)
+      tables = s1_tables(collected, accept_refits=args.accept_refits, s2=s2)
     else:
       tables = BUILDERS[args.study](collected)
   except ValueError as error:
@@ -517,6 +562,11 @@ def main(argv: list[str] | None = None) -> int:
       else {}
     ),
     **({"accept_refit": args.accept_refits} if args.study == "s1" else {}),
+    **(
+      {"s2_summary": _s2_manifest(args.s2_summary)}
+      if args.s2_summary is not None
+      else {}
+    ),
     **(
       {"onedir": None if args.onedir is None else str(args.onedir.resolve())}
       if application

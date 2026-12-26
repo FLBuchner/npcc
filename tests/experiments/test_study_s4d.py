@@ -295,6 +295,45 @@ def test_s4d_pairs_each_replicate_with_s1s_vine_cell(tmp_path: Path) -> None:
   assert tables["s4d_reps"]["s1_lacking"].tolist() == [""]
 
 
+def test_s4d_repeats_its_comparisons_without_the_clipped_points(
+  tmp_path: Path,
+) -> None:
+  """The plan's check on the clip covers S4-d, the control of S1's gain
+  over the constant copulas: each comparison, in each study and across
+  the two, must be computed again without each cell's clipped test points,
+  the same for every arm of the cell, while table_s4d keeps every point."""
+  s1, s4d = tmp_path / "s1", tmp_path / "s4d"
+  u = np.full((8, 5), 0.5)
+  u[2, 1] = 1.0 - 1e-9
+  points = {f"u_{j}": u[:, j] for j in range(5)}
+  for rep in range(3):
+    for root, dgp, chain in ((s1, "vine", 0.3), (s4d, "cvine", 0.15)):
+      arms = _arms(chain, 0.12, 0.1)
+      spiked = _const(chain)
+      spiked[0, 2] = -5.0
+      arms[("chain", TABPFN)] = (spiked, _const(chain / 2))
+      write_cell(root, arms, dgp=dgp, d=5, n=1000, rep=rep, points=points)
+  collected = collect(
+    [s1, s4d],
+    labels=["s1", "s4d"],
+    arms=[ONEDIR],
+    adopt=[Adopted("vine-folds10")],
+  )
+  tables = simulation.s4d_tables(collected)
+  key = ["comparison", "quantity"]
+  main = tables["table_s4d"]
+  main = main[main["metric"] == "kl"].set_index(key)
+  trimmed = tables["table_s4d_unclipped"].set_index(key)
+  assert set(trimmed["table"]) == {"table_s4d"}
+  row = ("independence - chain", "s1 - s4d")
+  assert trimmed.loc[row, "mean"] == pytest.approx((0.6 - 0.3) - (0.6 - 0.15))
+  full = (0.6 - (0.3 + (5.0 - 0.3) / 8)) - (0.6 - (0.15 + (5.0 - 0.15) / 8))
+  assert main.loc[row, "mean"] == pytest.approx(full)
+  share = tables["s4d_clip_share"].set_index("study")
+  assert share.loc["s4d", "clipped_fitted"] == 3
+  assert share.loc["s1", "clipped_fitted"] == 3
+
+
 def test_s4d_refuses_or_names_the_replicates_s1_lacks(
   tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

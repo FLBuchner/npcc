@@ -51,9 +51,12 @@ is in git history: `git show bb9b686:scripts/paper/README.md`.
 Conventions of every table: each entry is the mean over units, `se` their
 standard deviation over the square root of `units`, differences between arms
 are paired within a unit, and an entry pooled over cells averages each unit
-first (`cells` counts what it pooled). The reference arm is the vine with
-TabPFN (S1, S2, S4), the vine with TimesFM at L = 730 (S3) and the vine
-mixture (A1). The gain over independence is KL(independence) - KL(arm). Arms
+first (`cells` counts what it pooled). The reference arm is the
+one-direction vine with TabPFN (S1), the averaged vine with TabPFN (S2,
+S4), the one-direction vine with TimesFM at L = 730 (S3) and the vine
+mixture (A1), as `REFERENCES` in `npcc.experiments.summary.simulation`
+fixes them; a table that names its own comparison uses that one instead,
+such as S2's TLL vine. The gain over independence is KL(independence) - KL(arm). Arms
 are named `chain`, `vine`, `independence`, or `vine-tll` for the TLL vine.
 `metric` is `kl` (joint) or `copula_kl` (at the true transforms).
 
@@ -172,37 +175,47 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
 **With the constant copulas.** The constant pass
 (`scripts/paper/constant_copulas/baobab.sbatch`) writes a copy of every
 cell it covers, its constant rows merged in, under a folder of its own:
-`$R/constant-20261225/s1` for d <= 10 (job 15430491, resubmitted from
-15430484). The d = 20 job and vm2's cells will each get a later folder of
-their own. Each such folder `C` joins the command above with `--in C`,
-`--supersede X=C` for every input folder `X`, and `--arm constant`.
-`--supersede C=$R/s1-rebuild-samecard` keeps the same-card rebuild's copy
-of its two cells: `C` copied the A100's. Their own pass (see *Constant
-copulas*) writes the rebuild's copy with its constant arms into a folder
-of its own, read with `--in` and `--supersede $R/s1-rebuild-samecard=` it:
-TabPFN's in `$R/constant-samecard-20261225-tabpfn/s1`; Nori's, still to
-run, has no constant arm until it does:
+`$R/constant-20261226/s1` for Baobab's cells at d <= 10 (job 15430971,
+from 102ec49, the corrected evaluation; its package is
+`$R/constant-20261226-package`), and `$R/constant-20261226-s1vm2` for
+the first 55 of vm2's cells (vm2's pass from 102ec49, a copy of vm2's
+`~/rx/npcc/results/constant-20261226-vm2`). The d = 20 job and vm2's
+other cells will each get a later folder of their own. Each such folder
+`C` joins the command above with `--in C`, `--supersede X=C` for every
+input folder `X` holding its cells, and `--arm constant`; vm2's folder
+reads only vm2's copies, so its one pair is `--supersede
+$R/s1-vm2=$R/constant-20261226-s1vm2`, and a key it shares with
+`$R/s1-vm2-folds10-rerun` is refused rather than read from the older
+copy. `--supersede C=$R/s1-rebuild-samecard` keeps the same-card
+rebuild's copy of its two cells: `C` copied the A100's. Their own pass
+(see *Constant copulas*) writes the rebuild's copy with its constant
+arms into a folder of its own, read with `--in` and `--supersede
+$R/s1-rebuild-samecard=` it: TabPFN's in
+`$R/constant-samecard-20261226-tabpfn/s1` (job 15431105, from 102ec49);
+Nori's, still to run, has no constant arm until it does. The command
+reads S2's summary (`--s2-summary`, written first by S2's command with
+the constant copulas) for Table S1-d's control:
 
 ```bash
 npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   --in $R/s1-vm2moved-nori-d10 --in $R/s1-vm2-folds10-rerun \
-  --in $R/s1-rebuild-samecard --in $R/constant-20261225/s1 \
-  --in $R/constant-samecard-20261225-tabpfn/s1 \
+  --in $R/s1-rebuild-samecard --in $R/constant-20261226/s1 \
+  --in $R/constant-20261226-s1vm2 \
+  --in $R/constant-samecard-20261226-tabpfn/s1 \
   --supersede $R/s1=$R/s1-folds10-rerun \
   --supersede $R/s1=$R/s1-rebuild-samecard \
   --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
   --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
-  --supersede $R/s1=$R/constant-20261225/s1 \
-  --supersede $R/s1-folds10-rerun=$R/constant-20261225/s1 \
-  --supersede $R/s1-vm2=$R/constant-20261225/s1 \
-  --supersede $R/s1-vm2moved-nori-d10=$R/constant-20261225/s1 \
-  --supersede $R/s1-vm2-folds10-rerun=$R/constant-20261225/s1 \
-  --supersede $R/constant-20261225/s1=$R/s1-rebuild-samecard \
-  --supersede $R/s1-rebuild-samecard=$R/constant-samecard-20261225-tabpfn/s1 \
+  --supersede $R/s1=$R/constant-20261226/s1 \
+  --supersede $R/s1-folds10-rerun=$R/constant-20261226/s1 \
+  --supersede $R/s1-vm2moved-nori-d10=$R/constant-20261226/s1 \
+  --supersede $R/s1-vm2=$R/constant-20261226-s1vm2 \
+  --supersede $R/constant-20261226/s1=$R/s1-rebuild-samecard \
+  --supersede $R/s1-rebuild-samecard=$R/constant-samecard-20261226-tabpfn/s1 \
   --adopt vine-folds10 --adopt 20=vine-folds20 \
   --arm vine-folds10-onedir --arm vine-folds20-onedir \
   --arm vine-folds10-refit --arm vine-folds20-refit --arm constant \
-  --out summaries/s1 \
+  --s2-summary summaries/s2 --out summaries/s1 \
   --config configs/study_s1_tabicl.toml --config configs/study_s1_d20.toml \
   --config configs/study_s1_tabpfn_nori.toml
 ```
@@ -222,10 +235,33 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   and for each arm, the replicates with a mass (`<arm>_units`), those
   passing (`<arm>_estimable`) and whether the entry is reported
   (`<arm>_reported`), from `mass.csv`'s full-mixture rows.
-- **Table S1-c** (each arm - the reference, by backend x decomposition and
-  d): `table_s1c.csv`, pooled over DGPs and n as `dgp = all`, per DGP
-  (pooled over n) for the supplement; the gain over independence is
-  `table_s1c_gain.csv`, pooled alike.
+- **Table S1-c** (each arm - the reference, the one-direction vine with
+  TabPFN, by backend x decomposition and d): `table_s1c.csv`, pooled over
+  DGPs and n as `dgp = all`, per DGP (pooled over n) for the supplement;
+  the gain over independence is `table_s1c_gain.csv`, pooled alike. A
+  replicate without the reference (a failed refit, or a one-direction
+  vine still to add) has no difference.
+- **Table S1-d** (the constant copulas, read with `--arm constant`):
+  `table_s1d.csv`, by DGP x d x n x backend, metric (`kl`, `copula_kl` for
+  the supplement) and constant copula (`arm`: `constant-vine`,
+  `constant-gaussian`, and `constant-tll-vine` for the supplement), each
+  constant copula less a conditional arm on the same margins, paired
+  within a replicate: `versus` is `chain`, `onedir` (the one-direction
+  vine of the training read at that d, named in `versus_arm`) or
+  `averaged` (the averaged vine, raw); `units`, `mean`, `se`, and
+  `beyond_2se`, whether the mean is more than 2 SE from zero. Positive
+  means the conditional arm is the closer to the truth. The main text
+  takes n = 1000.
+  `table_s1d_s2.csv` (with `--s2-summary`): at S2's d = 5 and n = 500 and
+  2000, S1's difference less S2's (`table_s2_constant.csv`), by DGP,
+  backend, metric and constant copula: `s1_versus` against `s2_versus`
+  (`chain` against `chain`; `onedir` and `averaged` both against S2's
+  averaged vine, the only one S2 holds), each study's `*_versus_arm`,
+  `*_units`, `*_mean` and `*_se`, then `mean` (S1 - S2), `se` (the two
+  SEs combined as independent, the studies not being paired) and
+  `beyond_2se`, the plan's condition for putting S1's gain down to the
+  covariates. The same control for the vine process at d = 5 and 10 is
+  `table_s4d.csv` (S4-d).
 - **Margin KL by backend** (supplement): `s1_margin_kl.csv`, summed over
   the variables, per cell and as `dgp = all`. It is the independence arm's
   joint KL less its copula KL, so every cell has it.
@@ -274,11 +310,13 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   as independent, `dgps` naming them and `dgps_left_out` the DGPs with no
   entry that passes. `metric = kl` is the joint KL, `copula_kl` the same
   at the true PITs.
-- **Without the clipped points** (supplement, added after the first S1
-  read): `table_s1_unclipped.csv` repeats every paired comparison of the
-  joint KL above (`table_s1b`, its two mass-corrected versions, the
-  one-direction tables, `table_s1c` and `table_s1c_gain`), and names the
-  table each row repeats in `table`. It leaves out each cell's test points
+- **Without the clipped points** (supplement; the check was fixed on
+  December 25, before the first S1 read): `table_s1_unclipped.csv`
+  repeats every paired comparison of the joint KL above (`table_s1b`, its
+  two mass-corrected versions, the one-direction tables, `table_s1c`,
+  `table_s1c_gain`, `table_s1d` and, with `--s2-summary`, `table_s1d_s2`
+  from both studies' points kept), and names the table each row repeats
+  in `table`. It leaves out each cell's test points
   that have a fitted PIT outside [1e-6, 1 − 1e-6] in any coordinate,
   where every copula clamps its arguments. Every arm of the cell (chain,
   averaged and one-direction vine, constant copulas, independence) drops
@@ -308,15 +346,18 @@ npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
 
 S2's reference is the constant copulas' TLL vine, `constant-tll-vine`, so
 every study shares one implementation. Its arms come from the constant
-pass's folder, `$R/constant-20261225/s2` (job 15430491), read as in S1;
-the table is read with them, and without them its differences are blank:
+pass's folder, `$R/constant-20261226/s2` (job 15430970, from 102ec49),
+read as in S1; the table is read with them, and without them its
+differences are blank. Run it before S1's command with the constant
+copulas, which reads its `table_s2_constant.csv` and
+`table_s2_unclipped.csv` (`--s2-summary`):
 
 ```bash
 npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
-  --in $R/constant-20261225/s2 \
+  --in $R/constant-20261226/s2 \
   --supersede $R/s2-8192=$R/s2-8192-folds10-rerun \
-  --supersede $R/s2-8192=$R/constant-20261225/s2 \
-  --supersede $R/s2-8192-folds10-rerun=$R/constant-20261225/s2 \
+  --supersede $R/s2-8192=$R/constant-20261226/s2 \
+  --supersede $R/s2-8192-folds10-rerun=$R/constant-20261226/s2 \
   --adopt vine-folds10 --arm constant --out summaries/s2 \
   --config configs/study_s2_tabicl.toml --config configs/study_s2_tabpfn_nori.toml
 ```
@@ -326,9 +367,13 @@ npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
   transforms, the constant copulas, independence) by DGP x n, with
   `diff_mean` and `diff_se`: the arm less `constant-tll-vine` on the same
   backend's transforms, paired. `chain_vine*.csv` and `mass.csv` as above.
+- **The constant copulas against the chain and the vine** (Table S1-d's
+  control at d = 5): `table_s2_constant.csv`, as `table_s1d.csv` (see
+  S1), with `versus` `chain` and `averaged`, the runs holding no
+  one-direction vine.
 - **Without the clipped points**: `table_s2_unclipped.csv` and
   `s2_clip_share.csv`, as in S1. The comparisons are Table S2's paired
-  columns and the chain less vine tables.
+  columns, the chain less vine tables and `table_s2_constant`.
 
 ## Pseudo-observations for the constant copulas (S1, S2)
 
@@ -441,9 +486,16 @@ before the add are in `$R/s3-d3-20261223-probit.pre-recal-20261224-042949.tgz`
 
 ```bash
 npcc-summary s3 --in $R/s3-d3-20261223-probit \
-  --in $R/s3-d5-20261224-probit [--in <S3b>] --out summaries/s3 \
+  --in $R/s3-d5-20261224-probit [--in <S3b>] --arm vine-onedir \
+  --arm constant --out summaries/s3 \
   --config configs/study_s3.toml --reps 3-12 --format csv
 ```
+
+`--arm vine-onedir` reads the one-direction vine, S3's reference, and
+`--arm constant` the constant copulas, on the fitted and on the
+recalibrated transforms, once their passes have written them into the
+cells read; without the first, `table_s3a.csv`'s `ref_*` columns are
+blank, with a warning.
 
 S3's cells hold CSV tables, which `--format csv` reads; without it the
 summary looks for Parquet and finds no finished cell.
@@ -462,8 +514,8 @@ run read-only on Baobab (`shared-cpu`, job 15414834) from 4866842; its
 `COMMIT` names the source, the inputs and their signatures.
 
 - **Table S3-a**: `table_s3a.csv` (KL by backend x arm and d x L, with the
-  gain over independence, `gain_*`, and the difference from TimesFM's vine
-  at L = 730, `ref_*`) and `table_s3a_chain_vine.csv`, with its
+  gain over independence, `gain_*`, and the difference from TimesFM's
+  one-direction vine at L = 730, `ref_*`) and `table_s3a_chain_vine.csv`, with its
   mass-corrected versions `chain_vine_mass_corrected.csv` and
   `chain_vine_mass_cv_corrected.csv`. The recalibrated independence copula
   (`recal`, added to the d = 3 cells with `--add-arm recal
@@ -498,6 +550,15 @@ run read-only on Baobab (`shared-cpu`, job 15414834) from 4866842; its
   negative. `copula_kl_true` is not a ranking of forecasts: no forecast
   attains it, since every forecast's copula is evaluated at its own fitted
   transforms.
+- **Without the clipped points** (the plan's check on the clip):
+  `table_s3_unclipped.csv` repeats every paired comparison of the joint
+  KL above (`table_s3a`'s `gain_*` and `ref_*` columns, the chain less
+  vine tables and their corrected versions, `table_s3b_grid`, the recal,
+  backend and renormalized-vine tables and `table_s3_length`), as S1's
+  does, and names the table each row repeats in `table`;
+  `s3_clip_share.csv`, per d and backend, as in S1. A cell whose `points`
+  table holds no transforms and whose constant copulas flag none has no
+  row.
 - **Errors.** Every table's SE is over the 10 series, the unit. Where a
   check reads one series alone (`check_units.csv`, and rules 2 and 3 for a
   cell with one replicate), its error over the test days is Newey-West at
@@ -728,6 +789,11 @@ npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
 - `s4d_reps.csv` gives S4-d's replicates, those S1 lacks (the summary
   refuses them unless `--allow-partial-s1`) and those whose seeds differ
   from S1's (always refused).
+- **Without the clipped points**: `table_s4d_unclipped.csv` repeats
+  `table_s4d.csv`'s comparisons of the joint KL, each cell without its
+  clipped test points, the same for every arm of the cell, under
+  `table`; `s4d_clip_share.csv` gives the share per `study` (`s4d`,
+  `s1`), d and backend, over the cells paired.
 - The constant copulas (constant vine, Gaussian copula, TLL vine) are
   fitted on the CPU from each cell's stored training pseudo-observations;
   their rows enter the comparisons as arms of their own, by label, once
@@ -1024,13 +1090,18 @@ The jobs, in `scripts/paper/constant_copulas/`:
   folders do, as in the pseudo-observations job: before vm2's copies
   reach Baobab, the job reads Baobab's folders alone instead of failing
   (job 15430484 failed so; 15430491 ran guarded).
-  After the corrected evaluation, the pass is run again in full into
-  `$R/constant-20261226` (S1 at d = 5 and 10, and S2), at the commit that
-  holds it; `$R/constant-20261225` is superseded and not read.
+  After the corrected evaluation, the pass was run again in full into
+  `$R/constant-20261226` from 102ec49 (S2: job 15430970, 180 cells; S1 at
+  d = 5 and 10: job 15430971, 405 cells), with the package
+  `$R/constant-20261226-package` (`s1.sbatch`, `s2.sbatch`, their logs);
+  `$R/constant-20261225` is superseded and not read.
 - `s1_vm2.sh OUT EXCLUDED`: vm2's S1 cells on vm2, inside the agents'
   slice, with the true transforms drawn again from
   `configs/study_s1_tabpfn_nori.toml`. `EXCLUDED` lists the keys Baobab
-  covers (its `written`, and `$R/s1-vm2moved-nori-d10`'s cells).
+  covers (its `written`, and `$R/s1-vm2moved-nori-d10`'s cells). Its
+  first pass, from 102ec49, wrote 55 cells into vm2's
+  `~/rx/npcc/results/constant-20261226-vm2`, read from
+  `~/rx/npcc/results/s1` and copied to `$R/constant-20261226-s1vm2`.
 
 **The same-card rebuild.** The constant pass reads each cell's transforms
 from the pseudo-observations, and leaves out a cell whose
@@ -1040,7 +1111,7 @@ it chose. `$R/pseudo-obs-20261225/s1` was written without
 rep 5; TabPFN and Nori) hold the A100 copy's transforms. The official
 pass, which also leaves the rebuild out, fits the constant copulas on the
 A100 copy, consistently, and the S1 command above reads the rebuild in
-its place (`--supersede $R/constant-20261225/s1=$R/s1-rebuild-samecard`).
+its place (`--supersede $R/constant-20261226/s1=$R/s1-rebuild-samecard`).
 The pseudo-observations must come from the copy the summary reads, so
 each rebuilt cell has no constant arm until both steps run again on it,
 into new folders. Adding the rebuild to the constant pass alone, without
@@ -1055,9 +1126,9 @@ check must pass), then the constant pass on that root for `KEY` alone
 ```bash
 K=iid__mixture-4db11428.6b53d86b__d10__n1000
 cd $R/constant-samecard-logs
-# TabPFN (job 15430591, from fdcf14c: both cells' checks pass)
+# TabPFN (job 15431105, from 102ec49: both cells' checks pass)
 sbatch $SRC/scripts/paper/constant_copulas/samecard.sbatch $SRC \
-  $R/constant-samecard-20261225-tabpfn COMMIT ${K}__tabpfn-quantiles__pf5__r5
+  $R/constant-samecard-20261226-tabpfn COMMIT ${K}__tabpfn-quantiles__pf5__r5
 # Nori, once its rebuild (job 15424454) has finished
 sbatch $SRC/scripts/paper/constant_copulas/samecard.sbatch $SRC \
   $R/constant-samecard-<date>-nori COMMIT ${K}__nori__pf5__r5
@@ -1065,8 +1136,13 @@ sbatch $SRC/scripts/paper/constant_copulas/samecard.sbatch $SRC \
 
 The S1 command with the constant copulas then reads each output folder
 `O` with `--in O/s1 --supersede $R/s1-rebuild-samecard=O/s1`: the cell is
-held by `$R/s1`, `$R/constant-20261225/s1`, the rebuild and `O/s1`, and
+held by `$R/s1`, `$R/constant-20261226/s1`, the rebuild and `O/s1`, and
 each of the first three is superseded by the next one that holds it.
+TabPFN's first such folder, `$R/constant-samecard-20261225-tabpfn` (job
+15430591, from fdcf14c), fitted the constant vine with the BB families
+before the corrected evaluation; it is superseded by
+`$R/constant-samecard-20261226-tabpfn` and not read. That folder's
+non-constant rows are the rebuild's own, value for value.
 
 **A1.** `npcc-application constant` adds the constant copulas to the
 finished cells, from `predictions.npz` and `draws.npz`, writing only into
