@@ -487,18 +487,78 @@ cell). The nine 622dc5d cells used their stored margins. The cells' tables
 before the add are in `$R/s3-d3-20261223-probit.pre-recal-20261224-042949.tgz`
 (md5 6c9ee60236a86809275807233684bd1b).
 
+**The one-direction vine and recal at d = 3, one fit.** The d = 3 cells
+were computed before the one-direction output, and 51 of them store no
+transforms, so the one-direction vine came from a refit pass of its own
+into `$R/s3-d3-onedir-1b69cf6` (from 1b69cf6, `--add-arm vine:onedir
+--add-arm recal --refit-margins --refit-tolerance 0.001 --into ...`,
+one cell per task; `$R/onedir-1b69cf6/`). It fitted the margins again
+where none were stored, held at 0.001 on the summed margin KL, rebuilt
+the vine (`vine-refit`) beside its one-direction output and fitted recal
+again with its recalibrated PITs, each rebuild checked against the stored
+arm at 1e-3 (`rebuild_check`). The overlay (`python -m
+npcc.experiments.study.overlay`) copies each cell into a root of its own,
+`$R/s3-d3-onedir-overlay-<date>`, read in place of the cell with
+`--supersede`, and takes, arm by arm:
+
+| piece | from |
+|---|---|
+| `vine-onedir` (scores, pointwise, members, timing, arms) | the refit pass |
+| `recal` (every table's rows, replacing the cell's) | the refit pass |
+| `recal_pits.npz`, the transforms `V` | the refit pass |
+| `copula_data.npz`, the margins' transforms | the refit pass |
+| the chain, the averaged vine, independence, every other arm and file | the cell |
+
+```bash
+python -m npcc.experiments.study.overlay --in $R/s3-d3-20261223-probit \
+  --added $R/s3-d3-onedir-1b69cf6 --out $R/s3-d3-onedir-overlay-<date> \
+  --format csv --arm vine-onedir --arm recal --file recal_pits.npz \
+  --file copula_data.npz
+```
+
+The recalibrated reference is recal times `c(V)`, so recal and `V` come
+from one fit; a cell whose refit-pass copy lacks any of the four pieces is
+left out rather than mixed. The refit margins' test transforms equal the
+cell's `u_<j>` to 1e-9, which the constant pass checks, so the chain and
+the averaged vine stay on the margins the overlaid arms use. The recal
+arm read is therefore the refit pass's, not the in-place add's above;
+the two differ by at most 1e-3 on each cell's mean. At d = 5 the cells
+hold all of it (`vine-onedir` from the run, recal from `--add-arm recal`).
+
+**The constant copulas.** One CPU pass per d writes them into a folder
+of its own, read beside the cells with `--constant`
+(`$R/s3-constant-package`, from the commit in its `COMMIT`):
+
+```bash
+python -m npcc.experiments.study.constant --format csv \
+  --in $R/s3-d3-20261223-probit --in $R/s3-d3-onedir-overlay-<date> \
+  --supersede $R/s3-d3-20261223-probit=$R/s3-d3-onedir-overlay-<date> \
+  --d 3 --config $R/s3-d3-20261223-probit.toml --base-seed 317 \
+  --out $R/constant-s3-d3-<date>/s3
+python -m npcc.experiments.study.constant --format csv \
+  --in $R/s3-d5-20261224-probit --d 5 \
+  --config $R/s3-d5-20261224-probit.toml --base-seed 317 \
+  --out $R/constant-s3-d5-<date>/s3
+```
+
+The pair lists, the fitted and the recalibrated constant vines', are in
+`$R/constant-s3-d<d>-<date>-pairs`.
+
 ```bash
 npcc-summary s3 --in $R/s3-d3-20261223-probit \
-  --in $R/s3-d5-20261224-probit [--in <S3b>] --arm vine-onedir \
+  --in $R/s3-d3-onedir-overlay-<date> \
+  --supersede $R/s3-d3-20261223-probit=$R/s3-d3-onedir-overlay-<date> \
+  --in $R/s3-d5-20261224-probit --in $R/s3b-20261223-probit \
+  --constant $R/constant-s3-d3-<date>/s3 \
+  --constant $R/constant-s3-d5-<date>/s3 --arm vine-onedir \
   --arm constant --out summaries/s3 \
   --config configs/study_s3.toml --reps 3-12 --format csv
 ```
 
 `--arm vine-onedir` reads the one-direction vine, S3's reference, and
 `--arm constant` the constant copulas, on the fitted and on the
-recalibrated transforms, once their passes have written them into the
-cells read; without the first, `table_s3a.csv`'s `ref_*` columns are
-blank, with a warning.
+recalibrated transforms; without the first, `table_s3a.csv`'s `ref_*`
+columns are blank, with a warning.
 
 S3's cells hold CSV tables, which `--format csv` reads; without it the
 summary looks for Parquet and finds no finished cell.

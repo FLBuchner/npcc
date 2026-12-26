@@ -1654,3 +1654,69 @@ def test_a_cell_the_pass_refused_keeps_the_stored_copy(tmp_path: Path) -> None:
   assert done.written == ()
   assert done.left_out[cell.name].startswith("refused")
   assert not (out / "cells" / cell.name).exists()
+
+
+#: S3 d = 3's overlay: the recal arm replaced by the added root's, with the
+#: recalibrated PITs and the transforms of the margins they came from.
+_ONE_FIT = {
+  "arms": ("vine-onedir", "recal"),
+  "files": (runner.RECAL_PITS, runner.COPULA_DATA),
+}
+
+
+@pytest.mark.usefixtures("forecasters")
+def test_a_named_stored_arm_is_replaced_by_the_added_fit(
+  tmp_path: Path,
+) -> None:
+  """A named arm the source also holds must be read from the added root alone.
+
+  S3's recalibrated constant copulas multiply the recal arm's density by
+  ``c(V)``, with ``V`` from the recal PITs; both must come from one fit.
+  Overlaid with ``--arm recal``, every table of the cell must hold the
+  added root's recal rows and none of the source's, beside the source's
+  chain and averaged vine, and the named files must be the added root's:
+  merging the two recal fits would count the arm twice, and keeping the
+  source's would pair it with another fit's ``V``.
+  """
+  _, source, into, cell = _added(tmp_path)
+  out = tmp_path / "overlay"
+  done = overlay.overlay_added(source, into, out, "csv", **_ONE_FIT)
+  assert done.written == (cell.name,)
+  added = into / "cells" / cell.name
+  copy = out / "cells" / cell.name
+  for name in overlay.TABLES:
+    got = read_table(copy / name, "csv")
+    stored = read_table(cell / name, "csv")
+    theirs = read_table(added / name, "csv")
+    for label in ("recal", "vine-onedir"):
+      pd.testing.assert_frame_equal(
+        _arm_rows(got, label), _arm_rows(theirs, label)
+      )
+    for label in ("chain", "vine"):
+      pd.testing.assert_frame_equal(
+        _arm_rows(got, label), _arm_rows(stored, label)
+      )
+  for name in _ONE_FIT["files"]:
+    assert (copy / name).read_bytes() == (added / name).read_bytes()
+
+
+@pytest.mark.usefixtures("forecasters")
+def test_a_cell_without_a_named_arm_in_the_added_root_is_left_out(
+  tmp_path: Path,
+) -> None:
+  """A named arm the added root did not finish must leave the cell out.
+
+  The added root's recal PITs without its recal arm would leave the
+  overlaid cell with the source's recal beside another fit's ``V``, or
+  with no recal arm at all; the overlay must refuse the cell, saying
+  which arm is missing, as it refuses a missing file.
+  """
+  _, source, into, cell = _added(tmp_path)
+  arms = into / "cells" / cell.name / "arms.csv"
+  table = pd.read_csv(arms)
+  table[table["decomposition"] != "recal"].to_csv(arms, index=False)
+  out = tmp_path / "overlay"
+  done = overlay.overlay_added(source, into, out, "csv", **_ONE_FIT)
+  assert done.written == ()
+  assert "recal" in done.left_out[cell.name]
+  assert not (out / "cells" / cell.name).exists()

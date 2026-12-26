@@ -10,19 +10,26 @@ from ``INTO``, its ``DONE`` marker last. A summary then reads ``NEW`` in
 place of ``RUN``'s copy with ``--in RUN --in NEW --supersede RUN=NEW``,
 the overlaid arms by label (``--arm vine-onedir``).
 
-**What comes from where.** Every arm ``RUN`` stored is read as it stored
-it -- the averaged vine, the chain, recal and the rest -- and every file
-of its cell, ``copula_data.npz`` included, is ``RUN``'s. From ``INTO``
-come the named arms' rows alone and the named files: by default the
-vine's one-direction output and the recalibrated PITs. What else ``INTO``
-holds, the rebuilt vine (``vine-refit``), the recal arm fitted again and
-the refit margins, stays there, read by nobody but a check.
+**What comes from where.** Every arm ``RUN`` stored and no ``--arm``
+names is read as it stored it -- the averaged vine, the chain and the
+rest -- and every file of its cell that no ``--file`` names is ``RUN``'s.
+From ``INTO`` come the named arms' rows and the named files: by default
+the vine's one-direction output and the recalibrated PITs. A named arm
+``RUN`` also holds is replaced, never merged: its rows in every table are
+``INTO``'s alone. S3 d = 3 names ``--arm vine-onedir --arm recal --file
+recal_pits.npz --file copula_data.npz``, so that the recal arm and the
+transforms ``V`` its constant copulas are fitted on come from one fit, on
+the margins whose transforms ``copula_data.npz`` holds. What else
+``INTO`` holds, such as the rebuilt vine (``vine-refit``), stays there,
+read by nobody but a check.
 
 **Cells left out.** A key ``INTO`` did not finish (refused by the refit
 check, or not yet run) is not written, and the summary reads ``RUN``'s
-copy, without the overlaid arms; so is a key ``RUN`` did not finish. A key
-already finished in ``NEW`` is left as it is, so the command can be run
-again as ``INTO`` fills.
+copy, without the overlaid arms; so is a key ``RUN`` did not finish, and
+so is a key whose ``INTO`` cell lacks a named file or holds no finished
+row of a named arm in its ``arms`` table, so that no cell mixes an arm of
+one fit with a file of another. A key already finished in ``NEW`` is
+left as it is, so the command can be run again as ``INTO`` fills.
 """
 
 from __future__ import annotations
@@ -109,6 +116,18 @@ def _overlay_cell(
   replace_text(dest / "DONE", "")
 
 
+def _unfinished_arms(cell: Path, fmt: str, arms: Sequence[str]) -> list[str]:
+  """The named arms of which ``cell``'s ``arms`` table holds no done row."""
+  table = read_table(cell / "arms", fmt)
+  if table.empty or "decomposition" not in table.columns:
+    return list(arms)
+  label = table["decomposition"].astype(str)
+  if "status" in table.columns:
+    label = label[table["status"].astype(str) == "done"]
+  held = set(label)
+  return [arm for arm in arms if arm not in held]
+
+
 def overlay_added(
   source: Path,
   added: Path,
@@ -184,6 +203,7 @@ def overlay_added(
       kept.append(key)
       continue
     missing = [name for name in files if not (cell / name).is_file()]
+    missing += _unfinished_arms(cell, fmt, arms)
     if missing:
       left_out[key] = f"{missing} absent in {added}"
       continue
