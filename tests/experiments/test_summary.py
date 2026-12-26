@@ -159,21 +159,19 @@ def test_chain_less_vine_is_paired_within_a_replicate(tmp_path: Path) -> None:
 def test_the_backend_table_pools_each_replicate_first(tmp_path: Path) -> None:
   """Table S1-c pools over DGPs and n with the replicate as the unit; pooling
   cells as if each were a unit would overstate the units, and leaving out the
-  "all DGPs" row would drop the one pooled row the plan marks."""
+  "all DGPs" row would drop the one pooled row the plan marks. Its reference
+  is TabPFN's one-direction vine (here 0.03 above TabPFN's averaged vine)."""
   for rep in range(3):
     for dgp in ("mixture", "vine"):
       for n in (500, 1000):
         base = 0.1 * rep + (0.05 if dgp == "vine" else 0.0)
         for backend, shift in ((TABPFN, 0.0), ("nori", 0.2)):
-          write_cell(
-            tmp_path,
-            _arms(base + shift + 0.01, base + shift, 1.0, backend=backend),
-            rep=rep,
-            dgp=dgp,
-            n=n,
-            backend=backend,
-          )
-  table = simulation.s1_tables(collect([tmp_path]))["table_s1c"]
+          value = base + shift
+          arms = _arms(value + 0.01, value, 1.0, backend=backend)
+          arms[("vine-onedir", backend)] = (_const(value + 0.03), _const(0.1))
+          write_cell(tmp_path, arms, rep=rep, dgp=dgp, n=n, backend=backend)
+  read = collect([tmp_path], arms=["vine-onedir"])
+  table = simulation.s1_tables(read)["table_s1c"]
   pooled = table[
     (table["dgp"] == "all")
     & (table["backend"] == "nori")
@@ -182,7 +180,7 @@ def test_the_backend_table_pools_each_replicate_first(tmp_path: Path) -> None:
   ].iloc[0]
   assert pooled["units"] == 3
   assert pooled["cells"] == 12
-  assert pooled["mean"] == pytest.approx(0.2)
+  assert pooled["mean"] == pytest.approx(0.2 - 0.03)
 
 
 def test_the_margin_divergence_is_independences_joint_less_copula(
@@ -2799,7 +2797,7 @@ def test_s1_repeats_every_joint_comparison_without_the_clipped_points(
     & (unclipped["arm"] == "constant-vine")
   ]
   assert s1c["mean"].iloc[0] == pytest.approx(
-    expected["constant"] - expected["vine"]
+    expected["constant"] - expected["onedir"]
   )
   onedir = unclipped[
     (unclipped["table"] == "table_s1b_onedir_vine")

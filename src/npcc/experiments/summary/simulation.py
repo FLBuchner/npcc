@@ -224,7 +224,7 @@ def _with_vine_kind(
   own = (scores["copula_backend"] == scores["backend"]).to_numpy(dtype=bool)
   onedir = (
     label == pd.Series(read, index=scores.index) + ONEDIR_SUFFIX
-  ).to_numpy(dtype=bool)
+  ).to_numpy(dtype=bool, copy=True)
   if failed is not None and not failed.empty:
     onedir &= ~scores["cell"].isin(set(failed["cell"])).to_numpy(dtype=bool)
   kind = np.full(len(scores), None, dtype=object)
@@ -1032,9 +1032,9 @@ _CONSTANT_BY: tuple[str, ...] = (
 
 def _versus_mask(scores: pd.DataFrame, role: str) -> pd.Series:
   """The rows of ``scores`` that play ``role`` (:data:`CONSTANT_VERSUS`)."""
-  if role == "chain":
-    return scores["arm"] == "chain"
-  return scores["vine_kind"] == role
+  column, wanted = ("arm", "chain") if role == "chain" else ("vine_kind", role)
+  plays = (scores[column] == wanted).to_numpy(dtype=bool)
+  return pd.Series(plays, index=scores.index)
 
 
 def constant_table(
@@ -1080,7 +1080,7 @@ def constant_table(
   paired = pd.concat(frames, ignore_index=True)
   table = describe(paired, _CONSTANT_BY, "diff")
   table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
-  return cast("pd.DataFrame", table)
+  return table
 
 
 #: S2's conditional arm each role of S1's constant comparisons is set
