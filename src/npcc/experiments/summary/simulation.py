@@ -1806,11 +1806,19 @@ def s3_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       it is left out, with a warning;
       ``table_s3a_recal_pooled``: the same with each series averaging its
       ``L``, over the series that have every one.
+      ``table_s3a_constant``: by ``d``, ``L``, backend, metric and
+      ``quantity``, the chain less the one-direction vine (read with
+      ``--arm vine-onedir``) and each constant copula, on the fitted and
+      on the recalibrated transforms, less the chain and less the
+      one-direction vine, paired within a series, with ``beyond_2se``;
+      ``table_s3a_constant_pooled``: the same with each series averaging
+      its ``L``, over the series that have every one.
       ``table_s3a_backends``: TimesFM less each other backend (column
       ``backend``; ``reference`` names TimesFM), paired within a series,
       by ``d``, ``L``, metric and ``quantity``: each arm's divergence
-      (``chain``, ``vine``, ``recal``, ``independence``) and each gain over
-      recal; ``kl`` reads at the fitted transforms, ``copula_kl`` at the
+      (``chain``, ``vine``, ``vine-onedir``, ``recal``, ``independence``
+      and the constant copulas), each gain over recal and each
+      comparison of ``table_s3a_constant``; ``kl`` reads at the fitted transforms, ``copula_kl`` at the
       true ones. ``table_s3a_backends_pooled``: the same with each series
       averaging its two ``L``.
       ``table_s3a_vine_mass``: the vine against each other arm, raw and
@@ -1917,6 +1925,7 @@ def _s3_comparisons(
   kept = _recal_dims(native)
   units = _s3_units(native, kept)
   out.update(_s3_recal(units))
+  out.update(_s3_constant(units))
   out.update(_s3_backends(units))
   out.update(_s3_vine_mass(_s3_mass_units(native, masses, kept)))
   out["table_s3_length"] = _s3_length(native, masses)
@@ -2000,22 +2009,55 @@ def _recal_dims(native: pd.DataFrame) -> list[object]:
   return kept
 
 
+#: S3's one-direction vine, read with ``--arm vine-onedir``.
+_S3_ONEDIR = f"vine{ONEDIR_SUFFIX}"
+#: S3's constant copulas: on the fitted transforms, and on the recalibrated
+#: ones (``constant-recal-*``), whose density is recal's times ``c(V)``.
+_S3_CONSTANTS: tuple[str, ...] = (
+  "constant-vine",
+  "constant-gaussian",
+  "constant-tll-vine",
+  "constant-recal-vine",
+  "constant-recal-gaussian",
+)
 #: The arms whose divergences S3's per-series quantities hold.
-_S3_ARMS: tuple[str, ...] = ("chain", "vine", _RECAL, INDEPENDENCE)
+_S3_ARMS: tuple[str, ...] = (
+  "chain",
+  "vine",
+  _S3_ONEDIR,
+  _RECAL,
+  INDEPENDENCE,
+  *_S3_CONSTANTS,
+)
+#: S3's paired comparisons of the chain with the one-direction vine and of
+#: each constant copula with both, as ``(name, minuend, subtrahend)``: a
+#: constant copula less a conditional arm is positive where the conditional
+#: arm is the closer to the truth. On the recalibrated transforms it is
+#: what varying dependence adds once the margins are repaired.
+_S3_PAIRS: tuple[tuple[str, str, str], ...] = (
+  (f"chain - {_S3_ONEDIR}", "chain", _S3_ONEDIR),
+  *(
+    (f"{constant} - {arm}", constant, arm)
+    for constant in _S3_CONSTANTS
+    for arm in ("chain", _S3_ONEDIR)
+  ),
+)
 
 
 def _s3_units(native: pd.DataFrame, kept: Collection[object]) -> pd.DataFrame:
-  """Each series' arms and gains over recal, one row per quantity.
+  """Each series' arms and paired differences, one row per quantity.
 
-  One row per series, backend, ``L``, metric and ``quantity``: the four
-  arms' divergences, then each paired difference of :data:`_RECAL_PAIRS`.
-  Recal and the gains over it are kept only at the ``d`` in ``kept``.
+  One row per series, backend, ``L``, metric and ``quantity``: the arms'
+  divergences (:data:`_S3_ARMS`), then each paired difference of
+  :data:`_RECAL_PAIRS` and :data:`_S3_PAIRS` whose two arms the series
+  holds. Recal and the gains over it are kept only at the ``d`` in
+  ``kept``.
   """
   frame = native[native["arm"].isin(_S3_ARMS)]
   if frame.empty:
     return pd.DataFrame()
   wide, keys = _series_wide(frame)
-  for name, minuend, subtrahend in _RECAL_PAIRS:
+  for name, minuend, subtrahend in (*_RECAL_PAIRS, *_S3_PAIRS):
     wide[name] = (
       wide[minuend] - wide[subtrahend]
       if {minuend, subtrahend} <= set(wide.columns)
@@ -2023,13 +2065,31 @@ def _s3_units(native: pd.DataFrame, kept: Collection[object]) -> pd.DataFrame:
     )
   quantities = [
     *(arm for arm in _S3_ARMS if arm in wide.columns),
-    *(name for name, _, _ in _RECAL_PAIRS),
+    *(name for name, _, _ in (*_RECAL_PAIRS, *_S3_PAIRS)),
   ]
   long = wide.melt(
     id_vars=keys, value_vars=quantities, var_name="quantity"
   ).dropna(subset=["value"])
   recal = long["quantity"].isin(_RECAL_QUANTITIES)
   return cast("pd.DataFrame", long[~recal | long["d"].isin(kept)])
+
+
+def _s3_constant(units: pd.DataFrame) -> dict[str, pd.DataFrame]:
+  """The quantities of :data:`_S3_PAIRS`, by ``L`` and pooled over it."""
+  names = [name for name, _, _ in _S3_PAIRS]
+  long = units[units["quantity"].isin(names)] if not units.empty else units
+  if long.empty:
+    return {}
+  by = ("d", "context_length", "native_levels", "backend", "metric", "quantity")
+  pooled = _pool_lengths(long, ("backend", "quantity"))
+  pooled_by = [b for b in by if b != "context_length"]
+  out = {
+    "table_s3a_constant": describe(long, by),
+    "table_s3a_constant_pooled": describe(pooled, pooled_by),
+  }
+  for table in out.values():
+    table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
+  return out
 
 
 def _pool_lengths(long: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:

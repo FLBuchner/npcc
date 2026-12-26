@@ -3097,3 +3097,50 @@ def test_s3_repeats_its_comparisons_without_the_clipped_points(
   assert gain["gain_mean"].tolist() == pytest.approx([0.6 - 0.3] * 2)
   share = tables["s3_clip_share"]
   assert share["clipped_fitted"].tolist() == [4]
+
+
+def test_s3_reads_the_constant_copulas_against_the_chain_and_onedir_vine(
+  tmp_path: Path,
+) -> None:
+  """S3 has no design where the covariates carry nothing, so the plan reads
+  each constant copula, on the fitted and on the recalibrated transforms,
+  against the chain and the one-direction vine, paired within a series,
+  and the chain against the one-direction vine. Without these rows no
+  table holds the comparison the S3 sentence rests on."""
+  for rep in range(3):
+    for length in (365, 730):
+      shift = 0.01 * rep + (0.02 if length == 365 else 0.0)
+      _s3_cell(
+        tmp_path,
+        {
+          ("chain", "timesfm"): (_const(0.3 + shift), _const(0.1)),
+          ("vine", "timesfm"): (_const(0.2), _const(0.05)),
+          ("vine-onedir", "timesfm"): (_const(0.25), _const(0.08)),
+          (_RECAL, "timesfm"): (_const(0.5), _const(0.3)),
+          ("constant", "vine"): (_const(0.4), _const(0.2)),
+          ("constant", "recal-vine"): (_const(0.35), _const(0.15)),
+          ("independence", "none"): (_const(0.6), _const(0.4)),
+        },
+        d=3,
+        context_length=length,
+        rep=rep,
+      )
+  tables = simulation.s3_tables(
+    collect([tmp_path], arms=["vine-onedir", "constant"])
+  )
+  table = tables["table_s3a_constant"]
+  kl = table[table["metric"] == "kl"].set_index(["context_length", "quantity"])
+  assert kl.loc[(730, "chain - vine-onedir"), "mean"] == pytest.approx(0.06)
+  assert kl.loc[(730, "chain - vine-onedir"), "units"] == 3
+  row = kl.loc[(365, "constant-recal-vine - chain")]
+  assert row["mean"] == pytest.approx(0.35 - 0.33)
+  assert row["se"] == pytest.approx(0.01 / np.sqrt(3))
+  assert bool(row["beyond_2se"])
+  assert kl.loc[(730, "constant-vine - vine-onedir"), "mean"] == pytest.approx(
+    0.4 - 0.25
+  )
+  pooled = tables["table_s3a_constant_pooled"]
+  pooled = pooled[pooled["metric"] == "kl"].set_index("quantity")
+  assert pooled.loc["constant-vine - chain", "mean"] == pytest.approx(
+    0.4 - 0.32
+  )

@@ -533,6 +533,20 @@ run read-only on Baobab (`shared-cpu`, job 15414834) from 4866842; its
   joint, so a gain over recal there is read at the fitted transforms, and
   `copula_kl` reads at the true ones; `table_s3a_backends_pooled.csv` is
   the same with each series averaging its two L.
+- **The constant copulas and the one-direction vine** (with `--arm
+  vine-onedir --arm constant`): `table_s3a_constant.csv`, by d x L x
+  backend, metric and `quantity`: `chain - vine-onedir`, and each constant
+  copula on the fitted transforms (`constant-vine`, `constant-gaussian`,
+  `constant-tll-vine`) and on the recalibrated ones (`constant-recal-vine`,
+  `constant-recal-gaussian`) less the chain and less the one-direction
+  vine, paired within a series; `units`, `mean`, `se`, `beyond_2se`. A
+  constant copula less a conditional arm is positive where the
+  conditional arm is the closer to the truth; on the recalibrated
+  transforms it is what varying dependence adds once the margins are
+  repaired, the comparison that decides the S3 sentence.
+  `table_s3a_constant_pooled.csv` is the same with each series averaging
+  its two L. These arms and comparisons also enter
+  `table_s3a_backends*.csv` and, as arms, `table_s3_length.csv`.
 - **Table S3-b** (margins by backend): `table_s3b_margins.csv`: the summed
   margin KL for every cell (`variable = sum`), the spread of the training
   transforms per variable (`pit_sd`), and, for cells that store them, the
@@ -774,6 +788,31 @@ npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   --config configs/study_s4d.toml
 ```
 
+**With the constant copulas.** S4-d's are fitted on vm2 right after its
+run, by `scripts/paper/constant_copulas/s4d_vm2.sh
+~/rx/npcc/results/constant-s4d-<date>` (the constant pass on
+`~/rx/npcc/results/s4d`, with `--adopt vine-folds10` and the true
+transforms drawn again from `configs/study_s4d.toml`), and copied to
+Baobab as `$R/constant-s4d-<date>`. S1's part reads S1's constant passes
+as S1's command does; `$R/constant-20261226/s1` also holds the Nori cells
+moved from vm2, so it supersedes `$R/s1-vm2` as well:
+
+```bash
+npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
+  --in s1=$R/s1-vm2 --in s1=$R/s1-vm2-folds10-rerun \
+  --in s1=$R/constant-20261226/s1 --in s1=$R/constant-20261226-s1vm2 \
+  --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+  --supersede $R/s1=$R/constant-20261226/s1 \
+  --supersede $R/s1-folds10-rerun=$R/constant-20261226/s1 \
+  --supersede $R/s1-vm2=$R/constant-20261226/s1 \
+  --supersede $R/s1-vm2=$R/constant-20261226-s1vm2 \
+  --in s4d=$R/s4d --in s4d=$R/constant-s4d-<date> \
+  --supersede $R/s4d=$R/constant-s4d-<date> \
+  --adopt vine-folds10 --arm vine-folds10-onedir --arm constant \
+  --out summaries/s4d --config configs/study_s4d.toml
+```
+
 - **Table S4-d**: `table_s4d.csv`, by d, n, backend, metric and
   `comparison`, each `B - A` for two arms both studies hold, `A` first in
   the order chain, one-direction vine, averaged vine, independence, then
@@ -795,9 +834,9 @@ npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   `table`; `s4d_clip_share.csv` gives the share per `study` (`s4d`,
   `s1`), d and backend, over the cells paired.
 - The constant copulas (constant vine, Gaussian copula, TLL vine) are
-  fitted on the CPU from each cell's stored training pseudo-observations;
-  their rows enter the comparisons as arms of their own, by label, once
-  they are in the cells' scores.
+  fitted on the CPU from each cell's stored training pseudo-observations
+  (`s4d_vm2.sh`, above); their rows enter the comparisons as arms of their
+  own, by label, once they are in the cells' scores.
 
 ## The vine's h-function folds: the screen (supplement)
 
