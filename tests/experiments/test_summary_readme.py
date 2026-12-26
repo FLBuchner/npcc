@@ -239,13 +239,14 @@ def test_s1_reads_the_constant_copulas_beside_the_same_card_rebuild(
   """The constant passes write copies of the cells they cover: Baobab's
   pass of 2026-12-26 for Baobab's cells, moved ones included, and vm2's
   for vm2's copies. S1's README command with the constant copulas must
-  read those copies in place of every input's, but not in place of the
-  same-card rebuild, which the passes did not see: their copy of that
-  cell is the A100's, and reading it would bring back the other card's
-  one-direction vine. The rebuild's own constant pass must win over the
-  rebuild. Without a supersede pair for one input the summary would
-  refuse a key held twice. It reads S2's summary for Table S1-d's
-  control, and names it in the manifest."""
+  read only their constant rows, beside the cells its inputs give: read
+  in a cell's place, the main pass's copy of the same-card rebuild's cell
+  would bring back the other card's one-direction vine (here 0.9), and a
+  copy made before a refit would hide its one-direction vine. The
+  rebuild's own constant pass must win over the main pass's copy, and
+  without that supersede pair the summary would refuse a key held twice.
+  It reads S2's summary for Table S1-d's control, and names it in the
+  manifest."""
   runs, out = tmp_path / "R", tmp_path / "s1"
   _s1(runs)
   base = {**_arms("chain", value=0.5, k=5), **_arms("vine-folds10", k=5)}
@@ -297,6 +298,10 @@ def test_s1_reads_the_constant_copulas_beside_the_same_card_rebuild(
   assert s1d.loc["onedir", "mean"] == pytest.approx(0.35 - 0.3)
   assert s1d.loc["chain", "units"] == 5
   assert (out / "table_s1d_s2.csv").exists()
+  overlays = pd.read_csv(out / "constant_overlays.csv")
+  assert set(overlays["status"]) == {"read"}
+  assert len(overlays) == 5
+  assert pd.read_csv(out / "hidden_arms.csv").empty
   manifest = json.loads((out / "manifest.json").read_text())
   assert manifest["s2_summary"]["dir"] == str(s2.resolve())
 

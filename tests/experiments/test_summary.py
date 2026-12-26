@@ -2957,7 +2957,7 @@ def test_table_s1d_reads_each_constant_copula_against_the_read_vines(
   tables = simulation.s1_tables(read)
   s1d = tables["table_s1d"]
   kl = s1d[s1d["metric"] == "kl"].set_index(["d", "arm", "versus"])
-  assert set(s1d["versus"]) == {"chain", "onedir", "averaged"}
+  assert {"chain", "onedir"} <= set(s1d["versus"])
   row = kl.loc[(5, "constant-vine", "onedir")]
   assert row["versus_arm"] == "vine-folds10-onedir"
   assert row["units"] == 3
@@ -2968,9 +2968,6 @@ def test_table_s1d_reads_each_constant_copula_against_the_read_vines(
   assert far["versus_arm"] == "vine-folds20-onedir"
   assert far["mean"] == pytest.approx(0.36 - 0.25)
   assert kl.loc[(5, "constant-gaussian", "chain"), "mean"] == pytest.approx(0.1)
-  assert kl.loc[(5, "constant-gaussian", "averaged"), "mean"] == pytest.approx(
-    0.2
-  )
   s1c = tables["table_s1c"]
   chain = s1c[
     (s1c["dgp"] == "all") & (s1c["arm"] == "chain") & (s1c["metric"] == "kl")
@@ -2979,79 +2976,154 @@ def test_table_s1d_reads_each_constant_copula_against_the_read_vines(
   assert chain.loc[20, "mean"] == pytest.approx(0.3 - 0.25)
 
 
+def _cv_vine(tables: dict[str, pd.DataFrame]) -> pd.Series:
+  """Each cell's averaged vine on its control-variate-renormalized density."""
+  units = tables["mass_units"]
+  vine = units[
+    (units["member"] == "mixture")
+    & (units["arm"] == "vine")
+    & units["cv_estimable"].astype(bool)
+  ]
+  return pd.Series(
+    vine["mass_cv"].to_numpy(dtype=float), index=vine["cell"].to_numpy()
+  )
+
+
 def test_s1d_sets_s1_beside_s2_with_combined_errors(tmp_path: Path) -> None:
   """S2 is the control of Table S1-d at d = 5: S1's difference less S2's,
   with the two errors combined as independent, since the studies are not
-  paired. S2 holds the averaged vine alone, so S1's one-direction vine
-  meets S2's averaged vine; pairing it with nothing would leave the main
-  comparison without a control. The check without the clipped points
-  must repeat S2's differences and the control on the points kept in
-  each cell."""
+  paired. S2 holds no one-direction vine yet, so the vine is compared on
+  the one basis both studies hold, the averaged vine renormalized by its
+  control-variate mass; setting S1's one-direction vine against S2's
+  averaged vine would mix two estimators into the control, and reading the
+  averaged vine raw would leave its mass in the difference. The check
+  without the clipped points must repeat S2's differences and the control
+  on the points kept in each cell."""
+  rng = np.random.default_rng(3)
   s1_dir, s2_dir = tmp_path / "s1", tmp_path / "s2"
-  s1_levels, s2_levels = [0.35, 0.37, 0.4], [0.3, 0.33, 0.31]
-  for rep in range(3):
-    write_cell(
-      s1_dir,
-      {
-        ("chain", TABPFN): (_const(0.3), _const(0.1)),
-        ("vine", TABPFN): (_const(0.2), _const(0.05)),
-        ("vine-onedir", TABPFN): (_const(0.25), _const(0.08)),
-        ("constant", "vine"): (_spiked(s1_levels[rep], 1), _const(0.2)),
+  levels = {"s1": [0.35, 0.37, 0.4], "s2": [0.3, 0.33, 0.31]}
+  cells: dict[str, list[tuple[str, dict[tuple[str, str], Ratios]]]] = {
+    "s1": [],
+    "s2": [],
+  }
+  for study, root, at in (("s1", s1_dir, 1), ("s2", s2_dir, 2)):
+    for rep in range(3):
+      arms = {
+        ("chain", TABPFN): (_const(0.3), _noisy(rng, 0.0, m=M, sd=0.05)),
+        ("vine", TABPFN): (_const(0.2), _noisy(rng, 0.05, m=M, sd=0.05)),
+        ("constant", "vine"): (_spiked(levels[study][rep], at), _const(0.2)),
         ("independence", "none"): (_const(0.6), _const(0.4)),
-      },
-      d=5,
-      rep=rep,
-      points=_clip_points(1),
-    )
-    write_cell(
-      s2_dir,
-      {
-        ("chain", TABPFN): (_const(0.3), _const(0.1)),
-        ("vine", TABPFN): (_const(0.2), _const(0.05)),
-        ("constant", "vine"): (_spiked(s2_levels[rep], 2), _const(0.2)),
-        ("independence", "none"): (_const(0.6), _const(0.4)),
-      },
-      setting="unconditional",
-      d=5,
-      rep=rep,
-      points=_clip_points(2),
-    )
+      }
+      if study == "s1":
+        arms[("vine-onedir", TABPFN)] = (_const(0.25), _const(0.08))
+      key = write_cell(
+        root,
+        arms,
+        setting="iid" if study == "s1" else "unconditional",
+        d=5,
+        rep=rep,
+        points=_clip_points(at),
+      )
+      cells[study].append((key, arms))
   s2 = simulation.s2_tables(collect([s2_dir], arms=["constant"]))
   s2_constant = s2["table_s2_constant"]
-  assert set(s2_constant["versus"]) == {"chain", "averaged"}
+  assert set(s2_constant["versus"]) == {"chain", "averaged_cv"}
   s1 = simulation.s1_tables(
     collect([s1_dir], arms=["vine-onedir", "constant"]), s2=s2
   )
+  every = np.ones(M, dtype=bool)
+  diffs = {}
+  for study, tables in (("s1", s1), ("s2", s2)):
+    masses = _cv_vine(tables)
+    diffs[study] = np.array(
+      [
+        _trimmed(arms[("constant", "vine")][0], every)
+        - (0.2 + np.log(masses[key]))
+        for key, arms in cells[study]
+      ]
+    )
+  s1d = s1["table_s1d"]
+  s1d = s1d[s1d["metric"] == "kl"].set_index("versus")
+  assert set(s1d.index) == {"chain", "onedir", "averaged_cv"}
+  assert s1d.loc["averaged_cv", "versus_arm"] == "vine"
+  assert s1d.loc["averaged_cv", "mean"] == pytest.approx(diffs["s1"].mean())
   control = s1["table_s1d_s2"]
   control = control[control["metric"] == "kl"]
   assert set(zip(control["s1_versus"], control["s2_versus"], strict=True)) == {
     ("chain", "chain"),
-    ("onedir", "averaged"),
-    ("averaged", "averaged"),
+    ("averaged_cv", "averaged_cv"),
   }
-  row = control.set_index("s1_versus").loc["onedir"]
-  every = np.ones(M, dtype=bool)
-  s1_diff = np.array([_trimmed(_spiked(v, 1), every) - 0.25 for v in s1_levels])
-  s2_diff = np.array([_trimmed(_spiked(v, 2), every) - 0.2 for v in s2_levels])
-  assert row["mean"] == pytest.approx(s1_diff.mean() - s2_diff.mean())
+  row = control.set_index("s1_versus").loc["averaged_cv"]
+  assert row["mean"] == pytest.approx(diffs["s1"].mean() - diffs["s2"].mean())
   assert row["se"] == pytest.approx(
-    np.sqrt(s1_diff.var(ddof=1) / 3 + s2_diff.var(ddof=1) / 3)
+    np.sqrt(diffs["s1"].var(ddof=1) / 3 + diffs["s2"].var(ddof=1) / 3)
   )
   assert row["beyond_2se"] == (abs(row["mean"]) > 2 * row["se"])
   unclipped = s1["table_s1_unclipped"]
   trimmed = unclipped[
-    (unclipped["table"] == "table_s1d_s2")
-    & (unclipped["s1_versus"] == "onedir")
+    (unclipped["table"] == "table_s1d_s2") & (unclipped["s1_versus"] == "chain")
   ]
   # Without the spiked points, each constant copula is at its level.
-  expected = np.mean(s1_levels) - 0.25 - (np.mean(s2_levels) - 0.2)
+  expected = np.mean(levels["s1"]) - np.mean(levels["s2"])
   assert trimmed["mean"].iloc[0] == pytest.approx(expected)
   s2_trimmed = s2["table_s2_unclipped"]
   s2_trimmed = s2_trimmed[
     (s2_trimmed["table"] == "table_s2_constant")
     & (s2_trimmed["versus"] == "chain")
   ]
-  assert s2_trimmed["mean"].iloc[0] == pytest.approx(np.mean(s2_levels) - 0.3)
+  assert s2_trimmed["mean"].iloc[0] == pytest.approx(
+    np.mean(levels["s2"]) - 0.3
+  )
+
+
+def test_constant_copulas_are_read_beside_the_cell_never_in_its_place(
+  tmp_path: Path,
+) -> None:
+  """A constant pass's copy of a cell is a snapshot: an arm added to the
+  cell afterwards, such as a one-direction vine from a later refit, is not
+  in it. Read in the cell's place (a supersede pair), the copy silently
+  drops that replicate from every one-direction table. Read beside the
+  cell, only its constant rows may come from the copy and every other arm
+  from the cell; a copy made from other margins must not be read; and a
+  supersede that hides an asked-for arm must be listed."""
+  runs, copies = tmp_path / "runs", tmp_path / "constant"
+  base = {
+    ("chain", TABPFN): (_const(0.3), _const(0.1)),
+    ("vine-folds10", TABPFN): (_const(0.2), _const(0.05)),
+    ("independence", "none"): (_const(0.6), _const(0.4)),
+  }
+  constant = {("constant", "vine"): (_spiked(0.35, 1), _const(0.2))}
+  for rep in range(3):
+    raw = {**base, ("vine-folds10-onedir", TABPFN): (_const(0.25), _const(0.1))}
+    write_cell(runs, raw, d=5, rep=rep, points=_clip_points(1))
+    copy = {**base, **constant}
+    if rep == 2:
+      # Made from other margins: its chain differs from the cell's.
+      copy[("chain", TABPFN)] = (_const(0.31), _const(0.1))
+    write_cell(copies, copy, d=5, rep=rep)
+  asked = ["vine-folds10-onedir", "constant"]
+  adopt = [Adopted("vine-folds10")]
+  read = collect([runs], arms=asked, adopt=adopt, constant=[copies])
+  assert read.overlays["status"].tolist() == ["read", "read", "stale"]
+  tables = simulation.s1_tables(read)
+  figure = tables["figure_s1a"]
+  kl = figure[figure["metric"] == "kl"].set_index("arm")
+  assert kl.loc["vine-folds10-onedir", "units"] == 3
+  assert kl.loc["constant-vine", "units"] == 2
+  s1d = tables["table_s1d"]
+  row = s1d[(s1d["metric"] == "kl") & (s1d["versus"] == "onedir")].iloc[0]
+  assert row["units"] == 2
+  unclipped = tables["table_s1_unclipped"]
+  trimmed = unclipped[
+    (unclipped["table"] == "table_s1d") & (unclipped["versus"] == "onedir")
+  ]
+  assert trimmed["mean"].iloc[0] == pytest.approx(0.35 - 0.25)
+  replaced = collect(
+    [runs, copies], arms=asked, adopt=adopt, supersede=[(runs, copies)]
+  )
+  hidden = replaced.hidden
+  assert set(hidden["arm"]) == {f"vine-folds10-onedir:{TABPFN}"}
+  assert len(hidden) == 3
 
 
 def test_s3_repeats_its_comparisons_without_the_clipped_points(

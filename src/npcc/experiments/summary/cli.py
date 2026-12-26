@@ -270,6 +270,23 @@ def main(argv: list[str] | None = None) -> int:
     ),
   )
   parser.add_argument(
+    "--constant",
+    dest="constants",
+    type=_labeled,
+    action="append",
+    default=[],
+    metavar="[LABEL=]DIR",
+    help=(
+      "A constant copulas' pass folder, read only: its copies' constant "
+      "rows are read beside the cell the --in folders give, never in its "
+      "place, so an arm added to the cell later is still read. A copy "
+      "made from other margins (its chain or independence scores differ) "
+      "is not read, with a warning; constant_overlays.csv lists each copy. "
+      "Repeat for several; --supersede names which of two is read for a "
+      "key both hold. Use with --arm constant."
+    ),
+  )
+  parser.add_argument(
     "--supersede",
     type=_superseding,
     action="append",
@@ -412,8 +429,11 @@ def main(argv: list[str] | None = None) -> int:
   )
   labels = [label for label, _ in args.inputs]
   inputs = [path.resolve() for _, path in args.inputs]
+  constant_labels = [label for label, _ in args.constants]
+  constants = [path.resolve() for _, path in args.constants]
   if any(
-    args.out.resolve() == p or p in args.out.resolve().parents for p in inputs
+    args.out.resolve() == p or p in args.out.resolve().parents
+    for p in (*inputs, *constants)
   ):
     parser.error("--out must lie outside every --in directory")
   application = args.study == "a1"
@@ -434,6 +454,8 @@ def main(argv: list[str] | None = None) -> int:
       arms=args.arms,
       supersede=args.supersede,
       adopt=args.adopt,
+      constant=constants,
+      constant_labels=constant_labels,
     )
   except ValueError as error:
     parser.error(str(error))
@@ -536,6 +558,10 @@ def main(argv: list[str] | None = None) -> int:
         ]
         tables[name] = frame.assign(vine_training=trained)
     tables["adoption_refused"] = collected.refused
+  if not collected.overlays.empty:
+    tables["constant_overlays"] = collected.overlays
+  if not application:
+    tables["hidden_arms"] = collected.hidden
   args.out.mkdir(parents=True, exist_ok=True)
   for name, frame in tables.items():
     frame.to_csv(args.out / f"{name}.csv", index=False)
@@ -552,6 +578,16 @@ def main(argv: list[str] | None = None) -> int:
       {"old": str(old), "new": str(new)} for old, new in args.supersede
     ],
     "superseded": collected.superseded.to_dict(orient="records"),
+    "constant": [
+      {"label": label, "dir": str(p)}
+      for label, p in zip(constant_labels, constants, strict=True)
+    ],
+    "constant_overlays": (
+      collected.overlays["status"].value_counts().to_dict()
+      if not collected.overlays.empty
+      else {}
+    ),
+    "hidden": collected.hidden.to_dict(orient="records"),
     "adopt": [
       {"label": e.label, "d": e.d, "part": e.part} for e in collected.adopt
     ],

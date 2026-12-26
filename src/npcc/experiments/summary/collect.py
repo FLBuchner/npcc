@@ -185,6 +185,14 @@ class Collected:
   refused : pandas.DataFrame
       One row per finished cell and part left out because it holds no score
       of a label adopted there: ``cell``, ``part``, ``d``, ``expected``.
+  overlays : pandas.DataFrame
+      One row per cell whose constant copulas are read from a constant
+      pass's copy beside the cell itself (:func:`collect`'s ``constant``):
+      ``cell``, ``part``, ``source``, the pass's folder.
+  hidden : pandas.DataFrame
+      One row per arm a superseded copy holds and the copy read lacks:
+      ``cell``, ``part``, ``old``, ``new``, ``arm`` (``decomposition``,
+      a colon and the copula backend).
   """
 
   tables: dict[str, pd.DataFrame]
@@ -194,6 +202,45 @@ class Collected:
   arms: tuple[str, ...] = ()
   adopt: tuple[Adopted, ...] = ()
   refused: pd.DataFrame = field(default_factory=pd.DataFrame)
+  overlays: pd.DataFrame = field(default_factory=pd.DataFrame)
+  hidden: pd.DataFrame = field(default_factory=pd.DataFrame)
+
+  def read_pointwise(self, key: str, part: str, source: Path) -> pd.DataFrame:
+    """A cell's ``pointwise`` table, with its overlaid constant copulas.
+
+    Parameters
+    ----------
+    key : str
+        The cell's key.
+    part : str
+        Its part.
+    source : pathlib.Path
+        The folder it is read from.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The table as stored, its constant rows replaced by those of the
+        constant pass's copy where :attr:`overlays` names one.
+    """
+    stored = read_table(source / "cells" / key / "pointwise", self.fmt)
+    if self.overlays.empty:
+      return stored
+    held = self.overlays[
+      (self.overlays["cell"] == key)
+      & (self.overlays["part"] == part)
+      & (self.overlays["status"] == "read")
+    ]
+    if held.empty:
+      return stored
+    folder = Path(str(held["source"].iloc[0])) / "cells" / key
+    extra = read_table(folder / "pointwise", self.fmt)
+    if extra.empty or "decomposition" not in extra.columns:
+      return stored
+    extra = extra[extra["decomposition"].astype(str) == CONSTANT]
+    if not stored.empty and "decomposition" in stored.columns:
+      stored = stored[stored["decomposition"].astype(str) != CONSTANT]
+    return cast("pd.DataFrame", pd.concat([stored, extra], ignore_index=True))
 
   def adopted(
     self, decomposition: str, d: int, part: str | None = None
@@ -441,6 +488,8 @@ def collect(
   arms: Sequence[str] = (),
   supersede: Sequence[tuple[Path, Path]] = (),
   adopt: Sequence[Adopted] = (),
+  constant: Sequence[Path] = (),
+  constant_labels: Sequence[str] | None = None,
 ) -> Collected:
   """Stack the row tables of every finished cell under ``dirs``.
 
@@ -470,6 +519,20 @@ def collect(
       as ``[Adopted("vine-folds10"), Adopted("vine-folds20", d=20)]``. A
       cell that holds an adopted decomposition but no score of its adopted
       label is refused, and listed in :attr:`Collected.refused`.
+  constant : sequence of pathlib.Path, default=()
+      Folders written by the constant copulas' pass, each a copy of the
+      cells it covers with their constant rows merged in. Only those rows
+      are read, beside the cell chosen from ``dirs``, so that an arm added
+      to the cell after the copy was made is still read. A copy whose
+      chain or independence scores differ from the cell's was made from
+      other margins and is not read, with a warning; a copy of a cell no
+      input holds is not read either. :attr:`Collected.overlays` lists
+      each copy with its ``status`` (``read``, ``stale``, ``unheld``). A
+      ``supersede`` pair may name two of these folders, for a key both
+      hold.
+  constant_labels : sequence of str, or None, default=None
+      A part's label per ``constant`` folder; ``None`` puts each in the
+      part ``""``.
 
   Returns
   -------
@@ -485,7 +548,8 @@ def collect(
       pair names a directory not among ``dirs``, or two of different parts;
       or if a key is finished in two directories of one part and no
       ``supersede`` pair says which copy is read; or if two adopted labels
-      cover one decomposition, ``d`` and part.
+      cover one decomposition, ``d`` and part; or if two ``constant``
+      folders of one part hold a key and no pair says which is read.
   """
   adopt = tuple(dict.fromkeys(adopt))
   scopes: dict[tuple[str, int | None, str | None], str] = {}
@@ -503,8 +567,18 @@ def collect(
       f"{len(dirs)}"
     )
   roots = [Path(root) for root in dirs]
-  given = {root.resolve(): root for root in roots}
+  layers = [Path(root) for root in constant]
+  layer_names = (
+    [""] * len(layers) if constant_labels is None else list(constant_labels)
+  )
+  if len(layer_names) != len(layers):
+    raise ValueError(
+      "constant_labels must give one label per constant folder; got "
+      f"{len(layer_names)} for {len(layers)}"
+    )
+  given = {root.resolve(): root for root in (*roots, *layers)}
   part_of = dict(zip(roots, names, strict=True))
+  part_of.update(zip(layers, layer_names, strict=True))
   replaced: set[tuple[Path, Path]] = set()
   for old, new in supersede:
     found_old = given.get(Path(old).resolve())
@@ -512,7 +586,7 @@ def collect(
     if found_old is None or found_new is None:
       raise ValueError(
         "supersede must name two input directories; got "
-        f"{old} -> {new}, inputs {[str(r) for r in roots]}"
+        f"{old} -> {new}, inputs {[str(r) for r in (*roots, *layers)]}"
       )
     if part_of[found_old] != part_of[found_new]:
       raise ValueError(
@@ -566,7 +640,31 @@ def collect(
         frame = read_table(cell_dir / name, fmt)
         if not frame.empty:
           parts[name].append(frame.assign(part=label))
+  overlays = _overlays(chosen, layers, layer_names, replaced, fmt)
+  overlaid = {
+    (str(r.part), str(r.cell)): Path(str(r.source))
+    for r in overlays[overlays["status"] == "read"].itertuples(index=False)
+  }
+  for (label, key), folder in overlaid.items():
+    for name in tables:
+      frame = read_table(folder / "cells" / key / name, fmt)
+      if frame.empty or "decomposition" not in frame.columns:
+        continue
+      mine = frame[frame["decomposition"].astype(str) == CONSTANT]
+      parts[name].append(mine.assign(part=label, _overlay=True))
+  for name, frames in parts.items():
+    parts[name] = [_without_shadowed(f, overlaid) for f in frames]
   superseded = pd.DataFrame(left, columns=["cell", "part", "old", "new"])
+  hidden = _hidden_arms(superseded, (*arms, *(e.label for e in adopt)), fmt)
+  if not hidden.empty:
+    logger.warning(
+      "%d arms of %d superseded copies are missing from the copy read in "
+      "their place, listed in hidden_arms.csv; those cells lack them in "
+      "every table: %s",
+      len(hidden),
+      hidden[["part", "cell"]].drop_duplicates().shape[0],
+      ", ".join(sorted(set(hidden["cell"].astype(str) + ":" + hidden["arm"]))),
+    )
   if not superseded.empty:
     logger.info(
       "%d cells read from a declared rerun in place of the copy it supersedes",
@@ -589,7 +687,14 @@ def collect(
     }
   )
   collected = Collected(
-    stacked, sources, superseded, fmt, tuple(arms), adopt=adopt
+    stacked,
+    sources,
+    superseded,
+    fmt,
+    tuple(arms),
+    adopt=adopt,
+    overlays=overlays,
+    hidden=hidden,
   )
   refused = _unadopted(collected)
   if not refused.empty:
@@ -614,6 +719,144 @@ def collect(
     sources=kept(sources),
     refused=refused,
   )
+
+
+#: The arms whose scores depend on the margins alone or on them and the
+#: chain's fit: equal in a cell and in a constant pass's copy of it unless
+#: the copy was made from other margins.
+_MARGIN_ARMS: tuple[str, ...] = ("chain", "independence")
+
+
+def _scores_agree(cell: Path, copy: Path, fmt: str) -> bool:
+  """Whether the copy's chain and independence scores are the cell's."""
+  on = ["decomposition", "copula_backend", "k", "metric", "n_test"]
+  mine = read_table(cell / "scores", fmt)
+  theirs = read_table(copy / "scores", fmt)
+  if mine.empty or theirs.empty:
+    return False
+  frames = [
+    f[f["decomposition"].astype(str).isin(_MARGIN_ARMS)][[*on, "value"]]
+    for f in (mine, theirs)
+  ]
+  both = frames[0].merge(frames[1], on=on, suffixes=("", "_copy"))
+  if both.empty:
+    return False
+  a = both["value"].to_numpy(dtype=float)
+  b = both["value_copy"].to_numpy(dtype=float)
+  return bool(np.all(np.abs(a - b) <= 1e-9 * (1.0 + np.abs(a))))
+
+
+def _overlays(
+  chosen: dict[tuple[str, str], Path],
+  layers: Sequence[Path],
+  names: Sequence[str],
+  replaced: set[tuple[Path, Path]],
+  fmt: str,
+) -> pd.DataFrame:
+  """Each constant pass's copy of a cell, and whether it is read.
+
+  See :func:`collect`'s ``constant``. A key two folders of one part hold
+  is read from the one no ``supersede`` pair replaces.
+  """
+  columns = ["cell", "part", "source", "status"]
+  found: dict[tuple[str, str], list[Path]] = {}
+  for label, root in zip(names, layers, strict=True):
+    cells = root / "cells"
+    if not cells.is_dir():
+      raise FileNotFoundError(
+        f"a constant folder must hold a cells folder; got {root}"
+      )
+    for cell_dir in sorted(cells.iterdir()):
+      if (cell_dir / "DONE").exists():
+        found.setdefault((label, cell_dir.name), []).append(root)
+  rows: list[dict[str, str]] = []
+  for (label, key), held in found.items():
+    kept = [
+      root
+      for root in held
+      if not any((root, other) in replaced for other in held)
+    ]
+    if len(kept) != 1:
+      raise ValueError(
+        f"collect must read the constant copulas of cell {key} once in part "
+        f"{label!r}; got them in {[str(r) for r in held]}, with no "
+        "supersede pair saying which is read. Declare which supersedes the "
+        "other (--supersede OLD=NEW)."
+      )
+    root = chosen.get((label, key))
+    if root is None:
+      status = "unheld"
+    elif _scores_agree(root / "cells" / key, kept[0] / "cells" / key, fmt):
+      status = "read"
+    else:
+      status = "stale"
+    rows.append(
+      {"cell": key, "part": label, "source": str(kept[0]), "status": status}
+    )
+  table = pd.DataFrame(rows, columns=columns)
+  for status, what in (
+    ("stale", "made from other margins than the cell read; not read"),
+    ("unheld", "of cells no input holds; not read"),
+  ):
+    picked = table[table["status"] == status]
+    if not picked.empty:
+      logger.warning(
+        "%d constant copies %s: %s",
+        len(picked),
+        what,
+        ", ".join(sorted(picked["cell"].astype(str))),
+      )
+  return table
+
+
+def _without_shadowed(
+  frame: pd.DataFrame, overlaid: dict[tuple[str, str], Path]
+) -> pd.DataFrame:
+  """A cell's own constant rows dropped where a copy's are read instead."""
+  if "_overlay" in frame.columns:
+    return frame.drop(columns="_overlay")
+  if not overlaid or frame.empty or "decomposition" not in frame.columns:
+    return frame
+  pairs = zip(frame["part"].astype(str), frame["cell"].astype(str), strict=True)
+  shadowed = pd.Series([pair in overlaid for pair in pairs], index=frame.index)
+  shadowed &= frame["decomposition"].astype(str) == CONSTANT
+  return cast("pd.DataFrame", frame[~shadowed])
+
+
+def _hidden_arms(
+  superseded: pd.DataFrame, asked: Sequence[str], fmt: str
+) -> pd.DataFrame:
+  """The asked-for arms a superseded copy holds and the copy read lacks."""
+  columns = ["cell", "part", "old", "new", "arm"]
+  rows: list[dict[str, str]] = []
+  wanted = {*asked, CONSTANT}
+  entries = zip(
+    superseded["cell"].astype(str),
+    superseded["part"].astype(str),
+    superseded["old"].astype(str),
+    superseded["new"].astype(str),
+    strict=True,
+  )
+  for cell, part, old, new in entries:
+    labels = []
+    for root in (old, new):
+      scores = read_table(Path(root) / "cells" / cell / "scores", fmt)
+      if scores.empty:
+        labels.append(set())
+        continue
+      held = scores[scores["decomposition"].astype(str).isin(wanted)]
+      labels.append(
+        set(
+          held["decomposition"].astype(str)
+          + ":"
+          + held["copula_backend"].astype(str)
+        )
+      )
+    rows.extend(
+      {"cell": cell, "part": part, "old": old, "new": new, "arm": arm}
+      for arm in sorted(labels[0] - labels[1])
+    )
+  return pd.DataFrame(rows, columns=columns)
 
 
 def _unadopted(collected: Collected) -> pd.DataFrame:
@@ -924,9 +1167,7 @@ def series_errors(collected: Collected) -> pd.DataFrame:
   ].itertuples(index=False):
     if str(key) not in forecasting:
       continue
-    pointwise = read_table(
-      Path(str(source)) / "cells" / str(key) / "pointwise", collected.fmt
-    )
+    pointwise = collected.read_pointwise(str(key), str(part), Path(str(source)))
     pointwise = collected.select(pointwise, part=part)
     for (decomposition, backend), ratios in _arm_ratios(pointwise).items():
       for metric, values in ratios.items():
@@ -973,9 +1214,7 @@ def pointwise_pairs(collected: Collected) -> pd.DataFrame:
   for key, part, source in collected.sources[
     ["cell", "part", "source"]
   ].itertuples(index=False):
-    pointwise = read_table(
-      Path(str(source)) / "cells" / str(key) / "pointwise", collected.fmt
-    )
+    pointwise = collected.read_pointwise(str(key), str(part), Path(str(source)))
     pointwise = collected.select(pointwise, part=part)
     if pointwise.empty:
       continue
@@ -1084,9 +1323,7 @@ def pointwise_masses(collected: Collected) -> pd.DataFrame:
   for key, part, source in collected.sources[
     ["cell", "part", "source"]
   ].itertuples(index=False):
-    pointwise = read_table(
-      Path(str(source)) / "cells" / str(key) / "pointwise", collected.fmt
-    )
+    pointwise = collected.read_pointwise(str(key), str(part), Path(str(source)))
     pointwise = collected.select(pointwise, part=part)
     if pointwise.empty:
       continue
@@ -1224,7 +1461,9 @@ def clipped_points(collected: Collected, eps: float = CLIP_EPS) -> pd.DataFrame:
   for key, part, source in collected.sources[
     ["cell", "part", "source"]
   ].itertuples(index=False):
-    clipped = _clipped_fitted(Path(str(source)), str(key), collected.fmt, eps)
+    folder = Path(str(source))
+    stored = collected.read_pointwise(str(key), str(part), folder)
+    clipped = _clipped_fitted(folder, str(key), collected.fmt, eps, stored)
     if clipped is None:
       continue
     rows.append(
@@ -1283,9 +1522,7 @@ def unclipped_divergences(
     ["cell", "part", "source"]
   ].itertuples(index=False):
     folder = Path(str(source))
-    stored = read_table(
-      folder / "cells" / str(key) / "pointwise", collected.fmt
-    )
+    stored = collected.read_pointwise(str(key), str(part), folder)
     clipped = _clipped_fitted(folder, str(key), collected.fmt, eps, stored)
     if clipped is None:
       continue

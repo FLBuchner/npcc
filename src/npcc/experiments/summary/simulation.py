@@ -987,7 +987,7 @@ def _s1_comparisons(
     _gain(scores), ("d", "backend", "arm", "metric"), "gain"
   )
   if _constant(scores["decomposition"]).any():
-    out["table_s1d"] = constant_table(scores)
+    out["table_s1d"] = constant_table(scores, masses.get("corrected_cv"))
   return out
 
 
@@ -1013,9 +1013,10 @@ def _with_unclipped_control(
 
 
 #: The conditional arms a constant copula is read against, by role
-#: (column ``versus``): the chain, and the vine of each kind in
-#: :data:`VINE_KINDS` (:func:`_with_vine_kind`).
-CONSTANT_VERSUS: tuple[str, ...] = ("chain", *VINE_KINDS)
+#: (column ``versus``): the chain, the one-direction vine, and the averaged
+#: vine renormalized by its control-variate mass (``averaged_cv``), the one
+#: vine basis S1 and S2 share while S2 holds no one-direction vine.
+CONSTANT_VERSUS: tuple[str, ...] = ("chain", "onedir", "averaged_cv")
 
 #: The entries of the constant copulas' comparisons.
 _CONSTANT_BY: tuple[str, ...] = (
@@ -1032,13 +1033,32 @@ _CONSTANT_BY: tuple[str, ...] = (
 
 def _versus_mask(scores: pd.DataFrame, role: str) -> pd.Series:
   """The rows of ``scores`` that play ``role`` (:data:`CONSTANT_VERSUS`)."""
-  column, wanted = ("arm", "chain") if role == "chain" else ("vine_kind", role)
+  if role == "chain":
+    column, wanted = "arm", "chain"
+  else:
+    column, wanted = "vine_kind", role.removesuffix("_cv")
   plays = (scores[column] == wanted).to_numpy(dtype=bool)
   return pd.Series(plays, index=scores.index)
 
 
+def _constant_pairs(
+  constant: pd.DataFrame, others: pd.DataFrame, role: str
+) -> pd.DataFrame:
+  """Each constant copula less the arm of its cell playing ``role``."""
+  keys = _present(
+    others, _pairing("backend", "pit_folds", "context_length", "native_levels")
+  )
+  other = others.loc[_versus_mask(others, role), [*keys, "arm", "value"]]
+  other = other.rename(columns={"arm": "versus_arm", "value": "reference"})
+  paired = constant.merge(other, on=keys, how="inner", validate="many_to_one")
+  paired["diff"] = paired["value"] - paired["reference"]
+  return paired.assign(versus=role)
+
+
 def constant_table(
-  scores: pd.DataFrame, versus: Sequence[str] = CONSTANT_VERSUS
+  scores: pd.DataFrame,
+  corrected_cv: pd.DataFrame | None = None,
+  versus: Sequence[str] = CONSTANT_VERSUS,
 ) -> pd.DataFrame:
   """Each constant copula less each conditional arm of its cell, paired.
 
@@ -1047,6 +1067,10 @@ def constant_table(
   scores : pandas.DataFrame
       :func:`full_scores` of the cells, with ``vine_kind``
       (:func:`_with_vine_kind`).
+  corrected_cv : pandas.DataFrame or None, default=None
+      :func:`mass_tables`' ``corrected_cv``, the averaged vine's
+      divergence on its density renormalized by the control-variate mass,
+      for the role ``averaged_cv``; ``None`` leaves that role out.
   versus : sequence of str, default=CONSTANT_VERSUS
       The roles read, among :data:`CONSTANT_VERSUS`; a role no cell holds
       has no row.
@@ -1060,34 +1084,55 @@ def constant_table(
       ``mean`` and ``se`` of the constant copula's divergence less the
       other arm's, paired within a replicate on the same margins, so that
       a positive value says the conditional arm is the closer to the
-      truth; ``beyond_2se``, whether the mean is more than two of its
-      standard errors from zero. The averaged vine is read raw.
+      truth; ``all_units``, the replicates holding both arms as scored,
+      and ``beyond_2se``, whether the mean is more than two of its
+      standard errors from zero. A constant copula is a density and is
+      read as scored; an ``averaged_cv`` entry is on the replicates whose
+      vine mass is estimable with its control, and withheld below
+      :data:`MIN_REPORTED_SHARE` of ``all_units``.
   """
-  keys = _present(
-    scores, _pairing("backend", "pit_folds", "context_length", "native_levels")
-  )
   columns = [*_present(scores, _CONSTANT_BY), "units", "mean", "se"]
   if scores.empty:
-    return pd.DataFrame(columns=[*columns, "beyond_2se"])
+    return pd.DataFrame(columns=[*columns, "all_units", "beyond_2se"])
   constant = scores[_constant(scores["decomposition"]).to_numpy(dtype=bool)]
-  frames = []
+  tables = []
   for role in versus:
-    other = scores.loc[_versus_mask(scores, role), [*keys, "arm", "value"]]
-    other = other.rename(columns={"arm": "versus_arm", "value": "reference"})
-    paired = constant.merge(other, on=keys, how="inner", validate="many_to_one")
-    paired["diff"] = paired["value"] - paired["reference"]
-    frames.append(paired.assign(versus=role))
-  paired = pd.concat(frames, ignore_index=True)
-  table = describe(paired, _CONSTANT_BY, "diff")
+    raw = describe(
+      _constant_pairs(constant, scores, role), _CONSTANT_BY, "diff"
+    )
+    if not role.endswith("_cv"):
+      tables.append(raw.assign(all_units=raw["units"]))
+      continue
+    if corrected_cv is None or corrected_cv.empty:
+      continue
+    if "vine_kind" not in corrected_cv.columns:
+      continue
+    table = describe(
+      _constant_pairs(constant, corrected_cv, role), _CONSTANT_BY, "diff"
+    )
+    keys = _present(raw, [c for c in _CONSTANT_BY if c != "versus_arm"])
+    reported = _reported(table, raw.drop(columns="versus_arm"), keys)
+    # An entry with no corrected replicate takes the arm's name from raw.
+    named = raw[[*keys, "versus_arm"]].rename(columns={"versus_arm": "named"})
+    reported = reported.merge(named, on=keys, how="left")
+    reported["versus_arm"] = reported["versus_arm"].fillna(reported["named"])
+    tables.append(reported.drop(columns="named"))
+  if not tables:
+    return pd.DataFrame(columns=[*columns, "all_units", "beyond_2se"])
+  table = pd.concat(tables, ignore_index=True)
+  # A withheld entry's blanks come back from the merge as objects.
+  for column in ("mean", "se", "units", "all_units"):
+    table[column] = pd.to_numeric(table[column], errors="coerce")
   table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
   return table
 
 
-#: S2's conditional arm each role of S1's constant comparisons is set
-#: against in the control: S2 holds the averaged vine alone, so S1's
-#: one-direction vine meets it as well as S1's averaged vine does.
+#: S2's role each role of S1's constant comparisons is set against in the
+#: control: the same one. S2 holds no one-direction vine until its pass on
+#: it is read, so until then the vine is compared on the averaged vine
+#: renormalized by its control-variate mass alone.
 S2_CONTROL_VERSUS: Mapping[str, str] = MappingProxyType(
-  {"chain": "chain", "onedir": "averaged", "averaged": "averaged"}
+  {role: role for role in CONSTANT_VERSUS}
 )
 
 
@@ -1140,6 +1185,9 @@ def s2_control(s1: pd.DataFrame, s2: pd.DataFrame) -> pd.DataFrame:
     columns={"versus": "s2_versus", **{c: f"s2_{c}" for c in stats}}
   )
   table = left.merge(right, on=[*on, "s2_versus"], how="inner")
+  # S2's table is read back from its CSV, where a withheld entry is blank.
+  for column in ("s1_mean", "s1_se", "s2_mean", "s2_se"):
+    table[column] = pd.to_numeric(table[column], errors="coerce")
   table["mean"] = table["s1_mean"] - table["s2_mean"]
   table["se"] = np.sqrt(table["s1_se"] ** 2 + table["s2_se"] ** 2)
   table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
@@ -1681,8 +1729,9 @@ def s2_tables(collected: Collected) -> dict[str, pd.DataFrame]:
       paired; without it in the cells, the differences are blank. ``mass``, ``mass_units``,
       ``chain_vine`` and ``chain_vine_mass_corrected``: as in S1.
       ``table_s2_constant``: where the cells hold the constant copulas,
-      each less the chain and the averaged vine (:func:`constant_table`),
-      the control of S1's Table S1-d.
+      each less the chain, the CV-corrected averaged vine and, where the
+      cells hold it, the one-direction vine (:func:`constant_table`), the
+      control of S1's Table S1-d.
       ``table_s2_unclipped`` and ``s2_clip_share``: as in S1, the
       comparisons being ``table_s2``'s paired columns, the chain less
       vine tables and ``table_s2_constant``.
@@ -1693,12 +1742,12 @@ def s2_tables(collected: Collected) -> dict[str, pd.DataFrame]:
   scores = _with_vine_kind(scores, collected)
   by = ("dgp", "d", "n", "backend", "arm", "metric")
   means = describe(scores, by)
-  comparisons = _s2_comparisons(scores, {})
+  masses = mass_tables(collected, scores)
+  comparisons = _s2_comparisons(scores, masses)
   keys = _present(means, by)
   out = {"table_s2": means.merge(comparisons["table_s2"], on=keys, how="left")}
   if "table_s2_constant" in comparisons:
     out["table_s2_constant"] = comparisons["table_s2_constant"]
-  masses = mass_tables(collected, scores)
   out.update(_mass_outputs(masses, scores, ("dgp", "d", "n", "backend")))
   out.update(_unclipped("s2", collected, scores, masses, pd.DataFrame()))
   return out
@@ -1732,7 +1781,9 @@ def _s2_comparisons(
     if name in versions:
       out[table] = versions[name]
   if _constant(scores["decomposition"]).any():
-    out["table_s2_constant"] = constant_table(scores)
+    out["table_s2_constant"] = constant_table(
+      scores, masses.get("corrected_cv")
+    )
   return out
 
 
