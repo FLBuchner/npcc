@@ -827,7 +827,9 @@ def test_an_overlay_reads_the_pseudo_observations_of_its_run(
   shutil.copy2(run / "cells" / key / study_constant.RECAL_PITS, added)
   (added / "DONE").touch()
   out = tmp_path / "overlay"
-  overlay.overlay_added(run, tmp_path / "added", out, "parquet")
+  # The added cell holds the recalibrated PITs alone, so no arm is named:
+  # the overlay leaves out a cell whose added copy lacks a named arm.
+  overlay.overlay_added(run, tmp_path / "added", out, "parquet", arms=())
   root = tmp_path / "pseudo"
   (root / "cells" / key).mkdir(parents=True)
   np.savez(
