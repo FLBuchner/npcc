@@ -633,9 +633,11 @@ run read-only on Baobab (`shared-cpu`, job 15414834) from 4866842; its
   vine tables and their corrected versions, `table_s3b_grid`, the recal,
   backend and renormalized-vine tables and `table_s3_length`), as S1's
   does, and names the table each row repeats in `table`;
-  `s3_clip_share.csv`, per d and backend, as in S1. A cell whose `points`
-  table holds no transforms and whose constant copulas flag none has no
-  row.
+  `s3_clip_share.csv`, as in S1 but per d x L x native levels x backend,
+  the entries of the tables above, so each share counts only the cells of
+  its own entry: S3b's cells, read beside S3's, have rows of their own
+  under their native levels. A cell whose `points` table holds no
+  transforms and whose constant copulas flag none has no row.
 - **Errors.** Every table's SE is over the 10 series, the unit. Where a
   check reads one series alone (`check_units.csv`, and rules 2 and 3 for a
   cell with one replicate), its error over the test days is Newey-West at

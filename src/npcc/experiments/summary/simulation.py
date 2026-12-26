@@ -1229,7 +1229,10 @@ def unclipped_scores(
 
 
 def clip_share(
-  collected: Collected, study: str, eps: float = CLIP_EPS
+  collected: Collected,
+  study: str,
+  eps: float = CLIP_EPS,
+  by: Sequence[str] = ("d", "backend"),
 ) -> pd.DataFrame:
   """The share of test points outside ``[eps, 1 - eps]``, fitted and true.
 
@@ -1241,11 +1244,15 @@ def clip_share(
       The study's name, written in the ``study`` column.
   eps : float, default=CLIP_EPS
       As in :func:`~npcc.experiments.summary.collect.clipped_points`.
+  by : sequence of str, default=("d", "backend")
+      The cell axes of an entry, those of the tables whose points the share
+      describes, so that each entry counts the cells of its own table
+      entry and no other; those the cells lack are left out.
 
   Returns
   -------
   pandas.DataFrame
-      Per ``d`` and margin backend: ``cells``, ``points``,
+      Per entry of ``by``: ``cells``, ``points``,
       ``clipped_fitted`` and ``share_fitted``, at the margins'
       transforms (the ``points`` tables' ``u_<j>``); ``true_cells``,
       ``true_points``, ``clipped_true`` and ``share_true``, at the true
@@ -1253,9 +1260,11 @@ def clip_share(
       (``clipped_true``, written by the constant copulas' pass at
       ``CLIP_EPS``), blank without one.
   """
-  by = ["study", "d", "backend"]
+  cells = collected.tables.get("cells", pd.DataFrame())
+  axes = list(by) if cells.empty else _present(cells, by)
+  keys = ["study", *axes]
   columns = [
-    *by,
+    *keys,
     "cells",
     "points",
     "clipped_fitted",
@@ -1266,11 +1275,10 @@ def clip_share(
     "share_true",
   ]
   counts = clipped_points(collected, eps)
-  cells = collected.tables.get("cells", pd.DataFrame())
   if counts.empty or cells.empty:
     return pd.DataFrame(columns=columns)
   frame = counts.merge(
-    cells[["cell", "d", "backend"]].drop_duplicates("cell"),
+    cells[["cell", *axes]].drop_duplicates("cell"),
     on="cell",
     how="inner",
   )
@@ -1287,7 +1295,7 @@ def clip_share(
   )
   table = cast(
     "pd.DataFrame",
-    frame.groupby(by, as_index=False, sort=True).agg(
+    frame.groupby(keys, as_index=False, sort=True, dropna=False).agg(
       cells=("cell", "size"),
       points=("n_test", "sum"),
       clipped_fitted=("clipped_fitted", "sum"),
@@ -1993,9 +2001,11 @@ def _s3_unclipped(
   As :func:`_unclipped`: ``table_s3_unclipped`` holds every comparison of
   :func:`_s3_comparisons` of the joint divergence again on
   :func:`unclipped_scores`, its rows under ``table``; ``s3_clip_share``
-  is :func:`clip_share`.
+  is :func:`clip_share` by the entries of the tables, :data:`_S3_BY`, so
+  that S3b's cells, told apart by their native levels, have rows of their
+  own.
   """
-  out = {"s3_clip_share": clip_share(collected, "s3")}
+  out = {"s3_clip_share": clip_share(collected, "s3", by=_S3_BY)}
   trimmed = unclipped_scores(collected, scores)
   if trimmed.empty:
     out["table_s3_unclipped"] = pd.DataFrame(columns=["table"])

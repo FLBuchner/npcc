@@ -3168,7 +3168,61 @@ def test_s3_repeats_its_comparisons_without_the_clipped_points(
   ]
   assert gain["gain_mean"].tolist() == pytest.approx([0.6 - 0.3] * 2)
   share = tables["s3_clip_share"]
-  assert share["clipped_fitted"].tolist() == [4]
+  assert share["context_length"].tolist() == [365, 730]
+  assert share["clipped_fitted"].tolist() == [2, 2]
+
+
+def test_s3_clip_share_counts_only_the_cells_of_its_own_entry(
+  tmp_path: Path,
+) -> None:
+  """Read with S3b's folder beside S3's, as the committed d = 3 summary
+  is, a clip share grouped by ``d`` and backend alone pools TS-ICL's S3
+  cells with S3b's: 40 cells under one row where S3 holds 20 and S3b 20,
+  so that S3's share is over the wrong points and S3b's has no row. Each
+  share must count the cells of the table entry it describes, by ``d``,
+  ``L``, native levels and backend, as the S3 tables do."""
+  s3, s3b = tmp_path / "s3", tmp_path / "s3b"
+  arms = {
+    ("chain", "tsicl"): (_const(0.3), _const(0.1)),
+    ("vine", "tsicl"): (_const(0.2), _const(0.05)),
+    ("independence", "none"): (_const(0.6), _const(0.4)),
+  }
+  inside = {f"u_{j}": np.full(M, 0.5) for j in range(3)}
+  reps = range(3, 13)
+  entries = [(s3, 365, "native"), (s3, 730, "native")]
+  entries += [(s3b, 730, "timestral21"), (s3b, 730, "timesfm9")]
+  for root, length, levels in entries:
+    for rep in reps:
+      write_cell(
+        root,
+        arms,
+        setting="forecasting",
+        dgp="seasonal",
+        d=3,
+        n=1460,
+        backend="tsicl",
+        pit_folds=5,
+        context_length=length,
+        native_levels=levels,
+        rep=rep,
+        points=_clip_points(1) if root == s3 else inside,
+      )
+  share = simulation.s3_tables(collect([s3, s3b]))["s3_clip_share"]
+  share = share.set_index(["context_length", "native_levels"]).sort_index()
+  expected = [
+    (365, "native"),
+    (730, "native"),
+    (730, "timesfm9"),
+    (730, "timestral21"),
+  ]
+  assert share.index.tolist() == expected
+  assert share["cells"].tolist() == [len(reps)] * 4
+  assert share["points"].tolist() == [len(reps) * M] * 4
+  native = share.xs("native", level="native_levels")
+  assert native["cells"].sum() == 2 * len(reps)
+  assert native["clipped_fitted"].tolist() == [len(reps)] * 2
+  assert share.loc[(730, "timestral21"), "clipped_fitted"] == 0
+  assert share.loc[(730, "timesfm9"), "clipped_fitted"] == 0
 
 
 def test_s3_reads_the_constant_copulas_against_the_chain_and_onedir_vine(
