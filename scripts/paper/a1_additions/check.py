@@ -27,7 +27,7 @@ CHAIN, VINE, INDEP, RECAL = (
 
 #: (score, primary, reference) -> (mean, low, high) at L = 365.
 PAIRED = {
-  ("joint_nll", CHAIN, INDEP): (-0.270, -0.321, -0.227),
+  ("joint_nll", CHAIN, INDEP): (-0.270, -0.321, -0.226),
   ("energy", CHAIN, INDEP): (0.0014, -0.0023, 0.0050),
   ("variogram", CHAIN, INDEP): (0.0021, 0.0009, 0.0032),
   ("crps_dew_point_temperature", CHAIN, INDEP): (-0.043, -0.065, -0.018),

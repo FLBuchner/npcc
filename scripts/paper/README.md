@@ -1208,9 +1208,16 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   `a1_<name>.csv`. A constant copula's table is read with its vine log
   score named `*-averaged`, since the constant stage pairs with the
   cells' averaged vine whatever collect read.
-- **Figure A1-b**: `figure_a1b.csv`, per station and L, the log-score gain
-  of the vine and chain mixtures over independence (the vine's blank where
-  its one-direction log score is).
+- **Figure A1-b**: its source is `a1_station_recal.csv` (the
+  application's `summary_station_recal`, passed through): per station and
+  L, each arm less the recalibrated independence copula, `diff = minuend -
+  subtrahend` with `subtrahend = recal`, so a negative value is a gain over
+  recal (the independence row is the other way round, `recal -
+  independence`). Collected with `--onedir`, its vine mixture is the
+  one-direction vine. `figure_a1b.csv`, per station and L, is the log-score
+  gain of the vine and chain mixtures over plain independence (the vine's
+  blank where its one-direction log score is), the reference of Table
+  A1-a.
 - **Supplement**: `a1_margins.csv` (per L and variable: CRPS, log score
   and the margins' test transforms in ten bins, `pit_bin_0` to
   `pit_bin_9`), `a1_margins_application.csv` (the application's own
