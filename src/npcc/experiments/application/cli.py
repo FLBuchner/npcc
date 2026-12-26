@@ -72,6 +72,7 @@ from npcc.experiments.application.config import load_config
 from npcc.experiments.application.constant import (
   constant_cells,
   summarize_constant,
+  summarize_constant_unsaturated,
 )
 from npcc.experiments.application.data import fetch_data
 from npcc.experiments.application.onedir import (
@@ -102,6 +103,7 @@ from npcc.experiments.application.scores import (
   summarize_recal,
   summarize_unsaturated,
 )
+from npcc.experiments.application.series import MODELED
 from npcc.experiments.constant import (
   CRITERIA,
   SELECTION_CRITERION,
@@ -445,7 +447,7 @@ def _summaries(
     "summary_timing": summarize_timing(tables["timing"]),
     "summary_case_counts": case_counts(cfg, cells),
     "summary_added_after_l365_members": summarize_members(
-      tables["members"], cfg.k
+      tables["members"], cfg.k, len(MODELED)
     ),
   }
   for name, frame in summarize_recal(tables["log_scores"]).items():
@@ -615,6 +617,11 @@ def _constant(
     workers=args.workers,
   )
   summaries = summarize_constant(added, tables["log_scores"])
+  summaries.update(
+    summarize_constant_unsaturated(
+      added, tables["log_scores"], humidity_on_test_days(cfg, cells)
+    )
+  )
   out.mkdir(parents=True, exist_ok=True)
   write_tables(added, out, args.fmt)
   write_tables(summaries, out, args.fmt)

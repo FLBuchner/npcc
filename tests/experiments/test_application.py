@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
+import runpy
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -1039,7 +1040,8 @@ def test_the_members_table_counts_each_stations_structures(
     assert station[f"{decomposition}_members"] == held.nunique() == 3
   overall = table[table["part"] == "overall"].iloc[0]
   assert overall["stations"] == 1
-  assert overall["vine_members_below_k"] == 0
+  assert overall["vine_members_possible"] == 3
+  assert overall["vine_members_below_possible"] == 0
 
 
 def test_a_station_with_fewer_structures_than_k_is_counted() -> None:
@@ -1062,16 +1064,70 @@ def test_a_station_with_fewer_structures_than_k_is_counted() -> None:
     for decomposition, count in (("vine", vines), ("chain", 3))
     for member in range(count)
   ]
-  table = summarize_members(pd.DataFrame(rows), 3)
+  table = summarize_members(pd.DataFrame(rows), 3, 3)
   stations = table[table["part"] == "station"].set_index("station")
   assert stations.loc[5, "vine_members"] == 2
   assert stations.loc[7, "vine_members"] == 3
   assert set(stations["chain_members"]) == {3}
   overall = table[table["part"] == "overall"].iloc[0]
   assert (overall["vine_members_min"], overall["vine_members_max"]) == (2, 3)
-  assert overall["vine_members_below_k"] == 1
-  assert overall["chain_members_below_k"] == 0
+  assert overall["vine_members_below_possible"] == 1
+  assert overall["chain_members_below_possible"] == 0
   assert table["added_after_l365"].all()
+
+
+def _member_rows(counts: dict[int, tuple[int, int]]) -> pd.DataFrame:
+  """``members`` rows: per station, its vine structures and chain orders."""
+  return pd.DataFrame(
+    [
+      {
+        "station": station,
+        "context_length": 730,
+        "issue": issue,
+        "decomposition": decomposition,
+        "member": member,
+      }
+      for station, (vines, chains) in counts.items()
+      for issue in range(2)
+      for decomposition, count in (("vine", vines), ("chain", chains))
+      for member in range(count)
+    ]
+  )
+
+
+def test_members_are_counted_against_what_a_station_can_hold() -> None:
+  """At d = 3 and k = 5, a vine mixture holding 3 structures is full.
+
+  Only three regular vines exist on three variables, while there are six
+  chain orders, so A1's vine mixture holds at most 3 members and its chain
+  mixture 5. Compared with k, every station would count as short of
+  structures, and the stations whose draws missed a vine would not stand
+  out.
+  """
+  table = summarize_members(_member_rows({3: (2, 5), 4: (3, 5)}), 5, 3)
+  overall = table[table["part"] == "overall"].iloc[0]
+  assert overall["vine_members_possible"] == 3
+  assert overall["chain_members_possible"] == 5
+  assert overall["vine_members_below_possible"] == 1
+  assert overall["chain_members_below_possible"] == 0
+
+
+def test_the_a1_check_lists_the_stations_short_of_structures(
+  tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+  """check.py must list the stations below the structures a station can hold.
+
+  Compared with k = 5 at d = 3, it would list every station, since no
+  vine mixture there can hold more than 3 structures.
+  """
+  table = summarize_members(_member_rows({3: (2, 5), 4: (3, 5)}), 5, 3)
+  table.to_csv(tmp_path / "summary_added_after_l365_members.csv", index=False)
+  script = Path(__file__).parents[2] / "scripts/paper/a1_additions/check.py"
+  members = runpy.run_path(str(script))["_members"]
+  members([tmp_path])
+  printed = capsys.readouterr().out
+  assert "1 below 3 (k = 5)" in printed
+  assert "below 3: s003: 2" in printed
 
 
 def _day(day: int) -> str:
@@ -1168,6 +1224,22 @@ def test_the_log_score_without_saturated_days_pairs_the_rest() -> None:
     summarize_unsaturated(log_scores, humidity.iloc[1:])
 
 
+def _saturate_january_2(config: Path) -> None:
+  """Saturate the humidity verified on 2 January, at every lead.
+
+  The synthetic test days are none saturated.
+  """
+  path = config.parent / "y.nc"
+  with xr.open_dataset(path, engine="h5netcdf") as reader:
+    y = reader.load()
+  valid = y["forecast_reference_time"].values + y["t"].values.astype(
+    "timedelta64[h]"
+  )
+  day = valid.astype("datetime64[D]") == np.datetime64("2021-01-02")
+  y[MODELED[1]].values[day] = 100.0
+  y.to_netcdf(path, engine="h5netcdf")
+
+
 def test_the_run_reads_saturated_test_days_as_the_case_counts_do(
   config: Path, calls: list[tuple[int, int, int]]
 ) -> None:
@@ -1179,17 +1251,7 @@ def test_the_run_reads_saturated_test_days_as_the_case_counts_do(
   or match none.
   """
   del calls
-  # The synthetic test days are none saturated: saturate those verified on
-  # 2 January, at every lead.
-  path = config.parent / "y.nc"
-  with xr.open_dataset(path, engine="h5netcdf") as reader:
-    y = reader.load()
-  valid = y["forecast_reference_time"].values + y["t"].values.astype(
-    "timedelta64[h]"
-  )
-  day = valid.astype("datetime64[D]") == np.datetime64("2021-01-02")
-  y[MODELED[1]].values[day] = 100.0
-  y.to_netcdf(path, engine="h5netcdf")
+  _saturate_january_2(config)
   out = _run(config, "--format", "csv")
   cfg = load_config(config)
   cells = [Cell(0, 6), Cell(0, 8)]
@@ -1398,6 +1460,52 @@ def _constant(config: Path, run: Path, *extra: str) -> Path:
   argv = ["constant", "--config", str(config), "--run", str(run)]
   assert cli.main([*argv, "--out", str(out), *extra]) == 0
   return out
+
+
+def test_the_constant_copulas_are_scored_without_the_saturated_days(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """The constant copulas must have their rows without the RH = 100 days.
+
+  The application's own table is computed from the run's log scores, which
+  hold no constant copula, so without the constant stage's table the
+  constant copulas would be the one estimator with no log score on the
+  unsaturated days. Its rows must leave out the same days, and pair the
+  same cases, as the application's.
+  """
+  del calls
+  _saturate_january_2(config)
+  run = _run(config, "--format", "csv")
+  out = _constant(config, run, "--format", "csv", "--criterion", "bic")
+  cfg = load_config(config)
+  humidity = humidity_on_test_days(cfg, [Cell(0, 6), Cell(0, 8)])
+  table = pd.read_csv(out / f"{app_constant.CONSTANT_UNSATURATED}.csv")
+  assert table["added_after_l365"].all()
+  assert set(table["mirrors"]) == {"constant_paired"}
+  names = {"constant-vine", "constant-gaussian", "constant-tll-vine"}
+  main = table[table["reference"] == "chain-mixture"]
+  assert set(main["primary"]) == names
+  assert set(main["context_length"]) == {6, 8}
+  assert ((main["n_cases_all"] - main["n_cases"]) == 1).all()
+  logs = pd.concat(
+    [
+      pd.read_csv(out / "constant_log_scores.csv"),
+      pd.read_csv(run / "log_scores.csv"),
+    ]
+  )
+  logs["issue"] = pd.to_datetime(logs["issue"])
+  wet = humidity.loc[humidity["saturated"], ["context_length", "issue"]]
+  dry = logs.merge(
+    wet.assign(wet=True), on=["context_length", "issue"], how="left"
+  )
+  dry = dry[dry["wet"].isna()]
+  for row in main.itertuples(index=False):
+    wide = dry[dry["context_length"] == row.context_length].pivot(
+      index="issue", columns="arm", values="joint_nll"
+    )
+    diff = wide[row.primary] - wide["chain-mixture"]
+    assert len(diff) == row.n_cases
+    assert row.primary_minus_reference == pytest.approx(diff.mean())
 
 
 def test_the_rebuilt_read_out_is_the_margins_quantile_function(

@@ -432,6 +432,87 @@ def test_the_summary_reads_the_one_direction_vine_as_the_vine(
   }
 
 
+def _main_length_8(monkeypatch: pytest.MonkeyPatch) -> None:
+  """The pass's main L, 730 for A1, as L = 8 here."""
+  for module in (application, onedir_module):
+    monkeypatch.setattr(module, "A1_MAIN_LENGTH", 8)
+
+
+def test_the_one_direction_vine_is_scored_without_the_saturated_days(
+  config: Path,
+  forecaster: list[int],
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  """The table without the RH = 100 days must hold the one-direction vine.
+
+  Collected with ``--onedir``, the vine mixture is the one-direction
+  density in every table that pairs with it; a table computed from the
+  cells' own log scores would set the averaged vine in its place, and the
+  one-direction vine, the main comparison at L = 730, would be missing
+  from it.
+  """
+  del forecaster
+  _main_length_8(monkeypatch)
+  l8 = ("--context-lengths", "8", "--format", "csv")
+  run = _run(config, *l8)
+  only8 = tmp_path / "onedir8"
+  assert _onedir(config, run, only8, *l8) == 0
+  selection = tmp_path / "selection"
+  argv = ["collect", "--config", str(config), "--run", str(run), *l8]
+  argv += ["--onedir", str(only8), "--out", str(selection)]
+  assert cli.main(argv) == 0
+  table = pd.read_csv(
+    selection / "summary_added_after_l365_logscore_rh_lt100.csv"
+  )
+  rows = table[
+    (table["primary"] == "vine-mixture") & (table["mirrors"] == "paired")
+  ].set_index("reference")
+  assert {"chain-mixture", f"vine-mixture{AVERAGED}"} <= set(rows.index)
+  mine = pd.read_csv(only8 / "cells" / "s000_L8" / "log_scores.csv")
+  stored = pd.read_csv(run / "cells" / "s000_L8" / "log_scores.csv")
+  onedir_nll = mine[mine["arm"] == ONEDIR_MIXTURE].set_index("issue")
+  chain = stored[stored["arm"] == "chain-mixture"].set_index("issue")
+  diff = onedir_nll["joint_nll"] - chain["joint_nll"]
+  assert rows.loc["chain-mixture", "primary_minus_reference"] == pytest.approx(
+    diff.mean()
+  )
+
+
+def test_the_one_direction_log_scores_are_marked_as_added(
+  config: Path,
+  forecaster: list[int],
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  """Table A1-a must mark the one-direction vines' log scores as added.
+
+  The one-direction pass ran after the results at L = 365 were read, so
+  its log scores are additions as the constant copulas' are; unmarked,
+  the vine's log score at L = 730 would read as part of the analysis
+  fixed before. The chain's log score, and the vine's draw scores, which
+  the cells computed, stay unmarked.
+  """
+  del forecaster
+  _main_length_8(monkeypatch)
+  l8 = ("--context-lengths", "8", "--format", "csv")
+  run = _run(config, *l8)
+  only8 = tmp_path / "onedir8"
+  assert _onedir(config, run, only8, *l8) == 0
+  summary = tmp_path / "a1"
+  argv = ["a1", "--in", str(run), "--format", "csv", "--onedir", str(only8)]
+  assert summary_cli.main([*argv, "--out", str(summary)]) == 0
+  table = pd.read_csv(summary / "table_a1a_supplement.csv").set_index(
+    ["context_length", "score", "arm"]
+  )
+  marked = table["added_after_l365"].astype(bool)
+  assert marked.loc[(8, "joint_nll", "vine-mixture")].all()
+  assert marked.loc[(8, "joint_nll", "vine")].all()
+  assert not marked.loc[(8, "joint_nll", "chain-mixture")].any()
+  assert not marked.loc[(8, "joint_nll", f"vine-mixture{AVERAGED}")].any()
+  assert not marked.loc[(8, "energy", "vine-mixture")].any()
+
+
 def test_the_pass_and_recal_must_have_read_the_same_pits(
   config: Path,
   forecaster: list[int],

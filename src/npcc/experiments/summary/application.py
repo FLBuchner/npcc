@@ -330,8 +330,10 @@ def a1_tables(
       :func:`a1_with_onedir` and is blank without it; the averaged vines'
       log scores are ``vine-mixture-averaged`` and ``vine-averaged``.
       ``added_after_l365`` marks the scores added after the results at
-      L = 365, ``variogram_centered`` from the application's
-      ``summary_added_after_l365_station_scores``.
+      L = 365: ``variogram_centered`` from the application's
+      ``summary_added_after_l365_station_scores``, the constant copulas'
+      scores, and the vines' log scores where they are the one-direction
+      pass's.
       ``table_a1a_supplement``: the same layout at every ``L`` (``main``
       true for the main table's rows), then every other entry at every
       ``L``, ``ranked`` false for the averaged
@@ -364,9 +366,12 @@ def a1_tables(
   if draws.empty and not combined.empty:
     draws = combined
   crps = [c for c in draws.columns if c.startswith("crps_")]
-  if (
-    not logs.empty and not logs["arm"].astype(str).str.endswith(AVERAGED).any()
-  ):
+  # Read through the one-direction pass, the averaged vines already carry
+  # their own names, and the vines' log scores are the pass's.
+  onedir = not logs.empty and bool(
+    logs["arm"].astype(str).str.endswith(AVERAGED).any()
+  )
+  if not logs.empty and not onedir:
     # Read without the one-direction pass, the cells' vine log scores are
     # the averaged densities: they take their own names, never the vine's.
     logs = logs.assign(arm=logs["arm"].replace(_AVERAGED_NAMES))
@@ -409,9 +414,16 @@ def a1_tables(
       on=["context_length", "score", "arm"],
       how="left",
     )
-  table["added_after_l365"] = table["score"].isin(set(added["score"])) | table[
-    "arm"
-  ].isin(set(constant["arm"]))
+  table["added_after_l365"] = (
+    table["score"].isin(set(added["score"]))
+    | table["arm"].isin(set(constant["arm"]))
+    | (
+      onedir
+      & (table["score"] == A1_LOG_SCORE)
+      & table["arm"].isin(set(ONEDIR_ARMS.values()))
+      & table["mean"].notna()
+    )
+  )
   out["table_a1a"], out["table_a1a_supplement"] = _route_a1a(table)
   nll = station[station["score"] == "joint_nll"]
   wide = nll.pivot_table(

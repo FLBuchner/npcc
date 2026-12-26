@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -888,14 +889,30 @@ def summarize_timing(timing: pd.DataFrame) -> pd.DataFrame:
   return cast("pd.DataFrame", summary)
 
 
-def summarize_members(members: pd.DataFrame, k: int) -> pd.DataFrame:
+def _possible_members(decomposition: str, k: int, d: int) -> int:
+  """The most distinct members a mixture of ``decomposition`` can hold.
+
+  ``min(k, d!)`` orders for the chain rule; for a vine, ``min(k, N_d)``,
+  with ``N_d = d! / 2 * 2^((d - 2)(d - 3) / 2)`` regular vines on ``d``
+  labeled variables, the bound the structure draw stops at
+  (:func:`~npcc.experiments.study.runner._draw_structures`).
+  """
+  if decomposition == "chain":
+    return min(k, math.factorial(d))
+  return min(k, math.factorial(d) // 2 << ((d - 2) * (d - 3) // 2))
+
+
+def summarize_members(members: pd.DataFrame, k: int, d: int) -> pd.DataFrame:
   """How many members each station's mixtures hold, per ``L``.
 
   A vine mixture holds distinct structures only
   (:func:`~npcc.experiments.application.forecast.fit_mixtures`), so a
   station may have fewer vine members than ``k``; the chain mixture's
-  members are its orders. Each count is the
-  number of distinct ``member`` values of a cell's ``members`` table.
+  members are its distinct orders. Each count is the
+  number of distinct ``member`` values of a cell's ``members`` table, and
+  is compared with the most a station can hold: ``min(k, d!)`` orders for
+  the chain, ``min(k, N_d)`` structures for a vine, ``N_d`` the number of
+  regular vines on ``d`` variables (3 at ``d = 3``, below A1's ``k = 5``).
 
   Parameters
   ----------
@@ -904,6 +921,8 @@ def summarize_members(members: pd.DataFrame, k: int) -> pd.DataFrame:
       issue, decomposition and member.
   k : int
       The mixture size the cells were fitted with.
+  d : int
+      The number of variables of the copula.
 
   Returns
   -------
@@ -915,8 +934,9 @@ def summarize_members(members: pd.DataFrame, k: int) -> pd.DataFrame:
       ``vine-averaged``, and blank where the pass did not reach the
       cell). Then one row with ``part = "overall"``: ``stations``, and
       per decomposition the least and most members of a station
-      (``*_members_min``, ``*_members_max``) and the stations with fewer
-      than ``k`` (``*_members_below_k``). Every row has ``k`` and
+      (``*_members_min``, ``*_members_max``), the most a station can hold
+      (``*_members_possible``) and the stations holding fewer
+      (``*_members_below_possible``). Every row has ``k`` and
       ``added_after_l365`` true: the table was added after the results at
       ``L = 365`` were read, from the cells as they are, with no refit.
   """
@@ -943,7 +963,9 @@ def summarize_members(members: pd.DataFrame, k: int) -> pd.DataFrame:
         continue
       summary[f"{name}_members_min"] = int(column.min())
       summary[f"{name}_members_max"] = int(column.max())
-      summary[f"{name}_members_below_k"] = int((column < k).sum())
+      possible = _possible_members(name, k, d)
+      summary[f"{name}_members_possible"] = possible
+      summary[f"{name}_members_below_possible"] = int((column < possible).sum())
     overall.append(summary)
   out = pd.concat([stations, pd.DataFrame(overall)], ignore_index=True)
   out = out[["part", *[c for c in out.columns if c != "part"]]]

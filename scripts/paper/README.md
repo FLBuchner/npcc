@@ -1268,8 +1268,10 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
     mixture keeps distinct structures only, so it may hold fewer than k)
     and `chain_members` (orders), counted in the cells' `members` tables
     with no refit; one `part = overall` row with `stations`, each
-    decomposition's least and most members and the stations below k
-    (`*_members_below_k`), and `k`.
+    decomposition's least and most members, the most a station can hold
+    (`*_members_possible`: min(k, d!) orders, min(k, N_d) structures, 3 at
+    d = 3) and the stations holding fewer (`*_members_below_possible`),
+    and `k`.
   - `logscore_rh_lt100`: the log score's paired differences and date-block
     intervals on the test days whose relative humidity, as the data
     publishes it (read as for `a1_case_counts.csv`), is below 100.
@@ -1278,7 +1280,12 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
     first member) or `paired_recal` (each arm less recal, recal less
     independence, under `primary` and `reference`). `n_cases` counts the
     days kept and `n_cases_all` every test day, so their difference is
-    `test_rh100` of the case counts.
+    `test_rh100` of the case counts. Collected with `--onedir`, the vine
+    mixture is the one-direction vine. The constant copulas' rows, in the
+    same layout (`mirrors = constant_paired`: each constant copula less the
+    chain mixture, the averaged vine mixture, independence and recal, and
+    the constant vine less the Gaussian copula), are the constant stage's
+    `summary_added_after_l365_constant_logscore_rh_lt100`.
   - `checks`: per L, the energy score's largest change under centering,
     and each rescored score's largest gap from the stored one. The summary
     refuses to write when a T, RH or p CRPS differs between arms under the

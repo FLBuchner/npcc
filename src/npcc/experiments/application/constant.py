@@ -123,6 +123,7 @@ if TYPE_CHECKING:
 __all__ = [
   "ARM_NAMES",
   "CONFIG_VARIABLE",
+  "CONSTANT_UNSATURATED",
   "QUANTILE_TOLERANCE",
   "ConstantCell",
   "constant_cell",
@@ -131,6 +132,7 @@ __all__ = [
   "knot_levels",
   "margin_quantiles",
   "summarize_constant",
+  "summarize_constant_unsaturated",
   "vine_structures",
 ]
 
@@ -775,6 +777,65 @@ def _pairs(
   return rows
 
 
+def _every_log_score(
+  constant_logs: pd.DataFrame, log_scores: pd.DataFrame
+) -> pd.DataFrame:
+  """The cells' log scores and the constant copulas', one long table."""
+  stored = log_scores.assign(
+    issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]")
+  )
+  mine = constant_logs.assign(
+    issue=pd.to_datetime(constant_logs["issue"]).astype("datetime64[ns]")
+  )
+  return pd.DataFrame(
+    pd.concat(
+      [stored[[*CASE, "arm", "joint_nll"]], mine[[*CASE, "arm", "joint_nll"]]],
+      ignore_index=True,
+    )
+  )
+
+
+def _log_rows(logs: pd.DataFrame) -> list[dict[str, object]]:
+  """The log score's rows of :func:`summarize_constant`, per ``L``."""
+  rows: list[dict[str, object]] = []
+  for key, group in logs.groupby("context_length"):
+    length = cast("int", key)
+    wide = group.pivot(
+      index=["station", "issue"], columns="arm", values="joint_nll"
+    )
+    rows.extend(_pairs(wide, "joint_nll", "own", int(length)))
+    if "recal" in wide.columns:
+      for arm in (a for a in ARM_NAMES.values() if a in wide.columns):
+        diff = (wide[arm] - wide["recal"]).to_numpy(dtype=np.float64)
+        mean, low, high = date_block_interval(
+          wide.index.get_level_values("station").to_numpy(),
+          wide.index.get_level_values("issue").to_numpy(),
+          diff,
+        )
+        rows.append(
+          {
+            ADDED_MARKER: True,
+            "context_length": int(length),
+            "score": "joint_nll",
+            "margins": "own",
+            "minuend": arm,
+            "subtrahend": "recal",
+            "n_cases": len(diff),
+            "nonfinite": int((~np.isfinite(diff)).sum()),
+            "minuend_mean": float(
+              wide[arm].groupby(level="station").mean().mean()
+            ),
+            "subtrahend_mean": float(
+              wide["recal"].groupby(level="station").mean().mean()
+            ),
+            "mean": mean,
+            "low": low,
+            "high": high,
+          }
+        )
+  return rows
+
+
 def summarize_constant(
   tables: dict[str, pd.DataFrame], log_scores: pd.DataFrame
 ) -> dict[str, pd.DataFrame]:
@@ -812,51 +873,7 @@ def summarize_constant(
   """
   constant_logs = tables["constant_log_scores"]
   draws = tables["constant_draw_scores"]
-  stored = log_scores.assign(
-    issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]")
-  )
-  mine = constant_logs.assign(
-    issue=pd.to_datetime(constant_logs["issue"]).astype("datetime64[ns]")
-  )
-  logs = pd.concat(
-    [stored[[*CASE, "arm", "joint_nll"]], mine[[*CASE, "arm", "joint_nll"]]],
-    ignore_index=True,
-  )
-  rows: list[dict[str, object]] = []
-  for length, group in logs.groupby("context_length"):
-    wide = group.pivot(
-      index=["station", "issue"], columns="arm", values="joint_nll"
-    )
-    rows.extend(_pairs(wide, "joint_nll", "own", int(length)))
-    if "recal" in wide.columns:
-      for arm in (a for a in ARM_NAMES.values() if a in wide.columns):
-        diff = (wide[arm] - wide["recal"]).to_numpy(dtype=np.float64)
-        mean, low, high = date_block_interval(
-          wide.index.get_level_values("station").to_numpy(),
-          wide.index.get_level_values("issue").to_numpy(),
-          diff,
-        )
-        rows.append(
-          {
-            ADDED_MARKER: True,
-            "context_length": int(length),
-            "score": "joint_nll",
-            "margins": "own",
-            "minuend": arm,
-            "subtrahend": "recal",
-            "n_cases": len(diff),
-            "nonfinite": int((~np.isfinite(diff)).sum()),
-            "minuend_mean": float(
-              wide[arm].groupby(level="station").mean().mean()
-            ),
-            "subtrahend_mean": float(
-              wide["recal"].groupby(level="station").mean().mean()
-            ),
-            "mean": mean,
-            "low": low,
-            "high": high,
-          }
-        )
+  rows = _log_rows(_every_log_score(constant_logs, log_scores))
   for key, group in draws.groupby(["context_length", "margins"]):
     length, margins = cast("tuple[int, str]", key)
     for score in _DRAW_SCORES:
@@ -915,3 +932,94 @@ def summarize_constant(
     "summary_added_after_l365_constant_station_scores": station,
     "summary_added_after_l365_constant_checks": per_length,
   }
+
+
+#: The constant copulas' log-score table without the saturated test days.
+CONSTANT_UNSATURATED = "summary_added_after_l365_constant_logscore_rh_lt100"
+
+
+def summarize_constant_unsaturated(
+  tables: dict[str, pd.DataFrame],
+  log_scores: pd.DataFrame,
+  humidity: pd.DataFrame,
+) -> dict[str, pd.DataFrame]:
+  """The constant copulas' log-score differences without saturated days.
+
+  The log-score rows of :func:`summarize_constant` -- each constant copula
+  less the chain mixture, the vine mixture, independence and ``recal``, and
+  the constant vine less the Gaussian copula -- on the test days whose
+  relative humidity, as the data publishes it, is below 100, in the layout
+  of the application's own table
+  (:func:`~npcc.experiments.application.scores.summarize_unsaturated`), so
+  that the two read together: every estimator is in one or the other.
+  The vine mixture here is the cells' own, the averaged vine, as in every
+  constant table.
+
+  Parameters
+  ----------
+  tables : dict of str to pandas.DataFrame
+      :func:`constant_cells`'s tables.
+  log_scores : pandas.DataFrame
+      The cells' own ``log_scores`` table.
+  humidity : pandas.DataFrame
+      One row per station, context length and test issue, with
+      ``saturated``
+      (:func:`~npcc.experiments.application.runner.humidity_on_test_days`).
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      :data:`CONSTANT_UNSATURATED`: per context length, ``primary`` less
+      ``reference`` on ``joint_nll`` with ``n_cases``, ``nonfinite``, the
+      mean (``primary_minus_reference``) and its interval (``low``,
+      ``high``), ``n_cases_all``, the cases before the saturated days were
+      left out, and ``mirrors``, ``"constant_paired"``: each row repeats
+      one of ``summary_added_after_l365_constant_paired``. Every row has
+      ``added_after_l365`` true.
+
+  Raises
+  ------
+  ValueError
+      If a test issue of the log scores has no row in ``humidity``.
+  """
+  logs = _every_log_score(tables["constant_log_scores"], log_scores)
+  days = humidity[[*CASE, "saturated"]].assign(
+    issue=pd.to_datetime(humidity["issue"]).astype("datetime64[ns]")
+  )
+  merged = logs.merge(days, on=CASE, how="left", validate="many_to_one")
+  unread = merged["saturated"].isna()
+  if unread.any():
+    first = merged.loc[unread, CASE].iloc[0].to_dict()
+    raise ValueError(
+      f"humidity must hold every test issue of the log scores; got "
+      f"{int(unread.sum())} rows without one, such as {first}"
+    )
+  kept = merged[~merged["saturated"].astype(bool)].drop(columns="saturated")
+  rows = pd.DataFrame(_log_rows(cast("pd.DataFrame", kept)))
+  if rows.empty:
+    return {CONSTANT_UNSATURATED: rows}
+  cases = logs.drop_duplicates(CASE).groupby("context_length").size()
+  out = rows.rename(
+    columns={
+      "minuend": "primary",
+      "subtrahend": "reference",
+      "mean": "primary_minus_reference",
+    }
+  )
+  out["mirrors"] = "constant_paired"
+  out["n_cases_all"] = out["context_length"].map(cases).astype(int)
+  columns = [
+    ADDED_MARKER,
+    "context_length",
+    "score",
+    "primary",
+    "reference",
+    "n_cases",
+    "nonfinite",
+    "primary_minus_reference",
+    "low",
+    "high",
+    "mirrors",
+    "n_cases_all",
+  ]
+  return {CONSTANT_UNSATURATED: pd.DataFrame(out[columns])}

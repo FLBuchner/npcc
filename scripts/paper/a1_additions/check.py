@@ -64,8 +64,9 @@ COUNTS = {
   "training_rh100": 8230,
 }
 
-#: L -> station -> vine members, for the stations below k, at L = 365.
-MEMBERS_BELOW_K = {365: {5: 2, 43: 2, 110: 2}}
+#: L -> station -> vine members, for the stations holding fewer structures
+#: than a station can (3 at d = 3, below k = 5), at L = 365.
+MEMBERS_BELOW_POSSIBLE = {365: {5: 2, 43: 2, 110: 2}}
 #: What a partial read of L = 730 found, before every cell was in.
 MEMBERS_730_PARTIAL = "s003, s014, s043 below 3 in a partial read, one at 1"
 
@@ -207,27 +208,28 @@ def _members(folders: list[Path]) -> None:
     "vine-averaged" if "vine-averaged_members" in members.columns else "vine"
   )
   for row in members[members["part"] == "overall"].to_dict("records"):
-    length, k = int(row["context_length"]), int(row["k"])
+    length = int(row["context_length"])
+    possible = int(row[f"{vine}_members_possible"])
     mine = stations[stations["context_length"] == length]
-    below = mine[mine[f"{vine}_members"] < k].sort_values("station")
+    below = mine[mine[f"{vine}_members"] < possible].sort_values("station")
     got = ", ".join(
       f"s{int(s):03d}: {int(m)}"
       for s, m in zip(below["station"], below[f"{vine}_members"], strict=True)
     )
-    expected = MEMBERS_BELOW_K.get(length)
+    expected = MEMBERS_BELOW_POSSIBLE.get(length)
     if expected is not None:
       want = ", ".join(f"s{s:03d}: {m}" for s, m in expected.items())
-      count = f"{len(expected)} below k"
+      count = f"{len(expected)} below {possible}"
     else:
       want = MEMBERS_730_PARTIAL if length == 730 else "(none)"
       count = "(no value fixed)"
     _line(
       f"L={length} stations {int(row['stations'])}, vine members "
       f"{int(row[f'{vine}_members_min'])}-{int(row[f'{vine}_members_max'])}",
-      f"{len(below)} below k = {k}",
+      f"{len(below)} below {possible} (k = {int(row['k'])})",
       count,
     )
-    print(f"    below k: {got or '(none)'}")
+    print(f"    below {possible}: {got or '(none)'}")
     print(f"    expected {want}")
     low, high = int(row["chain_members_min"]), int(row["chain_members_max"])
     if low != high:
@@ -259,6 +261,16 @@ def _unsaturated(folders: list[Path]) -> None:
   for row in recal.itertuples(index=False):
     key = (row.context_length, "paired_recal", row.minuend, row.subtrahend)
     everyday[key] = (row.mean, row.low, row.high)
+  constant = _table(folders, "added_after_l365_constant_paired")
+  for row in constant.itertuples(index=False):
+    if row.score == "joint_nll" and row.margins == "own":
+      key = (row.context_length, "constant_paired", row.minuend, row.subtrahend)
+      everyday[key] = (row.mean, row.low, row.high)
+  # The constant copulas' rows, in the same layout, from the constant stage.
+  table = pd.concat(
+    [table, _table(folders, "added_after_l365_constant_logscore_rh_lt100")],
+    ignore_index=True,
+  )
   counts = _table(folders, "case_counts")
   overall = (
     counts[counts["part"] == "overall"].set_index("context_length")
