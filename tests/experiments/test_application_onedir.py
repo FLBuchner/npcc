@@ -591,6 +591,64 @@ def test_the_one_direction_log_scores_are_marked_as_added(
   assert not marked.loc[(8, "energy", "vine-mixture")].any()
 
 
+def test_the_paired_one_direction_log_scores_are_marked_as_added(
+  config: Path,
+  forecaster: list[int],
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  """a1_paired must mark the one-direction vines' log-score rows as added.
+
+  Read through ``collect --onedir``, as the final job stages it, the
+  paired table's vine mixture less each arm on the log score is the
+  pass's density, computed after the results at L = 365 were read. Left
+  unmarked, those rows would read as part of the analysis fixed before,
+  while Table A1-a marks the same scores as added. The draw scores, which
+  the cells computed, stay as collect wrote them, and no value changes.
+  """
+  del forecaster
+  _main_length_8(monkeypatch)
+  l8 = ("--context-lengths", "8", "--format", "csv")
+  run = _run(config, *l8)
+  only8 = tmp_path / "onedir8"
+  assert _onedir(config, run, only8, *l8) == 0
+  base = ["--config", str(config), "--run", str(run), *l8]
+  collected = tmp_path / "collect"
+  argv = ["collect", *base, "--onedir", str(only8), "--out", str(collected)]
+  assert cli.main(argv) == 0
+  stage = tmp_path / "stage"
+  stage.mkdir()
+  (stage / "cells").symlink_to(run / "cells")
+  (stage / "manifest.json").symlink_to(run / "manifest.json")
+  (stage / "selection.json").symlink_to(collected / "selection.json")
+  for path in collected.glob("summary_*.csv"):
+    (stage / path.name).symlink_to(path)
+  summary = tmp_path / "a1"
+  argv = ["a1", "--in", str(stage), "--format", "csv", "--onedir", str(only8)]
+  assert summary_cli.main([*argv, "--out", str(summary)]) == 0
+  keys = ["context_length", "score", "primary", "reference"]
+  written = pd.read_csv(collected / "summary_paired.csv").set_index(keys)
+  paired = pd.read_csv(summary / "a1_paired.csv").set_index(keys)
+  assert paired.index.equals(written.index)
+  pd.testing.assert_series_equal(
+    paired["primary_minus_reference"], written["primary_minus_reference"]
+  )
+  vines = set(application.ONEDIR_ARMS.values())
+  frame = paired.reset_index()
+  vine = frame["primary"].isin(vines) | frame["reference"].isin(vines)
+  log = vine & (frame["score"] == "joint_nll")
+  assert log.sum() > 0
+  assert frame.loc[log, "added_after_l365"].all()
+  drawn = written.reset_index()
+  pd.testing.assert_series_equal(
+    frame.loc[~log, "added_after_l365"],
+    drawn.loc[~log, "added_after_l365"],
+  )
+  energy = vine & (frame["score"] == "energy")
+  assert energy.sum() > 0
+  assert not frame.loc[energy, "added_after_l365"].any()
+
+
 def test_the_pass_and_recal_must_have_read_the_same_pits(
   config: Path,
   forecaster: list[int],

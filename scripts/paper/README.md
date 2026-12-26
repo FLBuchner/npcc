@@ -1242,7 +1242,9 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
 - **Paired intervals**: `a1_paired.csv`, per L and score, `primary` less
   `reference` with its date-block interval (500 replicates, seed 2026).
   The vine mixture less every other arm comes first, with
-  `added_after_l365` false. The rows added after the L = 365 results, with
+  `added_after_l365` false, except its `joint_nll` rows read through the
+  one-direction pass (L = 730 in the final job), which are true, as in
+  Table A1-a: that density was computed after the L = 365 results. The rows added after the L = 365 results, with
   `added_after_l365` true, follow: the chain mixture less independence on
   `joint_nll` (every test day), `energy`, `variogram` and the derived
   variables' CRPS; the chain mixture less its first member (`chain`) on

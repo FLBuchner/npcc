@@ -872,13 +872,35 @@ def _averaged_labels(frame: pd.DataFrame) -> pd.DataFrame:
   return out
 
 
+def _onedir_marked(frame: pd.DataFrame) -> pd.DataFrame:
+  """A summary table whose one-direction vine log scores are marked added.
+
+  Read through the one-direction pass, a log-score row that compares a
+  vine arm (:data:`ONEDIR_ARMS`) compares the pass's density, computed
+  after the results at ``L = 365`` were read, so its ``added_after_l365``
+  is true, as in Table A1-a. A table without the marker, a score or a
+  compared arm is returned as it is; no value changes.
+  """
+  compared = [c for c in _COMPARED if c in frame.columns]
+  if not compared or not {"added_after_l365", "score"} <= set(frame.columns):
+    return frame
+  vine = frame[compared].isin(set(ONEDIR_ARMS.values())).any(axis=1)
+  rows = (frame["score"] == A1_LOG_SCORE) & vine
+  out = frame.copy()
+  out["added_after_l365"] = out["added_after_l365"].astype(bool) | rows
+  return out
+
+
 def _application_summaries(collected: Collected) -> dict[str, pd.DataFrame]:
   """The ``summary_*`` tables of every input directory, by name.
 
   A directory whose summaries read the averaged vine as the vine
   (:func:`_one_direction`) has its vine log scores relabeled
   (:func:`_averaged_labels`), so no table names the averaged density as
-  the vine's.
+  the vine's. In one whose summaries read the one-direction vine, those
+  log scores are marked added after the results at ``L = 365``
+  (:func:`_onedir_marked`), the constant copulas' tables aside, which
+  pair with the averaged vine.
   """
   found: dict[str, list[pd.DataFrame]] = {}
   for source in collected.sources["source"].unique():
@@ -892,6 +914,8 @@ def _application_summaries(collected: Collected) -> dict[str, pd.DataFrame]:
         continue
       if not onedir or path.name.startswith(_CONSTANT_SUMMARIES):
         frame = _averaged_labels(frame)
+      else:
+        frame = _onedir_marked(frame)
       name = "a1_" + path.stem.removeprefix("summary_")
       found.setdefault(name, []).append(frame.assign(source=str(source)))
   return {
