@@ -63,6 +63,21 @@ COUNTS = {
   "training_days_max": 1434,
   "training_rh100": 8230,
 }
+#: The case counts' training columns, named so that none reads as the
+#: constant copulas' data: ``training_days`` is every training day, the
+#: count the paper's 1,271 to 1,434 days per station belong to.
+TRAINING_LABELS = {
+  "training_days": "training days",
+  "training_days_min": "training days, fewest per station",
+  "training_days_max": "training days, most per station",
+  "training_rh100": "training days at RH = 100",
+}
+#: The training days with pseudo-observations at L = 365, the constant
+#: copulas' data: every training day but each station's first 65
+#: (``min_history`` 64 and one pending row), which have no forecast.
+PSEUDO_OBS_TRAINING = 178492
+#: Training days per station with no pseudo-observation.
+NO_PSEUDO_OBS = 65
 
 #: L -> station -> vine members, for the stations holding fewer structures
 #: than a station can (3 at d = 3, below k = 5), at L = 365.
@@ -182,8 +197,9 @@ def _counts(folders: list[Path]) -> None:
     length = int(row["context_length"])
     for column in [*COUNTS, "scored_days", "scored_rh100"]:
       expected = COUNTS.get(column) if length == 365 else None
+      label = TRAINING_LABELS.get(column)
       _line(
-        f"L={length} {column}",
+        f"L={length} {column}" + (f" ({label})" if label else ""),
         f"{int(row[column]):,}",
         f"{expected:,}" if expected is not None else "(none)",
       )
@@ -192,6 +208,35 @@ def _counts(folders: list[Path]) -> None:
         f"L={length} {column} (stations)",
         f"{int(row[column])} ({int(row[f'{column}_stations'])})",
         "0 at L = 365; station 103's first 17 test days at L = 730",
+      )
+  _pseudo_obs(folders, overall)
+
+
+def _pseudo_obs(folders: list[Path], overall: pd.DataFrame) -> None:
+  print(
+    "Training days with pseudo-observations, the constant copulas' data "
+    "(summary_added_after_l365_constant_checks)"
+  )
+  checks = _table(folders, "added_after_l365_constant_checks")
+  if checks.empty:
+    return
+  days = overall.set_index("context_length")
+  for row in checks.to_dict("records"):
+    length = int(row["context_length"])
+    fitted = int(row["training_days_with_pseudo_obs"])
+    expected = PSEUDO_OBS_TRAINING if length == 365 else None
+    _line(
+      f"L={length} training_days_with_pseudo_obs",
+      f"{fitted:,}",
+      f"{expected:,}" if expected is not None else "(none)",
+    )
+    if length in days.index:
+      missing = int(days.loc[length, "training_days"]) - fitted
+      stations = int(days.loc[length, "stations"])
+      _line(
+        f"L={length} training days without one",
+        f"{missing:,} ({missing / stations:g} per station)",
+        f"{NO_PSEUDO_OBS} per station (min_history 64, one pending row)",
       )
 
 

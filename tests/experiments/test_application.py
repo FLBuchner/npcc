@@ -1571,6 +1571,53 @@ def test_the_read_out_check_reads_no_score_and_names_a_failing_cell(
   assert cli.main(argv) == 2
 
 
+def test_the_constant_copulas_training_days_are_not_the_case_counts(
+  config: Path,
+  calls: list[tuple[int, int, int]],
+  tmp_path: Path,
+  capsys: pytest.CaptureFixture[str],
+) -> None:
+  """The constant copulas' training count must not read as the case counts'.
+
+  They are fitted to the training days with pseudo-observations, fewer than
+  the training days the case counts report, since a station's first days
+  have no forecast and so no PIT. Under one name, either number could be
+  cited for the other, as the paper's days per station.
+  """
+  del calls
+  run = _run(config)
+  out = _constant(config, run, "--require-complete")
+  cfg = load_config(config)
+  checks = pd.read_parquet(out / "constant_checks.parquet")
+  summary = pd.read_parquet(
+    out / "summary_added_after_l365_constant_checks.parquet"
+  )
+  assert "training_days" not in {*checks.columns, *summary.columns}
+  counts = case_counts(cfg, [Cell(0, 6), Cell(0, 8)])
+  training = counts[counts["part"] == "station"].set_index("context_length")
+  for row in checks.to_dict("records"):
+    length = int(row["context_length"])
+    series = load_series(cfg, Cell(0, length))
+    with np.load(run / "cells" / f"s000_L{length}" / "predictions.npz") as a:
+      finite = np.isfinite(a["pits"]).all(axis=1)
+    rows = series.training_rows()
+    with_pits = int((rows & finite).sum())
+    assert row["training_days_with_pseudo_obs"] == with_pits
+    assert with_pits < training.loc[length, "training_days"] == rows.sum()
+  fitted = summary.set_index("context_length")["training_days_with_pseudo_obs"]
+  per_cell = checks.groupby("context_length")["training_days_with_pseudo_obs"]
+  assert fitted.to_dict() == per_cell.sum().to_dict()
+  counts.to_csv(tmp_path / "summary_case_counts.csv", index=False)
+  script = Path(__file__).parents[2] / "scripts/paper/a1_additions/check.py"
+  runpy.run_path(str(script))["_counts"]([tmp_path, out])
+  printed = capsys.readouterr().out
+  for length in (6, 8):
+    missing = int(training.loc[length, "training_days"] - fitted[length])
+    assert f"L={length} training_days (training days)" in printed
+    assert f"L={length} training_days_with_pseudo_obs" in printed
+    assert f"{missing:,} ({missing:g} per station)" in printed
+
+
 def test_the_constant_copulas_are_added_to_finished_cells(
   config: Path, calls: list[tuple[int, int, int]]
 ) -> None:

@@ -1082,7 +1082,10 @@ def case_counts(cfg: ApplicationConfig, cells: Sequence[Cell]) -> pd.DataFrame:
   -------
   pandas.DataFrame
       Per ``L``, one row with ``part = "station"`` per station:
-      ``training_days``, ``test_days`` and ``scored_days``, each with its
+      ``training_days`` (every training day, with a pseudo-observation or
+      not; the constant stage's ``training_days_with_pseudo_obs`` leaves
+      out the first, which have no forecast), ``test_days`` and
+      ``scored_days``, each with its
       saturated days (``*_rh100``), the test and scored days with their
       days in the chain's warm-up. Then one row with ``part = "overall"``:
       the same columns summed over the stations, ``stations``, the least

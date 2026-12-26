@@ -1080,6 +1080,19 @@ finished cells, from `predictions.npz` and `draws.npz`, writing only into
   under the independence arm's (`constant_draw_scores`, `margins`);
 - `summary_added_after_l365_constant_{paired,station_scores,checks}`, which
   `npcc-summary a1` passes through as `a1_added_after_l365_constant_*`.
+  These pair the constant copulas with the vine mixture the cells stored,
+  which is the AVERAGED vine (`vine-mixture-averaged`) once the
+  one-direction pass is read, so they are not the main comparison and are
+  not cited for it. The constant copulas less the one-direction vine
+  mixture are `table_a1a_supplement.csv` (every test day) and
+  `table_a1a_rh_lt100.csv` (without the days at 100% relative humidity).
+  The checks' `training_days_with_pseudo_obs` is the training days with
+  pseudo-observations, the days the constant copulas are fitted to: every
+  training day but each station's first 65 (`min_history` 64 and one
+  pending row), which have no forecast and so no PIT. At L = 365 that is
+  178,492 = 187,007 - 131 x 65, 65 at every station (at 11 stations the
+  65 span up to 76 calendar days, around missing observations). It is not
+  the case counts' `training_days`.
 
 The margins' quantile function is the read-out's `QuantileTable`, rebuilt
 from the stored quantiles at TimesFM's knots (0.1 to 0.9, `--knots`) with
@@ -1254,7 +1267,12 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   scored days before row 2L, in the chain's warm-up) and one `part =
   overall` row (totals, stations, least and most days per station, distinct
   scored dates); added after the L = 365 results, every row
-  `added_after_l365 = True`.
+  `added_after_l365 = True`. Its `training_days` is the training days,
+  every one: 187,007 at L = 365, 1,271 to 1,434 per station, the count the
+  paper cites. The constant copulas are fitted to fewer, the training days
+  with pseudo-observations (`training_days_with_pseudo_obs` in the constant
+  stage's checks, 178,492), and `check.py` prints both, with the
+  difference per station.
 - **Added after the L = 365 results** (supplement; named
   `a1_added_after_l365_*.csv`, each row `added_after_l365 = True`), all
   from what the cells stored (draws, members, log scores) and the

@@ -3,9 +3,15 @@
 ``npcc-application constant --run RUN --out OUT`` reads every selected
 finished cell and fits the constant copulas of
 :mod:`npcc.experiments.constant` on the margins' PITs of the station's
-training days (``series.training_rows()`` with all three PITs, the rows
-the vine mixture's structures were drawn on), once per cell; nothing is
-fitted again within the test year. Then, per cell:
+training days with pseudo-observations (``series.training_rows()`` with
+all three PITs, the rows the vine mixture's structures were drawn on),
+once per cell; nothing is fitted again within the test year. These are
+fewer than the training days the case counts report
+(:func:`~npcc.experiments.application.runner.case_counts`): a station's
+first training days have no forecast, so no PIT, until ``min_history`` of
+them are verified (65 with ``min_history`` 64 and one pending row), and
+the checks count the rest as ``training_days_with_pseudo_obs``. Then, per
+cell:
 
 - **Log score** on every test day, for each constant copula: its log
   density at the stored PITs plus the margins' stored log densities, as
@@ -310,7 +316,10 @@ class ConstantCell:
       rotation and parameters
       (:meth:`~npcc.experiments.constant.ConstantCopulas.pairs`).
   checks : dict
-      The two checks' largest gaps, the count of test days at which
+      The training days with pseudo-observations, the constant copulas'
+      data (``training_days_with_pseudo_obs``, not the case counts'
+      ``training_days``); the two checks' largest gaps, the count of test
+      days at which
       each constant copula's density is zero or not finite, and of those
       whose PITs every copula clamps (``clipped_test_days``,
       :func:`~npcc.experiments.study.constant.clipped_points`); for each
@@ -644,7 +653,7 @@ def constant_cell(
     "context_length": cell.context_length,
     "test_days": len(tests),
     "scored_days": n,
-    "training_days": int(np.isfinite(train).all(axis=1).sum()),
+    "training_days_with_pseudo_obs": int(np.isfinite(train).all(axis=1).sum()),
     "clipped_test_days": clipped_points(u[tests]),
     "structures": len(structures),
     "criterion": criterion,
@@ -938,7 +947,11 @@ def summarize_constant(
   the vine mixture and independence, and the vine mixture less the
   Gaussian copula. The log score is paired on every test day, also with
   ``recal`` where the cells hold it; the draw scores on the scored days,
-  with their own margins and under the independence arm's.
+  with their own margins and under the independence arm's. The vine
+  mixture is the one the cells stored, the averaged vine of a run with a
+  one-direction pass; the constant copulas less the one-direction vine
+  are ``npcc-summary a1``'s ``table_a1a_supplement`` (every test day) and
+  ``table_a1a_rh_lt100`` (the days below 100% relative humidity).
 
   Parameters
   ----------
@@ -958,7 +971,8 @@ def summarize_constant(
       own margins, in the long layout of ``npcc-summary a1``'s station
       means (``score``, ``value``).
       ``summary_added_after_l365_constant_checks``: per ``L``, the cells,
-      the checks' largest gaps, and the test days with a density of zero
+      the training days with pseudo-observations the copulas are fitted
+      to (``training_days_with_pseudo_obs``), the checks' largest gaps, and the test days with a density of zero
       or one not finite, per constant copula.
   """
   constant_logs = tables["constant_log_scores"]
@@ -1049,6 +1063,7 @@ def summarize_constant(
       cells=("station", "size"),
       test_days=("test_days", "sum"),
       scored_days=("scored_days", "sum"),
+      training_days_with_pseudo_obs=("training_days_with_pseudo_obs", "sum"),
       clipped_test_days=("clipped_test_days", "sum"),
       quantile_max_abs_diff=("quantile_max_abs_diff", "max"),
       quantile_max_rel_diff=("quantile_max_rel_diff", "max"),
