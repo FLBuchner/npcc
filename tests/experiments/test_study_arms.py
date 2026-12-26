@@ -1664,6 +1664,17 @@ _ONE_FIT = {
 }
 
 
+def _same_rows(got: pd.DataFrame, want: pd.DataFrame) -> None:
+  """``got`` holds ``want``'s rows, read on ``want``'s columns by value.
+
+  A merged table carries the union of both roots' columns, in its own
+  order, and a column another arm fills with text reads back as object.
+  """
+  pd.testing.assert_frame_equal(
+    got.reindex(columns=want.columns), want, check_dtype=False
+  )
+
+
 @pytest.mark.usefixtures("forecasters")
 def test_a_named_stored_arm_is_replaced_by_the_added_fit(
   tmp_path: Path,
@@ -1688,16 +1699,10 @@ def test_a_named_stored_arm_is_replaced_by_the_added_fit(
     got = read_table(copy / name, "csv")
     stored = read_table(cell / name, "csv")
     theirs = read_table(added / name, "csv")
-    # A column another arm fills with text reads back as object, so the
-    # rows are compared by value.
     for label in ("recal", "vine-onedir"):
-      pd.testing.assert_frame_equal(
-        _arm_rows(got, label), _arm_rows(theirs, label), check_dtype=False
-      )
+      _same_rows(_arm_rows(got, label), _arm_rows(theirs, label))
     for label in ("chain", "vine"):
-      pd.testing.assert_frame_equal(
-        _arm_rows(got, label), _arm_rows(stored, label), check_dtype=False
-      )
+      _same_rows(_arm_rows(got, label), _arm_rows(stored, label))
   for name in _ONE_FIT["files"]:
     assert (copy / name).read_bytes() == (added / name).read_bytes()
 
