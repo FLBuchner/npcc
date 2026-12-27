@@ -794,6 +794,36 @@ between probit and identity.
 - **S3 reports on reps 3-12**: reps 0-2 chose the feature transform (and
   TS-ICL's test-time augmentation), so S3's summaries leave them out.
 
+## S3's copula step with a tabular learner: the pilot (supplement)
+
+`scripts/paper/pilot_s3_tabular/pilot.py` refits S3's copula step at d = 3
+with TabPFN-3 (`tabpfn-quantiles`, S1's settings, probit features) on every
+training day, on S3's stored PITs. It fits no margin and no forecaster.
+
+- **Inputs**: `$R/s3-d3-onedir-1b69cf6` (PITs, stored recalibration),
+  `$R/s3-d3-onedir-overlay-20261227` and `$R/constant-s3-d3-20261227/s3`
+  (truth, stored arms, orders, structures), reps 3-12, all six learner x L
+  cells. The covariates are drawn again from each cell's series and checked
+  against the stored ones (`pilot.py check`).
+- **Versions**: chain rule, K = 5, the cell's own orders; (a) fitted PITs
+  given Z; (b) as (a) plus the PITs of the previous 7 days; (c) no Z; (d)
+  recalibrated PITs given Z and (e) without Z, on the stored recalibration
+  and on TabPFN-3's, each times its recalibrated independence. On
+  TabPFN-3's recalibration, the constant vine (the stored constant
+  recalibrated vine's structures) and the Gaussian copula as well.
+- **Job**: `sbatch --export=ALL,SHA=<sha> scripts/paper/pilot_s3_tabular/job.sbatch`,
+  then
+  ```bash
+  python scripts/paper/pilot_s3_tabular/pilot.py table \
+    --overlay $R/s3-d3-onedir-overlay-20261227 \
+    --constant $R/constant-s3-d3-20261227/s3 --out $R/pilot-s3-tabular-20261227
+  ```
+  `table.csv` pairs each version with each reference within a series, by
+  learner and L and pooled over L, as `table_s3a_constant_pooled.csv`;
+  `decision.txt` states the rule fixed before the run: (a) beats the stored
+  chain rule and the constant vine on both recalibrations by more than
+  2 SE, TimesFM, pooled over L, joint KL.
+
 ## S4, ablations (supplement)
 
 S4's four runs rerun S1's cells under S1's keys and seeds (configs
