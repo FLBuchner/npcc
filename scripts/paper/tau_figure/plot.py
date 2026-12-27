@@ -22,6 +22,9 @@ mpl.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
+#: The paper's text width in inches, as in ``scripts/paper/figures.py``.
+WIDTH = 6.4
+
 #: Each estimator's color, label and line: fixed, so a panel without one
 #: estimator does not repaint the others.
 STYLE: dict[str, dict[str, object]] = {
@@ -32,10 +35,10 @@ STYLE: dict[str, dict[str, object]] = {
     "linestyle": "-",
     "marker": "s",
   },
-  "chain": {"color": "#257de0", "label": "chain", "linestyle": "-"},
+  "chain": {"color": "#257de0", "label": "chain rule", "linestyle": "-"},
   "vine": {
     "color": "#f47230",
-    "label": "vine (one direction)",
+    "label": "one-direction vine",
     "linestyle": "-",
   },
   "constant-vine": {
@@ -52,9 +55,9 @@ STYLE: dict[str, dict[str, object]] = {
 
 #: Each panel's point column, axis label and title.
 PANELS: dict[str, tuple[str, str, str]] = {
-  "a": ("z", "s = (x2 + x3) / 2", "(a) S1, vine process"),
-  "b": ("day", "test day", "(b) S3, series 3"),
-  "c": ("month", "month", "(c) A1, temperature, humidity"),
+  "a": ("z", "$s$", "(a) i.i.d."),
+  "b": ("day", "test day", "(b) time series"),
+  "c": ("month", "month", "(c) weather"),
 }
 
 
@@ -115,9 +118,7 @@ def main() -> None:
   }
   if not tables:
     parser.error("give at least one panel table")
-  fig, axes = plt.subplots(
-    1, len(tables), figsize=(2.6 * len(tables), 2.6), squeeze=False
-  )
+  fig, axes = plt.subplots(1, len(tables), figsize=(WIDTH, 2.5), squeeze=False)
   for ax, (panel, frame) in zip(axes[0], tables.items(), strict=True):
     draw(ax, frame, panel)
   axes[0][0].set_ylabel("Kendall's tau", fontsize=8)

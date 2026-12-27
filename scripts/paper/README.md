@@ -1548,6 +1548,25 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   s043 below three, one of them at one), the chain's orders where they
   vary, and each RH < 100 difference beside its value on every test day.
 
+## The paper's data figures
+
+`scripts/paper/figures.py` draws them from the committed summary tables, one
+command per figure, at the paper's text width (6.4 inches) and with one
+color, line and marker per estimator, the same as in the figure of Kendall's
+tau below. It reads a table and fits nothing.
+
+- **Divergence against n** (main text, TabPFN-3; the other learners and
+  `--metric copula_kl` in the supplement): `figures.py kl --log --table
+  <S1>/figure_s1a.csv --out <pdf>`, one panel per process and dimension, with
+  the chain rule, the one-direction vine, both constant copulas and
+  independence, and bars of two standard errors.
+- **Divergence against the number of members** (supplement): `figures.py
+  members --table <S4>/figure_s4b.csv --out <pdf>`, at d = 10 and n = 1000.
+- **Gain per weather station** (main text): `figures.py stations --table
+  <A1>/a1_added_after_l365_station_nll.csv --out <pdf>`, at L = 730: each
+  station's gain in log score over recalibrated independence, the chain
+  rule's against the constant vine's and the one-direction vine's.
+
 ## Figure: Kendall's tau against Z (main text)
 
 The plan's "Figure: Kendall's tau against Z": for the truth, the chain, the
