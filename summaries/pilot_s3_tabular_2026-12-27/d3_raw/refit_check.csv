@@ -1,0 +1,181 @@
+cell,file,rows,unmatched,max_abs_diff,device_first,device_raw
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__timesfm__L365__native__r9,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__timesfm__L365__native__r9,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__timesfm__L365__native__r9,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__timesfm__L730__native__r9,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__timesfm__L730__native__r9,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__timesfm__L730__native__r9,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__timestral__L365__native__r9,days,1095,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__timestral__L365__native__r9,factors,2555,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__timestral__L365__native__r9,scores,6,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__timestral__L730__native__r9,days,1095,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__timestral__L730__native__r9,factors,2555,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__timestral__L730__native__r9,scores,6,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__tsicl__L365__native__r9,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__tsicl__L365__native__r9,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__tsicl__L365__native__r9,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__tsicl__L730__native__r9,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__tsicl__L730__native__r9,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.0813799c__d3__n1460__tsicl__L730__native__r9,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timesfm__L365__native__r8,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timesfm__L365__native__r8,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timesfm__L365__native__r8,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timesfm__L730__native__r8,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timesfm__L730__native__r8,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timesfm__L730__native__r8,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timestral__L365__native__r8,days,1095,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timestral__L365__native__r8,factors,2555,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timestral__L365__native__r8,scores,6,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timestral__L730__native__r8,days,1095,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timestral__L730__native__r8,factors,2555,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timestral__L730__native__r8,scores,6,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__tsicl__L365__native__r8,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__tsicl__L365__native__r8,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__tsicl__L365__native__r8,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__tsicl__L730__native__r8,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__tsicl__L730__native__r8,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__tsicl__L730__native__r8,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__timesfm__L365__native__r7,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__timesfm__L365__native__r7,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__timesfm__L365__native__r7,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__timesfm__L730__native__r7,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__timesfm__L730__native__r7,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__timesfm__L730__native__r7,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__timestral__L365__native__r7,days,1095,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__timestral__L365__native__r7,factors,2555,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__timestral__L365__native__r7,scores,6,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__timestral__L730__native__r7,days,1095,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__timestral__L730__native__r7,factors,2555,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__timestral__L730__native__r7,scores,6,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__tsicl__L365__native__r7,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__tsicl__L365__native__r7,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__tsicl__L365__native__r7,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__tsicl__L730__native__r7,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__tsicl__L730__native__r7,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.1e210400__d3__n1460__tsicl__L730__native__r7,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__timesfm__L365__native__r5,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__timesfm__L365__native__r5,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__timesfm__L365__native__r5,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__timesfm__L730__native__r5,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__timesfm__L730__native__r5,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__timesfm__L730__native__r5,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__timestral__L365__native__r5,days,1095,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__timestral__L365__native__r5,factors,2555,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__timestral__L365__native__r5,scores,6,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__timestral__L730__native__r5,days,1095,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__timestral__L730__native__r5,factors,2555,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__timestral__L730__native__r5,scores,6,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__tsicl__L365__native__r5,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__tsicl__L365__native__r5,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__tsicl__L365__native__r5,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__tsicl__L730__native__r5,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__tsicl__L730__native__r5,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.772ee750__d3__n1460__tsicl__L730__native__r5,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timesfm__L365__native__r3,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timesfm__L365__native__r3,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timesfm__L365__native__r3,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timesfm__L730__native__r3,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timesfm__L730__native__r3,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timesfm__L730__native__r3,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timestral__L365__native__r3,days,1095,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timestral__L365__native__r3,factors,2555,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timestral__L365__native__r3,scores,6,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timestral__L730__native__r3,days,1095,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timestral__L730__native__r3,factors,2555,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timestral__L730__native__r3,scores,6,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__tsicl__L365__native__r3,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__tsicl__L365__native__r3,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__tsicl__L365__native__r3,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__tsicl__L730__native__r3,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__tsicl__L730__native__r3,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__tsicl__L730__native__r3,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timesfm__L365__native__r11,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timesfm__L365__native__r11,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timesfm__L365__native__r11,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timesfm__L730__native__r11,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timesfm__L730__native__r11,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timesfm__L730__native__r11,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timestral__L365__native__r11,days,1095,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timestral__L365__native__r11,factors,2555,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timestral__L365__native__r11,scores,6,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timestral__L730__native__r11,days,1095,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timestral__L730__native__r11,factors,2555,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timestral__L730__native__r11,scores,6,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__tsicl__L365__native__r11,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__tsicl__L365__native__r11,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__tsicl__L365__native__r11,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__tsicl__L730__native__r11,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__tsicl__L730__native__r11,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__tsicl__L730__native__r11,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timesfm__L365__native__r12,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timesfm__L365__native__r12,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timesfm__L365__native__r12,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timesfm__L730__native__r12,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timesfm__L730__native__r12,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timesfm__L730__native__r12,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timestral__L365__native__r12,days,1095,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timestral__L365__native__r12,factors,2555,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timestral__L365__native__r12,scores,6,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timestral__L730__native__r12,days,1095,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timestral__L730__native__r12,factors,2555,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timestral__L730__native__r12,scores,6,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__tsicl__L365__native__r12,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__tsicl__L365__native__r12,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__tsicl__L365__native__r12,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__tsicl__L730__native__r12,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__tsicl__L730__native__r12,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.da6a0957__d3__n1460__tsicl__L730__native__r12,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timesfm__L365__native__r6,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timesfm__L365__native__r6,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timesfm__L365__native__r6,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timesfm__L730__native__r6,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timesfm__L730__native__r6,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timesfm__L730__native__r6,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timestral__L365__native__r6,days,1095,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timestral__L365__native__r6,factors,2555,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timestral__L365__native__r6,scores,6,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timestral__L730__native__r6,days,1095,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timestral__L730__native__r6,factors,2555,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timestral__L730__native__r6,scores,6,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__tsicl__L365__native__r6,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__tsicl__L365__native__r6,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__tsicl__L365__native__r6,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__tsicl__L730__native__r6,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__tsicl__L730__native__r6,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f6e51316__d3__n1460__tsicl__L730__native__r6,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timesfm__L365__native__r10,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timesfm__L365__native__r10,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timesfm__L365__native__r10,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timesfm__L730__native__r10,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timesfm__L730__native__r10,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timesfm__L730__native__r10,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timestral__L365__native__r10,days,1095,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timestral__L365__native__r10,factors,2555,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timestral__L365__native__r10,scores,6,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timestral__L730__native__r10,days,1095,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timestral__L730__native__r10,factors,2555,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timestral__L730__native__r10,scores,6,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__tsicl__L365__native__r10,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__tsicl__L365__native__r10,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__tsicl__L365__native__r10,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__tsicl__L730__native__r10,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__tsicl__L730__native__r10,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f6e81278__d3__n1460__tsicl__L730__native__r10,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timesfm__L365__native__r4,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timesfm__L365__native__r4,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timesfm__L365__native__r4,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timesfm__L730__native__r4,days,1095,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timesfm__L730__native__r4,factors,2555,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timesfm__L730__native__r4,scores,6,0,0.0,NVIDIA GeForce RTX 2080 Ti,NVIDIA GeForce RTX 2080 Ti
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timestral__L365__native__r4,days,1095,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timestral__L365__native__r4,factors,2555,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timestral__L365__native__r4,scores,6,0,0.0,NVIDIA RTX A6000,NVIDIA RTX A6000
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timestral__L730__native__r4,days,1095,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timestral__L730__native__r4,factors,2555,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timestral__L730__native__r4,scores,6,0,0.0,NVIDIA A100 80GB PCIe,NVIDIA A100 80GB PCIe
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__tsicl__L365__native__r4,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__tsicl__L365__native__r4,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__tsicl__L365__native__r4,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__tsicl__L730__native__r4,days,1095,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__tsicl__L730__native__r4,factors,2555,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB
+forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__tsicl__L730__native__r4,scores,6,0,0.0,NVIDIA A100-PCIE-40GB,NVIDIA A100-PCIE-40GB

@@ -727,6 +727,80 @@ between probit and identity.
 - **S3 reports on reps 3-12**: reps 0-2 chose the feature transform (and
   TS-ICL's test-time augmentation), so S3's summaries leave them out.
 
+## S3's copula step with a tabular learner: the pilot (supplement)
+
+`scripts/paper/pilot_s3_tabular/pilot.py` refits S3's copula step at d = 3
+with TabPFN-3 (`tabpfn-quantiles`, S1's settings, probit features) on every
+training day, on S3's stored PITs. It fits no margin and no forecaster.
+
+- **Inputs**: `$R/s3-d3-onedir-1b69cf6` (PITs, stored recalibration),
+  `$R/s3-d3-onedir-overlay-20261227` and `$R/constant-s3-d3-20261227/s3`
+  (truth, stored arms, orders, structures), reps 3-12, all six learner x L
+  cells. The covariates are drawn again from each cell's series and checked
+  against the stored ones (`pilot.py check`).
+- **Versions**: chain rule, K = 5, the cell's own orders; (a) fitted PITs
+  given Z; (b) as (a) plus the PITs of the previous 7 days; (c) no Z; (d)
+  recalibrated PITs given Z and (e) without Z, on the stored recalibration
+  and on TabPFN-3's, each times its recalibrated independence. On
+  TabPFN-3's recalibration, the constant vine (the stored constant
+  recalibrated vine's structures) and the Gaussian copula as well.
+- **Job**: `sbatch --export=ALL,SHA=<sha> scripts/paper/pilot_s3_tabular/job.sbatch`,
+  then
+  ```bash
+  python scripts/paper/pilot_s3_tabular/pilot.py table \
+    --overlay $R/s3-d3-onedir-overlay-20261227 \
+    --constant $R/constant-s3-d3-20261227/s3 --out $R/pilot-s3-tabular-20261227
+  ```
+  `table.csv` pairs each version with each reference within a series, by
+  learner and L and pooled over L, as `table_s3a_constant_pooled.csv`;
+  `decision.txt` states the rule fixed before the run: (a) beats the stored
+  chain rule and the constant vine on both recalibrations by more than
+  2 SE, TimesFM, pooled over L, joint KL.
+- **Run**: job 15441465, from 70029a3, 60 cells, 43 GPU-minutes; the
+  rule fails. Version (a) beats the stored chain rule and the constant
+  vine on the stored recalibration, but not the constant vine on
+  TabPFN-3's (-0.004, SE 0.010).
+- **Details** (joint KL, pooled over L): the lagged PITs add almost
+  nothing, but with TimesFM's margins (b) - (a) is small and beyond 2 SE,
+  -0.009 (0.003). Without Z, (c) is not the constant vine everywhere:
+  with Timestral it is better by 0.008 (0.003), beyond 2 SE.
+- **Recomputed**: Experiments recomputed every score and all 936 rows of
+  `table.csv`, and the decision line, from the cells' `factors.csv` and
+  the stored `pointwise` files; they agree to 4e-16.
+- **d = 5 test of version (d)**: `job_d5.sbatch`, reading
+  `$R/s3-d5-20261224-probit` (PITs, stored recalibration and arms) and
+  `$R/constant-s3-d5-20261227/s3`, into `$R/pilot-s3-tabular-d5-20261227`.
+  It adds two versions on S1's controls unchanged, whose chains read the
+  conditioning scores untransformed: `d-tabpfn-raw` and `e-tabpfn-raw`,
+  d-tabpfn and e-tabpfn otherwise (the recalibration and its constant
+  copulas have no copula score among their features, so they are shared).
+  At d = 3 the two raw versions run alone (`--versions`) into
+  `$R/pilot-s3-tabular-d3-raw-20261227`, refitting the recalibration and
+  its constant copulas on each cell's first card type, which must give the
+  first run's values; `table --add` joins their arms to the first run's.
+- **Table and decision lines**: the table adds d - e on each
+  recalibration (the chain given Z less the same without it, stored,
+  TabPFN-3's and raw). `decision.txt` holds two lines fixed before the
+  run, TimesFM, pooled over L, joint KL: `decides`, d-tabpfn-raw below the
+  stored chain rule and the constant vine and Gaussian copula on
+  TabPFN-3's V by more than 2 SE; `varying dependence`, the same three and
+  e-tabpfn-raw. `structures.csv` lists each cell's constant recalibrated
+  vine structures, as matrices and edge lists, at the table's folder and
+  per cell. The d = 3 table is recomputed into a new folder with
+  `--table-out`, beside the first one.
+- **d = 5 run**: job 15442003, from 4705097, 60 cells, 84 GPU-minutes;
+  both decision lines hold.
+- **Committed**: `summaries/pilot_s3_tabular_2026-12-27/`, the d = 3
+  table and decision line of job 15441465 (`d3/`) and the d = 5 table,
+  decision lines and structures of job 15442003 (`d5/`), copied byte for
+  byte from the run folders; `COMMIT` gives each one's source, job,
+  inputs, conventions and md5. `d3_raw/` adds the d = 3 table with the
+  raw versions (jobs 15442004-7, from 4705097, each pinned to the first
+  run's card type), its decision lines and structures, and
+  `refit_check.csv`: the refitted recalibration and constant copulas equal
+  the first run's in every cell (max abs diff 0). Both lines hold at
+  d = 3 too.
+
 ## S4, ablations (supplement)
 
 S4's four runs rerun S1's cells under S1's keys and seeds (configs

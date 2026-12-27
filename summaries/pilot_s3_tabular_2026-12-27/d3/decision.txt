@@ -1,0 +1,1 @@
+decision rule FAILS: version a must beat the stored chain rule and the constant vine on both recalibrations by more than 2 SE, timesfm, pooled over L, kl, 10 series; pilot-a - chain = -0.1553 (SE 0.0096) < -2 SE; pilot-a - constant-recal-vine = -0.1273 (SE 0.0130) < -2 SE; pilot-a - constant-recal-vine-tabpfn = -0.0042 (SE 0.0096) NOT < -2 SE
