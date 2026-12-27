@@ -5,9 +5,10 @@
 
 Each table is one panel of ``python -m npcc.experiments.tau_figure``; a
 panel left out leaves its axes out. The truth (in panel c, the observed
-fitted PITs) is drawn in black, the chain and the vine as lines in the
-first two categorical colors, and each constant copula, which has one tau,
-as a dashed or dotted horizontal line across the panel.
+fitted PITs) is drawn in black, in panel (b) beside the truth given the
+covariates alone, dashed; the chain and the vine as lines in the first two
+categorical colors, and each constant copula, which has one tau, as a
+dashed or dotted horizontal line across the panel.
 """
 
 from __future__ import annotations
@@ -22,21 +23,48 @@ mpl.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 
-#: Each estimator's color, label and line: fixed, so a panel without one
-#: estimator does not repaint the others.
+#: Each estimator's color, label, line and marker: fixed, so a panel without
+#: one estimator does not repaint the others, and those of
+#: ``scripts/paper/figures.py``. The vine's two densities share one style,
+#: since only one of them appears in a main figure: ``vine`` and
+#: ``vine-onedir`` are the one-direction vine, ``vine-orders`` the vine
+#: averaged over its orders.
 STYLE: dict[str, dict[str, object]] = {
   "truth": {"color": "#191919", "label": "truth", "linestyle": "-"},
+  "truth-covariates": {
+    "color": "#191919",
+    "label": "truth given the covariates",
+    "linestyle": "--",
+  },
   "pits": {
     "color": "#191919",
     "label": "observed PITs",
     "linestyle": "-",
     "marker": "s",
   },
-  "chain": {"color": "#257de0", "label": "chain", "linestyle": "-"},
+  "chain": {
+    "color": "#257de0",
+    "label": "chain rule",
+    "linestyle": "-",
+    "marker": "o",
+  },
   "vine": {
     "color": "#f47230",
-    "label": "vine (one direction)",
+    "label": "one-direction vine",
     "linestyle": "-",
+    "marker": "s",
+  },
+  "vine-onedir": {
+    "color": "#f47230",
+    "label": "one-direction vine",
+    "linestyle": "-",
+    "marker": "s",
+  },
+  "vine-orders": {
+    "color": "#f47230",
+    "label": "RCBicop vine",
+    "linestyle": "-",
+    "marker": "s",
   },
   "constant-vine": {
     "color": "#00b894",
@@ -75,17 +103,19 @@ def draw(ax: plt.Axes, frame: pd.DataFrame, panel: str) -> None:
       ax.hlines(float(rows["tau"].iloc[0]), lo, hi, linewidth=1.5, **style)
       continue
     rows = rows.sort_values(column)
-    marker = "o" if name in ("chain", "vine") and panel != "a" else None
-    width = 1.0 if name == "truth" and panel == "b" else 2.0
+    # Panel (a) draws every point of its grid, too close for markers.
+    line = {**style, "marker": None} if panel == "a" else style
+    truth = name in ("truth", "truth-covariates")
+    width = 1.0 if truth and panel == "b" else 2.0
     # The truth, against which the others are read, is drawn on top.
-    on_top = 3 if name in ("truth", "pits") else 2
+    on_top = 3 if truth or name == "pits" else 2
     ax.plot(
       rows[column],
       rows["tau"],
       linewidth=width,
       markersize=3,
       zorder=on_top,
-      **{"marker": marker, **style},
+      **line,
     )
   if panel == "c":
     ax.set_title(title, fontsize=9)
@@ -127,16 +157,22 @@ def main() -> None:
       if label not in labels:
         handles.append(handle)
         labels.append(label)
+  # About two legend entries fit beside each other under one panel; the
+  # legend wraps onto more rows, and the figure grows to hold them.
+  ncol = min(len(labels), 2 * len(tables))
+  rows = -(-len(labels) // ncol)
+  legend_height = 0.2 + 0.15 * rows
+  fig.set_figheight(2.6 + legend_height)
   fig.legend(
     handles,
     labels,
     loc="lower center",
-    ncol=len(labels),
+    ncol=ncol,
     fontsize=7,
     frameon=False,
   )
-  fig.tight_layout(rect=(0.0, 0.1, 1.0, 1.0))
-  fig.savefig(args.out)
+  fig.tight_layout(rect=(0.0, legend_height / (2.6 + legend_height), 1, 1))
+  fig.savefig(args.out, bbox_inches="tight")
 
 
 if __name__ == "__main__":

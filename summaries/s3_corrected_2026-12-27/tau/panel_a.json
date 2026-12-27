@@ -1,0 +1,23 @@
+{
+  "cell": "iid__vine-b30df83c.8e98e99c__d5__n1000__tabpfn-quantiles__pf5__r0",
+  "chain": "chain",
+  "vine": "vine-folds10",
+  "margins": "stored",
+  "device": "cuda:0",
+  "seed": 0,
+  "n_draws": 1000,
+  "n_truth": 20000,
+  "constants": true,
+  "vine_output": "orders",
+  "rebuild_max_abs_diff": {
+    "chain": 0.0,
+    "vine-folds10": 0.0
+  },
+  "draw_seconds": 2139.4169370708987,
+  "pair": [
+    2,
+    3
+  ],
+  "npcc_commit": "70f5f3efa96e2b411cecda81d41017a738ffead3",
+  "uncommitted": []
+}

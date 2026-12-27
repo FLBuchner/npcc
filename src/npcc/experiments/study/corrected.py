@@ -48,6 +48,28 @@ variable on the training and the test days; ``check.json``; ``DONE`` last.
 ``python -m npcc.experiments.study.corrected table --out OUT`` writes the
 S3 tables of the finished cells at ``OUT`` (:func:`tables`), the arms under
 the names of the paper's tables (:func:`arm_name`).
+
+**The truth given the covariates.** Every copula estimator here conditions
+on ``Z``, the day's forecasts and phase, and not on the series' past, which
+reveals the hidden regime. ``python -m npcc.experiments.study.corrected
+truth-covariates --config C --base-seed B --d 3 5 --out OUT`` writes, on the
+CPU and from the truth alone, the copula of the true PITs given ``Z``
+(:func:`covariate_truth`) scored as an arm (:func:`truth_scores`); ``table
+--truth OUT/truth_covariates.csv`` adds it to the ``copula_kl`` tables as
+``truth-covariates``, and as the reference of ``X - truth-covariates``,
+never negative in expectation for an estimator given ``Z`` alone.
+
+**The limits of that check.** It bounds an estimator from below at the
+true PITs alone (``copula_kl``), not in the joint divergence (``kl``). It
+holds only for a copula of mass one: the chain, the one-direction and the
+all-orders vine, the constant copulas and independence; the averaged vine
+is not a density and can fall below it with no error. It is read as arm
+less reference, paired within a series, on the mean over the series, and
+flagged where that mean is below minus twice its standard error
+(``below_2se``): one series can fall below it by chance, since the regime
+path of a single test year is far from its stationary law (at ``d = 5``
+the strong regime's probability averages 0.17 to 0.55 over the test
+year).
 """
 
 from __future__ import annotations
@@ -58,6 +80,7 @@ import logging
 import math
 import sys
 import time
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -85,9 +108,11 @@ from npcc.experiments.corrected import (
   CorrectedFit,
   CorrectedSettings,
   fit_corrected,
+  spread_summary,
   tabular_controls,
   vine_label,
 )
+from npcc.experiments.dgps.timeseries import OneStepLaw
 from npcc.experiments.study._timing import StepTimer
 from npcc.experiments.study.config import load_study
 from npcc.experiments.study.constant import RECAL_BACKENDS
@@ -118,18 +143,26 @@ if TYPE_CHECKING:
   from collections.abc import Sequence
 
   from npcc.experiments.study.config import Cell, StudyConfig
+  from npcc.experiments.study.runner import SeriesTruth, TestDesign
 
 __all__ = [
+  "TRUTH_COVARIATES",
   "UNCORRECTED",
   "CorrectedCell",
+  "CorrectedRefit",
   "arm_name",
   "check_design",
+  "check_truth",
   "corrected_cell",
+  "covariate_truth",
   "main",
   "read_stored",
+  "refit_cell",
   "run",
   "table",
   "tables",
+  "truth_covariates",
+  "truth_scores",
 ]
 
 logger = logging.getLogger(__name__)
@@ -558,7 +591,50 @@ def _arm_rows(
   return pd.DataFrame(rows)
 
 
-def corrected_cell(
+@dataclass(frozen=True)
+class CorrectedRefit:
+  """One S3 cell's corrected copula step, fitted from its stored PITs.
+
+  Attributes
+  ----------
+  cell : Cell
+      The cell.
+  truth : SeriesTruth
+      Its truth, drawn again from the cell's seeds.
+  y : torch.Tensor, shape (T, d)
+      The series, simulated again.
+  known : torch.Tensor, shape (T, p)
+      Its known covariates.
+  test : TestDesign
+      The truth at the test days.
+  stored : dict of str to numpy.ndarray
+      The stored copula data (:func:`read_stored`).
+  gaps : dict of str to float
+      The design's gaps to the stored cell (:func:`check_design`).
+  fit : CorrectedFit
+      The fit.
+  result : CorrectedCell
+      The fit as rows.
+  timer : StepTimer
+      Every timed step of the fit.
+  start : float
+      When the refit started, by :func:`time.perf_counter`.
+  """
+
+  cell: Cell
+  truth: SeriesTruth
+  y: torch.Tensor
+  known: torch.Tensor
+  test: TestDesign
+  stored: dict[str, np.ndarray]
+  gaps: dict[str, float]
+  fit: CorrectedFit
+  result: CorrectedCell
+  timer: StepTimer
+  start: float
+
+
+def refit_cell(
   config: StudyConfig,
   cell: Cell,
   base_seed: int,
@@ -568,8 +644,12 @@ def corrected_cell(
   device: torch.device,
   points_dir: Path | None = None,
   truths: Truths = DGPS,
-) -> tuple[dict[str, pd.DataFrame], dict[str, object]]:
-  """One S3 cell's corrected copula step, its tables and its check record.
+) -> CorrectedRefit:
+  """Fit one S3 cell's corrected copula step from its stored PITs.
+
+  The truth is drawn again from the cell's seeds and checked against the
+  stored cell (:func:`check_design`), and the random state the margins left
+  is restored before the fit, as the S3 command fits every cell.
 
   Parameters
   ----------
@@ -594,16 +674,14 @@ def corrected_cell(
 
   Returns
   -------
-  tables : dict of str to pandas.DataFrame
-      Every table of :data:`TABLES`.
-  record : dict of str to object
-      The design's gaps, the fit's information and the seconds.
+  CorrectedRefit
+      The fit, with the truth and the stored data it was fitted from.
   """
   start = time.perf_counter()
   stored = read_stored(stored_dir)
   seeds = cell_seeds(cell, config, base_seed)
   timer = StepTimer(device, cell.axes())
-  truth, _, x_t, rows_t, test = _series_design(
+  truth, y_t, x_t, rows_t, test = _series_design(
     cell, config, seeds, StepTimer(torch.device("cpu"), cell.axes()), truths
   )
   points = None
@@ -656,6 +734,86 @@ def corrected_cell(
     data, cell_settings, device=device, timer=timer, before_fit=restore
   )
   result = CorrectedCell(cell, fit, stored["margin_logs"], (joint, copula))
+  return CorrectedRefit(
+    cell=cell,
+    truth=truth,
+    y=y_t,
+    known=x_t[:, : truth.p],
+    test=test,
+    stored=stored,
+    gaps=gaps,
+    fit=fit,
+    result=result,
+    timer=timer,
+    start=start,
+  )
+
+
+def corrected_cell(
+  config: StudyConfig,
+  cell: Cell,
+  base_seed: int,
+  stored_dir: Path,
+  *,
+  settings: CorrectedSettings,
+  device: torch.device,
+  points_dir: Path | None = None,
+  truths: Truths = DGPS,
+) -> tuple[dict[str, pd.DataFrame], dict[str, object]]:
+  """One S3 cell's corrected copula step, its tables and its check record.
+
+  Parameters
+  ----------
+  config : StudyConfig
+      The S3 study the cell belongs to.
+  cell : Cell
+      The cell.
+  base_seed : int
+      The run's base seed.
+  stored_dir : pathlib.Path
+      The cell's stored folder (``copula_data.npz``).
+  settings : CorrectedSettings
+      The copula step; its ``orders`` and ``structure_seed`` are replaced by
+      the cell's.
+  device : torch.device
+      The device.
+  points_dir : pathlib.Path, optional
+      A folder holding the cell's ``points`` table, to check the drawn truth
+      against.
+  truths : Truths, optional
+      The DGP factory, the runner's by default.
+
+  Returns
+  -------
+  tables : dict of str to pandas.DataFrame
+      Every table of :data:`TABLES`.
+  record : dict of str to object
+      The design's gaps, the fit's information and the seconds.
+  """
+  refit = refit_cell(
+    config,
+    cell,
+    base_seed,
+    stored_dir,
+    settings=settings,
+    device=device,
+    points_dir=points_dir,
+    truths=truths,
+  )
+  start, stored, fit, result = (
+    refit.start,
+    refit.stored,
+    refit.fit,
+    refit.result,
+  )
+  truth, test, timer, gaps = refit.truth, refit.test, refit.timer, refit.gaps
+  joint = test.true_logpdf.numpy()
+  copula = test.true_copula_logpdf.numpy()
+  u_true = test.u_true.numpy()
+  rows = stored["test_rows"].astype(np.int64)
+  u = stored["u"]
+  seeds = cell_seeds(cell, config, base_seed)
+  cell_settings = fit.settings
   arms = result.arms()
   scores = pd.DataFrame(result.score_rows())
   finite = np.isfinite(u).all(axis=1)
@@ -861,6 +1019,8 @@ def _plan(cells: Sequence[Cell], args: argparse.Namespace) -> int:
 
 #: The independence copula on the margins' own PITs, beside a correction.
 UNCORRECTED = "independence-uncorrected"
+#: The truth given the covariates alone, an arm of the copula divergence.
+TRUTH_COVARIATES = "truth-covariates"
 #: The series an S3 table averages over.
 SERIES: tuple[str, ...] = ("setting", "dgp", "d", "n", "rep")
 #: Every entry of an S3 table besides the arm or quantity.
@@ -939,6 +1099,8 @@ def _pooled(long: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
 
 def _beyond(table: pd.DataFrame) -> pd.DataFrame:
   table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
+  # An arm less a lower limit, ``X - truth-covariates``, is read here.
+  table["below_2se"] = table["mean"] < -2.0 * table["se"]
   return table
 
 
@@ -1095,6 +1257,7 @@ def learner_rule(
 def tables(
   scores: pd.DataFrame,
   paper_vine: str = "orders",
+  truth: pd.DataFrame | None = None,
   times: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame]:
   """S3's tables on corrected PITs, in today's columns.
@@ -1108,6 +1271,12 @@ def tables(
       The cells' ``scores`` rows.
   paper_vine : {"orders", "onedir"}, default="orders"
       The vine the paired quantities read as the paper's.
+  truth : pandas.DataFrame, optional
+      The truth given the covariates alone (:func:`truth_scores`), one row
+      per series: the arm ``truth-covariates`` of every entry of its series,
+      in ``copula_kl`` alone, and a reference of the paired quantities
+      (``X - truth-covariates``), a lower limit in expectation for the
+      copulas of mass one given ``Z`` (see the module docstring).
   times : pandas.DataFrame, optional
       The first version's ``a1_backend.csv``, for :func:`learner_rule`.
 
@@ -1121,7 +1290,7 @@ def tables(
       series averaging its ``L``; ``table_s3a_constant``: every arm less
       ``chain`` and less the paper's vine, as ``quantity`` (``X - chain``),
       paired within a series, and the correction's worth, ``independence -
-      independence-uncorrected``, with ``beyond_2se``;
+      independence-uncorrected``, with ``beyond_2se`` and ``below_2se``;
       ``table_s3a_constant_pooled``: the same averaged over ``L``; and
       ``a1_backend_onedir`` and ``a1_backend_orders``, the rule for A1's
       learner with each vine (:func:`learner_rule`).
@@ -1129,7 +1298,8 @@ def tables(
   Raises
   ------
   ValueError
-      If ``paper_vine`` is neither vine output.
+      If ``paper_vine`` is neither vine output, or ``truth`` misses a
+      series of ``scores``.
   """
   if paper_vine not in PAPER_VINES:
     raise ValueError(
@@ -1148,13 +1318,15 @@ def tables(
   keys = list(dict.fromkeys([*SERIES, *ENTRY, "metric"]))
   largest = frame.groupby([*keys, "arm"])["k"].transform("max")
   frame = frame[frame["k"] == largest]
+  if truth is not None:
+    frame = pd.concat([frame, _truth_rows(frame, truth)], ignore_index=True)
   by = [*ENTRY, "arm", "metric"]
   levels = describe(frame, by)
   wide = frame.pivot_table(index=keys, columns="arm", values="value")
   gains = []
   if INDEPENDENCE in wide.columns:
     gain = wide.rsub(wide[INDEPENDENCE], axis=0).drop(columns=INDEPENDENCE)
-    gains = [gain.stack().rename("value").reset_index()]
+    gains = [gain.stack().dropna().rename("value").reset_index()]
   gain_table = (
     describe(gains[0], by).rename(
       columns={"units": "gain_units", "mean": "gain_mean", "se": "gain_se"}
@@ -1176,14 +1348,14 @@ def tables(
   )
   vine = f"vine-{paper_vine}"
   quantities = []
-  for reference in (CHAIN, vine):
+  for reference in (CHAIN, vine, TRUTH_COVARIATES):
     if reference not in wide.columns:
       continue
     diff = wide.sub(wide[reference], axis=0).drop(columns=reference)
     diff.columns = pd.Index(
       [f"{arm} - {reference}" for arm in diff.columns], name="quantity"
     )
-    quantities.append(diff.stack().rename("value").reset_index())
+    quantities.append(diff.stack().dropna().rename("value").reset_index())
   if {INDEPENDENCE, UNCORRECTED} <= set(wide.columns):
     worth = (wide[INDEPENDENCE] - wide[UNCORRECTED]).rename("value")
     quantities.append(
@@ -1203,8 +1375,277 @@ def tables(
   return out
 
 
+def _truth_rows(frame: pd.DataFrame, truth: pd.DataFrame) -> pd.DataFrame:
+  """The truth given the covariates on every ``copula_kl`` entry of a series.
+
+  The truth depends on the series alone, so each series' value is repeated
+  on every ``L``, native levels and backend its cells were fitted at.
+  """
+  entry = list(dict.fromkeys([*SERIES, *ENTRY]))
+  entries = frame.loc[frame["metric"] == "copula_kl", entry].drop_duplicates()
+  values = truth.loc[truth["metric"] == "copula_kl", [*SERIES, "value"]]
+  rows = entries.merge(values, on=list(SERIES), how="left", validate="m:1")
+  missing = rows.loc[rows["value"].isna(), list(SERIES)].drop_duplicates()
+  if len(missing):
+    raise ValueError(
+      "truth must hold every series of the scores; got none for "
+      f"{missing.to_dict('records')}"
+    )
+  return cast(
+    "pd.DataFrame",
+    rows.assign(metric="copula_kl", arm=TRUTH_COVARIATES, k=1),
+  )
+
+
+def covariate_truth(
+  config: StudyConfig, cell: Cell, base_seed: int, truths: Truths = DGPS
+) -> pd.DataFrame:
+  """The copula given the covariates alone at a series' test days.
+
+  The cell's series is drawn again from its seeds, as the S3 run drew it;
+  every cell of one series gives the same rows. At each test day, the
+  truth's copula log densities at the true PITs: given the past (the
+  one-step law's) and given the covariates alone
+  (:meth:`~npcc.experiments.dgps.OneStepLaw.copula_given_covariates`).
+  Nothing an estimator computed is read.
+
+  Parameters
+  ----------
+  config : StudyConfig
+      The S3 study.
+  cell : Cell
+      Any cell of the series.
+  base_seed : int
+      The run's base seed.
+  truths : Truths, optional
+      The DGP factory, the runner's by default.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per test day: the series' columns (:data:`SERIES`),
+      ``test_index``, ``row``, ``true_copula_logpdf`` (given the past),
+      ``covariate_copula_logpdf`` and the true PITs ``u_true_0``, ...
+
+  Raises
+  ------
+  TypeError
+      If the truth's laws have no copula given the covariates alone.
+  """
+  seeds = cell_seeds(cell, config, base_seed)
+  timer = StepTimer(torch.device("cpu"), cell.axes())
+  truth, y, x, rows, test = _series_design(cell, config, seeds, timer, truths)
+  law = truth.one_step_law(y, x[:, : truth.p])
+  if not isinstance(law, OneStepLaw):
+    raise TypeError(
+      f"cell {cell.key}'s truth must give a OneStepLaw, whose copula given "
+      f"the covariates is known; got {type(law).__name__}"
+    )
+  at = rows.numpy()
+  given = law.copula_given_covariates().copula_logpdf(test.u_true, t=at)
+  axes = cell.axes()
+  u_true = test.u_true.numpy()
+  return pd.DataFrame(
+    {
+      **{key: axes[key] for key in SERIES},
+      "test_index": np.arange(len(at)),
+      "row": at,
+      "true_copula_logpdf": test.true_copula_logpdf.numpy(),
+      "covariate_copula_logpdf": given.numpy(),
+      **{f"u_true_{j}": u_true[:, j] for j in range(u_true.shape[1])},
+    }
+  )
+
+
+def truth_scores(pointwise: pd.DataFrame) -> pd.DataFrame:
+  """The truth given the covariates as ``scores`` rows, one per series.
+
+  Its log ratio to the truth at test day ``t`` is ``log c(u_t | x_t) - log
+  c(u_t | past)``, and its ``copula_kl`` the negated mean over the test days,
+  as every arm's: never negative in expectation, it is the information the
+  series' past holds about the true PITs beyond the covariates. It is a
+  lower limit for a copula of mass one given the covariates alone, at the
+  true PITs and in expectation; see the module docstring for how it is
+  read.
+
+  Parameters
+  ----------
+  pointwise : pandas.DataFrame
+      The rows of :func:`covariate_truth`, of any number of series.
+
+  Returns
+  -------
+  pandas.DataFrame
+      The series' columns, ``decomposition`` (``truth-covariates``),
+      ``copula_backend`` (``none``), ``k``, ``metric`` (``copula_kl``),
+      ``n_test``, ``value`` and ``se``.
+  """
+  ratio = pointwise["covariate_copula_logpdf"] - pointwise["true_copula_logpdf"]
+  grouped = ratio.groupby([pointwise[key] for key in SERIES])
+  out = grouped.agg(n_test="size", mean="mean", sd="std").reset_index()
+  return pd.DataFrame(
+    {
+      **{key: out[key] for key in SERIES},
+      "decomposition": TRUTH_COVARIATES,
+      "copula_backend": NO_BACKEND,
+      "k": 1,
+      "metric": "copula_kl",
+      "n_test": out["n_test"],
+      "value": -out["mean"],
+      "se": out["sd"] / np.sqrt(out["n_test"]),
+    }
+  )
+
+
+def check_truth(
+  pointwise: pd.DataFrame, points: pd.DataFrame
+) -> dict[str, float]:
+  """Check a series' drawn truth against a stored ``points`` table.
+
+  Only the truth's columns are read: the copula log density given the past
+  and, where the table holds them, the true PITs (the corrected run's do,
+  the first S3 run's do not), never an estimator's.
+
+  Parameters
+  ----------
+  pointwise : pandas.DataFrame
+      One series' rows of :func:`covariate_truth`.
+  points : pandas.DataFrame
+      A cell's ``points`` table of that series, holding ``test_index``,
+      ``true_copula_logpdf`` and possibly ``u_true_0``, ...
+
+  Returns
+  -------
+  dict of str to float
+      The gaps: ``true_copula_logpdf``, and ``u_true`` where checked.
+
+  Raises
+  ------
+  ValueError
+      If a gap is above :data:`REL_TOL` on the log density, or
+      :data:`ABS_TOL` on the PITs.
+  """
+  points = points.sort_values("test_index").reset_index(drop=True)
+  drawn = pointwise.sort_values("test_index").reset_index(drop=True)
+  gaps = {
+    "true_copula_logpdf": _gap(
+      drawn["true_copula_logpdf"].to_numpy(),
+      points["true_copula_logpdf"].to_numpy(),
+      True,
+    )
+  }
+  columns = [c for c in drawn.columns if c.startswith("u_true_")]
+  if set(columns) <= set(points.columns):
+    gaps["u_true"] = _gap(drawn[columns].to_numpy(), points[columns].to_numpy())
+  if not (
+    gaps["true_copula_logpdf"] <= REL_TOL and gaps.get("u_true", 0.0) <= ABS_TOL
+  ):
+    raise ValueError(
+      "the drawn truth must match the stored points; got gaps "
+      f"{gaps}. Pass the configuration and base seed the run used."
+    )
+  return gaps
+
+
+def _truth_points(root: Path, key: str, d: int) -> pd.DataFrame | None:
+  """A cell's stored ``points``, its truth's columns alone, if it has any."""
+  wanted = ["test_index", "true_copula_logpdf"]
+  wanted += [f"u_true_{j}" for j in range(d)]
+  cell_dir = root / "cells" / key
+  if (cell_dir / "points.csv").exists():
+    path = cell_dir / "points.csv"
+    header = pd.read_csv(path, nrows=0).columns
+    return pd.read_csv(path, usecols=[c for c in wanted if c in header])
+  if (cell_dir / "points.parquet").exists():
+    import pyarrow.parquet as pq
+
+    path = cell_dir / "points.parquet"
+    header = pq.read_schema(path).names
+    return pd.read_parquet(path, columns=[c for c in wanted if c in header])
+  return None
+
+
+def truth_covariates(args: argparse.Namespace) -> int:
+  """Write the truth given the covariates of every series, on the CPU.
+
+  One cell per series draws it (:func:`covariate_truth`); where
+  ``--points`` holds a cell of the series, the drawn truth is checked
+  against its ``points`` table (:func:`check_truth`).
+
+  Parameters
+  ----------
+  args : argparse.Namespace
+      The parsed command line.
+
+  Returns
+  -------
+  int
+      The exit status.
+
+  Raises
+  ------
+  ValueError
+      If ``--out`` holds files, or no cell matches.
+  """
+  out = cast("Path", args.out)
+  if out.exists() and any(out.iterdir()):
+    raise ValueError(f"--out must be a new or empty folder; {out} holds files")
+  config = load_study(args.config)
+  series: dict[tuple[int, int], list[Cell]] = {}
+  for c in resolve_cells(config, args.base_seed, reps=_reps(args.reps)):
+    if c.d in args.d:
+      series.setdefault((c.d, c.rep), []).append(c)
+  if not series:
+    raise ValueError(f"--d and --reps must match a cell; got none for {args.d}")
+  frames = []
+  checks: dict[str, object] = {}
+  for (d, rep), cells in sorted(series.items()):
+    frame = covariate_truth(config, cells[0], args.base_seed)
+    if args.points is not None:
+      for c in cells:
+        points = _truth_points(args.points, c.key, d)
+        if points is not None:
+          checks[f"d{d}-r{rep}"] = {
+            "cell": c.key,
+            **check_truth(frame, points),
+          }
+          break
+    frames.append(frame)
+  pointwise = pd.concat(frames, ignore_index=True)
+  scores = truth_scores(pointwise)
+  summary = describe(scores, ["d", "metric"])
+  out.mkdir(parents=True, exist_ok=True)
+  pointwise.to_csv(out / "truth_covariates_pointwise.csv", index=False)
+  scores.to_csv(out / "truth_covariates.csv", index=False)
+  summary.to_csv(out / "truth_covariates_summary.csv", index=False)
+  record = {
+    "config": str(args.config),
+    "base_seed": args.base_seed,
+    "series": len(series),
+    "points": None if args.points is None else str(args.points),
+    "checks": checks,
+    "commit": code_provenance()["npcc_commit"],
+  }
+  replace_text(
+    out / "truth_covariates.json", json.dumps(record, indent=2) + "\n"
+  )
+  for row in summary.to_dict("records"):
+    logger.info(
+      "d = %s: truth-covariates copula_kl %.4f (SE %.4f, %s series)",
+      row["d"],
+      row["mean"],
+      row["se"],
+      row["units"],
+    )
+  return 0
+
+
 def table(args: argparse.Namespace) -> int:
   """Write :func:`tables` at ``--out`` from its finished cells.
+
+  Beside them, ``pit_spread.csv`` gives the SD of the PITs before and after
+  the correction over the series, by ``d``, learner and ``L``
+  (:func:`~npcc.experiments.corrected.spread_summary`).
 
   Parameters
   ----------
@@ -1228,9 +1669,20 @@ def table(args: argparse.Namespace) -> int:
   scores = pd.concat(
     [read_table(p / "scores", args.format) for p in done], ignore_index=True
   )
+  truth = None if args.truth is None else pd.read_csv(args.truth)
   times = None if args.times is None else pd.read_csv(args.times)
-  for name, frame in tables(scores, args.paper_vine, times).items():
+  for name, frame in tables(
+    scores, args.paper_vine, truth=truth, times=times
+  ).items():
     frame.to_csv(out / f"{name}.csv", index=False)
+  spread = [p / "corrected_pits" for p in done]
+  if all(p.with_suffix(f".{args.format}").exists() for p in spread):
+    rows = pd.concat(
+      [read_table(p, args.format) for p in spread], ignore_index=True
+    )
+    spread_summary(rows, ["d", "backend", "context_length"], "series").to_csv(
+      out / "pit_spread.csv", index=False
+    )
   logger.info("%d cells tabulated under %s", len(done), out)
   return 0
 
@@ -1286,13 +1738,33 @@ def main(argv: Sequence[str] | None = None) -> int:
     help="the first version's a1_backend.csv, for the learner rule's times",
   )
   t.add_argument("--format", default="csv", choices=["csv", "parquet"])
+  t.add_argument(
+    "--truth",
+    type=Path,
+    help="truth_covariates.csv, the truth given the covariates alone",
+  )
   t.add_argument("--out", type=Path, required=True)
+  c = sub.add_parser(
+    "truth-covariates",
+    help="the truth given the covariates alone, on the CPU",
+  )
+  c.add_argument("--config", type=Path, required=True)
+  c.add_argument("--base-seed", type=int, required=True)
+  c.add_argument("--d", type=int, nargs="+", required=True)
+  c.add_argument("--reps", default="3-12")
+  c.add_argument("--points", type=Path)
+  c.add_argument("--out", type=Path, required=True)
   args = parser.parse_args(argv)
   logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
   )
   try:
-    return {"run": run, "table": table}[args.command](args)
+    commands = {
+      "run": run,
+      "table": table,
+      "truth-covariates": truth_covariates,
+    }
+    return commands[args.command](args)
   except ValueError as error:
     parser.error(str(error))
   return 2

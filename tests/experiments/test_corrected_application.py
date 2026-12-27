@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pandas as pd
@@ -30,6 +30,7 @@ from npcc.experiments.application.constant import (
 from npcc.experiments.application.data import write_synthetic
 from npcc.experiments.application.forecast import common_uniforms
 from npcc.experiments.application.runner import application_cells
+from npcc.experiments.application.scores import Bootstrap
 from npcc.experiments.corrected import (
   CHAIN,
   CONSTANT_GAUSSIAN,
@@ -333,7 +334,8 @@ def test_the_a1_commands_run_and_collect_end_to_end(finished: Path) -> None:
     assert stored["v_train"].shape == (len(stored["train_issue"]), 3)
     assert len(stored["test_issue"]) == _N_TEST
   collect = ["collect", "--config", str(finished), "--out", str(out)]
-  assert app_corrected.main(collect) == 0
+  assert app_corrected.main([*collect, "--extra-block", "4"]) == 0
+  assert (out / "a1_paired_blocks4.csv").exists()
   paired = pd.read_csv(out / "a1_paired.csv")
   assert list(paired.columns) == [
     "context_length",
@@ -354,6 +356,20 @@ def test_the_a1_commands_run_and_collect_end_to_end(finished: Path) -> None:
   assert set(table["arm"]) == set(logs["arm"])
   structures = pd.read_csv(out / "a1_structures.csv")
   assert structures["short_of_k"].tolist() == [0]
+  members = pd.read_csv(out / "a1_members.csv")
+  assert set(members["decomposition"]) == set(app_corrected.MEMBER_ARMS)
+  assert (members["stations"] == 1).all()
+  spread = pd.read_csv(out / "pit_spread.csv")
+  assert set(spread["source"]) >= {"corrected"}
+  assert (spread["stations"] == 1).all()
+  noz = paired[paired["primary"] == "chain-noz"]
+  assert {"constant-vine", "constant-gaussian"} <= set(noz["reference"])
+  first = pd.read_csv(out / "a1_paired_first.csv")
+  assert list(first.columns) == list(paired.columns)
+  assert set(first["score"]) == {"joint_nll"}
+  assert {("chain", "chain-first"), ("vine-orders", "vine-orders-first")} <= (
+    set(zip(first["primary"], first["reference"], strict=True))
+  )
   worth = paired[
     (paired["primary"] == "independence")
     & (paired["reference"] == "independence-uncorrected")
@@ -519,6 +535,116 @@ def test_storing_the_pits_changes_nothing_else_written(
       np.testing.assert_array_equal(a[key], b[key])
 
 
+def _scored_run() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+  """Four stations' log scores, draw scores and members over twenty days."""
+  rng = np.random.default_rng(3)
+  arms = ("chain", "chain-first", "vine-orders", "independence")
+  keys = pd.MultiIndex.from_product(
+    [range(4), [730], pd.date_range("2021-01-01", periods=20), arms],
+    names=["station", "context_length", "issue", "arm"],
+  )
+  logs = keys.to_frame(index=False)
+  logs["copula_logpdf"] = 0.0
+  logs["joint_nll"] = rng.normal(size=len(logs))
+  drawn = logs.drop(columns=["copula_logpdf", "joint_nll"])
+  draws = pd.concat(
+    [drawn.assign(margins=m) for m in ("own", "independence")],
+    ignore_index=True,
+  )
+  for score in ("energy", *app_corrected.MODELED_CRPS):
+    draws[score] = rng.normal(size=len(draws))
+  chain = cast("pd.DataFrame", drawn[drawn["arm"] == "chain"])
+  members = chain.assign(member=0, described="1, 2, 3")
+  members["copula_logpdf"] = rng.normal(size=len(members))
+  return logs, draws, members
+
+
+def test_the_bootstraps_settings_move_the_intervals_alone() -> None:
+  """The replicates and seed must reach every interval and nothing else.
+
+  A table left at the defaults would mix two bootstraps in one summary, and
+  an estimate that moved with the seed would not be the estimate.
+  """
+  logs, draws, members = _scored_run()
+  checks = pd.DataFrame(
+    {"station": range(4), "context_length": 730, "structures": 3}
+  )
+  humidity = logs[["station", "context_length", "issue"]].drop_duplicates()
+  humidity = humidity.assign(saturated=humidity["issue"].dt.day == 5)
+  tables = {
+    seed: app_corrected.summarize(
+      logs,
+      draws,
+      checks,
+      3,
+      humidity,
+      members=members,
+      boot=Bootstrap(n_boot=200, seed=seed),
+    )
+    for seed in (2026, 1)
+  }
+  with_intervals = set()
+  for name, first in tables[2026].items():
+    second = tables[1][name]
+    ends = [c for c in first.columns if c.endswith(("low", "high"))]
+    pd.testing.assert_frame_equal(
+      first.drop(columns=ends), second.drop(columns=ends)
+    )
+    if ends:
+      with_intervals.add(name)
+      moved = first[ends].notna().to_numpy() & (
+        first[ends].to_numpy() != second[ends].to_numpy()
+      )
+      other = first.get("arm", pd.Series("", index=first.index)) != "chain"
+      assert moved[other.to_numpy()].all(), name
+  assert with_intervals == {
+    "a1_paired",
+    "table_a1a",
+    "a1_paired_first",
+    "a1_members",
+    "a1_same_margins",
+    "a1_crps_margins",
+    "a1_paired_rh_lt100",
+  }
+
+
+def test_a_second_block_length_keeps_the_estimates_and_first_intervals() -> (
+  None
+):
+  """The table of two block lengths must give back ``a1_paired``'s intervals.
+
+  Its first set uses the pairs, seed, replicates and block rule of
+  ``a1_paired``; only the second set's block length differs. A change in the
+  first set would compare the longer blocks with another interval than the
+  paper's.
+  """
+  logs, draws, _ = _scored_run()
+  checks = pd.DataFrame(
+    {"station": range(4), "context_length": 730, "structures": 3}
+  )
+  boot = Bootstrap(n_boot=200)
+  keys = ["context_length", "primary", "reference"]
+  paired = app_corrected.summarize(logs, draws, checks, 3, boot=boot)[
+    "a1_paired"
+  ]
+  paired = paired[paired["score"] == "joint_nll"].set_index(keys)
+  blocks = app_corrected.blocks_table(logs, 9, boot).set_index(keys)
+  assert set(blocks.index) == set(paired.index)
+  for column, theirs in (
+    ("primary_minus_reference", "primary_minus_reference"),
+    ("low_rule", "low"),
+    ("high_rule", "high"),
+  ):
+    np.testing.assert_allclose(
+      blocks.loc[paired.index, column].to_numpy(),
+      paired[theirs].to_numpy(),
+      rtol=1e-12,
+    )
+  assert set(blocks["rule_block"]) == {3}
+  assert (blocks["low_9"] != blocks["low_rule"]).all()
+  assert (blocks["se_9"] > 0).all()
+
+
 def test_station_scores_average_each_station_over_its_own_days() -> None:
   """Each station's value must be its mean over its days, per arm and score.
 
@@ -568,3 +694,244 @@ def test_station_scores_average_each_station_over_its_own_days() -> None:
   arms = set(out.index.get_level_values("arm"))
   assert arms == {"chain", "chain-noz"}
   assert set(out.index.get_level_values("score")) == {"joint_nll", "energy"}
+
+
+def test_a_station_is_short_only_below_the_vines_it_can_hold() -> None:
+  """A station must count as short only below ``min(k, 3)`` structures.
+
+  Three variables admit three regular vines, so with A1's ``k = 5`` every
+  station holds at most three; comparing with ``k`` counted all 131
+  stations as short at both ``L`` and hid the few with two.
+  """
+  logs = pd.DataFrame(
+    {
+      "station": [0, 1, 2],
+      "context_length": [730, 730, 730],
+      "issue": ["2021-01-01"] * 3,
+      "arm": ["chain"] * 3,
+      "copula_logpdf": [0.0] * 3,
+      "joint_nll": [1.0, 2.0, 3.0],
+    }
+  )
+  draws = pd.DataFrame(
+    columns=["station", "context_length", "issue", "arm", "margins"]
+  )
+  checks = pd.DataFrame(
+    {
+      "station": [0, 1, 2],
+      "context_length": [730] * 3,
+      "structures": [3, 2, 3],
+    }
+  )
+  short = app_corrected.summarize(logs, draws, checks, k=5)["a1_structures"]
+  assert short["short_of_k"].tolist() == [1]
+  assert short["possible"].tolist() == [3]
+  assert short["k"].tolist() == [5]
+
+
+def test_each_mixture_is_paired_with_its_own_first_member() -> None:
+  """The first-member table must pair each mixture with its own first member.
+
+  Pairing a mixture with another arm's first member, or flipping the sign,
+  would misstate what averaging over members adds to the log score.
+  """
+  rows = [
+    {
+      "station": station,
+      "context_length": 365,
+      "issue": day,
+      "arm": arm,
+      "copula_logpdf": 0.0,
+      "joint_nll": value + station,
+    }
+    for station in (0, 1)
+    for day in ("2021-01-01", "2021-01-02")
+    for arm, value in (
+      ("chain", 1.0),
+      ("chain-first", 1.25),
+      ("vine-orders", 2.0),
+      ("vine-orders-first", 2.5),
+      ("independence", 9.0),
+    )
+  ]
+  draws = pd.DataFrame(
+    columns=["station", "context_length", "issue", "arm", "margins"]
+  )
+  checks = pd.DataFrame(
+    {"station": [0, 1], "context_length": [365, 365], "structures": [3, 3]}
+  )
+  first = app_corrected.summarize(pd.DataFrame(rows), draws, checks, k=3)[
+    "a1_paired_first"
+  ].set_index(["primary", "reference"])
+  assert set(first.index) == {
+    ("chain", "chain-first"),
+    ("vine-orders", "vine-orders-first"),
+  }
+  assert first.loc[
+    ("chain", "chain-first"), "primary_minus_reference"
+  ] == pytest.approx(-0.25)
+  assert first.loc[
+    ("vine-orders", "vine-orders-first"), "primary_minus_reference"
+  ] == pytest.approx(-0.5)
+  assert first.loc[("chain", "chain-first"), "n_cases"] == 4
+
+
+def _logs(arms: dict[str, float]) -> pd.DataFrame:
+  """Log-score rows of two stations and two days, ``value + station``."""
+  return pd.DataFrame(
+    [
+      {
+        "station": station,
+        "context_length": 730,
+        "issue": day,
+        "arm": arm,
+        "copula_logpdf": 0.0,
+        "joint_nll": value + station,
+      }
+      for station in (0, 1)
+      for day in ("2021-01-01", "2021-01-02")
+      for arm, value in arms.items()
+    ]
+  )
+
+
+def test_each_member_reads_the_correction_less_its_copula() -> None:
+  """A member's log score must be corrected independence less its copula.
+
+  ``members.csv`` holds the copula's log density alone, so reading it as a
+  log score, or adding the correction twice, would misplace every member
+  against its mixture; a chain's member must also keep its order's name.
+  """
+  logs = _logs({"independence": 6.0, "chain": 5.0})
+  members = pd.DataFrame(
+    [
+      {
+        "station": station,
+        "context_length": 730,
+        "issue": day,
+        "arm": "chain",
+        "member": member,
+        "described": described,
+        "copula_logpdf": density,
+      }
+      for station in (0, 1)
+      for day in ("2021-01-01", "2021-01-02")
+      for member, described, density in (
+        (0, "[1, 2, 3]", 0.75),
+        (1, "[2, 3, 1]", 1.5),
+      )
+    ]
+  )
+  table = app_corrected.members_table(logs, members).set_index("member")
+  assert set(table.index) == {"[1, 2, 3]", "[2, 3, 1]"}
+  # Station 0: independence 6, member 6 - 0.75; station 1 adds one.
+  assert table.loc["[1, 2, 3]", "mean"] == pytest.approx(5.75)
+  assert table.loc["[1, 2, 3]", "mixture_minus_member"] == pytest.approx(-0.25)
+  assert table.loc["[2, 3, 1]", "mixture_minus_member"] == pytest.approx(0.5)
+  assert (table["stations"] == 2).all()
+  assert (table["decomposition"] == "chain").all()
+
+
+def test_same_margins_pairs_the_chain_and_vine_with_each_constant() -> None:
+  """The same-margins table must hold chain and vine-orders less constants.
+
+  Section 4 reads the dependence alone against the constant copulas; a
+  missing pair, or the opposite sign, would leave that comparison out or
+  flip it.
+  """
+  arms = {
+    "independence": 4.0,
+    "chain": 1.0,
+    "vine-orders": 1.5,
+    "constant-vine": 2.0,
+    "constant-gaussian": 3.0,
+  }
+  draws = pd.DataFrame(
+    [
+      {
+        "station": station,
+        "context_length": 730,
+        "issue": day,
+        "arm": arm,
+        "margins": "independence",
+        "energy": value + station,
+      }
+      for station in (0, 1)
+      for day in ("2021-01-01", "2021-01-02")
+      for arm, value in arms.items()
+    ]
+  )
+  checks = pd.DataFrame(
+    {"station": [0, 1], "context_length": [730, 730], "structures": [3, 3]}
+  )
+  same = app_corrected.summarize(_logs({"chain": 1.0}), draws, checks, k=3)[
+    "a1_same_margins"
+  ].set_index(["primary", "reference"])
+  for arm in ("chain", "vine-orders"):
+    for constant in ("constant-vine", "constant-gaussian"):
+      assert same.loc[(arm, constant), "primary_minus_reference"] == (
+        pytest.approx(arms[arm] - arms[constant])
+      )
+
+
+def test_the_chain_without_z_is_paired_with_each_constant_copula() -> None:
+  """``a1_paired`` must hold chain-noz less each constant copula.
+
+  The chain without the covariates is the paper's comparison with the
+  constant copulas on the log score; without these rows it is missing.
+  """
+  logs = _logs(
+    {
+      "chain": 1.0,
+      "chain-noz": 1.25,
+      "constant-vine": 1.5,
+      "constant-gaussian": 2.0,
+    }
+  )
+  draws = pd.DataFrame(
+    columns=["station", "context_length", "issue", "arm", "margins"]
+  )
+  checks = pd.DataFrame(
+    {"station": [0, 1], "context_length": [730, 730], "structures": [3, 3]}
+  )
+  paired = app_corrected.summarize(logs, draws, checks, k=3)[
+    "a1_paired"
+  ].set_index(["primary", "reference"])
+  row = paired.loc[("chain-noz", "constant-vine")]
+  assert row["primary_minus_reference"] == pytest.approx(-0.25)
+  row = paired.loc[("chain-noz", "constant-gaussian")]
+  assert row["primary_minus_reference"] == pytest.approx(-0.75)
+
+
+def test_pit_spread_counts_the_stations_of_each_entry() -> None:
+  """The spread must give the SD's mean, least and largest over stations.
+
+  Reading one station's SD for all, or mixing the training and test days,
+  would misstate how far the correction brings the PITs to uniform.
+  """
+  spread = pd.DataFrame(
+    {
+      "station": [0, 1, 0, 1],
+      "context_length": [730] * 4,
+      "source": ["corrected", "corrected", "margins", "margins"],
+      "split": ["test"] * 4,
+      "variable": [0] * 4,
+      "rows": [10] * 4,
+      "mean": [0.5] * 4,
+      "sd": [0.28, 0.30, 0.20, 0.26],
+    }
+  )
+  logs = _logs({"chain": 1.0})
+  draws = pd.DataFrame(
+    columns=["station", "context_length", "issue", "arm", "margins"]
+  )
+  checks = pd.DataFrame(
+    {"station": [0, 1], "context_length": [730, 730], "structures": [3, 3]}
+  )
+  table = app_corrected.summarize(logs, draws, checks, k=3, spread=spread)[
+    "pit_spread"
+  ].set_index("source")
+  assert table.loc["corrected", "sd_mean"] == pytest.approx(0.29)
+  assert table.loc["margins", "sd_min"] == pytest.approx(0.20)
+  assert table.loc["margins", "sd_max"] == pytest.approx(0.26)
+  assert (table["stations"] == 2).all()

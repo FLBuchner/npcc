@@ -1,0 +1,10 @@
+decomposition,copula_backend,members,pointwise_gap,member_mean_gap,mixture_mean_gap,passed
+chain,tabpfn-quantiles,5,4.440892098500626e-16,1.6653345369377348e-16,2.7755575615628914e-17,True
+chain-noz,tabpfn-quantiles,5,4.440892098500626e-16,2.220446049250313e-16,0.0,True
+vine-folds10,tabpfn-quantiles,3,2.220446049250313e-16,1.6653345369377348e-16,0.0,True
+vine-folds10-onedir,tabpfn-quantiles,3,4.440892098500626e-16,1.942890293094024e-16,0.0,True
+vine-folds10-orders,tabpfn-quantiles,3,4.440892098500626e-16,1.6653345369377348e-16,0.0,True
+constant,recal-vine,3,4.440892098500626e-16,2.220446049250313e-16,0.0,True
+constant,recal-gaussian,1,4.440892098500626e-16,0.0,0.0,True
+recal,tabpfn-quantiles,1,8.881784197001252e-16,0.0,0.0,True
+independence,none,1,8.881784197001252e-16,1.1102230246251565e-16,1.1102230246251565e-16,True

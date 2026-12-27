@@ -12,7 +12,7 @@ import math
 import shutil
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, cast
 
 import numpy as np
 import pandas as pd
@@ -375,6 +375,141 @@ def test_l730_waits_for_the_final_summary(tmp_path: Path) -> None:
     tau_figure.panel_a1(cells, context_length=365)
 
 
+def _a1_corrected_cell(root: Path, station: int, length: int) -> Path:
+  """A corrected A1 cell whose draws are independent within a day.
+
+  Temperature and humidity move together from day to day, as forecasts do
+  with the season; each constant copula draws its own tau on every day; the
+  corrected PITs of the test days are equal in both variables.
+  """
+  rng = np.random.default_rng(station)
+  cell = root / "cells" / f"s{station:03d}_L{length}"
+  cell.mkdir(parents=True)
+  issue = np.arange("2021-01-01", "2021-03-01", 7, dtype="datetime64[D]")
+  shift = rng.normal(size=(len(issue), 1)) * 50.0
+  draws: dict[str, np.ndarray] = {}
+  for arm in ("independence", *tau_figure.A1_CORRECTED_ARMS):
+    values = rng.normal(size=(len(issue), 200, len(MODELED)))
+    values[..., :2] += shift[..., None]
+    draws[arm] = values.astype(np.float32)
+  for arm, rho in zip(tau_figure.CONSTANT_ARMS, (0.0, 1.0), strict=True):
+    values = rng.normal(size=(len(issue), 200, len(MODELED)))
+    values[..., 1] = rho * values[..., 0] + (1 - rho) * values[..., 1]
+    draws[arm] = values.astype(np.float32)
+  test_issue = np.arange("2021-01-01", "2021-03-01", dtype="datetime64[D]")
+  v_test = rng.random((len(test_issue), len(MODELED)))
+  v_test[:, 1] = v_test[:, 0]
+  np.savez(
+    cell / "draws.npz",
+    allow_pickle=False,
+    v_test=v_test,
+    test_issue=test_issue.astype("datetime64[ns]"),
+    pit_variables=np.array(MODELED),
+    **draws,
+  )
+  scores = pd.DataFrame(
+    [
+      {"issue": str(day), "arm": arm, "margins": margins}
+      for arm in draws
+      for margins in ("own", "independence")
+      for day in issue
+    ]
+  )
+  scores.to_csv(cell / "draw_scores.csv", index=False)
+  (cell / "DONE").touch()
+  return cell
+
+
+def test_corrected_panel_c_reads_days_constants_and_corrected_pits(
+  tmp_path: Path,
+) -> None:
+  """Panel (c) on corrected PITs must read each day alone, as A1's does.
+
+  Pooled over the month, the day-to-day shift would show a strong tau that
+  no day has. The constant copulas, drawn on every day by the run, must
+  give one tau each, and the observed series must be the corrected PITs of
+  the test days, here equal in both variables.
+  """
+  run = tmp_path / "run"
+  cells = [_a1_corrected_cell(run, s, 730) for s in range(3)]
+  summary = tmp_path / "summary"
+  summary.mkdir()
+  pd.DataFrame(
+    [
+      {"context_length": length, "arm": arm}
+      for length in tau_figure.A1_CONTEXT_LENGTHS
+      for arm in tau_figure.CONSTANT_ARMS
+    ]
+  ).to_csv(summary / "log_scores.csv", index=False)
+  panel = tau_figure.panel_a1_corrected(
+    cells, context_length=730, summary=summary
+  )
+  frame = panel.frame
+  drawn = frame[frame["estimator"].isin(tau_figure.A1_CORRECTED_ARMS)]
+  assert set(drawn["estimator"]) == set(tau_figure.A1_CORRECTED_ARMS)
+  assert set(drawn["month"]) == {1, 2}
+  assert (drawn["tau"].abs() < 0.1).all()
+  assert (drawn["units"] == 3).all()
+  pits = frame[frame["estimator"] == "pits"]
+  assert pits["tau"].tolist() == pytest.approx([1.0, 1.0])
+  constants = frame[frame["estimator"].isin(tau_figure.CONSTANT_ARMS)]
+  assert constants["month"].isna().all()
+  by_name = dict(zip(constants["estimator"], constants["tau"], strict=True))
+  assert by_name["constant-vine"] == pytest.approx(0.0, abs=0.05)
+  assert by_name["constant-gaussian"] == pytest.approx(1.0)
+  assert (constants["n_draws"] == 200).all()
+
+
+def test_corrected_panel_c_refuses_what_it_cannot_place(
+  tmp_path: Path,
+) -> None:
+  """Panel (c) on corrected PITs must not guess its draws' days or skip L.
+
+  The draws are stored without their issues: draw scores that do not list
+  one day per stored day would put the draws in the wrong months. At
+  L = 730, nothing is read before the run's collect output covers both
+  context lengths and the constant copulas.
+  """
+  run = tmp_path / "run"
+  cell = _a1_corrected_cell(run, 0, 730)
+  with pytest.raises(ValueError, match="no summary"):
+    tau_figure.panel_a1_corrected([cell], context_length=730)
+  summary = tmp_path / "summary"
+  summary.mkdir()
+  rows = [{"context_length": 730, "arm": a} for a in tau_figure.CONSTANT_ARMS]
+  pd.DataFrame(rows).to_csv(summary / "log_scores.csv", index=False)
+  with pytest.raises(ValueError, match="lacks"):
+    tau_figure.panel_a1_corrected([cell], context_length=730, summary=summary)
+  short = _a1_corrected_cell(run, 1, 365)
+  scores = pd.read_csv(short / "draw_scores.csv")
+  scores.iloc[1:].to_csv(short / "draw_scores.csv", index=False)
+  with pytest.raises(ValueError, match="one issue per day"):
+    tau_figure.panel_a1_corrected([short], context_length=365)
+
+
+def test_corrected_panel_c_command_writes_the_panel(tmp_path: Path) -> None:
+  """The a1-corrected command must write panel (c) from the run's cells.
+
+  It must also refuse --no-constants rather than drop the constant
+  copulas the run drew.
+  """
+  run = tmp_path / "run"
+  for s in range(2):
+    _a1_corrected_cell(run, s, 365)
+  out = tmp_path / "out"
+  args = ["a1-corrected", "--in", str(run), "--context-length", "365"]
+  assert tau_figure.main([*args, "--out", str(out)]) == 0
+  frame = pd.read_csv(out / "panel_c.csv")
+  assert set(frame["estimator"]) == {
+    *tau_figure.A1_CORRECTED_ARMS,
+    *tau_figure.CONSTANT_ARMS,
+    "pits",
+  }
+  assert (frame["units"] == 2).all()
+  with pytest.raises(ValueError, match="no-constants"):
+    tau_figure.main([*args, "--out", str(tmp_path / "b"), "--no-constants"])
+
+
 def _snapshot(out: Path) -> dict[str, bytes]:
   return {
     str(p.relative_to(out)): p.read_bytes()
@@ -535,3 +670,187 @@ def test_backends_are_created_on_the_cpu_before_anything_is_fitted(
   finally:
     registry._REGISTRY.pop("absent", None)
     registry._REGISTRY.pop("pathed", None)
+
+
+class FlatLaw(SeriesLaw):
+  """A law whose pair (1, 2) keeps one rho on every day."""
+
+  def __init__(self, days: int, rho: float) -> None:
+    super().__init__(days)
+    self.rho = rho
+
+  def sample(
+    self, generator: torch.Generator, t: int | None = None, n: int = 1
+  ) -> torch.Tensor:
+    assert t is not None
+    w = torch.rand((n, 3), generator=generator, dtype=torch.float64)
+    return _gaussian(w, torch.full((n,), self.rho, dtype=torch.float64), (0, 1))
+
+
+def test_the_truth_given_the_covariates_reads_the_truths_uniforms() -> None:
+  """The second truth line must draw every day from the truth's uniforms.
+
+  Drawn from the truth's own law it must give the truth's taus exactly; any
+  other uniforms would add noise between the two lines that no difference
+  of the laws explains. It is drawn on every test day, on the pair the
+  truth chose, and left out unless asked for.
+  """
+  first, steps = 50, 10
+  x = torch.zeros(first + steps, 1, dtype=torch.float64)
+  law = SeriesLaw(first + steps)
+  rows = np.arange(first, first + steps)
+  same = tau_figure.panel_s3(
+    law, {}, {}, x=x, test_rows=rows, n_truth=500, covariate_law=law
+  ).frame
+  truth = same[same["estimator"] == "truth"]
+  given = same[same["estimator"] == tau_figure.TRUTH_COVARIATES]
+  assert given["day"].tolist() == list(range(steps))
+  np.testing.assert_array_equal(given["tau"], truth["tau"])
+  assert set(given["pair"]) == set(truth["pair"])
+  flat = tau_figure.panel_s3(
+    law,
+    {},
+    {},
+    x=x,
+    test_rows=rows,
+    n_truth=2000,
+    covariate_law=FlatLaw(60, 0.5),
+  ).frame
+  level = flat[flat["estimator"] == tau_figure.TRUTH_COVARIATES]["tau"]
+  # Kendall's tau of a Gaussian copula at rho = 0.5 is 1/3.
+  assert level.to_numpy() == pytest.approx(1.0 / 3.0, abs=0.03)
+  alone = tau_figure.panel_s3(
+    law, {}, {}, x=x, test_rows=rows, n_truth=500
+  ).frame
+  assert tau_figure.TRUTH_COVARIATES not in set(alone["estimator"])
+
+
+class Refit:
+  """A refitted cell's arms: one two-member chain, one arm without truth."""
+
+  def __init__(self, joint: np.ndarray, copula: np.ndarray) -> None:
+    self.joint, self.copula = joint, copula
+
+  def arms(self) -> list[tuple[str, str, np.ndarray, np.ndarray | None]]:
+    zeros = np.zeros((1, self.joint.shape[1]))
+    return [
+      ("chain", "tabpfn-quantiles", self.joint, self.copula),
+      ("independence", "none", zeros, None),
+    ]
+
+
+def _pointwise(joint: np.ndarray, copula: np.ndarray) -> pd.DataFrame:
+  k, n = joint.shape
+  chain = pd.DataFrame(
+    {
+      "decomposition": "chain",
+      "copula_backend": "tabpfn-quantiles",
+      "member": np.repeat(np.arange(k), n),
+      "test_index": np.tile(np.arange(n), k),
+      "log_ratio": joint.reshape(-1),
+      "copula_log_ratio": copula.reshape(-1),
+    }
+  )
+  independence = pd.DataFrame(
+    {
+      "decomposition": "independence",
+      "copula_backend": "none",
+      "member": 0,
+      "test_index": np.arange(n),
+      "log_ratio": 0.0,
+      "copula_log_ratio": np.nan,
+    }
+  )
+  # The stored table's rows need not be in member order.
+  return pd.concat([independence, chain]).sample(frac=1.0, random_state=1)
+
+
+def test_a_refit_is_drawn_from_only_if_every_arm_reproduces() -> None:
+  """A refit off by more than the tolerance anywhere must fail its arm.
+
+  The panel draws from the refitted copulas as if they were the stored
+  ones, so a single point off by more than the tolerance, in the joint or
+  the copula log ratio, fails the arm even where the means agree; an arm
+  the stored table lacks fails too, rather than being skipped.
+  """
+  rng = np.random.default_rng(0)
+  joint, copula = rng.normal(size=(2, 30)), rng.normal(size=(2, 30))
+  stored = _pointwise(joint, copula)
+  gaps = tau_figure.refit_gaps(cast("Any", Refit(joint + 1e-5, copula)), stored)
+  assert gaps["passed"].all()
+  assert gaps.set_index("decomposition").loc["chain", "members"] == 2
+  off = copula.copy()
+  off[1, 3] += 0.01
+  off[1, 4] -= 0.01
+  failed = tau_figure.refit_gaps(cast("Any", Refit(joint, off)), stored)
+  chain = failed.set_index("decomposition").loc["chain"]
+  assert chain["member_mean_gap"] == pytest.approx(0.0, abs=1e-12)
+  assert not chain["passed"]
+  lacking = stored[stored["decomposition"] != "chain"]
+  missing = tau_figure.refit_gaps(cast("Any", Refit(joint, copula)), lacking)
+  assert not missing.set_index("decomposition").loc["chain", "passed"]
+
+
+class OrderedMember(Member):
+  """A vine member with four removal orders; order ``j`` shifts rho by j."""
+
+  def __init__(self, pair: tuple[int, int]) -> None:
+    super().__init__(pair, rho=0.0)
+    self.picked: list[torch.Tensor] = []
+
+  def removal_orders(self) -> list[list[int]]:
+    return [[1, 2, 3]] * 4
+
+  def order_inverse_rosenblatt(
+    self,
+    w: torch.Tensor,
+    /,
+    *,
+    orders: torch.Tensor,
+    x: torch.Tensor | None = None,
+  ) -> torch.Tensor:
+    self.picked.append(orders.clone())
+    return _gaussian(w, 0.2 * orders.to(torch.float64), self.pair)
+
+
+def test_a_vine_drawn_along_its_orders_picks_one_per_draw() -> None:
+  """Each draw must take the order ``floor(k v)`` of its own uniform ``v``.
+
+  The draws have the density averaged over the orders only if each order is
+  picked with probability ``1 / k``, independently of the member; reading
+  the sampler's order alone would give the one-direction vine's draws
+  under the averaged vine's name.
+  """
+  member = OrderedMember((0, 1))
+  levels = torch.full((4, 3), 0.5, dtype=torch.float64)
+  orders = np.array([0.0, 0.3, 0.6, 0.99])
+  tau_figure.mixture_draws([member], levels, np.zeros(4), orders=orders)
+  torch.testing.assert_close(member.picked[0], torch.tensor([0, 1, 2, 3]))
+  assert not member.seen
+  with pytest.raises(ValueError, match="one row per draw"):
+    tau_figure.mixture_draws([member], levels, np.zeros(4), orders=orders[:2])
+
+
+def test_the_series_panel_draws_an_ordered_vine_on_the_mixtures_days() -> None:
+  """The vine along its orders must be drawn on the mixtures' days.
+
+  It is read beside the chain day by day, so it must be drawn on the same
+  days, from the same levels, under its own name; every order must be
+  reached over the draws.
+  """
+  first, steps = 100, 15
+  x = torch.arange(first + steps, dtype=torch.float64).reshape(-1, 1)
+  member = OrderedMember((0, 1))
+  panel = tau_figure.panel_s3(
+    SeriesLaw(first + steps),
+    {},
+    {},
+    x=x,
+    test_rows=np.arange(first, first + steps),
+    n_draws=200,
+    n_truth=500,
+    ordered={"vine-orders": [member]},
+  )
+  vine = panel.frame[panel.frame["estimator"] == "vine-orders"]
+  assert vine["day"].tolist() == [0, 7, 14]
+  assert set(torch.cat(member.picked).tolist()) == {0, 1, 2, 3}

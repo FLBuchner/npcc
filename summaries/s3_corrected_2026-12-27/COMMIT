@@ -1,0 +1,93 @@
+S3 on corrected PITs (pilot 1's version d adopted): the tables, d = 3 and 5.
+
+The main text uses orders/ (--paper-vine orders: the paired references are
+chain and vine-orders); onedir/ (--paper-vine onedir) is the supplement's.
+Each of orders/ and onedir/ holds d3/ and d5/, 60 cells each.
+
+Tables: npcc 790c04a98ddd31d862c1618415efb8410e60fbd2 (#170's truth-covariates
+with #168's corrected-pits a76e4fd merged), run on Baobab as tables.sh:
+  python -m npcc.experiments.study.corrected table --out <vine>/<d> \
+    --paper-vine <vine> --times summaries/s3_2026-12-24/a1_backend.csv \
+    --truth $R/truth-covariates-20261227-checked/<d>/truth_covariates.csv
+copied byte for byte from $R/s3-corrected-20261227/summary-790c04a/ (without
+its cells symlinks); its own COMMIT is COMMIT.baobab. Experiments recomputed
+every score and table row of both versions; they agree to 2e-15 or better.
+
+Cells: $R/s3-corrected-20261227/{d3,d5}, job 15442330 (12 tasks, one per d,
+learner and L, reps 3-12), npcc 088add94caaacf88d879c50d96eb3f1b115bb9d4, venv
+npcc-prepared-gpu-venv-a763113 (torch 2.11.0+cu130, tabpfn 9.2.0, pyvinecopulib
+1.0.0), shared-gpu, nice 0. 120 cells; every cell's arms on one card in one
+task. check.json clean in all 120: folds nested (correction 5, h-functions 10),
+no duplicates, every read-back gap within tolerance, clamped_true 0,
+clamped_v 1 in total, structures 3 (d = 3) and 5 (d = 5). 4.33 GPU-h, 60.9
+billing units.
+Cards, per task:
+  d = 3: timesfm (365, 730) RTX 3090; tsicl (365, 730) RTX A5000;
+         timestral 365 RTX A6000, 730 A100-PCIE-40GB.
+  d = 5: every task A100-PCIE-40GB.
+Checks ($R/corrected-s3-test-20261227/): 15442054 and 15442108 (one cell each
+against the pilot), 15442172 (the pilot's d = 3 cell on A100-40), 15442409 (a
+d = 5 cell again on the same card, bit-identical), 15442749 (a d = 3 cell in
+the A1 interpreter, bit-identical in every table). The refit on another card
+is described in scripts/paper/README.md ("what a refit on another card gives").
+
+Conventions:
+  - Every copula estimator is on the same corrected margins: V is TabPFN-3's
+    recalibration of the stored PITs given Z, out of fold (5 random folds) on
+    the training days. Arms: chain, chain-noz, vine-averaged, vine-onedir,
+    vine-orders, constant-vine, constant-gaussian (both on V, the structures
+    reselected on V and shared with the vine), independence (on V) and
+    independence-uncorrected (the margins' own PITs).
+  - metric kl: at the fitted PITs, margins x correction x copula(V);
+    copula_kl: the copula factor alone at the true PITs, no correction term,
+    for the constant copulas too. truth-covariates (copula_kl only) is the
+    truth given the covariates alone, from --truth.
+  - Each arm is read as its whole mixture (largest k), native levels.
+  - table_s3a: levels and the gain over independence (independence minus the
+    arm, paired within a series); ref_* and cv_* blank.
+  - table_s3a_constant: quantity "X - R", X minus R paired within a series,
+    for R = chain, the folder's vine and truth-covariates, and
+    "independence - independence-uncorrected" (the correction's worth);
+    positive means X is farther from the truth. SE over the 10 series;
+    beyond_2se / below_2se.
+  - *_pooled: each series averages its two L first.
+  - a1_backend_<vine>.csv: the learner rule at d = 3 with that vine, times from
+    the first version (see its note); the d5/ copies are empty by design.
+
+md5 (every file but this one):
+512509212b1a930c6afd0a3fa6d0d35f  COMMIT.baobab
+29ec71dc416a8c295edddeb21d2cc2f3  onedir/d3/a1_backend_onedir.csv
+5dd6776de6325e0f4d531efcddbdc2f1  onedir/d3/a1_backend_orders.csv
+644f072241f1284892d3c05f4fc5ab37  onedir/d3/table_s3a_constant.csv
+05145f73a305d9922b57c1d2e852976b  onedir/d3/table_s3a_constant_pooled.csv
+fa34df798e179262711f7f0d61b7181c  onedir/d3/table_s3a.csv
+e71893f91b8f7eb31b30ccc81ef0d1d2  onedir/d3/table_s3a_pooled.csv
+57eeed1487145c7ed9bf0942c19105c3  onedir/d5/a1_backend_onedir.csv
+57eeed1487145c7ed9bf0942c19105c3  onedir/d5/a1_backend_orders.csv
+870440b727fd29fbbb7ca5ba7aff55e8  onedir/d5/table_s3a_constant.csv
+91deea0b95dc057873ca6f44873c66fc  onedir/d5/table_s3a_constant_pooled.csv
+327c18f2fa9a04e7db0e1646bc768603  onedir/d5/table_s3a.csv
+784dd4d413faace45e81cbb644e485a1  onedir/d5/table_s3a_pooled.csv
+29ec71dc416a8c295edddeb21d2cc2f3  orders/d3/a1_backend_onedir.csv
+5dd6776de6325e0f4d531efcddbdc2f1  orders/d3/a1_backend_orders.csv
+d7c4627457140ca941b2fcd35fde5933  orders/d3/table_s3a_constant.csv
+bcef12d0f59d2d0f17859701b33c8f31  orders/d3/table_s3a_constant_pooled.csv
+fa34df798e179262711f7f0d61b7181c  orders/d3/table_s3a.csv
+e71893f91b8f7eb31b30ccc81ef0d1d2  orders/d3/table_s3a_pooled.csv
+57eeed1487145c7ed9bf0942c19105c3  orders/d5/a1_backend_onedir.csv
+57eeed1487145c7ed9bf0942c19105c3  orders/d5/a1_backend_orders.csv
+308fad4c3e20feefc1d7ef007f554f61  orders/d5/table_s3a_constant.csv
+d6b57c3b2ed99fa1ca0a42b786d06ecf  orders/d5/table_s3a_constant_pooled.csv
+327c18f2fa9a04e7db0e1646bc768603  orders/d5/table_s3a.csv
+784dd4d413faace45e81cbb644e485a1  orders/d5/table_s3a_pooled.csv
+c3494c7c5e1a47a0148f333d8ae0dba6  tables.sh
+
+Added afterwards: orders/d3/pit_spread.csv and orders/d5/pit_spread.csv, the PITs'
+SD before and after the correction over the series, by d, learner and L (it does
+not depend on the vine). Written by the table command of npcc
+5f62a6cd6652b9cbfd7cee83ce7c7bbab06cf87c (spread.sbatch, shared-cpu job 15443748)
+into $R/s3-corrected-20261227/summary-5f62a6c/, copied byte for byte; every other
+table that job wrote is byte-identical to the ones above.
+d684722dc83085817cdb95602fa2d597  orders/d3/pit_spread.csv
+7676f68e0e4b849c3af7a375963cf2fb  orders/d5/pit_spread.csv
+9f3eaad3ba73deb085d2cc12edfe1788  spread.sbatch

@@ -1,0 +1,24 @@
+[
+  {
+    "cell": "iid__vine-b30df83c.8e98e99c__d5__n1000__tabpfn-quantiles__pf5__r0",
+    "what": "chain",
+    "copula_backend": "tabpfn-quantiles",
+    "rebuild_of": "chain",
+    "rebuild_joint_mean_diff": 0.0,
+    "rebuild_copula_mean_diff": 0.0,
+    "rebuild_max_abs_diff": 0.0,
+    "rebuild_tolerance": 0.001,
+    "rebuild_check": "pass"
+  },
+  {
+    "cell": "iid__vine-b30df83c.8e98e99c__d5__n1000__tabpfn-quantiles__pf5__r0",
+    "what": "vine-folds10",
+    "copula_backend": "tabpfn-quantiles",
+    "rebuild_of": "vine-folds10",
+    "rebuild_joint_mean_diff": 0.0,
+    "rebuild_copula_mean_diff": 0.0,
+    "rebuild_max_abs_diff": 0.0,
+    "rebuild_tolerance": 0.001,
+    "rebuild_check": "pass"
+  }
+]

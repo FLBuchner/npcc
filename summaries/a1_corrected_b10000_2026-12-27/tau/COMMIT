@@ -1,0 +1,53 @@
+Panel (c) of the figure of Kendall's tau against Z, on corrected PITs: A1,
+temperature and relative humidity by month, from the draws the corrected A1
+run stored. L730/ is the figure's; L365/ the supplement's.
+S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
+
+Job: 15443766 on Baobab (shared-cpu, cpu264, 4 min 12 s with the queue;
+about 75 s per context length), after the run's collect 15443747
+($R/a1-corrected-20261227/summary-5f62a6c, the folder this directory's
+parent was copied from); script job.sbatch (copied byte for byte), each L:
+  bash scripts/paper/tau_figure/a1.sh SRC $R/tau-a1-corrected-20261227/L<L> \
+    <L> $R/a1-corrected-20261227/summary-5f62a6c
+  (python -m npcc.experiments.tau_figure a1-corrected --in
+   $R/a1-corrected-20261227 --context-length <L> --summary <that folder>)
+npcc ef6281253b2026738346ca70fde5acda08ed76d3 (#170), from
+$R/truthcov-src-ef6281253b2026738346ca70fde5acda08ed76d3 (git archive), venv
+npcc-prepared-gpu-venv-a763113, CPU only. Read-only on the run: its 131
+stations' cells at each L (draws.npz, draw_scores.csv).
+
+What each row is (panel_c.csv: panel, estimator, pair, z, day, month, tau,
+n_draws, units; units = stations):
+  - chain, vine-orders (the vine averaged over its orders, "RCBicop vine"):
+    the tau of a station's 100 draws on one scored day (52 a year, the run's
+    draws), averaged over the days of the month within the station, then
+    over the 131 stations. Draws of different days are never pooled.
+    The draws are on the physical scale; tau is the copula's, the correction's
+    inverse and the margins' quantile function being increasing per variable
+    and day. The days are the issues of the cell's draw_scores, in the draws'
+    order.
+  - constant-vine, constant-gaussian: the run's own draws of the constant
+    copulas (fitted on V), whose tau is the same on every day: the mean of
+    the day taus within a station, then over stations, written once.
+  - pits: in place of a truth, the tau of the observations' corrected PITs
+    of the test days (v_test, test_issue) within a station and month,
+    averaged over the stations.
+
+  tau, min to max over the 12 months    L = 730          L = 365
+  chain                                 -0.373 -0.297    -0.373 -0.294
+  vine-orders                           -0.373 -0.300    -0.373 -0.297
+  observed corrected PITs               -0.424 -0.200    -0.428 -0.186
+  constant-vine                         -0.332           -0.330
+  constant-gaussian                     -0.345           -0.342
+
+figure_tau_c.pdf (each L): python scripts/paper/tau_figure/plot.py --c
+panel_c.csv --out figure_tau_c.pdf (vm2, CPU). The three-panel figure is
+drawn in summaries/s3_corrected_2026-12-27/tau/ once panel (a) has passed.
+
+md5 (panel tables and job script byte for byte from
+$R/tau-a1-corrected-20261227/):
+d48e088d2e59fa57d201fdbfde750d96  L730/panel_c.csv
+056fabc2387fda10a4a8bfdc96a84232  L730/panel_c.json
+e881cff7b6de3cfd6954344e474d1889  L365/panel_c.csv
+012b814bf15a4ce62653f25a4fc306bd  L365/panel_c.json
+0fca03f8ec9b32b4b98936f85e154f15  job.sbatch

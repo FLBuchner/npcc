@@ -856,10 +856,34 @@ training day, on S3's stored PITs. It fits no margin and no forecaster.
   per cell. The d = 3 table is recomputed into a new folder with
   `--table-out`, beside the first one.
 
-## S3 and A1 on corrected PITs (prepared, not run)
+## S3 and A1 on corrected PITs
 
-If pilot 1's version (d) is adopted, S3 and A1 are refitted with every
+Pilot 1's version (d) was adopted, so S3 and A1 are refitted with every
 copula estimator on the same corrected margins.
+
+- **S3's tables.** `summaries/s3_corrected_2026-12-27/` holds `orders/`
+  (`--paper-vine orders`, the adopted vine) for the main text and `onedir/`
+  (`--paper-vine onedir`) for the supplement. Each has `d3/` and `d5/`, from
+  the 120 cells of job 15442330. `tables.sh` is the script that wrote them,
+  and `COMMIT` gives the source, jobs, cards, conventions and every file's
+  md5.
+- **A1's tables.** `summaries/a1_corrected_b10000_2026-12-27/` holds the
+  summary tables of the 262 cells that the paper reads (`vine-orders` is the
+  main text's vine), with `collect.sbatch`, the job that wrote them, and
+  `COMMIT`. The stacked rows (`log_scores.csv`, `draw_scores.csv`,
+  `members.csv`, `corrected_pits.csv`, `timing.csv`, `checks.csv`) stay on
+  Baobab, in the folder that `COMMIT` names.
+  - Its intervals have 10,000 bootstrap replicates, seed 2026.
+    `summaries/a1_corrected_2026-12-27/` is the same summary with 500
+    replicates and is superseded: with so few, the seed decided on which side
+    of zero some intervals end. Everything but the intervals is equal in both.
+  - `boot_seeds.csv` lists the comparisons whose interval lies above zero,
+    below zero or around it depending on the seed (2026, 1 or 2, 10,000
+    replicates each). The paper calls them not clear.
+    `scripts/paper/boot_seeds.py` writes it, from one `collect` per seed
+    (`--seed`).
+  - `a1_paired_blocks28.csv` has the log score's pairs with an interval and a
+    standard error for blocks of 7 days, the rule's length, and of 28.
 
 - **The correction.** TabPFN-3's recalibrated independence copula
   (`tabpfn-quantiles`, S1's controls) corrects the stored PITs given Z, out
@@ -980,8 +1004,20 @@ copula estimator on the same corrected margins.
     the corrected independence copula's margins (`margins =
     independence`).
   - `collect` writes `a1_paired.csv` and `table_a1a.csv` in today's
-    columns, every arm less `chain` and less each vine output, and
-    `a1_structures.csv`, the stations with fewer than K structures.
+    columns, every arm less `chain` and less each vine output.
+  - `collect --n-boot`, `--seed` and `--block` set the bootstrap of every
+    interval; by default 10,000 replicates, seed 2026 and blocks of
+    `round(n_dates ** (1 / 3))` dates. `--extra-block 28` also writes
+    `a1_paired_blocks28.csv`.
+  - `a1_structures.csv` counts, per L, the stations whose vine mixture
+    holds fewer structures than `possible`, which is `min(K, 3)`: three
+    variables admit only three regular vines.
+  - `a1_paired_first.csv` pairs each mixture's log score with its own
+    first member's (`chain - chain-first`, `vine-orders -
+    vine-orders-first`, and so on), in `a1_paired.csv`'s columns.
+  - In `log_scores.csv`, `copula_logpdf` includes the correction's log
+    density; for the corrected independence copula it is the correction
+    alone. In `members.csv` it is the copula's alone.
   - It also writes `a1_station_scores.csv`, each station's mean over its
     days (`score`, `context_length`, `station`, `arm`, `value`). It covers
     the log score and every draw score on the arm's own margins, for
@@ -1775,7 +1811,7 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   application table whose name the summary's own takes comes through with
   `_application` appended.
 - **Paired intervals**: `a1_paired.csv`, per L and score, `primary` less
-  `reference` with its date-block interval (500 replicates, seed 2026).
+  `reference` with its date-block interval (10,000 replicates, seed 2026).
   The vine mixture less every other arm comes first, with
   `added_after_l365` false, except its `joint_nll` rows read through the
   one-direction pass (L = 730 in the final job), which are true, as in
@@ -1931,11 +1967,24 @@ structures (S1, S3), and by `constant_samplers_at` per station (A1, on
   its margins are fitted again and must match the stored test log densities
   within 0.001 on the mean, per margin and summed, before the chain and the
   vine are rebuilt under the same check.
+  On corrected PITs (the main text's), `sbatch
+  scripts/paper/tau_figure/s3_corrected.sbatch SRC OUT COMMIT --vine orders`
+  on an RTX 3090, the card of the corrected run's cell: its copula step is
+  fitted again from the stored PITs with the run's own settings, and nothing
+  is drawn unless every arm reproduces the stored pointwise log ratios within
+  0.001 at every point. It draws the chain, the vine averaged over its orders
+  and both constant copulas, beside the truth given the past and the truth
+  given the covariates alone. Result: `summaries/s3_corrected_2026-12-27/tau/`.
 - **(c)** `scripts/paper/tau_figure/a1.sh SRC OUT L [SUMMARY]`, CPU only,
-  from the draws `$R/a1-timesfm-20261224` stored. L = 365 runs at any time;
-  L = 730 is refused until the final A1 summary (`npcc-summary a1`'s
-  `table_a1a` and `a1_added_after_l365_constant_station_scores`) covers
-  both context lengths and both constant copulas.
+  from the draws the corrected A1 run `$R/a1-corrected-20261227` stored
+  (`python -m npcc.experiments.tau_figure a1-corrected`): the chain, the
+  vine averaged over its orders and both constant copulas, each read within
+  a station and day, beside the tau of the observations' corrected PITs of
+  the test days (`v_test`) within a station and month. A constant copula's
+  tau is the same on every day and is written once. L = 365 runs at any
+  time; L = 730 is refused until the run's `collect` output (SUMMARY, its
+  `log_scores`) covers both context lengths and both constant copulas.
+  The `a1` subcommand reads the earlier run `$R/a1-timesfm-20261224`.
 
 Every script takes `--dry-run`, which checks the inputs and prints the
 cost projected from the stored cell's timing, and fits nothing.
