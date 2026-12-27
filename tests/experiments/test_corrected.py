@@ -711,11 +711,13 @@ def test_the_s3_tables_pair_within_a_series_with_the_new_sign() -> None:
             "value": value + rep + length / 1000,
           }
         )
-      rows.append({**rows[-1], "decomposition": "independence", "value": 9.0})
+      rows.append(
+        {**rows[-1], "decomposition": "independence", "value": 9.0 + rep}
+      )
   out = study_tables(pd.DataFrame(rows))
   s3a = out["table_s3a"].set_index(["context_length", "arm"])
   assert s3a.loc[(365, "vine-orders"), "gain_mean"] == pytest.approx(6.0 - 3.0)
-  assert s3a.loc[(365, "independence-uncorrected"), "mean"] == 9.0
+  assert s3a.loc[(365, "independence-uncorrected"), "mean"] == 9.5
   paired = out["table_s3a_constant"].set_index(["context_length", "quantity"])
   entry = paired.loc[(730, "vine-orders - chain")]
   assert entry["mean"] == pytest.approx(2.0)
@@ -724,6 +726,11 @@ def test_the_s3_tables_pair_within_a_series_with_the_new_sign() -> None:
   pooled = out["table_s3a_constant_pooled"].set_index("quantity")
   assert pooled.loc["chain - vine-orders", "mean"] == pytest.approx(-2.0)
   assert pooled.loc["chain - vine-orders", "units"] == 2
+  # The correction's worth: corrected less uncorrected independence, per
+  # series 6 + rep + L / 1000 - (9 + rep), pooled over L.
+  worth = pooled.loc["independence - independence-uncorrected"]
+  assert worth["mean"] == pytest.approx(-3.0 + 0.5475)
+  assert worth["units"] == 2
   levels = out["table_s3a_pooled"].set_index("arm")
   # Each series averages its two L: rep 0 gives 1.5475, rep 1 2.5475.
   assert levels.loc["chain", "mean"] == pytest.approx(2.0475)

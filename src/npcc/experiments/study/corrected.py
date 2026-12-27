@@ -959,7 +959,8 @@ def tables(
       paired within a series); ``table_s3a_pooled``: the same with each
       series averaging its ``L``; ``table_s3a_constant``: every arm less
       ``chain`` and less the paper's vine, as ``quantity`` (``X - chain``),
-      paired within a series, with ``beyond_2se``;
+      paired within a series, and the correction's worth, ``independence -
+      independence-uncorrected``, with ``beyond_2se``;
       ``table_s3a_constant_pooled``: the same averaged over ``L``.
 
   Raises
@@ -1020,6 +1021,11 @@ def tables(
       [f"{arm} - {reference}" for arm in diff.columns], name="quantity"
     )
     quantities.append(diff.stack().rename("value").reset_index())
+  if {INDEPENDENCE, UNCORRECTED} <= set(wide.columns):
+    worth = (wide[INDEPENDENCE] - wide[UNCORRECTED]).rename("value")
+    quantities.append(
+      worth.reset_index().assign(quantity=f"{INDEPENDENCE} - {UNCORRECTED}")
+    )
   if quantities:
     paired = pd.concat(quantities, ignore_index=True)
     q_by = [*ENTRY, "metric", "quantity"]

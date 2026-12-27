@@ -95,6 +95,7 @@ from npcc.experiments.application.runner import (
 from npcc.experiments.application.scores import (
   CENTERED,
   DRAW_PAIRED,
+  crps_column,
   paired_difference,
   score_draws,
 )
@@ -513,44 +514,106 @@ _LONG = ["station", "context_length", "issue", "arm", "score", "value"]
 _VINES = ("vine-onedir", "vine-orders")
 
 
+#: The correction's worth: corrected independence less uncorrected.
+CORRECTION_PAIR = (INDEPENDENCE, UNCORRECTED)
+#: The scores of the same-margins table, read off ``margins = "independence"``.
+SAME_MARGIN_SCORES = (
+  "energy",
+  "variogram",
+  CENTERED,
+  *(crps_column(v) for v in DERIVED),
+)
+#: The CRPS of the three modeled variables from the draws.
+MODELED_CRPS = tuple(crps_column(v) for v in MODELED)
+
+
+def _pairs(
+  arms: Sequence[str],
+  references: Sequence[str],
+  extra: Sequence[tuple[str, str]] = (),
+) -> list[tuple[str, str]]:
+  """Every arm less each reference it is not, then ``extra``."""
+  out = [(a, r) for r in references if r in arms for a in arms if a != r]
+  return out + [(a, r) for a, r in extra if a in arms and r in arms]
+
+
 def _paired_rows(
-  group: pd.DataFrame, length: int, score: str
+  group: pd.DataFrame,
+  length: int,
+  score: str,
+  pairs: Sequence[tuple[str, str]] | None = None,
+  margins: str = "own",
 ) -> list[dict[str, object]]:
-  """Every arm less the chain and less each vine output, on one score."""
+  """Each pair's difference within a case, on one score and ``L``.
+
+  ``pairs`` defaults to every arm less the chain and less each vine
+  output, and the correction's pair.
+  """
   wide = group.pivot_table(
     index=["station", "issue"], columns="arm", values="value"
   )
+  arms = list(wide.columns)
+  if pairs is None:
+    pairs = _pairs(arms, (REFERENCE, *_VINES), (CORRECTION_PAIR,))
   rows: list[dict[str, object]] = []
-  for reference in (r for r in (REFERENCE, *_VINES) if r in wide.columns):
-    for arm in wide.columns:
-      if arm == reference:
-        continue
-      both = wide[[arm, reference]].dropna()
-      if both.empty:
-        continue
-      row = paired_difference(
-        both,
-        arm,
-        reference,
-        context_length=length,
-        score=score,
-        margins="own",
-      )
-      rows.append(
-        {
-          "context_length": length,
-          "score": score,
-          "primary": arm,
-          "reference": reference,
-          "n_cases": row["n_cases"],
-          "primary_minus_reference": row["mean"],
-          "low": row["low"],
-          "high": row["high"],
-          "added_after_l365": True,
-          "source": "corrected",
-        }
-      )
+  for arm, reference in pairs:
+    if arm not in wide.columns or reference not in wide.columns:
+      continue
+    both = wide[[arm, reference]].dropna()
+    if both.empty:
+      continue
+    row = paired_difference(
+      both,
+      arm,
+      reference,
+      context_length=length,
+      score=score,
+      margins=margins,
+    )
+    rows.append(
+      {
+        "context_length": length,
+        "score": score,
+        "primary": arm,
+        "reference": reference,
+        "n_cases": row["n_cases"],
+        "primary_minus_reference": row["mean"],
+        "low": row["low"],
+        "high": row["high"],
+        "added_after_l365": True,
+        "source": "corrected",
+      }
+    )
   return rows
+
+
+def _diagnostics(draw_scores: pd.DataFrame) -> dict[str, pd.DataFrame]:
+  """The same-margins table and the modeled variables' CRPS from draws."""
+  out: dict[str, pd.DataFrame] = {}
+  for name, margins, scores, pairs in (
+    ("a1_same_margins", INDEPENDENCE, SAME_MARGIN_SCORES, "same"),
+    ("a1_crps_margins", "own", MODELED_CRPS, "crps"),
+  ):
+    rows: list[dict[str, object]] = []
+    chosen = draw_scores[draw_scores["margins"] == margins]
+    for score in (c for c in scores if c in chosen.columns):
+      long = chosen.assign(score=score, value=chosen[score])[_LONG].copy()
+      long["issue"] = pd.to_datetime(long["issue"]).astype("datetime64[ns]")
+      for length, group in long.groupby("context_length"):
+        arms = sorted(set(group["arm"]))
+        wanted = (
+          _pairs(
+            arms,
+            (INDEPENDENCE,),
+            tuple((vine, REFERENCE) for vine in _VINES),
+          )
+          if pairs == "same"
+          else _pairs(arms, (REFERENCE, INDEPENDENCE))
+        )
+        found = _paired_rows(group, int(length), score, wanted, margins)
+        rows.extend({**r, "margins": margins} for r in found)
+    out[name] = pd.DataFrame(rows)
+  return out
 
 
 def summarize(
@@ -578,11 +641,16 @@ def summarize(
   -------
   dict of str to pandas.DataFrame
       ``a1_paired`` (every arm less the chain, and less each vine output,
+      and corrected less uncorrected independence, the correction's worth,
       per ``L`` and score, with its date-block interval, ``a1_paired.csv``'s
       columns), ``table_a1a`` (each arm's equal-station mean and its
       difference from the chain, ``table_a1a.csv``'s columns),
       ``a1_structures`` (per ``L``, the stations with fewer structures
-      than ``k``) and, given ``humidity``, ``a1_paired_rh_lt100``: the log
+      than ``k``), ``a1_same_margins`` (on the margins of corrected
+      independence, every arm less it and each vine output less the chain),
+      ``a1_crps_margins`` (the CRPS of T, RH and p from the draws, every arm
+      less the chain and less corrected independence) and, given
+      ``humidity``, ``a1_paired_rh_lt100``: the log
       score's rows of ``a1_paired`` again without the days whose published
       humidity is 100 %, with ``n_cases_all``, the cases before they were
       left out.
@@ -635,6 +703,7 @@ def summarize(
     "table_a1a": pd.DataFrame(levels),
     "a1_structures": cast("pd.DataFrame", short),
   }
+  out.update(_diagnostics(draw_scores))
   if humidity is not None:
     out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired)
   return out

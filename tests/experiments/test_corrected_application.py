@@ -262,7 +262,9 @@ def test_the_a1_commands_run_and_collect_end_to_end(finished: Path) -> None:
 
   A1 is fitted on a GPU cluster from these two commands alone; an arm
   missing from a cell, a cell rewritten on a rerun, or a summary that does
-  not pair every arm with the chain would only show after the run.
+  not pair every arm with the chain, the correction's two independence
+  copulas with each other, or the same-margins and modeled CRPS rows with
+  their references would only show after the run.
   """
   out = finished.parent / "corrected"
   argv = [
@@ -347,6 +349,26 @@ def test_the_a1_commands_run_and_collect_end_to_end(finished: Path) -> None:
   assert set(table["arm"]) == set(logs["arm"])
   structures = pd.read_csv(out / "a1_structures.csv")
   assert structures["short_of_k"].tolist() == [0]
+  worth = paired[
+    (paired["primary"] == "independence")
+    & (paired["reference"] == "independence-uncorrected")
+  ]
+  assert {"joint_nll", "energy", "variogram_centered"} <= set(worth["score"])
+  same = pd.read_csv(out / "a1_same_margins.csv")
+  assert set(same["margins"]) == {"independence"}
+  assert set(same[same["reference"] == "independence"]["primary"]) == (
+    sampled - {"independence"}
+  )
+  assert {("vine-onedir", "chain"), ("vine-orders", "chain")} <= set(
+    zip(same["primary"], same["reference"], strict=True)
+  )
+  crps = pd.read_csv(out / "a1_crps_margins.csv")
+  assert set(crps["score"]) == {
+    "crps_air_temperature",
+    "crps_relative_humidity",
+    "crps_surface_air_pressure",
+  }
+  assert set(crps["reference"]) == {"chain", "independence"}
   dry = pd.read_csv(out / "a1_paired_rh_lt100.csv")
   assert set(dry["score"]) == {"joint_nll"}
   assert (dry["n_cases"] <= dry["n_cases_all"]).all()
