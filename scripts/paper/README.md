@@ -1586,6 +1586,77 @@ structures (S1, S3), and by `constant_samplers_at` per station (A1, on
 Every script takes `--dry-run`, which checks the inputs and prints the
 cost projected from the stored cell's timing, and fits nothing.
 
+## Supplement outputs from the November runs (supplement A and B)
+
+Supplements A and B cite outputs of November runs that came before the
+studies above. Their scripts are committed here as they were at the commit
+that ran them: `scripts/qt_ab/` and `scripts/paper/e10/`. They import
+modules the current package no longer has (`npcc.experiments.runner`,
+`scenarios`, `config`, `vine_runner`, ...), so they run only from a checkout
+of that commit, with its environment, and from the repository root: `git
+checkout <commit>`, then the command. `make check` lints only `src`, `tests`
+and `notebooks`, and reads these scripts for prose alone. Each output is
+under `summaries/<folder>/`, copied unchanged from the run's folder, with a
+`COMMIT` naming the commit, the inputs, the date and how it was checked.
+
+### Choice of the read-out (supplement B, `app:readout-choice`)
+
+`summaries/qt_ab_probit_2026-11/` (`readout_choice.csv`,
+`report_relative_selection.txt`, `COMMIT`): the paired comparison of the
+read-outs on E1's bivariate cells, probit only, at ca4e52c, on 2026-11-10.
+`ab.py` fits each learner once per cell and sample and records every raw
+quantile row the scoring asks for; each arm of `readouts.py` (no smoothing
+`ma0`, the seven-cell average `ma2`, the weighted smoother `wh0.65`) is
+scored by replaying those rows, so arms differ only in the read-out.
+`report.py --relative-selection` applies the rule fixed before reps 0-4
+were read and prints the selection (the paragraph before the table);
+`readout_choice.py` writes `tab:readout-choice`, each arm against `ma0` on
+reps 5-9. Run at
+ca4e52c (`_common.py` refuses another checkout's package; `PYTHONPATH=src`
+if the interpreter is not this checkout's):
+
+```bash
+git checkout ca4e52c
+O=results/qt_ab_probit_2026-11
+A=('ma0|current' 'ma2|current' 'wh0.65|current')
+uv run --no-sync python scripts/qt_ab/check_readouts.py
+OMP_NUM_THREADS=1 uv run --no-sync python scripts/qt_ab/ab.py \
+  --out $O/gb --workers 4 --grids m21 --arms "${A[@]}" \
+  --estimators lightgbm-probit xgboost-probit catboost-probit
+uv run --no-sync python scripts/qt_ab/ab.py --out $O/tabpfn --device cuda \
+  --n 200 2000 --grids m21 --arms "${A[@]}" \
+  --estimators tabpfn-quantiles-v3-probit
+uv run --no-sync python scripts/qt_ab/ab.py --out $O/icl --device cuda \
+  --n 200 2000 --grids m21 --arms "${A[@]}" \
+  --estimators tabicl-probit nori-probit
+uv run --no-sync python scripts/qt_ab/report.py --out $O/gb $O/tabpfn $O/icl \
+  --baseline 'm21:ma0|current' \
+  --arms 'm21:ma2|current' 'm21:wh0.65|current' --relative-selection \
+  > $O/report_relative_selection.txt
+uv run --no-sync python scripts/qt_ab/readout_choice.py \
+  --runs $O/gb $O/tabpfn $O/icl --baseline 'm21:ma0|current' \
+  --arms 'm21:ma2|current' 'm21:wh0.65|current' --csv $O/readout_choice.csv
+```
+
+The inputs of the last two commands, `ab.py`'s 280 parquet files (9 MB),
+are not committed; they are in `text-analytics-vm2:~/npcc/results/
+qt_ab_probit_2026-11/{gb,tabpfn,icl}`, and both commands, run again on them
+at ca4e52c on 2026-12-27, wrote both files bit-identical. `check_readouts.py`
+checks that the `ma` arms are E1's read-out and `wh0.65` the library's, bit
+for bit.
+
+`summaries/qt_ab_2026-11/exact_readout_bias.csv`: the paragraph after the
+table, the bias each smoother adds on exact Clayton and Gaussian
+conditional quantiles (`iae_weighted0.65_f0.2` against `iae_s2_f0.2`, the
+seven-cell average; probit rows). CPU, seconds; it was run at cb04041 on
+2026-11-09 and again on 2026-12-27, bit-identical:
+
+```bash
+git checkout cb04041
+QT_AB_RESULTS=results/qt_ab_2026-11 \
+  uv run --no-sync python scripts/qt_ab/exact_readout_bias.py
+```
+
 ## Earlier results kept here
 
 - `summaries/qnorm_screen_2026-11-11/` (`pairs.csv`, `groups.csv`,
