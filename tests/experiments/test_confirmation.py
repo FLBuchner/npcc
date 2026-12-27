@@ -307,8 +307,9 @@ def test_the_confirmation_cell_has_the_stored_layout(confirmed: Path) -> None:
     np.load(confirmed / "run" / "cells" / "s000_L8" / "predictions.npz") as q,
   ):
     n = len(q["issue"])
-    train = np.isfinite(q["pits"]).all(1) & ~q["test"]
-    np.testing.assert_array_equal(p["pits"][:n][train], q["pits"][train])
+    copied = np.isfinite(p["pits"][:n]).all(1) & ~p["test"][:n]
+    assert copied.sum() > 50
+    np.testing.assert_array_equal(p["pits"][:n][copied], q["pits"][copied])
     history = ~p["test"] & (p["issue"] >= np.datetime64("2021-01-01"))
     assert np.isnan(p["pits"][history]).all()
   with np.load(cell / "draws.npz") as d:
