@@ -1314,6 +1314,11 @@ npcc-summary s5 --in $R/s5-6e1ffd2 --out summaries/s5 \
   --config configs/study_s5.toml --adopt vine-folds10 --adopt 20=vine-folds20
 ```
 
+**Committed:** `summaries/s5_2026-12-27/`, the command above with `--out
+summaries/s5_2026-12-27`, run read-only on Baobab (`shared-cpu`, job
+15440916) from 61299f4; its `COMMIT` names the source, the input and its
+signature, and the card and node of every cell.
+
 - **Figure S5**: `figure_s5.csv`, per backend, decomposition, d and n, the
   seconds of fitting (`fit`) and of the test evaluation (`eval`), the
   regressions fitted and the seconds per regression; `decomposition =
