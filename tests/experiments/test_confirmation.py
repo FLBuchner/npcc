@@ -6,7 +6,7 @@ import dataclasses
 import datetime as dt
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pandas as pd
@@ -14,6 +14,7 @@ import pytest
 import torch
 
 from npcc.core import registry
+from npcc.core.margin import MarginOptions
 from npcc.experiments.application import cli, confirmation, seal
 from npcc.experiments.application import corrected as app_corrected
 from npcc.experiments.application.config import load_config
@@ -35,6 +36,7 @@ from npcc.experiments.corrected import (
 )
 from npcc.experiments.study._timing import StepTimer
 from npcc.experiments.tau_figure import panel_a1_corrected
+from tests.conftest import LinearGaussianBackend
 
 from .test_application import _WeatherAR
 
@@ -414,6 +416,9 @@ def corrected_run(confirmed: Path) -> Path:
   """The stored run's corrected stage, whose training days are the list."""
   had = "ar-forecaster" in registry._REGISTRY
   _register_ar()
+  linear = "linear-gaussian" not in registry._REGISTRY
+  if linear:
+    registry.register_backend("linear-gaussian", _linear_gaussian)
   try:
     argv = [
       "run",
@@ -435,7 +440,16 @@ def corrected_run(confirmed: Path) -> Path:
   finally:
     if not had:
       registry._REGISTRY.pop("ar-forecaster", None)
+    if linear:
+      registry._REGISTRY.pop("linear-gaussian", None)
   return confirmed
+
+
+def _linear_gaussian(**kwargs: object) -> LinearGaussianBackend:
+  margin = {
+    k: v for k, v in kwargs.items() if k in MarginOptions.__annotations__
+  }
+  return LinearGaussianBackend(**cast("MarginOptions", margin))
 
 
 def test_setup_check_b_compares_training_days_and_orders(
@@ -629,11 +643,12 @@ def test_every_seventh_day_tables_read_the_strided_days(
     checks,
     3,
     boot=Bootstrap(n_boot=50),
-    every=2,
+    every=4,
   )
-  assert {"a1_paired_every2", "a1_same_margins_every2"} <= set(tables)
+  assert {"a1_paired_every4", "a1_same_margins_every4"} <= set(tables)
+  # The stored cell draws on every second day; every fourth keeps half.
   full = tables["a1_paired"]
-  half = tables["a1_paired_every2"]
+  half = tables["a1_paired_every4"]
   row = ("energy", "vine-orders", "chain")
   n_full = full.set_index(["score", "primary", "reference"]).loc[row, "n_cases"]
   n_half = half.set_index(["score", "primary", "reference"]).loc[row, "n_cases"]
