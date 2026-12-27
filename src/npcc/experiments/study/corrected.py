@@ -769,6 +769,8 @@ def run(args: argparse.Namespace) -> int:
   ]
   if args.limit is not None:
     cells = cells[: args.limit]
+  if args.dry_run:
+    return _plan(cells, args)
   device = torch.device(args.device)
   settings = CorrectedSettings(
     controls=tabular_controls(args.s1_config, args.copula_backend, device),
@@ -822,6 +824,32 @@ def run(args: argparse.Namespace) -> int:
       record["device_name"],
     )
   return 0
+
+
+def _plan(cells: Sequence[Cell], args: argparse.Namespace) -> int:
+  """Print what ``run`` would fit, and refuse a cell without its inputs."""
+  out = cast("Path", args.out)
+  missing = [
+    c.key
+    for c in cells
+    if not (args.stored / "cells" / c.key / COPULA_DATA).exists()
+    or (
+      args.points is not None
+      and not any(
+        (args.points / "cells" / c.key / f"points.{fmt}").exists()
+        for fmt in ("csv", "parquet")
+      )
+    )
+  ]
+  done = [c.key for c in cells if (out / "cells" / c.key / "DONE").exists()]
+  print(
+    f"plan: d = {args.d}, {len(cells)} cells, {len(done)} already done, "
+    f"{len(missing)} without inputs; out {out} "
+    f"({'exists' if out.exists() else 'new'})"
+  )
+  for key in missing:
+    print(f"missing inputs: {key}")
+  return 1 if missing else 0
 
 
 #: The independence copula on the margins' own PITs, beside a correction.
@@ -1073,6 +1101,9 @@ def main(argv: Sequence[str] | None = None) -> int:
   )
   p.add_argument("--device", default="cuda")
   p.add_argument("--limit", type=int)
+  p.add_argument(
+    "--dry-run", action="store_true", help="print the plan, fit nothing"
+  )
   p.add_argument("--format", default="csv", choices=["csv", "parquet"])
   p.add_argument("--out", type=Path, required=True)
   t = sub.add_parser("table", help="write the S3 tables of the done cells")

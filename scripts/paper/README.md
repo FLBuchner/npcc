@@ -904,6 +904,10 @@ copula estimator on the same corrected margins.
     - the pilot's cell rerun from 4705097 on an A100-40 (job 15442172, into
       `$R/corrected-pilot-d3-a100-20261227`): the correction, the chain,
       the constant vine and the constant Gaussian agree to 1e-15.
+- **Plan.** `SHA=<sha> S3_OUT=... A1_OUT=... bash scripts/paper/corrected/plan.sh`
+  runs on the login node. It prints both job scripts' resources and each
+  command's `--dry-run` list of cells, and checks the inputs by file name.
+  It fits nothing and writes nothing.
 - **S3.** One task per d, learner and L, reps 3-12:
   ```bash
   sbatch --export=ALL,SHA=<sha>,OUT=$R/s3-corrected-<date> scripts/paper/corrected/s3.sbatch

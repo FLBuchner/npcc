@@ -698,6 +698,8 @@ def run(args: argparse.Namespace) -> int:
   if args.shard is not None:
     index, count = (int(v) for v in args.shard.split("/"))
     cells = [c for i, c in enumerate(cells) if i % count == index]
+  if args.dry_run:
+    return _plan(cells, run_dir, out)
   arms = [CHAIN, VINE_ARM, CONSTANT_VINE, CONSTANT_GAUSSIAN]
   if args.noz:
     arms.insert(1, NOZ_CHAIN)
@@ -772,6 +774,30 @@ def run(args: argparse.Namespace) -> int:
       result.checks["device_name"],
     )
   return 0
+
+
+def _plan(cells: Sequence[Cell], run_dir: Path, out: Path) -> int:
+  """Print what ``run`` would fit, from file names alone.
+
+  A cell needs its run's ``DONE`` and the two arrays it reads; no array is
+  opened.
+  """
+  needed = ("DONE", "predictions.npz", "draws.npz")
+  missing = [
+    c.key
+    for c in cells
+    if not all((run_dir / "cells" / c.key / name).exists() for name in needed)
+  ]
+  done = [c.key for c in cells if (out / "cells" / c.key / "DONE").exists()]
+  lengths = sorted({c.context_length for c in cells})
+  print(
+    f"plan: {len(cells)} cells (L = {lengths}), {len(done)} already done, "
+    f"{len(missing)} without inputs; out {out} "
+    f"({'exists' if out.exists() else 'new'})"
+  )
+  for key in missing:
+    print(f"missing inputs: {key}")
+  return 1 if missing else 0
 
 
 def collect(args: argparse.Namespace) -> int:
@@ -856,6 +882,9 @@ def main(argv: Sequence[str] | None = None) -> int:
   p.add_argument("--stations", type=int, nargs="+")
   p.add_argument("--context-lengths", type=int, nargs="+")
   p.add_argument("--shard")
+  p.add_argument(
+    "--dry-run", action="store_true", help="print the plan, fit nothing"
+  )
   p.add_argument("--device", default="cuda")
   p.add_argument("--format", default="csv", choices=["csv", "parquet"])
   p.add_argument("--out", type=Path, required=True)
