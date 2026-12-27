@@ -941,6 +941,11 @@ copula estimator on the same corrected margins.
   python -m npcc.experiments.application.corrected collect \
     --config $R/a1-prepared/application_a1.toml --out $R/a1-corrected-<date>
   ```
+  - **Interpreter.** A1 reads TimesFM's knot levels, so its job needs the
+    timesfm package, which S3's does not. `a1.sbatch` runs a copy of S3's
+    venv with `timesfm==3.0.2` added and nothing else changed. Each shard
+    builds TabPFN-3 and TimesFM on the CPU before its first cell, so a
+    missing package stops it in seconds.
   - **Log score**, per test day: the stored margins, then the correction,
     then the copula at `V`.
   - **Draws.** They are made on the run's scored days from its common
