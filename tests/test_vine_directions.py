@@ -10,10 +10,12 @@ directions of every pair disagree.
 
 from __future__ import annotations
 
+import itertools
 import math
 from typing import cast
 
 import pytest
+import pyvinecopulib as pv
 import torch
 from pyvinecopulib import RVineStructure
 
@@ -196,3 +198,149 @@ def test_peeling_directions_follow_the_removal_order(
     )
   with pytest.raises(ValueError, match="permutation"):
     vine.peeling_directions([1, 2, 3])
+
+
+def brute_force_mixture(
+  vine: RosenblattVinecop, u: torch.Tensor, x: torch.Tensor | None = None
+) -> tuple[torch.Tensor, int]:
+  """The mean density over every valid removal order, and how many there are.
+
+  Every permutation of the variables is tried as a removal order; the ones
+  :meth:`~npcc.RosenblattVinecop.peeling_directions` accepts are the valid
+  ones, and each contributes its product of directions with equal weight.
+  """
+  _, v_given_u, u_given_v = vine.logpdf_by_direction(u, x=x)
+  logs = []
+  for removal in itertools.permutations(int(v) for v in vine.order):
+    try:
+      chosen = vine.peeling_directions(removal)
+    except ValueError:
+      continue
+    logs.append(torch.where(chosen[:, None], u_given_v, v_given_u).sum(dim=0))
+  stacked = torch.stack(logs)
+  return torch.logsumexp(stacked, dim=0) - math.log(len(logs)), len(logs)
+
+
+@pytest.mark.parametrize(
+  ("d", "structure"),
+  [
+    (3, "dvine"),
+    (4, "cvine"),
+    (4, "dvine"),
+    (5, "selected"),
+  ],
+)
+def test_order_mixture_is_the_mean_over_every_removal_order(
+  d: int, structure: str, register_skewed_shift_backend: None
+) -> None:
+  """The recursion must be the plain mean over all ``2^(d-1)`` orders.
+
+  It shares the removed variable's directions between the orders through a
+  sub-vine at a time. Pairing a variable with the wrong parent, multiplying
+  an edge's density into both branches, or weighting a branch by its
+  number of edges rather than by one half would give another density, and
+  the skewed backend's disagreeing directions make every such slip show.
+  """
+  u = gaussian_copula_sample(300, d, 0.5, seed=10 + d)
+  order = list(range(1, d + 1))
+  match structure:
+    case "dvine":
+      drawn = RVineStructure.from_order(order)
+    case "cvine":
+      drawn = pv.CVineStructure(order)
+    case _:
+      drawn = select_structure(u)
+  vine = fit(u, drawn, backend="skewed-shift")
+  points = gaussian_copula_sample(64, d, 0.2, seed=20 + d)
+  expected, n_orders = brute_force_mixture(vine, points)
+  assert n_orders == 2 ** (d - 1)
+  mixture = vine.order_mixture_logpdf(points)
+  assert mixture.dtype == torch.float64
+  assert mixture.shape == (64,)
+  torch.testing.assert_close(mixture, expected, atol=1e-10, rtol=1e-10)
+  # It is neither the averaged vine nor the sampler's direction.
+  averaged, _, u_given_v = vine.logpdf_by_direction(points)
+  assert (mixture - averaged).abs().max() > 1e-3
+  assert (mixture - u_given_v.sum(dim=0)).abs().max() > 1e-3
+
+
+def test_order_mixture_reads_the_covariates_at_d5(
+  vine5: tuple[RosenblattVinecop, torch.Tensor],
+) -> None:
+  """With covariates, the mixture must still be the mean over the orders.
+
+  The directions it combines are each pair's conditional densities given
+  the covariates; a mixture that evaluated the pairs without ``x`` would be
+  a density of another model and differ from the brute force.
+  """
+  vine, _ = vine5
+  points = gaussian_copula_sample(48, 5, 0.3, seed=30)
+  generator = torch.Generator().manual_seed(31)
+  x = torch.rand(48, 1, generator=generator, dtype=torch.float64)
+  expected, n_orders = brute_force_mixture(vine, points, x)
+  assert n_orders == 16
+  mixture = vine.order_mixture_logpdf(points, x=x)
+  torch.testing.assert_close(mixture, expected, atol=1e-10, rtol=1e-10)
+  assert (mixture - vine.order_mixture_logpdf(points)).abs().max() > 1e-3
+
+
+def test_order_mixture_has_mass_one_at_d3(vine3: RosenblattVinecop) -> None:
+  """The mixture must integrate to one where the average does not.
+
+  Its point is a normalized density reading both regressions of every pair.
+  A mixture whose weights did not sum to one, or that took one order's
+  directions on a sub-vine of another, would not integrate to one.
+  """
+  vine = vine3
+  m, limit = 40, 6.0
+  step = 2.0 * limit / m
+  axis = -limit + step * (torch.arange(m, dtype=torch.float64) + 0.5)
+  z = torch.cartesian_prod(*([axis] * 3))
+  log_weight = (
+    -0.5 * (z * z).sum(dim=1) - 1.5 * math.log(2.0 * math.pi) + 3 * math.log(step)
+  )
+  mixture = vine.order_mixture_logpdf(torch.special.ndtr(z))
+  assert torch.exp(mixture + log_weight).sum().item() == pytest.approx(
+    1.0, abs=1e-3
+  )
+  averaged, _, _ = grid_mass(vine)
+  assert abs(averaged - 1.0) > 0.05
+
+
+def test_order_mixture_is_the_averaged_pair_at_d2(
+  register_skewed_shift_backend: None,
+) -> None:
+  """With one pair, the two orders' mean must be the pair's averaged density.
+
+  The orders of two variables are the pair's two directions, so the
+  mixture is what :meth:`~npcc.RosenblattVinecop.logpdf` returns. Any other
+  value would mean the recursion's base case or its one-half weight is off.
+  """
+  u = gaussian_copula_sample(300, 2, 0.6, seed=40)
+  vine = fit(u, RVineStructure.from_order([1, 2]), backend="skewed-shift")
+  points = gaussian_copula_sample(128, 2, 0.3, seed=41)
+  _, v_given_u, u_given_v = vine.logpdf_by_direction(points)
+  assert (v_given_u - u_given_v).abs().max() > 0.1
+  torch.testing.assert_close(
+    vine.order_mixture_logpdf(points), vine.logpdf(points)
+  )
+
+
+def test_order_mixture_refuses_a_truncated_vine_and_misshaped_directions(
+  vine5: tuple[RosenblattVinecop, torch.Tensor],
+) -> None:
+  """A truncated vine, or directions of another vine, must be refused.
+
+  A truncated vine has more removal orders than the recursion counts, and
+  directions with a row per edge of some other vine would be mixed along
+  the wrong sub-vines; either would return a density that is not the mean
+  over the orders, with no sign of it.
+  """
+  vine, _ = vine5
+  directions = torch.zeros(10, 3, dtype=torch.float64)
+  with pytest.raises(ValueError, match="one row per edge"):
+    vine.mix_orders(directions[:9], directions[:9])
+  u = gaussian_copula_sample(400, 4, 0.5, seed=50)
+  truncated = fit(u, RVineStructure.from_order([1, 2, 3, 4], trunc_lvl=2))
+  with pytest.raises(ValueError, match="untruncated"):
+    truncated.order_mixture_logpdf(u[:8])
