@@ -1,0 +1,8 @@
+790c04a98ddd31d862c1618415efb8410e60fbd2
+S3 on corrected PITs, the opening tables: python -m npcc.experiments.study.corrected table
+from the git archive /srv/beegfs/scratch/users/v/vattert/npcc-runs/corrected-src-790c04a98ddd31d862c1618415efb8410e60fbd2 (#168's corrected-pits a76e4fd merged into #170's truth-covariates),
+--paper-vine orders and onedir (folders orders/ and onedir/), d3/ and d5/ each, with
+--times summaries/s3_2026-12-24/a1_backend.csv (the learner rule's times, the first version's) and
+--truth $R/truth-covariates-20261227-checked/<d>/truth_covariates.csv.
+Each <vine>/<d>/cells is a symlink to /srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-corrected-20261227/<d>/cells (120 cells, job 15442330, source 088add9).
+The script is tables.sh.

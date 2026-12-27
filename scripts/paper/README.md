@@ -856,10 +856,17 @@ training day, on S3's stored PITs. It fits no margin and no forecaster.
   per cell. The d = 3 table is recomputed into a new folder with
   `--table-out`, beside the first one.
 
-## S3 and A1 on corrected PITs (prepared, not run)
+## S3 and A1 on corrected PITs
 
-If pilot 1's version (d) is adopted, S3 and A1 are refitted with every
+Pilot 1's version (d) was adopted, so S3 and A1 are refitted with every
 copula estimator on the same corrected margins.
+
+- **S3's tables.** `summaries/s3_corrected_2026-12-27/` holds `orders/`
+  (`--paper-vine orders`, the adopted vine) for the main text and `onedir/`
+  (`--paper-vine onedir`) for the supplement. Each has `d3/` and `d5/`, from
+  the 120 cells of job 15442330. `tables.sh` is the script that wrote them,
+  and `COMMIT` gives the source, jobs, cards, conventions and every file's
+  md5.
 
 - **The correction.** TabPFN-3's recalibrated independence copula
   (`tabpfn-quantiles`, S1's controls) corrects the stored PITs given Z, out
