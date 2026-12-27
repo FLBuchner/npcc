@@ -10,6 +10,7 @@ the covariates and fit nonparametric (TLL) pair copulas to score edges.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from copy import copy
 from typing import TYPE_CHECKING, ClassVar, NamedTuple, Self, cast
@@ -833,6 +834,127 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     # Refuses an order that is not valid, which the rule above never makes.
     self.peeling_directions(removal)
     return removal
+
+  def mix_orders(
+    self, v_given_u: torch.Tensor, u_given_v: torch.Tensor
+  ) -> torch.Tensor:
+    """The log density of the equal-weight mixture over every removal order.
+
+    An untruncated vine on ``d`` variables has ``2 ** (d - 1)`` valid
+    removal orders (:meth:`peeling_directions`): at each step either
+    conditioned variable of the remaining vine's last edge can go. Each
+    order's product of directions is normalized, so their mean is too, and
+    it reads both directions of every pair without fitting anything.
+
+    **Recursion.** Edge ``e`` with conditioned variables ``a`` and ``b`` and
+    constraint set ``S`` heads the sub-vine on ``S``; removing ``a`` first
+    takes away the sub-vine's edges ``a`` is conditioned in, each giving
+    the density of ``a`` given its partner, and leaves the sub-vine on
+    ``S - {a}``, which a parent edge of ``e`` heads. Half the orders of
+    ``S`` start with ``a``, so the mixture over them is
+
+    ``f_S = (g_a f_{S - {a}} + g_b f_{S - {b}}) / 2``,
+
+    with ``g_a`` that product and ``f`` of one variable equal to one. It is
+    computed tree by tree in log space, and the last edge's is the
+    mixture over the whole vine. A first tree's edge gives its pair's
+    averaged density.
+
+    Parameters
+    ----------
+    v_given_u : torch.Tensor, shape (n_edges, ...)
+        Each edge's ``log f(second | first)``, the edges ordered as in
+        :meth:`logpdf_by_direction`, which returns it.
+    u_given_v : torch.Tensor, shape (n_edges, ...)
+        Each edge's ``log f(first | second)``, of ``v_given_u``'s shape.
+
+    Returns
+    -------
+    torch.Tensor, shape (...)
+        The mixture's log density at every point, on the inputs' device and
+        in their dtype; ``nan`` wherever an edge's density is.
+
+    Raises
+    ------
+    ValueError
+        If the vine is truncated, whose removal orders are not those of the
+        recursion, or the directions do not hold one row per edge.
+    """
+    if self.trunc_lvl != self.d - 1:
+      raise ValueError(
+        f"mix_orders must be given an untruncated vine; got trunc_lvl "
+        f"{self.trunc_lvl} on {self.d} variables."
+      )
+    edges = self._edges()
+    if (
+      v_given_u.shape != u_given_v.shape
+      or v_given_u.dim() < 1
+      or v_given_u.shape[0] != len(edges)
+    ):
+      raise ValueError(
+        f"mix_orders must be given two directions of shape ({len(edges)}, "
+        f"...), one row per edge; got {tuple(v_given_u.shape)} and "
+        f"{tuple(u_given_v.shape)}"
+      )
+    constraint = [edge.given | {edge.first, edge.second} for edge in edges]
+    log_half = math.log(0.5)
+    mixed: dict[frozenset[int], torch.Tensor] = {}
+    # `_edges` runs tree by tree, so both parents of an edge come before it.
+    for i, edge in enumerate(edges):
+      inside = [j for j in range(i + 1) if constraint[j] <= constraint[i]]
+      terms = []
+      for removed in (edge.first, edge.second):
+        removed_with = [
+          u_given_v[j] if edges[j].first == removed else v_given_u[j]
+          for j in inside
+          if removed in (edges[j].first, edges[j].second)
+        ]
+        rest = constraint[i] - {removed}
+        log_term = torch.stack(removed_with).sum(dim=0)
+        if len(rest) > 1:
+          log_term = log_term + mixed[rest]
+        terms.append(log_term)
+      mixed[constraint[i]] = torch.logaddexp(terms[0], terms[1]) + log_half
+    return mixed[constraint[-1]]
+
+  def order_mixture_logpdf(
+    self,
+    u: torch.Tensor,
+    /,
+    *,
+    x: torch.Tensor | None = None,
+  ) -> torch.Tensor:
+    """The log density of the equal-weight mixture over the drawing orders.
+
+    :meth:`mix_orders` of one :meth:`logpdf_by_direction` evaluation: the
+    mean, over the ``2 ** (d - 1)`` orders the variables can be drawn in,
+    of the density taking one direction per edge along that order. Unlike
+    :meth:`logpdf`'s average of the two directions, it integrates to one;
+    unlike the sampler's direction alone, it reads both regressions of
+    every pair. At ``d = 2`` the two coincide with :meth:`logpdf`.
+
+    Parameters
+    ----------
+    u : torch.Tensor, shape (n, d)
+        Pseudo-observations.
+    x : torch.Tensor, shape (n, p), or None, optional
+        External covariates.
+
+    Returns
+    -------
+    torch.Tensor, shape (n,)
+        The mixture's log density at each point, on the vine's device and in
+        its dtype.
+
+    Raises
+    ------
+    RuntimeError
+        If the vine has not been fitted.
+    ValueError
+        If the vine is truncated.
+    """
+    _, v_given_u, u_given_v = self.logpdf_by_direction(u, x=x)
+    return self.mix_orders(v_given_u, u_given_v)
 
   def get_pair_copula(
     self,

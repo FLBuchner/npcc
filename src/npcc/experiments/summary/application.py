@@ -19,6 +19,9 @@ The vine arms' log scores may come from the one-direction pass instead
 (:func:`a1_with_onedir`): the normalized density of the vine's draws takes
 the names ``vine-mixture`` and ``vine``, and the averaged vine's scores are
 kept as ``vine-mixture-averaged`` and ``vine-averaged``, for the supplement.
+Where the paper's vine is the order mixture (``paper_vine = "orders"``),
+the pass's ``vine-mixture-orders`` and ``vine-orders`` take those names
+instead, and its one-direction arms keep their own.
 """
 
 from __future__ import annotations
@@ -35,9 +38,21 @@ import numpy as np
 import pandas as pd
 
 from npcc.experiments._study import read_table
-from npcc.experiments.application.scores import CENTERED, date_block_interval
+from npcc.experiments.application.scores import (
+  CASE,
+  CENTERED,
+  date_block_interval,
+  paired_difference,
+  unsaturated_pairs,
+)
 from npcc.experiments.summary.collect import Collected
-from npcc.experiments.summary.simulation import describe
+from npcc.experiments.summary.simulation import (
+  NOT_HELD,
+  PAPER_VINE,
+  PAPER_VINES,
+  describe,
+  paper_suffix,
+)
 
 __all__ = [
   "A1_DRAWN_ARMS",
@@ -59,6 +74,7 @@ __all__ = [
   "check_same_pits",
   "onedir_as_vine",
   "stored_pits_digest",
+  "vine_arms",
 ]
 
 #: The row tables an application cell may hold.
@@ -79,6 +95,30 @@ ONEDIR_ARMS: dict[str, str] = {
 }
 #: The suffix the averaged vine arms take beside the one-direction arms.
 AVERAGED = "-averaged"
+
+
+def vine_arms(paper_vine: str = PAPER_VINE) -> dict[str, str]:
+  """The pass's arms read as the vine, each by the name it takes.
+
+  Parameters
+  ----------
+  paper_vine : str, default=PAPER_VINE
+      The paper's vine, one of
+      :data:`~npcc.experiments.summary.simulation.PAPER_VINES`.
+
+  Returns
+  -------
+  dict of str to str
+      :data:`ONEDIR_ARMS` for the one-direction vine; for the order
+      mixture, ``vine-mixture-orders`` and ``vine-orders`` the same way.
+  """
+  suffix = paper_suffix(paper_vine)
+  return {
+    arm.removesuffix("-onedir") + suffix: vine
+    for arm, vine in ONEDIR_ARMS.items()
+  }
+
+
 #: The scores of Table A1-a besides the log score, where a cell has them.
 DRAW_SCORES: tuple[str, ...] = (
   "energy",
@@ -108,30 +148,37 @@ def _long(frame: pd.DataFrame, scores: Sequence[str]) -> pd.DataFrame:
   return cast("pd.DataFrame", long)
 
 
-def onedir_as_vine(logs: pd.DataFrame, onedir: pd.DataFrame) -> pd.DataFrame:
-  """Log scores whose vine arms are the one-direction vines.
+def onedir_as_vine(
+  logs: pd.DataFrame, onedir: pd.DataFrame, paper_vine: str = PAPER_VINE
+) -> pd.DataFrame:
+  """Log scores whose vine arms are the paper's vines.
 
-  The one-direction arms take the names of the averaged arms they pair with
-  (:data:`ONEDIR_ARMS`), so every table that pairs with the vine mixture
-  reads the normalized density, the density of the draws ``draw_scores``
-  scores; the averaged arms are kept under :data:`AVERAGED` names.
+  The paper's vine arms (:func:`vine_arms`, the one-direction ones unless
+  ``paper_vine`` names the order mixture) take the names of the averaged
+  arms they pair with, so every table that pairs with the vine mixture
+  reads the normalized density; the averaged arms are kept under
+  :data:`AVERAGED` names, and any other arm of the pass under its own.
 
   Parameters
   ----------
   logs : pandas.DataFrame
       The run's log scores, one row per case and arm.
   onedir : pandas.DataFrame
-      The one-direction pass's log scores of the same cells.
+      The pass's log scores of the same cells.
+  paper_vine : str, default=PAPER_VINE
+      The paper's vine, one of
+      :data:`~npcc.experiments.summary.simulation.PAPER_VINES`.
 
   Returns
   -------
   pandas.DataFrame
-      ``logs`` with its vine arms renamed, and ``onedir``'s rows under the
-      vine arms' names, its issues of ``logs``' type.
+      ``logs`` with its vine arms renamed, and ``onedir``'s rows, the
+      paper's vine's under the vine arms' names, its issues of ``logs``'
+      type.
   """
   averaged = {arm: arm + AVERAGED for arm in ONEDIR_ARMS.values()}
   mine = onedir.assign(
-    arm=onedir["arm"].map(ONEDIR_ARMS),
+    arm=onedir["arm"].replace(vine_arms(paper_vine)),
     # A CSV table reads its issues back as text, a parquet one as dates;
     # both tables were written from the same dates, so their texts agree.
     issue=onedir["issue"].astype(logs["issue"].dtype),
@@ -219,8 +266,10 @@ def check_same_pits(run_cell: Path, onedir_cell: Path) -> None:
     )
 
 
-def a1_with_onedir(collected: Collected, onedir_dir: Path) -> Collected:
-  """The application's cells, their vine log scores the one-direction ones.
+def a1_with_onedir(
+  collected: Collected, onedir_dir: Path, paper_vine: str = PAPER_VINE
+) -> Collected:
+  """The application's cells, their vine log scores the paper's vines.
 
   Parameters
   ----------
@@ -228,6 +277,10 @@ def a1_with_onedir(collected: Collected, onedir_dir: Path) -> Collected:
       The application's cells, read with :data:`A1_TABLES`.
   onedir_dir : pathlib.Path
       The one-direction pass's output folder for the same run.
+  paper_vine : str, default=PAPER_VINE
+      The paper's vine, one of
+      :data:`~npcc.experiments.summary.simulation.PAPER_VINES`, whose arms
+      the pass must hold (:func:`vine_arms`).
 
   Returns
   -------
@@ -241,8 +294,9 @@ def a1_with_onedir(collected: Collected, onedir_dir: Path) -> Collected:
       If ``onedir_dir``'s manifest does not hold the signature of every
       input directory's run, a cell read at :data:`A1_MAIN_LENGTH` is
       not done there, or a cell done there read other PITs than the run's
-      (:func:`check_same_pits`); a cell at another ``L`` may lack its
-      one-direction scores, and its vine arms then have no log score.
+      (:func:`check_same_pits`), or no cell done there holds the paper's
+      vine; a cell at another ``L`` may lack its one-direction scores, and
+      its vine arms then have no log score.
   """
   path = onedir_dir / "manifest.json"
   signature = (
@@ -288,16 +342,34 @@ def a1_with_onedir(collected: Collected, onedir_dir: Path) -> Collected:
     if frames
     else pd.DataFrame(columns=logs.columns)
   )
+  wanted = vine_arms(paper_vine)
+  if not onedir.empty and not onedir["arm"].isin(list(wanted)).any():
+    raise ValueError(
+      f"the pass folder {onedir_dir} must hold the paper's vine's log "
+      f"scores, {sorted(wanted)}; got the arms "
+      f"{sorted(set(onedir['arm'].astype(str)))}. Pass the folder of a "
+      "pass that writes them, or name the vine it holds with --paper-vine."
+    )
   return replace(
     collected,
-    tables={**collected.tables, "log_scores": onedir_as_vine(logs, onedir)},
+    tables={
+      **collected.tables,
+      "log_scores": onedir_as_vine(logs, onedir, paper_vine),
+    },
   )
 
 
 def a1_tables(
-  collected: Collected, *, summaries: bool = True
+  collected: Collected,
+  *,
+  summaries: bool = True,
+  paper_vine: str = PAPER_VINE,
 ) -> dict[str, pd.DataFrame]:
   """Table A1-a, Figure A1-b and the supplement's margin diagnostics.
+
+  ``vine-mixture`` and ``vine`` below are the paper's vines: the
+  one-direction vines unless ``paper_vine`` names the order mixture, read
+  through :func:`a1_with_onedir` with the same ``paper_vine``.
 
   Parameters
   ----------
@@ -307,6 +379,9 @@ def a1_tables(
       Pass through the ``summary_*`` tables of the input directories, their
       averaged vine log scores relabeled where they read the averaged vine
       as the vine (:func:`_application_summaries`).
+  paper_vine : str, default=PAPER_VINE
+      The paper's vine, one of
+      :data:`~npcc.experiments.summary.simulation.PAPER_VINES`.
 
   Returns
   -------
@@ -345,7 +420,12 @@ def a1_tables(
       application wrote in an input directory, with its ``source``: the
       paired differences' intervals among them; a constant copulas'
       table, whose vine log score is always the averaged vine's, has its
-      vine arms renamed as :func:`_averaged_labels` renames them.
+      vine arms renamed as :func:`_averaged_labels` renames them. Read
+      through the one-direction pass, ``a1_added_after_l365_constant_paired``
+      and ``a1_added_after_l365_logscore_rh_lt100`` gain the constant
+      copulas' log score less the one-direction vine mixture, the latter
+      less the chain mixture as well, after their own rows
+      (:func:`_constant_onedir`).
       ``table_a1a_rh_lt100``, where the application listed its saturated
       test days (``summary_added_after_l365_saturated_days``): the log
       score's rows of the supplement's layout at every ``L``, every arm
@@ -357,7 +437,9 @@ def a1_tables(
       ``L`` and variable, the mean CRPS and log score over stations, and the
       counts of the margins' test transforms in ten equal bins.
       ``a1_violations``: the share of draws breaking each physical check,
-      per ``L`` and arm. An application table whose name one of these
+      per ``L`` and arm. ``table_a1_vines``: the log score of the averaged
+      vine mixture, both vine densities and the chain mixture side by side
+      (:func:`_vines`). An application table whose name one of these
       takes comes through with ``_application`` appended:
       ``a1_margins_application``, the application's ``summary_margins``,
       with the PITs' mean and uniformity in place of the bins.
@@ -380,7 +462,7 @@ def a1_tables(
     # Read without the one-direction pass, the cells' vine log scores are
     # the averaged densities: they take their own names, never the vine's.
     logs = logs.assign(arm=logs["arm"].replace(_AVERAGED_NAMES))
-  passed = _application_summaries(collected) if summaries else {}
+  passed = _application_summaries(collected, paper_vine) if summaries else {}
   added = _added_station_scores(passed, _ADDED_STATION_SCORES)
   constant = _added_station_scores(passed, _CONSTANT_STATION_SCORES)
   parts = [
@@ -395,6 +477,7 @@ def a1_tables(
     return {}
   out: dict[str, pd.DataFrame] = {}
   daily = _daily(logs, draws, collected)
+  passed.update(_constant_onedir(passed, daily))
   table = _compared(station, daily)
   saturated = passed.get(_SATURATED_DAYS)
   if saturated is not None:
@@ -410,6 +493,8 @@ def a1_tables(
     )
   )
   out["table_a1a"], out["table_a1a_supplement"] = _route_a1a(table)
+  if onedir:
+    out["table_a1_vines"] = _vines(table, paper_vine)
   nll = station[station["score"] == "joint_nll"]
   wide = nll.pivot_table(
     index=["station", "context_length"], columns="arm", values="value"
@@ -543,6 +628,116 @@ def _unsaturated(daily: pd.DataFrame, saturated: pd.DataFrame) -> pd.DataFrame:
   )
   table.insert(0, "added_after_l365", True)
   return table.sort_values(["context_length", "arm"]).reset_index(drop=True)
+
+
+#: The constant copulas' paired table, as it comes through
+#: :func:`_application_summaries`.
+_CONSTANT_PAIRED = "a1_added_after_l365_constant_paired"
+#: The application's log score without the saturated test days, as it
+#: comes through :func:`_application_summaries`.
+_LOGSCORE_UNSATURATED = "a1_added_after_l365_logscore_rh_lt100"
+#: The constant copulas' arms, as ``npcc-application constant`` names them.
+_CONSTANT_ARMS: tuple[str, ...] = (
+  "constant-vine",
+  "constant-gaussian",
+  "constant-tll-vine",
+)
+
+
+def _constant_onedir(
+  passed: dict[str, pd.DataFrame], daily: pd.DataFrame
+) -> dict[str, pd.DataFrame]:
+  """The constant copulas less the one-direction vine, in their tables.
+
+  The constant stage pairs the constant copulas with the vine mixture the
+  cells stored, the averaged one, and the application's table without the
+  saturated days holds the run's arms alone, so neither sets them against
+  the one-direction vine mixture, the paper's vine. Where the per-issue
+  log scores hold it (:data:`PRIMARY`, read through :func:`a1_with_onedir`)
+  and a constant copula's, each constant copula less it is appended to
+  :data:`_CONSTANT_PAIRED`
+  (:func:`~npcc.experiments.application.scores.paired_difference`, own
+  margins); and, on the days not listed as saturated, each constant copula
+  less it and less the chain mixture to :data:`_LOGSCORE_UNSATURATED`
+  (:func:`~npcc.experiments.application.scores.unsaturated_pairs`, its
+  ``mirrors`` naming the constant copulas' table). Both pair within a case,
+  with the date-block interval at its defaults. The rows a table already
+  holds stay as they are, the new ones after them with its ``source``. A
+  table not passed through is not written.
+  """
+  logs = daily[daily["score"] == A1_LOG_SCORE]
+  out: dict[str, pd.DataFrame] = {}
+  paired = passed.get(_CONSTANT_PAIRED)
+  if paired is not None and not logs.empty:
+    rows: list[dict[str, object]] = []
+    for length, group in logs.groupby("context_length"):
+      wide = group.pivot(
+        index=["station", "issue"], columns="arm", values="value"
+      )
+      if PRIMARY not in wide.columns:
+        continue
+      rows.extend(
+        {
+          "added_after_l365": True,
+          **paired_difference(
+            wide,
+            arm,
+            PRIMARY,
+            context_length=int(cast("int", length)),
+            score=A1_LOG_SCORE,
+            margins="own",
+          ),
+        }
+        for arm in _CONSTANT_ARMS
+        if arm in wide.columns
+      )
+    if rows:
+      out[_CONSTANT_PAIRED] = _appended(paired, pd.DataFrame(rows))
+  unsaturated = passed.get(_LOGSCORE_UNSATURATED)
+  saturated = passed.get(_SATURATED_DAYS)
+  if unsaturated is not None and saturated is not None and not logs.empty:
+    scores = logs.drop(columns="score").rename(columns={"value": A1_LOG_SCORE})
+    wet = saturated[CASE].assign(
+      issue=pd.to_datetime(saturated["issue"]).astype("datetime64[ns]"),
+      saturated=True,
+    )
+    humidity = (
+      scores[CASE]
+      .assign(issue=pd.to_datetime(scores["issue"]).astype("datetime64[ns]"))
+      .drop_duplicates(CASE)
+      .merge(wet.drop_duplicates(CASE), on=CASE, how="left")
+    )
+    humidity["saturated"] = humidity["saturated"].notna()
+    rows_dry = unsaturated_pairs(
+      scores,
+      humidity,
+      _CONSTANT_ARMS,
+      (PRIMARY, CHAIN_MIXTURE),
+      mirrors=_CONSTANT_PAIRED.removeprefix("a1_"),
+    )
+    if not rows_dry.empty:
+      out[_LOGSCORE_UNSATURATED] = _appended(unsaturated, rows_dry)
+  return out
+
+
+def _appended(table: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
+  """``table`` as it is, then ``rows`` in its columns, with its ``source``.
+
+  Every column of ``table`` but ``source`` must be one of ``rows``, so no
+  row comes out with a blank its table would not have.
+  """
+  sources = sorted(set(table["source"].astype(str)))
+  rows = rows.assign(source=";".join(sources))
+  missing = [c for c in table.columns if c not in rows.columns]
+  if missing:
+    raise ValueError(
+      f"the rows appended to a table must hold its columns; got none for "
+      f"{missing}"
+    )
+  return cast(
+    "pd.DataFrame",
+    pd.concat([table, rows[list(table.columns)]], ignore_index=True),
+  )
 
 
 #: The chain mixture, every arm's second reference in Table A1-a.
@@ -824,26 +1019,86 @@ def _intervals(
 _AVERAGED_NAMES: dict[str, str] = {
   arm: arm + AVERAGED for arm in ONEDIR_ARMS.values()
 }
+
+
+def _vines(table: pd.DataFrame, paper_vine: str) -> pd.DataFrame:
+  """The vine mixture's versions and the chain mixture, side by side.
+
+  The log-score rows of :func:`_compared`'s table for the averaged vine
+  mixture, the paper's (``vine-mixture``), the other vine density where
+  the pass holds it, and the chain mixture, by ``L``, with their
+  differences from both references; ``vine_version`` names each, and a
+  version no cell holds has a row with ``units`` 0 and ``note`` reading
+  so.
+  """
+  vine = paper_suffix(paper_vine)[1:]
+  versions = {
+    PRIMARY + AVERAGED: "averaged",
+    PRIMARY: vine,
+    **{PRIMARY + paper_suffix(v): v for v in PAPER_VINES if v != vine},
+    CHAIN_MIXTURE: "chain",
+  }
+  rows = table[
+    (table["score"] == A1_LOG_SCORE) & table["arm"].isin(list(versions))
+  ]
+  rows = rows.assign(vine_version=rows["arm"].map(versions), note="")
+  order = {"averaged": 0, **{v: 1 + i for i, v in enumerate(PAPER_VINES)}}
+  order["chain"] = len(order)
+  blanks = [
+    {
+      "context_length": length,
+      "score": A1_LOG_SCORE,
+      "arm": arm,
+      "vine_version": version,
+      "units": 0,
+      "note": NOT_HELD,
+    }
+    for length in sorted(set(table["context_length"]))
+    for arm, version in versions.items()
+    if not ((rows["context_length"] == length) & (rows["arm"] == arm)).any()
+  ]
+  if blanks:
+    rows = pd.concat([rows, pd.DataFrame(blanks)], ignore_index=True)
+  rows = rows.assign(
+    paper=rows["vine_version"] == vine,
+    paper_vine=vine,
+    _order=rows["vine_version"].map(order),
+  ).sort_values(["context_length", "_order"])
+  return cast(
+    "pd.DataFrame", rows.drop(columns="_order").reset_index(drop=True)
+  )
+
+
 #: The columns of a summary table that name an arm being compared.
 _COMPARED: tuple[str, ...] = ("primary", "reference", "minuend", "subtrahend")
 
 
-def _one_direction(source: Path) -> bool:
-  """Whether ``source``'s summaries read the one-direction vine as the vine.
+#: How ``selection.json`` records each vine density read as the vine.
+_RECORDED: dict[str, str] = {"one-direction": "onedir", "orders": "orders"}
 
-  ``npcc-application collect --onedir`` records it in ``selection.json``;
-  a run folder's own summaries, and a collect without it, read the
-  averaged vine.
+
+def _summaries_vine(source: Path) -> str:
+  """The vine ``source``'s summaries read as the vine.
+
+  ``npcc-application collect --onedir`` records it in ``selection.json``
+  (``onedir``); a run folder's own summaries, and a collect without it,
+  read the averaged vine (``averaged``).
   """
   path = source / "selection.json"
   if not path.is_file():
-    return False
+    return "averaged"
   recorded: object = json.loads(path.read_text()).get("vine_log_score")
-  return recorded == "one-direction"
+  return _RECORDED.get(str(recorded), "averaged")
 
 
-def _averaged_labels(frame: pd.DataFrame) -> pd.DataFrame:
+def _averaged_labels(
+  frame: pd.DataFrame, names: dict[str, str] | None = None
+) -> pd.DataFrame:
   """A summary table whose averaged vine log scores take their own names.
+
+  ``names`` maps the vine arms to the names they take,
+  :data:`_AVERAGED_NAMES` by default; a summary that read the other vine
+  density than the paper's names it the same way, by its suffix.
 
   Only log-score entries move: rows of ``score = joint_nll``, or every row
   of a table without ``score`` that compares arms (the recal tables, log
@@ -851,6 +1106,7 @@ def _averaged_labels(frame: pd.DataFrame) -> pd.DataFrame:
   which goes to a row of its own under the averaged name. The draw scores
   stay the vine's, the draws following the one-direction density.
   """
+  names = _AVERAGED_NAMES if names is None else names
   out = frame.copy()
   compared = [c for c in _COMPARED if c in out.columns]
   if compared:
@@ -860,12 +1116,12 @@ def _averaged_labels(frame: pd.DataFrame) -> pd.DataFrame:
       else pd.Series(True, index=out.index)
     )
     for column in compared:
-      out.loc[rows, column] = out.loc[rows, column].replace(_AVERAGED_NAMES)
+      out.loc[rows, column] = out.loc[rows, column].replace(names)
   if {"arm", A1_LOG_SCORE} <= set(out.columns):
-    vine = out["arm"].isin(list(_AVERAGED_NAMES))
+    vine = out["arm"].isin(list(names))
     keys = [c for c in out.columns if c in ("context_length", "source")]
     moved = out.loc[vine, [*keys, A1_LOG_SCORE]].assign(
-      arm=out.loc[vine, "arm"].map(_AVERAGED_NAMES)
+      arm=out.loc[vine, "arm"].map(names)
     )
     out.loc[vine, A1_LOG_SCORE] = np.nan
     out = cast("pd.DataFrame", pd.concat([out, moved], ignore_index=True))
@@ -891,20 +1147,25 @@ def _onedir_marked(frame: pd.DataFrame) -> pd.DataFrame:
   return out
 
 
-def _application_summaries(collected: Collected) -> dict[str, pd.DataFrame]:
+def _application_summaries(
+  collected: Collected, paper_vine: str = PAPER_VINE
+) -> dict[str, pd.DataFrame]:
   """The ``summary_*`` tables of every input directory, by name.
 
   A directory whose summaries read the averaged vine as the vine
-  (:func:`_one_direction`) has its vine log scores relabeled
+  (:func:`_summaries_vine`) has its vine log scores relabeled
   (:func:`_averaged_labels`), so no table names the averaged density as
-  the vine's. In one whose summaries read the one-direction vine, those
-  log scores are marked added after the results at ``L = 365``
-  (:func:`_onedir_marked`), the constant copulas' tables aside, which
-  pair with the averaged vine.
+  the vine's; one whose summaries read the other vine density than the
+  paper's (``paper_vine``) has them relabeled by that density's suffix,
+  such as ``vine-mixture-onedir``. In one whose summaries read the paper's
+  vine, those log scores are marked added after the results at
+  ``L = 365`` (:func:`_onedir_marked`), the constant copulas' tables
+  aside, which pair with the averaged vine.
   """
+  vine = paper_suffix(paper_vine)[1:]
   found: dict[str, list[pd.DataFrame]] = {}
   for source in collected.sources["source"].unique():
-    onedir = _one_direction(Path(str(source)))
+    read = _summaries_vine(Path(str(source)))
     for path in sorted(Path(str(source)).glob("summary_*")):
       if path.suffix == ".parquet":
         frame = pd.read_parquet(path)
@@ -912,8 +1173,11 @@ def _application_summaries(collected: Collected) -> dict[str, pd.DataFrame]:
         frame = pd.read_csv(path)
       else:
         continue
-      if not onedir or path.name.startswith(_CONSTANT_SUMMARIES):
+      if read == "averaged" or path.name.startswith(_CONSTANT_SUMMARIES):
         frame = _averaged_labels(frame)
+      elif read != vine:
+        other = {arm: f"{arm}-{read}" for arm in ONEDIR_ARMS.values()}
+        frame = _averaged_labels(frame, other)
       else:
         frame = _onedir_marked(frame)
       name = "a1_" + path.stem.removeprefix("summary_")

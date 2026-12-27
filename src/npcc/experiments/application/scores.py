@@ -300,6 +300,65 @@ def date_block_interval(
   return mean, float(low), float(high)
 
 
+def paired_difference(
+  wide: pd.DataFrame,
+  minuend: str,
+  subtrahend: str,
+  *,
+  context_length: int,
+  score: str,
+  margins: str,
+) -> dict[str, object]:
+  """One arm less another, paired within a case, with its interval.
+
+  Parameters
+  ----------
+  wide : pandas.DataFrame
+      One row per case of one ``L``, indexed by ``station`` and ``issue``,
+      one column per arm, each holding ``score``.
+  minuend : str
+      The arm the difference starts from.
+  subtrahend : str
+      The arm taken from it.
+  context_length : int
+      The ``L`` of ``wide``, written in the row.
+  score : str
+      The score ``wide`` holds, written in the row.
+  margins : str
+      The margins the score was read on, written in the row.
+
+  Returns
+  -------
+  dict of str to object
+      ``context_length``, ``score``, ``margins``, ``minuend``,
+      ``subtrahend``; ``n_cases``, the rows of ``wide``, and
+      ``nonfinite``, those whose difference is not finite (the interval is
+      then ``nan``); each side's equal-station mean (``minuend_mean``,
+      ``subtrahend_mean``); and the difference's mean with its date-block
+      interval (``mean``, ``low``, ``high``; :func:`date_block_interval`
+      at its defaults).
+  """
+  stations = wide.index.get_level_values("station").to_numpy()
+  issues = wide.index.get_level_values("issue").to_numpy()
+  diff = (wide[minuend] - wide[subtrahend]).to_numpy(dtype=np.float64)
+  mean, low, high = date_block_interval(stations, issues, diff)
+  means = wide[[minuend, subtrahend]].groupby(level="station").mean().mean()
+  return {
+    "context_length": context_length,
+    "score": score,
+    "margins": margins,
+    "minuend": minuend,
+    "subtrahend": subtrahend,
+    "n_cases": len(diff),
+    "nonfinite": int((~np.isfinite(diff)).sum()),
+    "minuend_mean": float(means[minuend]),
+    "subtrahend_mean": float(means[subtrahend]),
+    "mean": mean,
+    "low": low,
+    "high": high,
+  }
+
+
 def _arms_cover_cases(scores: pd.DataFrame) -> bool:
   """Whether every case holds every arm of its context length, once."""
   per_case = scores.groupby(CASE).size()
@@ -587,6 +646,39 @@ def summarize_recal(log_scores: pd.DataFrame) -> dict[str, pd.DataFrame]:
 
 #: The table of :func:`summarize_unsaturated`.
 UNSATURATED = "summary_added_after_l365_logscore_rh_lt100"
+#: The columns of :data:`UNSATURATED` a pair fills, before ``mirrors``.
+_UNSATURATED_COLUMNS = (
+  "context_length",
+  "score",
+  "primary",
+  "reference",
+  "n_cases",
+  "primary_minus_reference",
+  "low",
+  "high",
+)
+
+
+def _unsaturated_cases(
+  log_scores: pd.DataFrame, humidity: pd.DataFrame
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+  """``log_scores`` keyed by date, then without its saturated test days."""
+  keyed = log_scores.assign(
+    issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]")
+  )
+  days = humidity[[*CASE, "saturated"]].assign(
+    issue=pd.to_datetime(humidity["issue"]).astype("datetime64[ns]")
+  )
+  merged = keyed.merge(days, on=CASE, how="left", validate="many_to_one")
+  unread = merged["saturated"].isna()
+  if unread.any():
+    first = merged.loc[unread, CASE].iloc[0].to_dict()
+    raise ValueError(
+      f"humidity must hold every test issue of log_scores; got "
+      f"{int(unread.sum())} rows without one, such as {first}"
+    )
+  kept = cast("pd.DataFrame", merged[~merged["saturated"].astype(bool)])
+  return keyed, kept.drop(columns="saturated")
 
 
 def summarize_unsaturated(
@@ -636,35 +728,11 @@ def summarize_unsaturated(
   """
   if log_scores.empty:
     return {UNSATURATED: pd.DataFrame()}
-  keyed = log_scores.assign(
-    issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]")
-  )
-  days = humidity[[*CASE, "saturated"]].assign(
-    issue=pd.to_datetime(humidity["issue"]).astype("datetime64[ns]")
-  )
-  merged = keyed.merge(days, on=CASE, how="left", validate="many_to_one")
-  unread = merged["saturated"].isna()
-  if unread.any():
-    first = merged.loc[unread, CASE].iloc[0].to_dict()
-    raise ValueError(
-      f"humidity must hold every test issue of log_scores; got "
-      f"{int(unread.sum())} rows without one, such as {first}"
-    )
-  kept = cast("pd.DataFrame", merged[~merged["saturated"].astype(bool)])
-  kept = kept.drop(columns="saturated")
+  keyed, kept = _unsaturated_cases(log_scores, humidity)
   pairs = _paired(kept, ("joint_nll",), primary)
   pairs += _paired(kept, ("joint_nll",), CHAIN, (INDEPENDENCE,))
   pairs += _paired(kept, ("joint_nll",), CHAIN, (CHAIN_MEMBER,))
-  columns = [
-    "context_length",
-    "score",
-    "primary",
-    "reference",
-    "n_cases",
-    "primary_minus_reference",
-    "low",
-    "high",
-  ]
+  columns = list(_UNSATURATED_COLUMNS)
   paired = pd.DataFrame(pairs, columns=columns).assign(mirrors="paired")
   recal = summarize_recal(kept)["summary_paired_recal"]
   if not recal.empty:
@@ -682,3 +750,68 @@ def summarize_unsaturated(
   paired["n_cases_all"] = paired["context_length"].map(cases).astype(int)
   paired.insert(0, "added_after_l365", True)
   return {UNSATURATED: paired}
+
+
+def unsaturated_pairs(
+  log_scores: pd.DataFrame,
+  humidity: pd.DataFrame,
+  primaries: tuple[str, ...],
+  references: tuple[str, ...],
+  *,
+  mirrors: str,
+) -> pd.DataFrame:
+  """Each primary arm less each reference without the saturated test days.
+
+  The rows of :func:`summarize_unsaturated` for arms it does not pair, such
+  as arms scored after the cells were collected: the same test days kept,
+  the same pairing and the same date-block intervals. An arm one ``L``
+  lacks has no row there.
+
+  Parameters
+  ----------
+  log_scores : pandas.DataFrame
+      One row per station, context length, test issue and arm, with its
+      ``joint_nll``; every arm of a context length on every case of it.
+  humidity : pandas.DataFrame
+      One row per station, context length and test issue, with
+      ``saturated``, as in :func:`summarize_unsaturated`.
+  primaries : tuple of str
+      The arms each difference starts from.
+  references : tuple of str
+      The arms taken from each primary.
+  mirrors : str
+      The table the rows repeat, written in ``mirrors``.
+
+  Returns
+  -------
+  pandas.DataFrame
+      :data:`UNSATURATED`'s columns: ``added_after_l365``, true, then per
+      context length, primary and reference, ``n_cases``, the mean
+      (``primary_minus_reference``) and its interval (``low``, ``high``),
+      ``mirrors`` and ``n_cases_all``, the cases before the saturated days
+      were left out. Empty, with those columns, when no pair is held.
+
+  Raises
+  ------
+  ValueError
+      If a test issue of ``log_scores`` has no row in ``humidity``, or the
+      arms of a pair do not cover the same cases, once each.
+  """
+  columns = ["added_after_l365", *_UNSATURATED_COLUMNS, "mirrors"]
+  if log_scores.empty:
+    return pd.DataFrame(columns=[*columns, "n_cases_all"])
+  keyed, kept = _unsaturated_cases(log_scores, humidity)
+  held = set(kept["arm"])
+  pairs: list[tuple[object, ...]] = []
+  for primary in (p for p in primaries if p in held):
+    arms = cast("pd.Series", kept["arm"]).isin([primary, *references])
+    pairs += _paired(
+      cast("pd.DataFrame", kept[arms]), ("joint_nll",), primary, references
+    )
+  paired = pd.DataFrame(pairs, columns=list(_UNSATURATED_COLUMNS)).assign(
+    mirrors=mirrors
+  )
+  paired.insert(0, "added_after_l365", True)
+  cases = keyed.drop_duplicates(CASE).groupby("context_length").size()
+  paired["n_cases_all"] = paired["context_length"].map(cases).astype(int)
+  return paired
