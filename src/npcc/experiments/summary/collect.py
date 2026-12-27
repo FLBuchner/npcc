@@ -263,15 +263,7 @@ class Collected:
         then part, then ``d``, then neither), or ``None`` where the study's
         own training is read.
     """
-    for want_part, want_d in ((part, d), (part, None), (None, d), (None, None)):
-      for entry in self.adopt:
-        if (
-          entry.decomposition == decomposition
-          and entry.part == want_part
-          and entry.d == want_d
-        ):
-          return entry.label
-    return None
+    return _adopted_label(self.adopt, decomposition, d, part)
 
   def training_at(self, d: int, decomposition: str = "vine") -> str:
     """The training of ``decomposition`` read at ``d``, if one for all parts.
@@ -655,7 +647,8 @@ def collect(
   for name, frames in parts.items():
     parts[name] = [_without_shadowed(f, overlaid) for f in frames]
   superseded = pd.DataFrame(left, columns=["cell", "part", "old", "new"])
-  hidden = _hidden_arms(superseded, (*arms, *(e.label for e in adopt)), fmt)
+  asked = (*arms, *(e.label for e in adopt))
+  hidden = _hidden_arms(superseded, asked, adopt, fmt)
   if not hidden.empty:
     logger.warning(
       "%d arms of %d superseded copies are missing from the copy read in "
@@ -823,13 +816,36 @@ def _without_shadowed(
   return cast("pd.DataFrame", frame[~shadowed])
 
 
+def _adopted_label(
+  adopt: Sequence[Adopted], decomposition: str, d: int, part: str | None
+) -> str | None:
+  """The label read as ``decomposition``; see :meth:`Collected.adopted`."""
+  for want_part, want_d in ((part, d), (part, None), (None, d), (None, None)):
+    for entry in adopt:
+      if (
+        entry.decomposition == decomposition
+        and entry.part == want_part
+        and entry.d == want_d
+      ):
+        return entry.label
+  return None
+
+
 def _hidden_arms(
-  superseded: pd.DataFrame, asked: Sequence[str], fmt: str
+  superseded: pd.DataFrame,
+  asked: Sequence[str],
+  adopt: Sequence[Adopted],
+  fmt: str,
 ) -> pd.DataFrame:
-  """The asked-for arms a superseded copy holds and the copy read lacks."""
+  """The arms read that a superseded copy holds and the copy read lacks.
+
+  Those are the asked-for arms, the constant copulas and every arm read
+  unasked (:data:`BASE_ARMS`), such as recal, except a decomposition whose
+  adopted training is read in its place at the cell's ``d``, as the
+  study's own vine is where ``vine-folds10`` is adopted.
+  """
   columns = ["cell", "part", "old", "new", "arm"]
   rows: list[dict[str, str]] = []
-  wanted = {*asked, CONSTANT}
   entries = zip(
     superseded["cell"].astype(str),
     superseded["part"].astype(str),
@@ -844,6 +860,13 @@ def _hidden_arms(
       if scores.empty:
         labels.append(set())
         continue
+      d = int(scores["d"].iloc[0])
+      unasked = {
+        arm
+        for arm in BASE_ARMS
+        if _adopted_label(adopt, arm, d, part or None) is None
+      }
+      wanted = {*asked, *unasked, CONSTANT}
       held = scores[scores["decomposition"].astype(str).isin(wanted)]
       labels.append(
         set(

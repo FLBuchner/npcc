@@ -3166,6 +3166,42 @@ def test_constant_copulas_are_read_beside_the_cell_never_in_its_place(
   assert len(hidden) == 3
 
 
+def test_a_superseded_copys_unasked_arm_is_listed_as_hidden(
+  tmp_path: Path,
+) -> None:
+  """A superseded copy's recal was dropped silently: recal is read without
+  being asked for, so a rerun copy that lacks it, read in place of a copy
+  that holds it, left the replicate out of every recal entry while
+  ``hidden_arms`` listed nothing. Every arm read unasked must be checked
+  as an asked-for one is, except the study's own vine where an adopted
+  training is read in its place; the comparisons themselves do not
+  change."""
+  first, rerun = tmp_path / "first", tmp_path / "rerun"
+  base = {
+    ("chain", TABPFN): (_const(0.3), _const(0.1)),
+    ("vine-folds10", TABPFN): (_const(0.2), _const(0.1)),
+    ("independence", "none"): (_const(0.6), _const(0.3)),
+  }
+  write_cell(
+    first,
+    {
+      **base,
+      ("vine", TABPFN): (_const(0.25), _const(0.1)),
+      ("recal", TABPFN): (_const(0.5), _const(0.3)),
+    },
+  )
+  write_cell(rerun, base)
+  read = collect(
+    [first, rerun],
+    supersede=[(first, rerun)],
+    adopt=[Adopted("vine-folds10")],
+  )
+  assert read.hidden["arm"].tolist() == [f"recal:{TABPFN}"]
+  assert read.hidden["new"].tolist() == [str(rerun)]
+  figure = simulation.s1_tables(read)["figure_s1a"]
+  assert "recal" not in set(figure["arm"])
+
+
 def test_s3_repeats_its_comparisons_without_the_clipped_points(
   tmp_path: Path,
 ) -> None:
