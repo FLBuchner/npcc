@@ -174,6 +174,15 @@ def test_an_absent_or_unfinished_entry_stops_the_script(
   with pytest.raises(SystemExit, match="7 repetitions instead of 10"):
     _run(main, "iid", folder, tmp_path, "-d", "10")
 
+  # A level that no difference of the summary covers.
+  tables = _iid()
+  levels = tables["figure_s1a"]
+  short = levels["units"].mask(levels["arm"] == "chain", 7)
+  tables["figure_s1a"] = levels.assign(units=short)
+  folder = _write(tmp_path / "level", tables)
+  with pytest.raises(SystemExit, match="7 repetitions instead of 10"):
+    _run(main, "learners", folder, tmp_path, "-d", "10", "-n", "1000", "-a")
+
 
 def test_a_folder_that_differs_from_its_commit_is_refused(
   main: Main, tmp_path: Path
@@ -263,14 +272,12 @@ def test_the_forecasting_table_reads_both_directions(
     ]
   )
   split = levels.assign(margin_kl=0.3).drop(columns=["metric", "mean"])
-  folder = _write(
-    tmp_path,
-    {
-      "table_s3a": levels,
-      "table_s3a_constant": paired,
-      "table_s3_split": split,
-    },
-  )
+  tables = {
+    "table_s3a": levels,
+    "table_s3a_constant": paired,
+    "table_s3_split": split,
+  }
+  folder = _write(tmp_path / "whole", tables)
   text = _run(main, "forecasting", folder, tmp_path, "-c", "730")
   cells = " & ".join(
     rf"${value}$ \se{{0.010}}"
@@ -279,6 +286,12 @@ def test_the_forecasting_table_reads_both_directions(
   assert (
     rf"TS-ICL v2 & $0.300$ & $0.900$ & $0.800$ & $0.400$ & {cells} \\" in text
   )
+
+  short = levels["units"].mask(levels["arm"] == "recal", 7)
+  tables["table_s3a"] = levels.assign(units=short)
+  folder = _write(tmp_path / "unfinished", tables)
+  with pytest.raises(SystemExit, match=r"7 repetitions .*arm = recal"):
+    _run(main, "forecasting", folder, tmp_path, "-c", "730")
 
 
 def test_the_application_gives_intervals_and_dashes(
@@ -318,6 +331,7 @@ def test_the_application_gives_intervals_and_dashes(
   dashes = " & ".join([r"\textendash{}"] * 4)
   assert rf"Single order & $0.100$ & {dashes} \\" in text
   assert text.count(r"{\scriptsize$[-0.000, 0.200]$}") == 4 * 5 + 3
+  assert "over 131 stations" in text
 
   lacking = table[table["arm"] != "recal"]
   folder = _write(tmp_path / "lacking", {"table_a1a_supplement": lacking})

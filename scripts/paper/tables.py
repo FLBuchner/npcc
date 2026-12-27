@@ -17,11 +17,12 @@ learners; ``forecasting`` is the table of the simulated series and
 
 No number is typed here and no standard error is computed. Every difference
 is an estimator's score less the chain rule's, so that a positive one favors
-the chain rule. The summary takes some of them the other way around, so each
-is checked against the two levels it is the difference of. What a table lacks
-stops the script, with the name of the table and of the row, and so does an
-entry with fewer than ``--units`` repetitions: rows of an unfinished run do
-not reach the paper.
+the chain rule; between learners, it is a learner's less TabPFN-3's. The
+summary takes some of them the other way around, so each is checked against
+the two levels it is the difference of. What a table lacks stops the script,
+with the name of the table and of the row, and so does a level or a difference
+over fewer than ``--units`` repetitions: rows of an unfinished run do not
+reach the paper. ``application`` writes the number of stations in its file.
 
 A file starts with its source, the last commit that changed the source, and
 the command. The command is written with the short options, because the
@@ -227,6 +228,24 @@ def body(rows: Sequence[Sequence[str]], labels: int, space: str) -> list[str]:
   return lines
 
 
+def enough(args: argparse.Namespace, units: float, where: str) -> None:
+  """Stop at an entry over fewer repetitions than ``--units``."""
+  if units < args.units:
+    raise SystemExit(
+      f"{units:g} repetitions instead of {args.units} with {where} "
+      "(option --units)"
+    )
+
+
+def level(
+  args: argparse.Namespace, table: Table, column: str, **key: object
+) -> float:
+  """The number in ``column`` of the one row at ``key``, if it is finished."""
+  value, units = table.read(column, "units", **key)
+  enough(args, units, spell(key))
+  return value
+
+
 def cell(
   args: argparse.Namespace, found: Difference, gap: float | None, where: str
 ) -> str:
@@ -235,11 +254,7 @@ def cell(
   ``gap`` is the difference of the two levels, or None if they are over
   other repetitions than ``found``, which only an unfinished run has.
   """
-  if found.units < args.units:
-    raise SystemExit(
-      f"{found.units:g} repetitions instead of {args.units} for the "
-      f"difference with {where} (option --units)"
-    )
+  enough(args, found.units, f"the difference of {where}")
   if gap is not None and abs(gap - found.mean) > 1e-6:
     raise SystemExit(
       f"the summary's difference is {found.mean:g} with {where}, and that of "
@@ -297,7 +312,7 @@ def iid_cells(args: argparse.Namespace, key: dict[str, object]) -> list[str]:
     at = {**key, "arm": arm, "versus": "chain"}
     found.append(Difference(arm, *constant.read("mean", "se", "units", **at)))
   found.append(independence(args, levels, key))
-  (chain,) = levels.read("mean", **key, arm="chain")
+  chain = level(args, levels, "mean", **key, arm="chain")
   return [number(chain), *differences(args, levels, key, found)]
 
 
@@ -433,6 +448,7 @@ def pooled(
     for n in args.n
   ]
   units = {count for _, count in read}
+  enough(args, min(units), spell({"backend": learner, "d": d, "arm": arm}))
   if len(units) != 1:
     raise SystemExit(
       f"{LEARNERS[learner]} has {sorted(units)} repetitions at d = {d}: the "
@@ -549,11 +565,13 @@ def forecasting(args: argparse.Namespace) -> Tabular:
         "backend": learner,
       }
       key = {**cells, "metric": args.metric}
-      shown: list[float] = []
+      shown = [
+        level(args, levels, "mean", **key, arm=arm)
+        for arm in ("independence", "recal", "chain")
+      ]
       if margins:
-        shown += split.read("margin_kl", **cells, arm="chain")
-      for arm in ("independence", "recal", "chain"):
-        shown += levels.read("mean", **key, arm=arm)
+        margin = level(args, split, "margin_kl", **cells, arm="chain")
+        shown.insert(0, margin)
       # The summary takes the chain rule less the vine.
       mean, se, units = paired.read(
         "mean", "se", "units", **key, quantity=f"chain - {args.vine_arm}"
@@ -638,12 +656,14 @@ def application(args: argparse.Namespace) -> Tabular:
     lines.append(row(means))
     if any(intervals):
       lines.append(row(intervals))
+  counts = " or ".join(f"{n:g}" for n in sorted({n for _, n in chain.values()}))
   return Tabular(
     f"application_L{args.context_length}",
     "@{}lccccc@{}",
     lines,
-    "Mean score of the chain rule, then every other estimator's less the "
-    "chain rule's, with its 95% interval; negatively oriented scores.",
+    f"Mean score of the chain rule over {counts} stations, then every other "
+    "estimator's less the chain rule's, with its 95% interval; negatively "
+    "oriented scores.",
   )
 
 

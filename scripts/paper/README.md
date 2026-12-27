@@ -1575,11 +1575,12 @@ LaTeX `tabular` per file, for the paper to `\input` inside a `table` that has
 the caption (LaTeX refuses booktabs' rules around a file of rows alone). It
 fits nothing and computes no standard error. Every difference is an
 estimator's score less the chain rule's, so that a positive one favors the
-chain rule, and is checked against the two levels it comes from. A row that
-the summary lacks, an entry with fewer than ten repetitions (`--units`) and a
-folder that differs from its last commit stop the script. Each file starts
-with its folder, that commit and the command. All take `--summary <folder>
---out <dir>`:
+chain rule (between learners, it is a learner's less TabPFN-3's), and is
+checked against the two levels it comes from. A row that the summary lacks, an
+entry over fewer than ten repetitions (`--units`) and a folder that differs
+from its last commit stop the script. Each file starts with its folder, that
+commit and the command, and the application's with its number of stations,
+which nothing checks. All take `--summary <folder> --out <dir>`:
 
 - **I.i.d.** (main text): `tables.py iid`, for TabPFN-3 at n = 1000
   (`--learner`, `--n`), process by dimension: the chain rule's divergence and
