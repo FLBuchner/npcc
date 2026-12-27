@@ -60,6 +60,10 @@ def _command(
       if "--s2-summary" in argv:
         assert s2_summary is not None, "the command reads S2's summary"
         argv[argv.index("--s2-summary") + 1] = str(s2_summary)
+      if study in cli.HOLDING_STUDIES:
+        # The stub folders hold a few of the configurations' cells, so every
+        # d is incomplete; the tables read them on request.
+        argv.append("--include-incomplete-d")
       return argv
   raise AssertionError(f"the README has no npcc-summary {study} command")
 

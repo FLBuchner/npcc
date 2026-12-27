@@ -1371,7 +1371,8 @@ def test_the_command_writes_its_tables_and_progress_outside_the_inputs(
   )
   out = tmp_path / "summary"
   argv = ["s1", "--in", str(runs), "--out", str(out), "--config", str(config)]
-  assert cli.main(argv) == 0
+  # The d is half done, so its partial tables are written on request.
+  assert cli.main([*argv, "--include-incomplete-d"]) == 0
   progress = pd.read_csv(out / "progress.csv")
   assert progress[["expected", "done"]].to_numpy().tolist() == [[2, 1]]
   assert (out / "table_s1b.csv").exists()

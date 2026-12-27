@@ -143,6 +143,16 @@ Options shared by the simulation studies (s1, s2, s3, s4, s4d):
   `--reps 20=5-9` restricts d = 20 alone, every arm alike (repeat, or
   comma-separate, `20=5-9,10=0-4`, for several d). A cell is dropped
   whole, so every row reads the same replicates; `units` says how many.
+- **Incomplete d held (s1).** With `--config`, a d some cell of the
+  design lacks, or holds with an arm pending, is left out of every result
+  table, which are built from the other d alone; the design is the
+  configurations' after `--reps`, so `--reps 20=5-9` asks for those
+  replicates alone at d = 20. The progress and process tables (`progress`,
+  `cells`, `check_costs`, `check_flags`, `cell_commits`,
+  `adoption_refused` and the like) still list it, `held_d.csv` gives each
+  d's cells `expected` and `done` and whether it was `held`, and
+  `manifest.json` repeats it. `--include-incomplete-d` writes such a d
+  anyway, and says so in both. S5 and the other studies keep every d.
 - **Added arms.** `--added [LABEL=]DIR` reads a root arms were added into
   (`npcc-study --add-arm ... --into DIR`): its rows of the added arms are
   read beside the cell the `--in` folders give, in place of the cell's

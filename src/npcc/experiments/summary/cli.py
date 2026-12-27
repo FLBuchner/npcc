@@ -19,6 +19,14 @@ or ``orders``: every table that reads the paper's vine reads that one,
 under the same file name, and ``paper_vine.csv`` lists those tables with
 the vine each read, so a reader tells the two versions apart without a
 column in the tables themselves. The other vines stay arms of their own.
+
+S1 holds back a ``d`` whose cells are not all in: with ``--config``, a
+``d`` some cell of the design (after ``--reps``) lacks, or holds with an
+arm pending, is left out of every result table, which are built from the
+other ``d`` alone, so no table pooled over ``d`` reads it either. The
+progress and process tables still list it, ``held_d.csv`` gives each
+``d``'s cells expected and done, and ``--include-incomplete-d`` writes it
+anyway, recorded in ``manifest.json``.
 """
 
 from __future__ import annotations
@@ -66,7 +74,14 @@ from npcc.experiments.summary.simulation import (
   s5_tables,
 )
 
-__all__ = ["BUILDERS", "S2_CONTROL_TABLES", "main", "progress"]
+__all__ = [
+  "BUILDERS",
+  "HOLDING_STUDIES",
+  "S2_CONTROL_TABLES",
+  "completeness",
+  "main",
+  "progress",
+]
 
 logger = logging.getLogger("npcc.experiments")
 
@@ -134,6 +149,15 @@ PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
 #: their key columns (every column not of floats) before they are written,
 #: so two runs on the same cells write the same file.
 UNORDERED_TABLES: tuple[str, ...] = ("check_units", "s4b_agreement")
+
+#: The studies whose result tables leave out a ``d`` whose cells are not all
+#: in (``--include-incomplete-d`` to write it). S5's and the others' tables
+#: keep every ``d`` they read.
+HOLDING_STUDIES: frozenset[str] = frozenset({"s1"})
+
+#: The sanity checks' tables that hold scores, held back with the study's
+#: own tables; ``check_costs`` and ``check_flags`` are process tables.
+CHECK_RESULTS: tuple[str, ...] = ("check_table", "check_units")
 
 #: Each study's table builder.
 BUILDERS: dict[str, Callable[[Collected], dict[str, pd.DataFrame]]] = {
@@ -205,6 +229,37 @@ def progress(
   return table.reset_index()
 
 
+def completeness(table: pd.DataFrame) -> pd.DataFrame:
+  """Whether each ``d`` holds every cell its design asks for, done.
+
+  Parameters
+  ----------
+  table : pandas.DataFrame
+      :func:`progress`'s table: ``d``, ``expected``, ``done`` and
+      ``partial`` per cell of the checks' axes.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per ``d``: the cells ``expected`` and ``done``, ``partial``,
+      those done that hold an arm pending, and ``complete``, true where
+      the design asks for a cell there, every one it asks for is done and
+      none holds an arm pending. A ``d`` whose cells the design does not
+      ask for at all is never complete.
+  """
+  columns = ["d", "expected", "done", "partial", "complete"]
+  if table.empty:
+    return pd.DataFrame(columns=columns)
+  missing = (table["expected"] - table["done"]).clip(lower=0)
+  frame = table.assign(missing=missing)
+  by_d = frame.groupby("d")[["expected", "done", "partial", "missing"]].sum()
+  complete = (
+    (by_d["expected"] > 0) & (by_d["missing"] == 0) & (by_d["partial"] == 0)
+  )
+  out = by_d.drop(columns="missing").assign(complete=complete)
+  return cast("pd.DataFrame", out.reset_index()[columns])
+
+
 def _kept(
   reps: Mapping[int | None, Sequence[int]] | None, d: int, rep: int
 ) -> bool:
@@ -249,6 +304,15 @@ def _merged_reps(
         raise ValueError(f"--reps must name {where} once; got it twice")
       merged[at] = kept
   return merged
+
+
+def _without_d(frame: pd.DataFrame, held: Sequence[int]) -> pd.DataFrame:
+  """``frame`` without its rows at the ``d`` held; as is without ``d``."""
+  if "d" not in frame.columns or frame.empty:
+    return frame
+  d = pd.to_numeric(frame["d"], errors="coerce")
+  kept = frame[~d.isin(list(held))]
+  return cast("pd.DataFrame", kept.reset_index(drop=True))
 
 
 def _fallback(text: str) -> tuple[str, str]:
@@ -506,6 +570,18 @@ def main(argv: list[str] | None = None) -> int:
     ),
   )
   parser.add_argument(
+    "--include-incomplete-d",
+    action="store_true",
+    help=(
+      "s1 only: write every d into the result tables, those whose cells "
+      "are not all in too. By default, with --config, a d some cell of "
+      "the design (after --reps) lacks or holds with an arm pending is "
+      "left out of them, the progress and process tables still listing "
+      "it; held_d.csv and the manifest say which d were held or, with "
+      "this flag, written anyway."
+    ),
+  )
+  parser.add_argument(
     "--paper-vine",
     choices=PAPER_VINES,
     default=PAPER_VINE,
@@ -697,6 +773,41 @@ def main(argv: list[str] | None = None) -> int:
     parser.error("--allow-partial-s1 is for s4 and s4d alone")
   if args.s2_summary is not None and args.study != "s1":
     parser.error("--s2-summary is for s1 alone")
+  holding = args.study in HOLDING_STUDIES
+  if args.include_incomplete_d and not holding:
+    parser.error("--include-incomplete-d is for s1 alone")
+  progressed = (
+    progress(collected, args.configs, reps)
+    if args.configs and not application
+    else None
+  )
+  dims = None if progressed is None else completeness(progressed)
+  held: list[int] = []
+  if holding and dims is not None:
+    dims = dims.assign(
+      held=~dims["complete"].astype(bool) & (not args.include_incomplete_d)
+    )
+    held = [int(d) for d in dims.loc[dims["held"], "d"]]
+    incomplete = [int(d) for d in dims.loc[~dims["complete"], "d"]]
+    if held:
+      logger.warning(
+        "d = %s: cells not all in, left out of the result tables (listed "
+        "in held_d.csv); --include-incomplete-d writes them",
+        ", ".join(map(str, held)),
+      )
+    elif incomplete:
+      logger.warning(
+        "d = %s: cells not all in, written by --include-incomplete-d",
+        ", ".join(map(str, incomplete)),
+      )
+  elif holding:
+    logger.warning(
+      "no --config: the cells of each d are not counted, so no d is held "
+      "out of the result tables"
+    )
+  scored = collected
+  for d in held:
+    scored = scored.restrict((), d)
   s2 = None if args.s2_summary is None else _s2_summary(args.s2_summary)
   if s2 is not None and "table_s2_constant" not in s2:
     parser.error(
@@ -743,7 +854,7 @@ def main(argv: list[str] | None = None) -> int:
         paper_vine=args.paper_vine,
       )
     elif args.study == "s1":
-      tables = s1_tables(collected, s2=s2, paper_vine=args.paper_vine)
+      tables = s1_tables(scored, s2=s2, paper_vine=args.paper_vine)
     elif args.study == "s2":
       tables = s2_tables(collected, paper_vine=args.paper_vine)
     elif args.study == "s3":
@@ -752,6 +863,7 @@ def main(argv: list[str] | None = None) -> int:
       tables = BUILDERS[args.study](collected)
   except ValueError as error:
     parser.error(str(error))
+  built = list(tables)
   if not application:
     projections = _projections(args.projections)
     checks: dict[str, list[pd.DataFrame]] = {}
@@ -765,6 +877,9 @@ def main(argv: list[str] | None = None) -> int:
         for name, frames in checks.items()
       }
     )
+    if held:
+      results = [*built, *(n for n in CHECK_RESULTS if n in tables)]
+      tables.update({name: _without_d(tables[name], held) for name in results})
     tables["cells"] = cell_costs(collected)
     tables["cell_commits"] = cell_commits(collected)
     waiting = pending_arms(collected)
@@ -775,8 +890,10 @@ def main(argv: list[str] | None = None) -> int:
         waiting["cell"].nunique(),
       )
       tables["pending_arms"] = waiting
-    if args.configs:
-      tables["progress"] = progress(collected, args.configs, reps)
+    if progressed is not None:
+      tables["progress"] = progressed
+    if holding and dims is not None:
+      tables["held_d"] = dims
   if collected.adopt:
     for name, frame in tables.items():
       if "d" in frame.columns and not frame.empty:
@@ -847,6 +964,18 @@ def main(argv: list[str] | None = None) -> int:
     else [{"d": at, "reps": list(kept)} for at, kept in reps.items()],
     "added": collected.added.to_dict(orient="records"),
     "dropped": collected.dropped.to_dict(orient="records"),
+    **(
+      {
+        "held_d": {
+          "checked": dims is not None,
+          "include_incomplete_d": args.include_incomplete_d,
+          "held": held,
+          "by_d": [] if dims is None else dims.to_dict(orient="records"),
+        }
+      }
+      if holding
+      else {}
+    ),
     **(
       {"s2_summary": _s2_manifest(args.s2_summary)}
       if args.s2_summary is not None
