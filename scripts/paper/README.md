@@ -286,7 +286,10 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   `vine-folds20-onedir`, read off one Rosenblatt direction of the vine, and
   `vine-folds10-refit`, the averaged vine of a cell whose vine was rebuilt
   to read it. Each is asked for with `--arm` (one flag per label; not asked
-  for, it is left out) and is its own arm in every per-arm table. The
+  for, it is left out). The one-direction vine is its own arm in every
+  per-arm table; the refit is a rebuild's check, held by the rebuilt cells
+  alone, so it is no row of any per-arm table or figure (it stays in
+  `check_table.csv`) and is read only as the averaged side below. The
   one-direction vine is a density, so it is never corrected for mass; the
   refit, a vine, is corrected by its own. A cell holding a one-direction
   vine but not its adopted vine is refused, as any other training is.
