@@ -139,15 +139,17 @@ def _pointwise(cell: Path, label: str) -> pd.DataFrame:
   frame = pd.read_csv(cell / "pointwise.csv")
   mine = frame[frame["decomposition"] == label]
   columns = ["member", "test_index", "log_ratio", "copula_log_ratio"]
-  return mine[columns].sort_values(["member", "test_index"])
+  return cast(
+    "pd.DataFrame", mine[columns].sort_values(["member", "test_index"])
+  )
 
 
 def _assert_noz_is_chain(cell: Path, exact: bool) -> None:
   noz, chain = _pointwise(cell, "chain-noz"), _pointwise(cell, "chain")
   assert len(noz) == len(chain) > 0
   for column in ("log_ratio", "copula_log_ratio"):
-    left = torch.as_tensor(noz[column].to_numpy())
-    right = torch.as_tensor(chain[column].to_numpy())
+    left = torch.as_tensor(noz[column].to_numpy(copy=True))
+    right = torch.as_tensor(chain[column].to_numpy(copy=True))
     if exact:
       assert torch.equal(left, right), column
     else:
