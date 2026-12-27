@@ -948,7 +948,7 @@ def tables(
       frame["decomposition"], frame["copula_backend"], corrected, strict=True
     )
   ]
-  keys = [*SERIES, *ENTRY, "metric"]
+  keys = list(dict.fromkeys([*SERIES, *ENTRY, "metric"]))
   largest = frame.groupby([*keys, "arm"])["k"].transform("max")
   frame = frame[frame["k"] == largest]
   by = [*ENTRY, "arm", "metric"]
