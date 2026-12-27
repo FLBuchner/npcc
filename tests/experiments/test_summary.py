@@ -1176,7 +1176,15 @@ def test_a1a_never_reads_the_averaged_vine_as_a_reference(
     means["vine-mixture-averaged"] - means["vine-mixture"]
   )
   passed = tables["a1_added_after_l365_constant_paired"]
-  assert passed["subtrahend"].tolist() == ["vine-mixture-averaged"]
+  # The constant pass's row names the averaged vine; the summary's own,
+  # after it, pairs with the one-direction vine.
+  assert passed["subtrahend"].tolist() == [
+    "vine-mixture-averaged",
+    "vine-mixture",
+  ]
+  assert passed["mean"].iloc[1] == pytest.approx(
+    means["constant-vine"] - means["vine-mixture"]
+  )
   # Without the pass, the cells' vine log score is the averaged one.
   bare = tmp_path / "bare"
   _a1_logs(

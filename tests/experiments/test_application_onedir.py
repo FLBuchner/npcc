@@ -609,13 +609,18 @@ def test_the_constant_copulas_are_paired_with_the_one_direction_vine(
   wet = pd.read_csv(collected / "summary_added_after_l365_saturated_days.csv")
   assert len(wet) > 0
 
-  written = pd.read_csv(constant / "summary_added_after_l365_constant_paired.csv")
+  written = pd.read_csv(
+    constant / "summary_added_after_l365_constant_paired.csv"
+  )
   paired = pd.read_csv(summary / "a1_added_after_l365_constant_paired.csv")
   before, added = paired.iloc[: len(written)], paired.iloc[len(written) :]
   pd.testing.assert_series_equal(
     before["mean"], written["mean"], check_names=False
   )
-  assert not (before["subtrahend"] == "vine-mixture").any()
+  # The draw scores' rows already pair with the vine mixture, whose draws
+  # are the one-direction density's; its log score is the averaged vine's.
+  logged = before[before["score"] == "joint_nll"]
+  assert not (logged["subtrahend"] == "vine-mixture").any()
   assert added["added_after_l365"].all()
   assert set(added["subtrahend"]) == {"vine-mixture"}
   assert set(added["score"]) == {"joint_nll"}

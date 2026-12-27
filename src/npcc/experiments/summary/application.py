@@ -661,7 +661,10 @@ def _appended(table: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
       f"the rows appended to a table must hold its columns; got none for "
       f"{missing}"
     )
-  return pd.concat([table, rows[list(table.columns)]], ignore_index=True)
+  return cast(
+    "pd.DataFrame",
+    pd.concat([table, rows[list(table.columns)]], ignore_index=True),
+  )
 
 
 #: The chain mixture, every arm's second reference in Table A1-a.
