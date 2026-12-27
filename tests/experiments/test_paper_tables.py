@@ -562,7 +562,8 @@ def test_the_application_gives_intervals_and_dashes(
   text = _run(main, "application", folder, tmp_path)
   dashes = " & ".join([r"\textendash{}"] * 4)
   assert rf"Single order & $0.100$ & {dashes} \\" in text
-  assert text.count(r"{\scriptsize$[-0.000, 0.200]$}") == 4 * 5 + 3
+  assert text.count(r"{\scriptsize$[-0.000, 0.200]$}") == 4 + 3
+  assert text.count(r"{\scriptsize$[-0.04, 20.00]$}") == 4 * 4
   assert "over 131 stations" in text
 
   lacking = table[table["arm"] != "recal"]
@@ -739,41 +740,144 @@ def test_a_version_of_the_pilot_is_a_dash_only_where_it_was_not_run(
     _run(main, "versions", [wrong, five], tmp_path)
 
 
+def _scores(value: float) -> str:
+  """A log score, then the four scores of the draws, a hundred times larger."""
+  return " & ".join([f"${value:.3f}$", *[f"${100 * value:.2f}$"] * 4])
+
+
 def test_the_application_on_corrected_margins_shows_members_on_request(
   main: Main, tmp_path: Path
 ) -> None:
   """They have a log score only, and every arm needs the pairs of the others."""
-  drawn = {"chain": 1.0, "vine-orders": 1.03, "constant-vine": 1.1}
-  drawn |= {"constant-gaussian": 1.2, "independence": 1.3}
-  drawn |= {"independence-uncorrected": 1.4}
+  drawn = {"chain": 1.0, "vine-orders": 1.03, "vine-onedir": 1.04}
+  drawn |= {"constant-vine": 1.1, "constant-gaussian": 1.2}
+  drawn |= {"independence": 1.3, "independence-uncorrected": 1.4}
   members = {"chain-first": 1.05, "vine-orders-first": 1.06, "chain-noz": 1.07}
   table = _stations({**drawn, **members}, set(drawn))
   folder = _write(tmp_path / "whole", {"table_a1a": table})
   text = _run(main, "application", folder, tmp_path)
   for name, mean in (
-    ("RCBicop vine", "0.030"),
-    ("Constant vine", "0.100"),
-    ("Constant Gaussian", "0.200"),
-    ("Independence", "0.300"),
-    ("Independence,", "0.400"),
+    ("Chain rule", 1.0),
+    ("RCBicop vine", 0.03),
+    ("Constant vine", 0.1),
+    ("Constant Gaussian", 0.2),
+    ("Independence", 0.3),
+    ("Independence,", 0.4),
   ):
-    assert rf"  {name} & {' & '.join([f'${mean}$'] * 5)} \\" in text
-  assert r"  uncorrected margins & {\scriptsize$[0.390, 0.410]$} & " in text
+    assert rf"  {name} & {_scores(mean)} \\" in text
+  below = r"{\scriptsize$[0.390, 0.410]$} & {\scriptsize$[39.00, 41.00]$}"
+  assert rf"  uncorrected margins & {below} & " in text
   assert "Single" not in text
+  assert "One-direction" not in text
   assert "without covariates" not in text
 
-  text = _run(main, "application", folder, tmp_path, "-k")
   dashes = " & ".join([r"\textendash{}"] * 4)
-  for name, mean in (
-    ("Single order", "0.050"),
-    ("Single structure", "0.060"),
-    ("Chain rule", "0.070"),
-  ):
-    assert rf"  {name} & ${mean}$ & {dashes} \\" in text
-  assert r"  without covariates & {\scriptsize$[0.060, 0.080]$} &  & " in text
+  without = r"  without covariates & {\scriptsize$[0.060, 0.080]$} &  & "
+  text = _run(main, "application", folder, tmp_path, "-z")
+  assert rf"  Chain rule & $0.070$ & {dashes} \\" in text
+  assert without in text
+  assert "Single" not in text
+
+  text = _run(main, "application", folder, tmp_path, "-z", "-k")
+  assert rf"  One-direction vine & {_scores(0.04)} \\" in text
+  assert rf"  Single order & $0.050$ & {dashes} \\" in text
+  assert rf"  Single structure & $0.060$ & {dashes} \\" in text
+  assert without in text
 
   short = table["chain_pairs"].mask(table["arm"] == "independence", 131 * 27)
   tables = {"table_a1a": table.assign(chain_pairs=short)}
   folder = _write(tmp_path / "short", tables)
   with pytest.raises(SystemExit, match="3537 pairs instead of 3668"):
     _run(main, "application", folder, tmp_path)
+
+
+def test_the_application_is_also_compared_with_the_vine(
+  main: Main, tmp_path: Path
+) -> None:
+  """From the paired differences, which have to agree with the levels."""
+  arms = {"chain": 1.0, "vine-orders": 1.03, "constant-vine": 1.1}
+  arms |= {"constant-gaussian": 1.2, "independence": 1.3}
+  arms |= {"independence-uncorrected": 1.4}
+  paired = pd.DataFrame(
+    [
+      {
+        "context_length": 730,
+        "score": score,
+        "primary": arm,
+        "reference": "vine-orders",
+        "n_cases": 131 * 28,
+        "primary_minus_reference": mean - 1.03,
+        "low": mean - 1.04,
+        "high": mean - 1.02,
+      }
+      for score in SCORES
+      for arm, mean in arms.items()
+      if arm != "vine-orders"
+    ]
+  )
+  tables = {"table_a1a": _stations(arms, set(arms)), "a1_paired": paired}
+  folder = _write(tmp_path / "whole", tables)
+  text = _run(main, "application", folder, tmp_path, "-f")
+  assert rf"  RCBicop vine & {_scores(1.03)} \\" in text
+  assert r"\emph{Difference from the RCBicop vine}" in text
+  assert rf"  Chain rule & {_scores(-0.03)} \\" in text
+  assert rf"  Independence & {_scores(0.27)} \\" in text
+
+  wrong = paired["primary_minus_reference"].mask(paired["primary"] == "chain")
+  tables["a1_paired"] = paired.assign(
+    primary_minus_reference=wrong.fillna(0.03)
+  )
+  folder = _write(tmp_path / "wrong", tables)
+  with pytest.raises(SystemExit, match="arm = chain"):
+    _run(main, "application", folder, tmp_path, "-f")
+
+
+def test_the_same_margins_need_every_comparison(
+  main: Main, tmp_path: Path
+) -> None:
+  """One block per reference, and no row is left out in silence."""
+  arms = {"chain": 0.01, "vine-orders": 0.02, "constant-vine": 0.03}
+  arms |= {"constant-gaussian": 0.04, "independence": 0.05}
+  decompositions = ("chain", "vine-orders")
+  pairs = [(arm, "independence") for arm in arms if arm != "independence"]
+  pairs += [
+    (arm, constant)
+    for constant in ("constant-vine", "constant-gaussian")
+    for arm in decompositions
+  ]
+  pairs.append(("vine-orders", "chain"))
+  table = pd.DataFrame(
+    [
+      {
+        "context_length": length,
+        "score": score,
+        "primary": arm,
+        "reference": reference,
+        "primary_minus_reference": gap,
+        "low": gap - 0.001,
+        "high": gap + 0.001,
+      }
+      for length, times in ((730, 1), (365, 2))
+      for score in SCORES[1:]
+      for arm, reference in pairs
+      for gap in [times * (arms[arm] - arms[reference])]
+    ]
+  )
+  folder = _write(tmp_path / "whole", {"a1_same_margins": table})
+  text = _run(main, "same-margins", folder, tmp_path)
+  assert text.count(r"\emph{Difference from ") == 4
+  for name, gap in (
+    ("Chain rule", -4),
+    ("RCBicop vine", -3),
+    ("Chain rule", -2),
+    ("RCBicop vine", 1),
+  ):
+    assert f"  {name} & {' & '.join([f'${gap:.2f}$'] * 4)} \\\\" in text
+  assert text.count(r"{\scriptsize$[-4.10, -3.90]$}") == 4
+  text = _run(main, "same-margins", folder, tmp_path, "-c", "365")
+  assert text.count(r"{\scriptsize$[-8.10, -7.90]$}") == 4
+
+  gone = (table["reference"] == "constant-vine") & (table["primary"] == "chain")
+  folder = _write(tmp_path / "gone", {"a1_same_margins": table[~gone]})
+  with pytest.raises(SystemExit, match="reference = constant-vine"):
+    _run(main, "same-margins", folder, tmp_path)
