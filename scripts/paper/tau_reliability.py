@@ -37,6 +37,11 @@ first scored day, and drops the others before anything is computed; a cell
 drawn on every day, read with ``--every 7``, gives the days of a cell drawn on
 every seventh.
 
+**Sealed year.** Every day from 2022-01-01 on is refused unless the
+environment variable ``NPCC_A1_2022_GO`` is ``reading-plan-committed``: the
+stored test days and scored days of every cell are checked before anything
+else is read, and so are the days of the observations.
+
 The output folder gets four tables, by context length, estimator and pair:
 ``fifths.csv`` (per group), ``change.csv`` (last less first group),
 ``spread.csv`` and ``checks.csv``. The third splits the variance of the
@@ -70,6 +75,7 @@ draws, which pulls the tau of the simulated days slightly towards zero.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -104,6 +110,12 @@ N_BOOT, SEED = 500, 2026
 
 #: Simulations behind each of the last two checks.
 N_SIM = 200
+
+#: The first sealed day, and the variable and value that open the days from it
+#: on; those of ``npcc.experiments.application.seal`` (#173).
+SEALED_FROM = np.datetime64("2022-01-01")
+GO_VARIABLE = "NPCC_A1_2022_GO"
+GO_VALUE = "reading-plan-committed"
 
 
 @dataclass(frozen=True)
@@ -235,6 +247,41 @@ def with_ranks_of(values: np.ndarray, ranked: np.ndarray) -> np.ndarray:
   return np.take_along_axis(np.sort(values, axis=1), rank, axis=1)
 
 
+def check_open(days: np.ndarray, where: str) -> None:
+  """Refuse days from :data:`SEALED_FROM` on, unless they are opened.
+
+  Parameters
+  ----------
+  days : numpy.ndarray of datetime64
+      The days.
+  where : str
+      What holds them, for the message.
+
+  Raises
+  ------
+  ValueError
+      If a day is sealed and :data:`GO_VARIABLE` is not :data:`GO_VALUE`.
+  """
+  if os.environ.get(GO_VARIABLE) == GO_VALUE:
+    return
+  sealed = int((np.asarray(days).astype("datetime64[D]") >= SEALED_FROM).sum())
+  if sealed:
+    raise ValueError(
+      f"{where} must hold no day from {SEALED_FROM} on unless {GO_VARIABLE} "
+      f"is {GO_VALUE!r}; got {sealed} such days"
+    )
+
+
+def check_cell(cell: Path) -> None:
+  """Refuse a cell whose stored test days or scored days are sealed."""
+  with np.load(cell / "draws.npz", allow_pickle=False) as stored:
+    check_open(stored["test_issue"], f"{cell.name}/draws.npz")
+  scored = pd.read_csv(cell / "draw_scores.csv", usecols=["issue"])
+  check_open(
+    pd.to_datetime(scored["issue"]).to_numpy(), f"{cell.name}/draw_scores.csv"
+  )
+
+
 def observations(
   cfg: ApplicationConfig, cell: str, issue: np.ndarray, d: int
 ) -> np.ndarray:
@@ -242,6 +289,7 @@ def observations(
   match = re.fullmatch(r"s(\d+)_L(\d+)", cell)
   if match is None:
     raise ValueError(f"a cell must be named like s000_L730; got {cell}")
+  check_open(issue, f"the observations of {cell}")
   series = load_series(cfg, Cell(int(match[1]), int(match[2])))
   row = {t: i for i, t in enumerate(series.issue.astype("datetime64[ns]"))}
   return series.y[[row[t] for t in issue], :d]
@@ -278,6 +326,7 @@ def read_station(
   ``every`` keeps only the scored days a multiple of that many days after the
   first (:func:`every_nth`).
   """
+  check_cell(cell)
   arms = (*ARMS, *CONSTANT_ARMS)
   with np.load(cell / "draws.npz", allow_pickle=False) as stored:
     names = [str(v) for v in stored["pit_variables"]]
@@ -620,14 +669,19 @@ def main(argv: list[str] | None = None) -> int:
   read = partial(read_station, cfg=cfg, every=args.every)
   rows: dict[str, list[pd.DataFrame]] = {"fifths": [], "checks": []}
   changes, spreads = [], []
+  finished: dict[int, list[Path]] = {}
   for length in args.context_length:
-    cells = [
+    finished[length] = [
       c
       for c in sorted(args.cells.iterdir())
       if re.fullmatch(rf"s\d+_L{length}", c.name) and (c / "DONE").exists()
     ]
-    if not cells:
+    if not finished[length]:
       raise SystemExit(f"no finished station at L = {length} in {args.cells}")
+  # Every cell's days are checked before any of them is read.
+  for cell in (c for cells in finished.values() for c in cells):
+    check_cell(cell)
+  for length, cells in finished.items():
     if args.workers > 1:
       with ProcessPoolExecutor(args.workers) as pool:
         loaded = list(pool.map(read, cells, chunksize=4))

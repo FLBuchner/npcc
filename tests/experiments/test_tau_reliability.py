@@ -460,3 +460,59 @@ def test_every_day_by_default(script: dict[str, Any], tmp_path: Path) -> None:
     np.testing.assert_array_equal(halves, explicit.halves[arm])
   with pytest.raises(ValueError, match="every must be a positive number"):
     script["every_nth"](station.issue, 0)
+
+
+@pytest.mark.parametrize("value", [None, "yes"], ids=["unset", "wrong"])
+def test_days_of_2022_are_refused(
+  script: dict[str, Any],
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+  value: str | None,
+) -> None:
+  """A day of 2022 must be refused until the reading plan is committed.
+
+  The year 2022 is held out; a script that read a cell, or the observations,
+  of a day from 2022-01-01 on before the plan opened it would unseal it.
+  """
+  monkeypatch.delenv(script["GO_VARIABLE"], raising=False)
+  if value is not None:
+    monkeypatch.setenv(script["GO_VARIABLE"], value)
+  late = pd.date_range("2021-07-02", periods=52, freq="7D")
+  cells = _cells(tmp_path / "cells", follow=True, stations=2, days=late)
+  with pytest.raises(ValueError, match="NPCC_A1_2022_GO"):
+    _run(script, cells, tmp_path / "o")
+  assert not (tmp_path / "o").exists()
+  with pytest.raises(ValueError, match="NPCC_A1_2022_GO"):
+    script["read_station"](min(cells.iterdir()))
+  # Stored test days alone are enough to refuse a cell.
+  early = _cells(tmp_path / "early", follow=True, stations=1)
+  cell = min(early.iterdir())
+  with np.load(cell / "draws.npz") as stored:
+    arrays = dict(stored)
+  arrays["test_issue"] = arrays["test_issue"].copy()
+  arrays["test_issue"][-1] = np.datetime64("2022-01-03")
+  np.savez(cell / "draws.npz", allow_pickle=False, **arrays)
+  with pytest.raises(ValueError, match=r"draws\.npz must hold no day"):
+    script["check_cell"](cell)
+
+  def series(cfg: object, cell: object) -> None:
+    raise AssertionError("the observations of 2022 were loaded")
+
+  monkeypatch.setitem(script["observations"].__globals__, "load_series", series)
+  with pytest.raises(ValueError, match="the observations of s000_L730"):
+    script["observations"](object(), "s000_L730", late.to_numpy(), 3)
+
+
+def test_days_of_2022_open_with_the_plan(
+  script: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """Once the variable says the plan is committed, 2022 must be read.
+
+  A check that refused the days whatever the variable said would leave the
+  reading of 2022 impossible once its plan is committed.
+  """
+  monkeypatch.setenv(script["GO_VARIABLE"], script["GO_VALUE"])
+  late = pd.date_range("2021-07-02", periods=52, freq="7D")
+  cells = _cells(tmp_path / "cells", follow=True, stations=8, days=late)
+  got = _run(script, cells, tmp_path / "o")
+  assert (got["change"]["days"] == 8 * len(late)).all()
