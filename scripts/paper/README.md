@@ -966,8 +966,16 @@ copula estimator on the same corrected margins.
     the corrected independence copula's margins (`margins =
     independence`).
   - `collect` writes `a1_paired.csv` and `table_a1a.csv` in today's
-    columns, every arm less `chain` and less each vine output, and
-    `a1_structures.csv`, the stations with fewer than K structures.
+    columns, every arm less `chain` and less each vine output.
+  - `a1_structures.csv` counts, per L, the stations whose vine mixture
+    holds fewer structures than `possible`, which is `min(K, 3)`: three
+    variables admit only three regular vines.
+  - `a1_paired_first.csv` pairs each mixture's log score with its own
+    first member's (`chain - chain-first`, `vine-orders -
+    vine-orders-first`, and so on), in `a1_paired.csv`'s columns.
+  - In `log_scores.csv`, `copula_logpdf` includes the correction's log
+    density; for the corrected independence copula it is the correction
+    alone. In `members.csv` it is the copula's alone.
   - It also writes `a1_station_scores.csv`, each station's mean over its
     days (`score`, `context_length`, `station`, `arm`, `value`). It covers
     the log score and every draw score on the arm's own margins, for

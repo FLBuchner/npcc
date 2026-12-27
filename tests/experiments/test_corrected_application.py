@@ -354,6 +354,12 @@ def test_the_a1_commands_run_and_collect_end_to_end(finished: Path) -> None:
   assert set(table["arm"]) == set(logs["arm"])
   structures = pd.read_csv(out / "a1_structures.csv")
   assert structures["short_of_k"].tolist() == [0]
+  first = pd.read_csv(out / "a1_paired_first.csv")
+  assert list(first.columns) == list(paired.columns)
+  assert set(first["score"]) == {"joint_nll"}
+  assert {("chain", "chain-first"), ("vine-orders", "vine-orders-first")} <= (
+    set(zip(first["primary"], first["reference"], strict=True))
+  )
   worth = paired[
     (paired["primary"] == "independence")
     & (paired["reference"] == "independence-uncorrected")
@@ -568,3 +574,83 @@ def test_station_scores_average_each_station_over_its_own_days() -> None:
   arms = set(out.index.get_level_values("arm"))
   assert arms == {"chain", "chain-noz"}
   assert set(out.index.get_level_values("score")) == {"joint_nll", "energy"}
+
+
+def test_a_station_is_short_only_below_the_vines_it_can_hold() -> None:
+  """A station must count as short only below ``min(k, 3)`` structures.
+
+  Three variables admit three regular vines, so with A1's ``k = 5`` every
+  station holds at most three; comparing with ``k`` counted all 131
+  stations as short at both ``L`` and hid the few with two.
+  """
+  logs = pd.DataFrame(
+    {
+      "station": [0, 1, 2],
+      "context_length": [730, 730, 730],
+      "issue": ["2021-01-01"] * 3,
+      "arm": ["chain"] * 3,
+      "copula_logpdf": [0.0] * 3,
+      "joint_nll": [1.0, 2.0, 3.0],
+    }
+  )
+  draws = pd.DataFrame(
+    columns=["station", "context_length", "issue", "arm", "margins"]
+  )
+  checks = pd.DataFrame(
+    {
+      "station": [0, 1, 2],
+      "context_length": [730] * 3,
+      "structures": [3, 2, 3],
+    }
+  )
+  short = app_corrected.summarize(logs, draws, checks, k=5)["a1_structures"]
+  assert short["short_of_k"].tolist() == [1]
+  assert short["possible"].tolist() == [3]
+  assert short["k"].tolist() == [5]
+
+
+def test_each_mixture_is_paired_with_its_own_first_member() -> None:
+  """The first-member table must pair each mixture with its own first member.
+
+  Pairing a mixture with another arm's first member, or flipping the sign,
+  would misstate what averaging over members adds to the log score.
+  """
+  rows = [
+    {
+      "station": station,
+      "context_length": 365,
+      "issue": day,
+      "arm": arm,
+      "copula_logpdf": 0.0,
+      "joint_nll": value + station,
+    }
+    for station in (0, 1)
+    for day in ("2021-01-01", "2021-01-02")
+    for arm, value in (
+      ("chain", 1.0),
+      ("chain-first", 1.25),
+      ("vine-orders", 2.0),
+      ("vine-orders-first", 2.5),
+      ("independence", 9.0),
+    )
+  ]
+  draws = pd.DataFrame(
+    columns=["station", "context_length", "issue", "arm", "margins"]
+  )
+  checks = pd.DataFrame(
+    {"station": [0, 1], "context_length": [365, 365], "structures": [3, 3]}
+  )
+  first = app_corrected.summarize(pd.DataFrame(rows), draws, checks, k=3)[
+    "a1_paired_first"
+  ].set_index(["primary", "reference"])
+  assert set(first.index) == {
+    ("chain", "chain-first"),
+    ("vine-orders", "vine-orders-first"),
+  }
+  assert first.loc[
+    ("chain", "chain-first"), "primary_minus_reference"
+  ] == pytest.approx(-0.25)
+  assert first.loc[
+    ("vine-orders", "vine-orders-first"), "primary_minus_reference"
+  ] == pytest.approx(-0.5)
+  assert first.loc[("chain", "chain-first"), "n_cases"] == 4

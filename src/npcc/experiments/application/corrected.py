@@ -90,6 +90,7 @@ from npcc.experiments.application.forecast import (
 from npcc.experiments.application.rescore import same_margins, triple_scores
 from npcc.experiments.application.runner import (
   Cell,
+  _possible_members,
   application_cells,
   humidity_on_test_days,
 )
@@ -708,8 +709,11 @@ def summarize(
       per ``L`` and score, with its date-block interval, ``a1_paired.csv``'s
       columns), ``table_a1a`` (each arm's equal-station mean and its
       difference from the chain, ``table_a1a.csv``'s columns),
-      ``a1_structures`` (per ``L``, the stations with fewer structures
-      than ``k``), ``a1_same_margins`` (on the margins of corrected
+      ``a1_structures`` (per ``L``, ``short_of_k``: the stations with
+      fewer structures than ``possible``, the most a vine mixture of ``k``
+      can hold on the three variables), ``a1_paired_first`` (each
+      mixture's log score less its first member's, in ``a1_paired``'s
+      columns), ``a1_same_margins`` (on the margins of corrected
       independence, every arm less it and each vine output less the chain),
       ``a1_crps_margins`` (the CRPS of T, RH and p from the draws, every arm
       less the chain and less corrected independence) and, given
@@ -755,23 +759,43 @@ def summarize(
           "note": "",
         }
       )
+  # A vine mixture holds distinct structures only, and three variables admit
+  # three regular vines, so a station is short only below the most it can
+  # hold, not below ``k``.
+  possible = _possible_members("vine", k, len(MODELED))
   short = (
-    checks.assign(short=checks["structures"] < k)
+    checks.assign(short=checks["structures"] < possible)
     .groupby("context_length")
     .agg(stations=("station", "nunique"), short_of_k=("short", "sum"))
     .reset_index()
-    .assign(k=k)
+    .assign(k=k, possible=possible)
   )
   out: dict[str, pd.DataFrame] = {
     "a1_paired": pd.DataFrame(paired),
     "table_a1a": pd.DataFrame(levels),
     "a1_structures": cast("pd.DataFrame", short),
   }
+  out["a1_paired_first"] = _first_rows(frame)
   out.update(_diagnostics(draw_scores))
   out["a1_station_scores"] = station_scores(log_scores, draw_scores)
   if humidity is not None:
     out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired)
   return out
+
+
+def _first_rows(frame: pd.DataFrame) -> pd.DataFrame:
+  """Each mixture's log score less its first member's, per ``L``."""
+  logs = frame[frame["score"] == "joint_nll"]
+  rows: list[dict[str, object]] = []
+  for length, group in logs.groupby("context_length"):
+    arms = set(group["arm"])
+    pairs = [
+      (arm.removesuffix(FIRST), arm)
+      for arm in sorted(arms)
+      if arm.endswith(FIRST) and arm.removesuffix(FIRST) in arms
+    ]
+    rows.extend(_paired_rows(group, int(length), "joint_nll", pairs))
+  return pd.DataFrame(rows)
 
 
 def _unsaturated(
