@@ -563,9 +563,9 @@ def test_the_truth_given_the_covariates_reads_the_truths_uniforms() -> None:
   first, steps = 50, 10
   x = torch.zeros(first + steps, 1, dtype=torch.float64)
   law = SeriesLaw(first + steps)
-  common = {"x": x, "test_rows": np.arange(first, first + steps)}
+  rows = np.arange(first, first + steps)
   same = tau_figure.panel_s3(
-    law, {}, {}, n_truth=500, covariate_law=law, **common
+    law, {}, {}, x=x, test_rows=rows, n_truth=500, covariate_law=law
   ).frame
   truth = same[same["estimator"] == "truth"]
   given = same[same["estimator"] == tau_figure.TRUTH_COVARIATES]
@@ -573,12 +573,20 @@ def test_the_truth_given_the_covariates_reads_the_truths_uniforms() -> None:
   np.testing.assert_array_equal(given["tau"], truth["tau"])
   assert set(given["pair"]) == set(truth["pair"])
   flat = tau_figure.panel_s3(
-    law, {}, {}, n_truth=2000, covariate_law=FlatLaw(60, 0.5), **common
+    law,
+    {},
+    {},
+    x=x,
+    test_rows=rows,
+    n_truth=2000,
+    covariate_law=FlatLaw(60, 0.5),
   ).frame
   level = flat[flat["estimator"] == tau_figure.TRUTH_COVARIATES]["tau"]
   # Kendall's tau of a Gaussian copula at rho = 0.5 is 1/3.
   assert level.to_numpy() == pytest.approx(1.0 / 3.0, abs=0.03)
-  alone = tau_figure.panel_s3(law, {}, {}, n_truth=500, **common).frame
+  alone = tau_figure.panel_s3(
+    law, {}, {}, x=x, test_rows=rows, n_truth=500
+  ).frame
   assert tau_figure.TRUTH_COVARIATES not in set(alone["estimator"])
 
 

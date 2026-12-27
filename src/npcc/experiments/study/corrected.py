@@ -1211,7 +1211,10 @@ def _truth_rows(frame: pd.DataFrame, truth: pd.DataFrame) -> pd.DataFrame:
       "truth must hold every series of the scores; got none for "
       f"{missing.to_dict('records')}"
     )
-  return rows.assign(metric="copula_kl", arm=TRUTH_COVARIATES, k=1)
+  return cast(
+    "pd.DataFrame",
+    rows.assign(metric="copula_kl", arm=TRUTH_COVARIATES, k=1),
+  )
 
 
 def covariate_truth(
@@ -1433,13 +1436,13 @@ def truth_covariates(args: argparse.Namespace) -> int:
   replace_text(
     out / "truth_covariates.json", json.dumps(record, indent=2) + "\n"
   )
-  for row in summary.itertuples():
+  for row in summary.to_dict("records"):
     logger.info(
       "d = %s: truth-covariates copula_kl %.4f (SE %.4f, %s series)",
-      row.d,
-      row.mean,
-      row.se,
-      row.units,
+      row["d"],
+      row["mean"],
+      row["se"],
+      row["units"],
     )
   return 0
 
