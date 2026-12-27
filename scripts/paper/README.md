@@ -1337,6 +1337,12 @@ signature, and the card and node of every cell.
   vine with the training adopted at each d, `vine-folds10` at d <= 10 and
   `vine-folds20` at d = 20 in the cells; `--adopt` reads both as
   `decomposition = vine`, `training` naming which.
+- **Seconds per regression** (`quantity = seconds_per_regression`) divides
+  the fit time alone by the regressions fitted. For the chain that is near
+  zero, since its regressions do their work when evaluated; for the vine it
+  includes the fold refits that give each tree's pseudo-observations. It is
+  not a per-regression cost to compare between decompositions, and the
+  paper does not use it.
 - **Timing variation**: `summaries/s5_repeat/repeat.csv`, from
   `python scripts/paper/s5_repeat.py --first $R/s5-6e1ffd2 --repeat
   $R/s5-6e1ffd2-repeat --nodes $R/s5-prepared-6e1ffd2/repeat-nodes.tsv --out
