@@ -723,3 +723,7 @@ def test_the_s3_tables_pair_within_a_series_with_the_new_sign() -> None:
   assert entry["units"] == 2
   pooled = out["table_s3a_constant_pooled"].set_index("quantity")
   assert pooled.loc["chain - vine-orders", "mean"] == pytest.approx(-2.0)
+  assert pooled.loc["chain - vine-orders", "units"] == 2
+  levels = out["table_s3a_pooled"].set_index("arm")
+  # Each series averages its two L: rep 0 gives 1.5475, rep 1 2.5475.
+  assert levels.loc["chain", "mean"] == pytest.approx(2.0475)

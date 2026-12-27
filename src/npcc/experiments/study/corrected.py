@@ -891,7 +891,10 @@ def arm_name(decomposition: str, copula_backend: str, corrected: bool) -> str:
 
 def _pooled(long: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
   """Each series' values averaged over ``L``, kept with every ``L``."""
-  groups = [*SERIES, *(b for b in by if b not in SERIES)]
+  groups = [
+    *SERIES,
+    *(b for b in by if b not in SERIES and b != "context_length"),
+  ]
   lengths = long.groupby(groups)["context_length"].transform("nunique")
   complete = long[lengths == long["context_length"].nunique()]
   return complete.groupby(groups, as_index=False)["value"].mean()
