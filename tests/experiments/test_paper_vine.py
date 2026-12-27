@@ -130,6 +130,7 @@ def _s1(tmp_path: Path, *extra: str) -> Path:
     write_s1(runs)
   out = tmp_path / f"out{len(list(tmp_path.glob('out*')))}"
   argv = ["s1", "--in", str(runs), "--adopt", TRAINING, "--arm", "constant"]
+  argv.append("--include-incomplete-d")
   assert cli.main([*argv, *extra, "--out", str(out)]) == 0
   return out
 
@@ -257,6 +258,7 @@ def test_a_failed_rebuild_loses_its_arms_in_every_s1_table(
   key = _failing(runs, failing=("vine", 500, 1))
   out = tmp_path / "out"
   argv = ["s1", "--in", str(runs), "--adopt", TRAINING, "--arm", ONEDIR]
+  argv.append("--include-incomplete-d")
   assert cli.main([*argv, "--arm", REFIT, "--out", str(out)]) == 0
   dropped = pd.read_csv(out / "dropped_arms.csv")
   assert set(dropped["cell"]) == {key}
@@ -396,7 +398,14 @@ def test_a_d_named_twice_in_reps_is_refused(tmp_path: Path) -> None:
   """Two restrictions of one d would silently intersect; refuse them."""
   runs = tmp_path / "runs"
   write_cell(runs, iid_arms(np.random.default_rng(0), TABPFN, 0.0), rep=0)
-  argv = ["s1", "--in", str(runs), "--out", str(tmp_path / "out")]
+  argv = [
+    "s1",
+    "--in",
+    str(runs),
+    "--out",
+    str(tmp_path / "out"),
+    "--include-incomplete-d",
+  ]
   with pytest.raises(SystemExit):
     cli.main([*argv, "--reps", "3=0", "--reps", "3=1"])
 
@@ -414,6 +423,7 @@ def test_added_rows_replace_the_cells_own(tmp_path: Path) -> None:
   write_cell(added, later, rep=0)
   out = tmp_path / "out"
   argv = ["s1", "--in", str(runs), "--added", str(added), "--arm", ONEDIR]
+  argv.append("--include-incomplete-d")
   assert cli.main([*argv, "--adopt", TRAINING, "--out", str(out)]) == 0
   levels = pd.read_csv(out / "figure_s1a.csv")
   kl = levels[levels["metric"] == "kl"].set_index("arm")["mean"]
@@ -583,6 +593,7 @@ def test_a_fallback_is_refused_where_it_cannot_be_a_choice(
         "orders",
         "--paper-vine-fallback",
         "s4a=onedir",
+        "--include-incomplete-d",
         "--out",
         str(tmp_path / "b"),
       ]

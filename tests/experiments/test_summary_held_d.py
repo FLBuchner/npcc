@@ -35,6 +35,7 @@ PROCESS_TABLES: frozenset[str] = frozenset(
     "dropped_arms",
     "held_d",
     "hidden_arms",
+    "mass_reporting",
     "paper_vine",
     "pending_arms",
     "progress",
@@ -149,11 +150,13 @@ def test_an_incomplete_d_is_left_out_of_every_result_table(
 
 def test_a_complete_design_changes_no_result_table(tmp_path: Path) -> None:
   """With every cell of the design in, the hold must change nothing: every
-  result table the same as the summary written without ``--config``, which
-  counts no cell and holds no d."""
+  result table the same as the summary written without ``--config`` and
+  with every d asked for, which counts no cell and holds no d."""
   runs = _runs(tmp_path / "runs")
   out = _summary(runs, tmp_path / "out")
-  plain = _summary(runs, tmp_path / "plain", config=False)
+  plain = _summary(
+    runs, tmp_path / "plain", "--include-incomplete-d", config=False
+  )
   assert _results(out, runs) == _results(plain, runs)
   assert _dims(out, "figure_s1a") == set(DIMS)
   assert not pd.read_csv(out / "held_d.csv")["held"].any()
@@ -217,3 +220,29 @@ def test_include_incomplete_d_is_refused_for_another_study(
   argv = ["s2", "--in", str(runs), "--out", str(tmp_path / "out")]
   with pytest.raises(SystemExit):
     cli.main([*argv, "--include-incomplete-d"])
+
+
+def test_s1_without_its_design_is_refused(tmp_path: Path) -> None:
+  """Without ``--config`` no cell can be counted, so a production run that
+  forgot it would write a partial d as if finished; it must refuse unless
+  the opt-out says every d is to be written unchecked."""
+  runs = _runs(tmp_path / "runs", skip=(5, 2))
+  with pytest.raises(SystemExit):
+    _summary(runs, tmp_path / "refused", config=False)
+  assert not (tmp_path / "refused").exists()
+  out = _summary(runs, tmp_path / "out", "--include-incomplete-d", config=False)
+  assert _dims(out, "figure_s1a") == set(DIMS)
+  assert _manifest(out)["checked"] is False
+
+
+def test_mass_reporting_lists_a_held_d(tmp_path: Path) -> None:
+  """``mass_reporting`` counts replicates and holds no score: it must list
+  a held d as the summary that writes every d does, row for row, or the
+  bookkeeping would hide how far the held d's masses are."""
+  runs = _runs(tmp_path / "runs", skip=(5, 2))
+  held = _summary(runs, tmp_path / "held")
+  every = _summary(runs, tmp_path / "every", "--include-incomplete-d")
+  assert _dims(held, "mass_reporting") == set(DIMS)
+  assert 5 not in _dims(held, "mass")
+  text = (held / "mass_reporting.csv").read_text()
+  assert text == (every / "mass_reporting.csv").read_text()

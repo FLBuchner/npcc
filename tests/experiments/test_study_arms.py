@@ -668,7 +668,16 @@ def test_the_summaries_report_a_pending_vine_and_no_difference_with_it(
   written = tmp_path / "summary"
   assert (
     summary_cli.main(
-      ["s1", "--in", str(out), "--out", str(written), "--format", "csv"]
+      [
+        "s1",
+        "--in",
+        str(out),
+        "--out",
+        str(written),
+        "--format",
+        "csv",
+        "--include-incomplete-d",
+      ]
     )
     == 0
   )

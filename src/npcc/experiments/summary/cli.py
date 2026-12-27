@@ -20,13 +20,15 @@ under the same file name, and ``paper_vine.csv`` lists those tables with
 the vine each read, so a reader tells the two versions apart without a
 column in the tables themselves. The other vines stay arms of their own.
 
-S1 holds back a ``d`` whose cells are not all in: with ``--config``, a
-``d`` some cell of the design (after ``--reps``) lacks, or holds with an
+S1 holds back a ``d`` whose cells are not all in: a ``d`` some cell of
+the design (its ``--config``, after ``--reps``) lacks, or holds with an
 arm pending, is left out of every result table, which are built from the
 other ``d`` alone, so no table pooled over ``d`` reads it either. The
-progress and process tables still list it, ``held_d.csv`` gives each
-``d``'s cells expected and done, and ``--include-incomplete-d`` writes it
-anyway, recorded in ``manifest.json``.
+progress and process tables, ``mass_reporting`` among them, still list
+it, ``held_d.csv`` gives each ``d``'s cells expected and done, and
+``--include-incomplete-d`` writes it anyway, recorded in
+``manifest.json``. S1 without ``--config`` is refused unless
+``--include-incomplete-d`` says every ``d`` is to be written unchecked.
 """
 
 from __future__ import annotations
@@ -65,6 +67,8 @@ from npcc.experiments.summary.simulation import (
   PAPER_VINE,
   PAPER_VINES,
   cell_costs,
+  s1_mass_reporting,
+  s1_masses,
   s1_tables,
   s2_tables,
   s3_tables,
@@ -158,6 +162,10 @@ HOLDING_STUDIES: frozenset[str] = frozenset({"s1"})
 #: The sanity checks' tables that hold scores, held back with the study's
 #: own tables; ``check_costs`` and ``check_flags`` are process tables.
 CHECK_RESULTS: tuple[str, ...] = ("check_table", "check_units")
+
+#: The tables a holding study's builder writes that count cells and units
+#: and hold no score: they list a held ``d`` too.
+BUILT_PROCESS: tuple[str, ...] = ("mass_reporting",)
 
 #: Each study's table builder.
 BUILDERS: dict[str, Callable[[Collected], dict[str, pd.DataFrame]]] = {
@@ -304,6 +312,28 @@ def _merged_reps(
         raise ValueError(f"--reps must name {where} once; got it twice")
       merged[at] = kept
   return merged
+
+
+def _with_held_masses(
+  tables: dict[str, pd.DataFrame], collected: Collected, held: Sequence[int]
+) -> dict[str, pd.DataFrame]:
+  """S1's ``tables`` with ``mass_reporting`` listing the ``d`` held too.
+
+  The masses of the held ``d``'s cells are worked out from those cells
+  alone and set beside the masses the tables were built from, so the
+  bookkeeping reads every ``d`` as if none were held.
+  """
+  cells = collected.tables.get("cells", pd.DataFrame())
+  only = collected
+  if not cells.empty:
+    for d in set(pd.to_numeric(cells["d"]).astype(int)) - set(held):
+      only = only.restrict((), d)
+  frames = [tables.get("mass", pd.DataFrame()), s1_masses(only)]
+  frames = [frame for frame in frames if not frame.empty]
+  if not frames:
+    return tables
+  mass = pd.concat(frames, ignore_index=True)
+  return {**tables, "mass_reporting": s1_mass_reporting(mass)}
 
 
 def _without_d(frame: pd.DataFrame, held: Sequence[int]) -> pd.DataFrame:
@@ -574,11 +604,11 @@ def main(argv: list[str] | None = None) -> int:
     action="store_true",
     help=(
       "s1 only: write every d into the result tables, those whose cells "
-      "are not all in too. By default, with --config, a d some cell of "
-      "the design (after --reps) lacks or holds with an arm pending is "
+      "are not all in too. By default a d some cell of the design "
+      "(--config, after --reps) lacks or holds with an arm pending is "
       "left out of them, the progress and process tables still listing "
       "it; held_d.csv and the manifest say which d were held or, with "
-      "this flag, written anyway."
+      "this flag, written anyway. s1 without --config needs this flag."
     ),
   )
   parser.add_argument(
@@ -776,6 +806,12 @@ def main(argv: list[str] | None = None) -> int:
   holding = args.study in HOLDING_STUDIES
   if args.include_incomplete_d and not holding:
     parser.error("--include-incomplete-d is for s1 alone")
+  if holding and not args.configs and not args.include_incomplete_d:
+    parser.error(
+      f"{args.study} must be given its design with --config, so that a d "
+      "whose cells are not all in is held out of the result tables, or "
+      "--include-incomplete-d, to write every d unchecked; got neither"
+    )
   progressed = (
     progress(collected, args.configs, reps)
     if args.configs and not application
@@ -800,11 +836,6 @@ def main(argv: list[str] | None = None) -> int:
         "d = %s: cells not all in, written by --include-incomplete-d",
         ", ".join(map(str, incomplete)),
       )
-  elif holding:
-    logger.warning(
-      "no --config: the cells of each d are not counted, so no d is held "
-      "out of the result tables"
-    )
   scored = collected
   for d in held:
     scored = scored.restrict((), d)
@@ -863,7 +894,9 @@ def main(argv: list[str] | None = None) -> int:
       tables = BUILDERS[args.study](collected)
   except ValueError as error:
     parser.error(str(error))
-  built = list(tables)
+  if held:
+    tables = _with_held_masses(tables, collected, held)
+  built = [n for n in tables if n not in BUILT_PROCESS]
   if not application:
     projections = _projections(args.projections)
     checks: dict[str, list[pd.DataFrame]] = {}

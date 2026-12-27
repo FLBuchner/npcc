@@ -88,6 +88,8 @@ __all__ = [
   "paper_suffix",
   "paper_vine_missing",
   "pool",
+  "s1_mass_reporting",
+  "s1_masses",
   "s1_tables",
   "s2_control",
   "s2_tables",
@@ -1027,11 +1029,9 @@ def s1_tables(
       ``arm`` column, and enters only as the averaged side of the
       one-direction tables in a rebuilt cell.
   """
-  scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
+  scores, failed = _s1_scores(collected)
   if scores.empty:
     return {}
-  failed = _failed_refits(collected, scores)
-  scores = _with_vine_kind(scores, collected, failed)
   _warn_unheld("S1", scores, paper_vine)
   out = {"figure_s1a": _with_bounds(describe(scores, _ARM_BY))}
   missing = paper_vine_missing("S1", scores, paper_vine)
@@ -1043,7 +1043,7 @@ def s1_tables(
     out["mass"] = masses["mass"]
     out["mass_units"] = masses["mass_units"]
     out["mass_side"] = masses["mass_side"]
-    out["mass_reporting"] = mass_reporting(_without_refits(masses["mass"]))
+    out["mass_reporting"] = s1_mass_reporting(masses["mass"])
   out.update(_s1_comparisons(scores, masses, failed, paper_vine))
   out.update(_unclipped("s1", collected, scores, masses, failed, paper_vine))
   if s2 is not None and "table_s1d" in out:
@@ -1071,6 +1071,55 @@ def s1_tables(
     _with_vine_kind(top, collected), paper_vine
   )
   return {name: _without_refits(frame) for name, frame in out.items()}
+
+
+def _s1_scores(collected: Collected) -> tuple[pd.DataFrame, pd.DataFrame]:
+  """S1's full scores, each with its ``vine_kind``, and its failed rebuilds.
+
+  Both empty without scores.
+  """
+  scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
+  if scores.empty:
+    return scores, pd.DataFrame()
+  failed = _failed_refits(collected, scores)
+  return _with_vine_kind(scores, collected, failed), failed
+
+
+def s1_masses(collected: Collected) -> pd.DataFrame:
+  """S1's ``mass`` table alone, as :func:`s1_tables` writes it.
+
+  Parameters
+  ----------
+  collected : Collected
+      S1's cells.
+
+  Returns
+  -------
+  pandas.DataFrame
+      :func:`mass_tables`' ``mass``; empty without scores or masses.
+  """
+  scores, _ = _s1_scores(collected)
+  if scores.empty:
+    return pd.DataFrame()
+  masses = mass_tables(collected, scores)
+  return masses["mass"] if masses else pd.DataFrame()
+
+
+def s1_mass_reporting(mass: pd.DataFrame) -> pd.DataFrame:
+  """S1's ``mass_reporting``: :func:`mass_reporting` of its ``mass`` table.
+
+  Parameters
+  ----------
+  mass : pandas.DataFrame
+      :func:`s1_masses`' table, of any set of S1's cells.
+
+  Returns
+  -------
+  pandas.DataFrame
+      :func:`mass_reporting`'s table, without the refit-averaged vines
+      (:data:`REFIT_SUFFIX`), which are a rebuild's check.
+  """
+  return mass_reporting(_without_refits(mass))
 
 
 def _without_refits(frame: pd.DataFrame) -> pd.DataFrame:

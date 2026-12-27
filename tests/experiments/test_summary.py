@@ -111,7 +111,8 @@ def test_a_cell_in_two_directories_is_refused_unless_one_supersedes(
     collect([old, new], labels=["s1", "k"], supersede=[(old, new)])
   with pytest.raises(ValueError, match="two input directories"):
     collect([old], supersede=[(old, new)])
-  argv = ["s1", "--in", str(old), "--in", str(new), "--out"]
+  argv = ["s1", "--in", str(old), "--in", str(new), "--include-incomplete-d"]
+  argv.append("--out")
   with pytest.raises(SystemExit):
     cli.main([*argv, str(tmp_path / "refused")])
   out = tmp_path / "summary"
@@ -2036,7 +2037,7 @@ def test_the_command_marks_the_adopted_training_by_d(tmp_path: Path) -> None:
   runs = tmp_path / "runs"
   lacking = _adopting_cells(runs)
   out = tmp_path / "summary"
-  argv = ["s1", "--in", str(runs), "--out", str(out)]
+  argv = ["s1", "--in", str(runs), "--out", str(out), "--include-incomplete-d"]
   adopt = ["--adopt", "vine-folds10", "--adopt", "20=vine-folds20"]
   assert cli.main([*argv, *adopt]) == 0
   figure = pd.read_csv(out / "figure_s1a.csv")
@@ -2668,6 +2669,7 @@ def test_an_accepted_refit_enters_both_tables_and_the_manifest(
     str(runs),
     "--out",
     str(out),
+    "--include-incomplete-d",
     "--adopt",
     "vine-folds10",
     "--arm",
@@ -2747,7 +2749,8 @@ def test_the_manifest_lists_the_commits_behind_each_backend_d_and_n(
       key = write_cell(runs, arms, backend="tabicl", d=10, n=n, rep=rep)
       _commit_arms(runs, key, commit, {"recal": "e419b68"} if rep else None)
   out = tmp_path / "summary"
-  assert cli.main(["s1", "--in", str(runs), "--out", str(out)]) == 0
+  argv = ["s1", "--in", str(runs), "--out", str(out), "--include-incomplete-d"]
+  assert cli.main(argv) == 0
   table = pd.read_csv(out / "cell_commits.csv")
   rows = table.set_index(["n", "source", "commit"])["cells"]
   assert rows.to_dict() == {
