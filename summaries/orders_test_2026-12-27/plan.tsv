@@ -1,0 +1,31 @@
+key	root	d	rep	config	pos	count	card	constraint	refit_card	refit_check	seconds
+iid__mixture-4db11428.3faa2c60__d5__n1000__tabpfn-quantiles__pf5__r5	s1-folds10-rerun	5	5	study_s1_tabpfn_nori.toml	2	36	NVIDIA A100-PCIE-40GB	nvidia_a100-pcie-40gb	NVIDIA GeForce RTX 3090	pass	565.843547284021
+iid__mixture-4db11428.57798cd1__d5__n1000__tabpfn-quantiles__pf5__r6	s1	5	6	study_s1_tabpfn_nori.toml	2	36	NVIDIA RTX A5500	nvidia_rtx_a5500			523.1291898839845
+iid__mixture-4db11428.7e06cbcf__d5__n1000__tabpfn-quantiles__pf5__r8	s1	5	8	study_s1_tabpfn_nori.toml	2	36	NVIDIA RTX A5000	nvidia_rtx_a5000			535.6864080020459
+iid__mixture-4db11428.d5cb0803__d5__n1000__tabpfn-quantiles__pf5__r7	s1	5	7	study_s1_tabpfn_nori.toml	2	36	NVIDIA RTX A6000	nvidia_rtx_a6000			504.8976312349696
+iid__mixture-4db11428.ead18e6e__d5__n1000__tabpfn-quantiles__pf5__r9	s1	5	9	study_s1_tabpfn_nori.toml	2	36	NVIDIA GeForce RTX 3090	nvidia_geforce_rtx_3090			505.44121290097246
+iid__nsvine-37f2eb8c.0c4f2797__d5__n1000__tabpfn-quantiles__pf5__r6	s1	5	6	study_s1_tabpfn_nori.toml	26	36	NVIDIA A100-PCIE-40GB	nvidia_a100-pcie-40gb			452.11678585795744
+iid__nsvine-37f2eb8c.407622f1__d5__n1000__tabpfn-quantiles__pf5__r9	s1	5	9	study_s1_tabpfn_nori.toml	26	36	NVIDIA RTX A5000	nvidia_rtx_a5000			555.9683965319855
+iid__nsvine-37f2eb8c.a1b41596__d5__n1000__tabpfn-quantiles__pf5__r7	s1	5	7	study_s1_tabpfn_nori.toml	26	36	NVIDIA GeForce RTX 3090	nvidia_geforce_rtx_3090			525.1616577079985
+iid__nsvine-37f2eb8c.a3db806b__d5__n1000__tabpfn-quantiles__pf5__r5	s1	5	5	study_s1_tabpfn_nori.toml	26	36	NVIDIA RTX A5500	nvidia_rtx_a5500			530.3801451279869
+iid__nsvine-37f2eb8c.d28e5d2e__d5__n1000__tabpfn-quantiles__pf5__r8	s1	5	8	study_s1_tabpfn_nori.toml	26	36	NVIDIA RTX A6000	nvidia_rtx_a6000			483.8490575289761
+iid__vine-b30df83c.4e6a6814__d5__n1000__tabpfn-quantiles__pf5__r8	s1	5	8	study_s1_tabpfn_nori.toml	14	36	NVIDIA RTX A5000	nvidia_rtx_a5000			549.9018630350038
+iid__vine-b30df83c.7fe3dda0__d5__n1000__tabpfn-quantiles__pf5__r7	s1	5	7	study_s1_tabpfn_nori.toml	14	36	NVIDIA RTX A6000	nvidia_rtx_a6000			484.7784743000084
+iid__vine-b30df83c.852a148c__d5__n1000__tabpfn-quantiles__pf5__r9	s1	5	9	study_s1_tabpfn_nori.toml	14	36	NVIDIA GeForce RTX 3090	nvidia_geforce_rtx_3090			517.7070390840381
+iid__vine-b30df83c.e90e3e08__d5__n1000__tabpfn-quantiles__pf5__r5	s1-folds10-rerun	5	5	study_s1_tabpfn_nori.toml	14	36	NVIDIA GeForce RTX 3090	nvidia_geforce_rtx_3090			567.5252727699699
+iid__vine-b30df83c.f3d27692__d5__n1000__tabpfn-quantiles__pf5__r6	s1	5	6	study_s1_tabpfn_nori.toml	14	36	NVIDIA A100-PCIE-40GB	nvidia_a100-pcie-40gb			457.5192786229891
+iid__mixture-4db11428.1feeac64__d10__n1000__tabpfn-quantiles__pf5__r7	s1	10	7	study_s1_tabpfn_nori.toml	8	36	NVIDIA RTX 5000 Ada Generation	nvidia_rtx_5000			1977.982746198977
+iid__mixture-4db11428.6b53d86b__d10__n1000__tabpfn-quantiles__pf5__r5	s1-rebuild-samecard	10	5	study_s1_tabpfn_nori.toml	8	36	NVIDIA GeForce RTX 3090	nvidia_geforce_rtx_3090	NVIDIA GeForce RTX 3090	pass	2870.98643725703
+iid__mixture-4db11428.7279a2db__d10__n1000__tabpfn-quantiles__pf5__r6	s1	10	6	study_s1_tabpfn_nori.toml	8	36	NVIDIA RTX A5500	nvidia_rtx_a5500			2910.663099653015
+iid__mixture-4db11428.9a22dc69__d10__n1000__tabpfn-quantiles__pf5__r9	s1	10	9	study_s1_tabpfn_nori.toml	8	36	NVIDIA GeForce RTX 3090	nvidia_geforce_rtx_3090			2839.4479661320074
+iid__mixture-4db11428.d0a90ba2__d10__n1000__tabpfn-quantiles__pf5__r8	s1	10	8	study_s1_tabpfn_nori.toml	8	36	NVIDIA GeForce RTX 3090	nvidia_geforce_rtx_3090			2822.1846706920333
+iid__nsvine-37f2eb8c.1c9e3e9f__d10__n1000__tabpfn-quantiles__pf5__r9	s1	10	9	study_s1_tabpfn_nori.toml	32	36	NVIDIA GeForce RTX 3090	nvidia_geforce_rtx_3090			2893.593077110985
+iid__nsvine-37f2eb8c.51b35809__d10__n1000__tabpfn-quantiles__pf5__r5	s1	10	5	study_s1_tabpfn_nori.toml	32	36	NVIDIA RTX 5000 Ada Generation	nvidia_rtx_5000			2017.0861144950031
+iid__nsvine-37f2eb8c.93ca019c__d10__n1000__tabpfn-quantiles__pf5__r6	s1	10	6	study_s1_tabpfn_nori.toml	32	36	NVIDIA A100-PCIE-40GB	nvidia_a100-pcie-40gb			2373.5174333230098
+iid__nsvine-37f2eb8c.9d656a00__d10__n1000__tabpfn-quantiles__pf5__r8	s1	10	8	study_s1_tabpfn_nori.toml	32	36	NVIDIA RTX A6000	nvidia_rtx_a6000			2620.865561042985
+iid__nsvine-37f2eb8c.f1fcbe67__d10__n1000__tabpfn-quantiles__pf5__r7	s1	10	7	study_s1_tabpfn_nori.toml	32	36	NVIDIA GeForce RTX 3090	nvidia_geforce_rtx_3090			2739.444031444
+iid__vine-b30df83c.31588dac__d10__n1000__tabpfn-quantiles__pf5__r9	s1	10	9	study_s1_tabpfn_nori.toml	20	36	NVIDIA GeForce RTX 3090	nvidia_geforce_rtx_3090			2761.581155563981
+iid__vine-b30df83c.3d8fd19b__d10__n1000__tabpfn-quantiles__pf5__r7	s1	10	7	study_s1_tabpfn_nori.toml	20	36	NVIDIA RTX A6000	nvidia_rtx_a6000			2582.4075560550555
+iid__vine-b30df83c.5e524436__d10__n1000__tabpfn-quantiles__pf5__r6	s1	10	6	study_s1_tabpfn_nori.toml	20	36	NVIDIA A100-PCIE-40GB	nvidia_a100-pcie-40gb			2397.6132456500345
+iid__vine-b30df83c.710fce18__d10__n1000__tabpfn-quantiles__pf5__r8	s1	10	8	study_s1_tabpfn_nori.toml	20	36	NVIDIA RTX A5000	nvidia_rtx_a5000			2933.4589060099825
+iid__vine-b30df83c.9f4082c0__d10__n1000__tabpfn-quantiles__pf5__r5	s1	10	5	study_s1_tabpfn_nori.toml	20	36	NVIDIA A100-PCIE-40GB	nvidia_a100-pcie-40gb			2396.5624738269835

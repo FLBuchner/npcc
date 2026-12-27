@@ -272,7 +272,7 @@ TRAININGS: dict[str, dict[str, object]] = {
 #: The outputs a vine arm may be read as besides its own density, by name.
 #: An arm of decomposition ``g`` and training ``t`` read as output ``o`` is
 #: labeled ``g-t-o`` (``g-o`` with the study's training), beside the arm
-#: ``g-t`` whose fit it reads. Neither refits anything of its own:
+#: ``g-t`` whose fit it reads. None refits anything of its own:
 #:
 #: ``onedir`` is each member's one-direction log density
 #: (:meth:`~npcc.core.RosenblattVinecop.logpdf_by_direction`): every pair's
@@ -282,6 +282,14 @@ TRAININGS: dict[str, dict[str, object]] = {
 #: members' densities, as for the arm it is read from. It is written from the
 #: evaluation that scores that arm.
 #:
+#: ``orders`` is each member's equal-weight mixture over the orders its
+#: variables can be drawn in
+#: (:meth:`~npcc.core.RosenblattVinecop.mix_orders`): the mean of the
+#: one-direction densities of all ``2 ** (d - 1)`` orders, read off the same
+#: two directions of every pair as ``onedir``. It is normalized too, and
+#: reads both regressions of each pair rather than one; it is written from
+#: the same evaluation.
+#:
 #: ``refit`` is the averaged log density of a vine fitted again to add an
 #: output to a cell that already holds the arm: fitted copulas are not
 #: stored, so the members are rebuilt from :data:`COPULA_DATA`, and their
@@ -290,6 +298,7 @@ TRAININGS: dict[str, dict[str, object]] = {
 #: from one fit. :func:`add_arms` writes it, never a run on its own.
 OUTPUTS: dict[str, str] = {
   "onedir": "the one-direction density of the vine's sampler",
+  "orders": "the mean of the one-direction densities over every order",
   "refit": "the averaged density of a rebuilt vine",
 }
 
@@ -1304,19 +1313,26 @@ def _fit_members(
   rows = fitted.test_rows
 
   def with_outputs(
-    averaged: torch.Tensor, sampled: torch.Tensor
+    vine: RosenblattVinecop,
+    averaged: torch.Tensor,
+    v_given_u: torch.Tensor,
+    sampled: torch.Tensor,
   ) -> list[torch.Tensor]:
     """The averaged log density, then each output's, from one evaluation."""
-    named = {"onedir": sampled.sum(dim=0), "refit": averaged}
-    return [averaged, *(named[name] for name in outputs)]
+    named = {
+      "onedir": lambda: sampled.sum(dim=0),
+      "orders": lambda: vine.mix_orders(v_given_u, sampled),
+      "refit": lambda: averaged,
+    }
+    return [averaged, *(named[name]() for name in outputs)]
 
   def evaluate(member: Member, u: torch.Tensor) -> list[torch.Tensor]:
     """The member's log density at ``u``, then each output's."""
     if not outputs:
       return [member.logpdf(u, x=x_test)]
     vine = cast("RosenblattVinecop", member)
-    averaged, _, sampled = vine.logpdf_by_direction(u, x=x_test)
-    return with_outputs(averaged, sampled)
+    averaged, v_given_u, sampled = vine.logpdf_by_direction(u, x=x_test)
+    return with_outputs(vine, averaged, v_given_u, sampled)
 
   def prequential(member: Member, at: torch.Tensor) -> list[torch.Tensor]:
     """The member's forecast log density at fitted rows ``at``, and outputs'.
@@ -1328,8 +1344,8 @@ def _fit_members(
     if not outputs:
       return [member.fitted_logpdf()[at]]
     vine = cast("RosenblattVinecop", member)
-    averaged, _, sampled = vine.fitted_logpdf_by_direction()
-    return with_outputs(averaged[at], sampled[:, at])
+    averaged, v_given_u, sampled = vine.fitted_logpdf_by_direction()
+    return with_outputs(vine, averaged[at], v_given_u[:, at], sampled[:, at])
 
   logs: list[list[torch.Tensor]] = []
   at_truth: list[list[torch.Tensor]] = []
