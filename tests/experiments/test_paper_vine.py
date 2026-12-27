@@ -477,3 +477,108 @@ def test_figure_s4b_reads_every_k_from_the_slice(tmp_path: Path) -> None:
   ]
   means = top.groupby("k")["value"].mean()
   assert vine["mean"].to_numpy() == pytest.approx(means.to_numpy())
+
+
+def _fallback_runs(root: Path) -> list[str]:
+  """S1 and S4-a's two runs where Nori's S1 cells lack the order mixture.
+
+  Returns the s4 command's arguments but ``--out``.
+  """
+  rng = np.random.default_rng(13)
+  for backend in (TABPFN, NORI):
+    for rep in range(2):
+      arms = iid_arms(rng, backend, 0.01 * rep, constants=False)
+      if backend == NORI:
+        del arms[(ORDERS, backend)]
+      write_cell(root / "s1", arms, d=5, n=500, backend=backend, rep=rep)
+      for part, folds in (("pit", 1), ("pit5", 5)):
+        own = iid_arms(rng, backend, 0.02, vine="vine", constants=False)
+        write_cell(
+          root / part,
+          own,
+          pit_folds=folds,
+          d=5,
+          n=500,
+          backend=backend,
+          rep=rep,
+        )
+  return [
+    "s4",
+    *(a for p in ("s1", "pit", "pit5") for a in ("--in", f"{p}={root / p}")),
+    "--adopt",
+    f"s1:{TRAINING}",
+    *(a for arm in (ONEDIR, ORDERS) for a in ("--arm", arm)),
+    *(a for arm in ("vine-onedir", "vine-orders") for a in ("--arm", arm)),
+  ]
+
+
+def test_a_declared_fallback_reads_one_vine_per_unit_in_s4a(
+  tmp_path: Path,
+) -> None:
+  """Where S1's cells hold the order mixture for some learners alone, S4-a
+  may read the one-direction vine for the others, but only as a declared
+  choice, per unit and in all three trainings alike -- a comparison of the
+  order mixture with the one-direction vine would measure the vines, not
+  the trainings -- each table saying which vine its rows read and the
+  units that fell back listed."""
+  argv = _fallback_runs(tmp_path / "runs")
+  out = tmp_path / "fallback"
+  extra = ["--paper-vine", "orders", "--paper-vine-fallback", "s4a=onedir"]
+  assert cli.main([*argv, *extra, "--out", str(out)]) == 0
+  table = pd.read_csv(out / "table_s4a.csv")
+  vine = table[table["decomposition"] == "vine"]
+  kinds = vine.groupby("backend")["vine_kind"].agg(set)
+  assert kinds[TABPFN] == {"orders"}
+  assert kinds[NORI] == {"onedir"}
+  assert table.loc[table["decomposition"] == "chain", "vine_kind"].isna().all()
+  fell = pd.read_csv(out / "paper_vine_fallback.csv")
+  assert set(fell["backend"]) == {NORI}
+  assert len(fell) == 2
+  assert set(fell["trainings"]) == {"folds10,folds5,insample"}
+  manifest = json.loads((out / "manifest.json").read_text())
+  assert manifest["paper_vine_fallback"] == {"s4a": "onedir"}
+  key = ["decomposition", "backend", "comparison", "metric"]
+  for vine_name, backend in (("onedir", NORI), ("orders", TABPFN)):
+    plain = tmp_path / vine_name
+    assert (
+      cli.main([*argv, "--paper-vine", vine_name, "--out", str(plain)]) == 0
+    )
+    alone = pd.read_csv(plain / "table_s4a.csv")
+    mine = vine[vine["backend"] == backend].set_index(key)["mean"]
+    theirs = alone[
+      (alone["decomposition"] == "vine") & (alone["backend"] == backend)
+    ].set_index(key)["mean"]
+    assert mine.to_numpy() == pytest.approx(theirs.loc[mine.index].to_numpy())
+
+
+def test_a_fallback_is_refused_where_it_cannot_be_a_choice(
+  tmp_path: Path,
+) -> None:
+  """A fallback to the paper's own vine, or outside S4, would be no
+  declared choice at all; both are refused."""
+  argv = _fallback_runs(tmp_path / "runs")
+  with pytest.raises(SystemExit):
+    cli.main(
+      [
+        *argv,
+        "--paper-vine-fallback",
+        "s4a=onedir",
+        "--out",
+        str(tmp_path / "a"),
+      ]
+    )
+  runs = tmp_path / "runs" / "s1"
+  with pytest.raises(SystemExit):
+    cli.main(
+      [
+        "s1",
+        "--in",
+        str(runs),
+        "--paper-vine",
+        "orders",
+        "--paper-vine-fallback",
+        "s4a=onedir",
+        "--out",
+        str(tmp_path / "b"),
+      ]
+    )

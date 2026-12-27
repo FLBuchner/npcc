@@ -940,6 +940,16 @@ With the vine densities asked for, S4-a reads each training's paper vine
 `vine-<vine>`), S4-b's curve and S4-c the same, and
 `table_s4_vines.csv` sets the versions side by side per part.
 
+S1's cells hold the order mixture only where its pass reran them, so with
+`--paper-vine orders` S4-a's 10-fold training may lack it for some
+learners. `--paper-vine-fallback s4a=onedir` (S4-a alone, never a
+default, refused with the paper's own vine) reads each unit's order
+mixture where it holds it in every training, and its one-direction vine
+in all three trainings otherwise, never one beside the other; each S4-a
+table then says which vine its rows read (`vine_kind`), and
+`paper_vine_fallback.csv` lists the units that fell back. Every other
+table keeps the rule: a missing paper vine is listed, never replaced.
+
 ## S4-d, constant dependence (supplement)
 
 S4-d's truth is S1's simplified vine with every edge's shape set to the

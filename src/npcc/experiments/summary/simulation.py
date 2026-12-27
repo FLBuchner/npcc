@@ -52,6 +52,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
   "CONSTANT_VERSUS",
+  "FALLBACK_TABLES",
   "GAIN_SIZES",
   "INDEPENDENCE",
   "MIN_REPORTED_SHARE",
@@ -94,6 +95,7 @@ __all__ = [
   "s4_replicates",
   "s4_tables",
   "s4_vine",
+  "s4a_fallback_units",
   "s4d_replicates",
   "s4d_tables",
   "s5_tables",
@@ -3326,13 +3328,106 @@ def _s4a_units(rows: pd.DataFrame) -> pd.DataFrame:
   return units
 
 
+#: The tables a declared fallback (``--paper-vine-fallback``) may apply to.
+FALLBACK_TABLES: tuple[str, ...] = ("s4a",)
+
+
+def _s4a_fallback_rows(
+  parts: Mapping[str, Collected], suffix: str, fallback: str
+) -> pd.DataFrame:
+  """S4-a's rows, each vine unit read as the paper's vine or the fallback.
+
+  A unit (:data:`_S4A_MATCH`) reads the paper's vine, ``suffix``, where it
+  holds it in every training it holds the fallback in, and the fallback
+  vine in all of them otherwise, so no comparison sets one vine against
+  the other. ``vine_kind`` names the vine each vine row read; the chain's
+  rows have none.
+  """
+  paper = _s4a_rows(parts, suffix)
+  other = _s4a_rows(parts, fallback)
+  if paper.empty and other.empty:
+    return paper
+  match = list(_S4A_MATCH)
+  vine = (
+    paper["decomposition"].isin(ADOPTABLE)
+    if not paper.empty
+    else pd.Series(dtype=bool)
+  )
+  chain = (
+    paper[~vine]
+    if not paper.empty
+    else other[~other["decomposition"].isin(ADOPTABLE)]
+  )
+  paper = paper[vine] if not paper.empty else paper
+  other = (
+    other[other["decomposition"].isin(ADOPTABLE)] if not other.empty else other
+  )
+
+  def held(frame: pd.DataFrame, name: str) -> pd.Series:
+    if frame.empty:
+      return pd.Series(dtype=object, name=name)
+    sets = frame.groupby(match, dropna=False)["training"].agg(frozenset)
+    return cast("pd.Series", sets.rename(name))
+
+  both = pd.concat([held(paper, "paper"), held(other, "other")], axis=1)
+  reads = [
+    isinstance(mine, frozenset)
+    and (not isinstance(theirs, frozenset) or mine >= theirs)
+    for mine, theirs in zip(both["paper"], both["other"], strict=True)
+  ]
+  units = both.index.to_frame(index=False).assign(_paper=reads)
+  name, other_name = suffix[1:], fallback[1:]
+  frames = [chain.assign(vine_kind=None)]
+  for frame, keep, kind in ((paper, True, name), (other, False, other_name)):
+    if frame.empty:
+      continue
+    marked = frame.merge(units, on=match, how="left")
+    chosen = marked[marked["_paper"].eq(keep)].drop(columns="_paper")
+    frames.append(chosen.assign(vine_kind=kind))
+  return cast("pd.DataFrame", pd.concat(frames, ignore_index=True))
+
+
+def s4a_fallback_units(rows: pd.DataFrame, fallback: str) -> pd.DataFrame:
+  """The vine units of Table S4-a that read the fallback vine.
+
+  Parameters
+  ----------
+  rows : pandas.DataFrame
+      The rows of :func:`_s4a_fallback_rows`, with ``vine_kind``.
+  fallback : str
+      The fallback vine, one of :data:`PAPER_VINES`.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per unit (:data:`_S4A_MATCH`): ``trainings``, those it
+      holds in the fallback vine, and ``vine_kind``.
+  """
+  match = list(_S4A_MATCH)
+  if rows.empty or "vine_kind" not in rows.columns:
+    return pd.DataFrame(columns=[*match, "trainings", "vine_kind"])
+  fell = rows[rows["vine_kind"] == fallback]
+  table = (
+    fell.groupby(match, dropna=False)["training"]
+    .agg(lambda t: ",".join(sorted(set(t))))
+    .rename("trainings")
+    .reset_index()
+    .assign(vine_kind=fallback)
+  )
+  return cast("pd.DataFrame", table.sort_values(match).reset_index(drop=True))
+
+
 def _s4a_tables(
-  parts: Mapping[str, Collected], suffix: str = ""
+  parts: Mapping[str, Collected], suffix: str = "", fallback: str = ""
 ) -> dict[str, pd.DataFrame]:
   """Table S4-a, each comparison on the units both of its trainings hold.
 
   The vine's trainings are read as their output ``suffix`` names, the
-  paper's vine, where one is given (:func:`_s4a_rows`).
+  paper's vine, where one is given (:func:`_s4a_rows`). With a declared
+  ``fallback`` vine, each vine unit reads the paper's vine or the fallback
+  in all its trainings (:func:`_s4a_fallback_rows`), every table carries
+  ``vine_kind``, the vines its rows read, and ``paper_vine_fallback`` lists the
+  units that read the fallback.
 
   A unit is one an S4 run holds (:data:`_S4A_OWN`); S1's cells enter
   where they match one. A comparison is paired over the units both its
@@ -3343,7 +3438,10 @@ def _s4a_tables(
   Each group counts the units a comparison lacks as ``not_run``, by design,
   or ``missing``, a cell that should be there and is not.
   """
-  rows = _s4a_rows(parts, suffix)
+  if fallback:
+    rows = _s4a_fallback_rows(parts, suffix, fallback)
+  else:
+    rows = _s4a_rows(parts, suffix)
   if rows.empty:
     return {}
   match = list(_S4A_MATCH)
@@ -3402,13 +3500,32 @@ def _s4a_tables(
   levels = levels.merge(
     dropped.drop(columns="lacking"), on=group, how="left"
   ).fillna({"not_run": 0, "missing": 0})
-  return {
+  out: dict[str, pd.DataFrame] = {
     "table_s4a": pd.concat(tables, ignore_index=True),
     "table_s4a_trainings": levels,
     "table_s4a_units": units[
       ~(units[list(_S4A_NAMES)] == HELD).all(axis=1)
     ].reset_index(drop=True),
   }
+  if not fallback:
+    return out
+  kinds = (
+    rows.groupby(group, dropna=False)["vine_kind"]
+    .agg(lambda v: ",".join(sorted({str(k) for k in v.dropna()})))
+    .reset_index()
+  )
+  per_unit = (
+    rows.groupby(match, dropna=False)["vine_kind"]
+    .agg(lambda v: ",".join(sorted({str(k) for k in v.dropna()})))
+    .reset_index()
+  )
+  for name, table in list(out.items()):
+    unit = name == "table_s4a_units"
+    out[name] = table.merge(
+      per_unit if unit else kinds, on=match if unit else group, how="left"
+    )
+  out["paper_vine_fallback"] = s4a_fallback_units(rows, fallback[1:])
+  return out
 
 
 #: The parts of S4's inputs: S1's cells, and the four reruns of them.
@@ -3518,6 +3635,7 @@ def s4_tables(
   *,
   partial_s1: bool = False,
   paper_vine: str = PAPER_VINE,
+  fallback: Mapping[str, str] | None = None,
 ) -> dict[str, pd.DataFrame]:
   """S4, the ablations: Tables S4-a and S4-c, Figure S4-b, from S1's cells.
 
@@ -3555,11 +3673,19 @@ def s4_tables(
       parts' replicates, instead of refusing.
   paper_vine : str, default=PAPER_VINE
       The paper's vine, one of :data:`PAPER_VINES`.
+  fallback : mapping of str to str, or None, default=None
+      A declared fallback per table of :data:`FALLBACK_TABLES`, such as
+      ``{"s4a": "onedir"}``: Table S4-a reads, for each unit, the paper's
+      vine where it holds it in every training and the fallback vine
+      otherwise, never one beside the other. ``None`` falls back nowhere,
+      and every other table never does.
 
   Returns
   -------
   dict of str to pandas.DataFrame
-      ``s4_reps``: see :func:`s4_replicates`.
+      ``s4_reps``: see :func:`s4_replicates`. With a ``fallback``:
+      ``vine_kind`` in each S4-a table, and ``paper_vine_fallback``, the units
+      that read the fallback vine (:func:`s4a_fallback_units`).
       ``table_s4_recal``: the recalibrated independence copula in S1's
       cells that hold it, see :func:`_s4_recal`.
       ``table_s4a``: three trainings at ``k = 1`` of the vine and of the
@@ -3629,7 +3755,26 @@ def s4_tables(
   if not recal.empty:
     out["table_s4_recal"] = recal
 
-  out.update(_s4a_tables({**parts, "s1": s1}, suffix))
+  declared = dict(fallback or {})
+  unknown = sorted(set(declared) - set(FALLBACK_TABLES))
+  if unknown:
+    raise ValueError(
+      f"fallback must name tables among {list(FALLBACK_TABLES)}; got {unknown}"
+    )
+  vine_fallback = ""
+  if "s4a" in declared:
+    vine_fallback = paper_suffix(declared["s4a"])
+    if declared["s4a"] == paper_vine:
+      raise ValueError(
+        "fallback must name another vine than the paper's; got "
+        f"s4a={declared['s4a']} with --paper-vine {paper_vine}"
+      )
+    if not suffix:
+      raise ValueError(
+        "fallback must come with the paper's vine read; no cell holds "
+        f"{paper_suffix(paper_vine)}. Ask for it with --arm"
+      )
+  out.update(_s4a_tables({**parts, "s1": s1}, suffix, vine_fallback))
   if "pit" in parts:
     pit = parts["pit"]
     pits = pd.concat(

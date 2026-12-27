@@ -53,6 +53,7 @@ from npcc.experiments.summary.collect import (
 from npcc.experiments.summary.pseudo_obs import write_pseudo_obs
 from npcc.experiments.summary.sanity import CHECK_AXES, check_cells
 from npcc.experiments.summary.simulation import (
+  FALLBACK_TABLES,
   PAPER_VINE,
   PAPER_VINES,
   cell_costs,
@@ -104,6 +105,7 @@ PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
     "paper_vine_missing",
   ),
   "s4": (
+    "paper_vine_fallback",
     "table_s4a",
     "table_s4a_trainings",
     "table_s4a_units",
@@ -247,6 +249,18 @@ def _merged_reps(
         raise ValueError(f"--reps must name {where} once; got it twice")
       merged[at] = kept
   return merged
+
+
+def _fallback(text: str) -> tuple[str, str]:
+  """Parse ``--paper-vine-fallback TABLE=VINE``."""
+  table, sep, vine = text.partition("=")
+  if not sep or table not in FALLBACK_TABLES or vine not in PAPER_VINES:
+    raise argparse.ArgumentTypeError(
+      f"--paper-vine-fallback must read TABLE=VINE, TABLE among "
+      f"{list(FALLBACK_TABLES)} and VINE among {list(PAPER_VINES)}; got "
+      f"{text!r}"
+    )
+  return table, vine
 
 
 def _labeled(text: str) -> tuple[str, Path]:
@@ -503,6 +517,22 @@ def main(argv: list[str] | None = None) -> int:
     ),
   )
   parser.add_argument(
+    "--paper-vine-fallback",
+    dest="fallbacks",
+    type=_fallback,
+    action="append",
+    default=[],
+    metavar="TABLE=VINE",
+    help=(
+      "s4 only, repeatable: where a unit of TABLE (s4a) lacks the paper's "
+      "vine in some training, read VINE in all its trainings instead, "
+      "such as s4a=onedir with --paper-vine orders; such units are listed "
+      "in paper_vine_fallback.csv and each S4-a table says which vine its rows "
+      "read (vine_kind). Never a default; every other table never falls "
+      "back."
+    ),
+  )
+  parser.add_argument(
     "--added",
     type=_labeled,
     action="append",
@@ -674,6 +704,17 @@ def main(argv: list[str] | None = None) -> int:
       "written by npcc-summary s2 --arm constant; got "
       f"{args.s2_summary}"
     )
+  fallback = dict(args.fallbacks)
+  if len(fallback) != len(args.fallbacks):
+    parser.error("--paper-vine-fallback must name each table once")
+  if fallback and args.study != "s4":
+    parser.error("--paper-vine-fallback is for s4 alone")
+  for table, vine in fallback.items():
+    if vine == args.paper_vine:
+      parser.error(
+        "--paper-vine-fallback must name another vine than --paper-vine; "
+        f"got {table}={vine} with --paper-vine {args.paper_vine}"
+      )
   if args.onedir is not None and not application:
     parser.error("--onedir is for a1 alone")
   try:
@@ -693,6 +734,7 @@ def main(argv: list[str] | None = None) -> int:
         collected,
         partial_s1=args.allow_partial_s1,
         paper_vine=args.paper_vine,
+        fallback=fallback,
       )
     elif args.study == "s4d":
       tables = s4d_tables(
@@ -799,6 +841,7 @@ def main(argv: list[str] | None = None) -> int:
     ),
     **({"accept_refit": args.accept_refits} if not application else {}),
     "paper_vine": {"named": args.paper_vine, "read": vine},
+    **({"paper_vine_fallback": fallback} if fallback else {}),
     "reps": None
     if reps is None
     else [{"d": at, "reps": list(kept)} for at, kept in reps.items()],
