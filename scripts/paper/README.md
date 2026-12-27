@@ -238,7 +238,11 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   DGPs and n as `dgp = all`, per DGP (pooled over n) for the supplement;
   the gain over independence is `table_s1c_gain.csv`, pooled alike. A
   replicate without the reference (a failed refit, or a one-direction
-  vine still to add) has no difference.
+  vine still to add) has no difference. Those rows carry `reference =
+  onedir`; the rows with `reference = chain` set each backend's chain
+  against the chain with TabPFN, pooled and with SEs alike, for the
+  learner table's same-decomposition differences, so a reader of
+  `table_s1c.csv` picks its rows by `reference` as well as by `arm`.
 - **Table S1-d** (the constant copulas, read with `--arm constant`):
   `table_s1d.csv`, by DGP x d x n x backend, metric (`kl`, `copula_kl` for
   the supplement) and constant copula (`arm`: `constant-vine`,
