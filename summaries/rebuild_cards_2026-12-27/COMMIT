@@ -1,0 +1,6 @@
+HEAD cb604098062b320c426fa8663f149e4491d430be
+script scripts/paper/rebuild_cards/rebuild_table.py at that commit, from a git archive on Baobab ($R/ws131-src-cb60409), run as shared-cpu job 15441239 (cpu264) with the venv npcc-prepared-gpu-venv-a763113 and HF_HUB_OFFLINE=1, 2026-12-27; job script and log in $R/rebuild-cards-20261227
+command --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-rebuild-samecard --in vm2-ws1d-rebuild=/srv/beegfs/scratch/users/v/vattert/rebuild-cards/vm2-ws1d-rebuild --out $R/rebuild-cards-20261227/table
+inputs every rebuild in S1's folders: $R/s1 13 cells, $R/s1-folds10-rerun 6, $R/s1-rebuild-samecard 2; $R/s1-vm2, $R/s1-vm2-folds10-rerun and $R/s1-vm2moved-nori-d10 hold none
+small-card rebuilds job 15415244; same-card rebuilds in $R/s1-rebuild-samecard, TabPFN job 15423643 (RTX 3090), Nori job 15424454 (RTX 5000 Ada)
+vm2-ws1d-rebuild a copy of text-analytics-vm2's ~/ws1d-rebuild/out (TabPFN mixture d = 5, n = 1000, rep 5); every table file's md5 matches vm2's
