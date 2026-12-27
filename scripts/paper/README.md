@@ -1054,6 +1054,28 @@ npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   (`s4d_vm2.sh`, above); their rows enter the comparisons as arms of their
   own, by label, once they are in the cells' scores.
 
+## The chain without covariates (S1, S4-d)
+
+`chain-noz` is the cell's chain with the covariates left out of its
+factors alone: the same orders, seeds, margins and stored transforms
+(`--add-arm chain:noz`, docs/running-the-study.md). It is added to finished
+TabPFN cells on their `copula_data.npz`, without refitting a margin, each
+cell from the root S1's summary reads it from (its `--supersede` pairs
+decide), into a new folder per root: `$R/chain-noz-s1-<date>/<root>` for
+S1 at d = 5 and 10, `$R/chain-noz-s4d-<date>/s4d` for S4-d, and
+`$R/chain-noz-s1d20-<date>/<root>` for S1 at d = 20. Each folder's
+`manifest.json` names its root.
+
+`scripts/paper/chain_noz.py --into <folder> [--into ...] --out <new>`
+pairs every cell of the folders with the chain of the same key in its
+root and writes `chain_noz.csv`: chain-noz less chain, joint (`kl`) and
+copula (`copula_kl`) KL, paired within a replicate, by DGP, d, n and
+backend in Table S1-d's columns, then pooled over n and the DGPs by d
+(`dgp = n = all`), then over d as well; a positive value says the
+covariates help the chain. `cells.csv` lists the cells and their roots.
+The script prints counts alone, so a table of cells not yet read is
+written unseen.
+
 ## The vine's h-function folds: the screen (supplement)
 
 `summaries/vine_folds_screen_2026-12-24/` records why the vine's pair
