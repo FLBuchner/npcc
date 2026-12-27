@@ -218,6 +218,22 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   --config configs/study_s1_tabpfn_nori.toml
 ```
 
+**Committed:** `summaries/s1_2026-12-27/`, the command above with two
+more constant folders, `$R/constant-20261226-s1vm2-b` and
+`$R/constant-samecard-20261227-nori/s1` (the latter superseding
+`$R/constant-20261226/s1` as TabPFN's does), with `--s2-summary` reading
+`summaries/s2_2026-12-27`, run read-only on Baobab (`shared-cpu`, job
+15440995) from 5e742ce; its `COMMIT` gives the exact command, the inputs
+and their signatures, the constant folders with the cells read from each,
+and the supersedes. `check_units.csv` and `mass_units.csv` are left out
+and stay in `$R/summaries-5e742ce-20261227/s1/`. Its d = 20 rows are
+partial, since the d = 20 runs are unfinished, and are not to be read.
+The final summary replaces `summaries/s1_2026-12-27/` and
+`summaries/s2_2026-12-27/` once d = 20, its constant copulas and S2's
+one-direction pass are in (about December 29-30), and the commit that
+adds it removes both folders (`git rm`). The `vine-folds10-refit` arm, at
+1 unit in the rebuilt cells, is a rebuild check, not a result.
+
 - **Figure S1-a** (KL against n, DGP x d panels, backend x decomposition and
   independence): `figure_s1a.csv`, `metric = kl`, with `lo` and `hi` at
   2 SE. Its `copula_kl` rows are the supplement's copula version, and the
@@ -363,6 +379,14 @@ npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
   --adopt vine-folds10 --arm constant --out summaries/s2 \
   --config configs/study_s2_tabicl.toml --config configs/study_s2_tabpfn_nori.toml
 ```
+
+**Committed:** `summaries/s2_2026-12-27/`, the command above with `--out
+summaries/s2_2026-12-27`, run read-only on Baobab (`shared-cpu`, job
+15440691) from 5e742ce; its `COMMIT` names the source, the inputs and
+their signatures and the constant folder. `check_units.csv` and
+`mass_units.csv` are left out and stay in
+`$R/summaries-5e742ce-20261227/s2/`. The final summary replaces it, with
+S1's, once S2's one-direction pass is in (see S1).
 
 - **Table S2**: `table_s2.csv`, joint and copula KL per arm (chain and vine
   per backend, `vine-tll`, the runner's own TLL vine on each backend's

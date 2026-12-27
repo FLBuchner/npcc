@@ -1,0 +1,68 @@
+S1, conditional i.i.d., with the constant copulas and S2's control (Baobab,
+2026-12-27). S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
+Copied byte for byte (md5 checked on both sides) from $R/summaries-5e742ce-20261227/s1:
+29 of its 31 tables and manifest.json. Left out, and kept there: check_units.csv
+(1,291,159 bytes, md5 153eb04cec02b94c4978550fe4efffd7) and mass_units.csv
+(2,448,653 bytes, md5 42c9496a49905b17c62ee061af9ff881), the per-unit rows behind
+check_table and mass.
+
+THE d = 20 ROWS ARE PARTIAL: the d = 20 runs are unfinished, and those rows are
+not to be read. 53 d = 20 cells are refused for lacking the adopted vine-folds20
+(adoption_refused.csv). The final summary replaces this folder once d = 20, its
+constant copulas and S2's one-direction pass are in.
+The vine-folds10-refit arm, at 1 unit in the rebuilt cells, is a rebuild check,
+not a result.
+
+Summary code: npcc 5e742cef3b60f0344a689374eb174ff4ca557ebc, frozen at
+$R/summaries-src-5e742ce (git archive; its 289 files match the commit by sha256);
+venv $S/npcc-prepared-gpu-venv-a763113, PYTHONPATH=<source>/src, HF_HUB_OFFLINE=1,
+CPU. Slurm job 15440995 (shared-cpu, cpu351, 00:34:09), script
+$R/summaries-5e742ce-20261227/s1.sbatch with OUT = $R/summaries-5e742ce-20261227/s1
+and S2SUMMARY = $R/summaries-5e742ce-20261227/s2 (summaries/s2_2026-12-27), log
+$R/summaries-5e742ce-20261227/logs/sum-s1-15440995.out, from the source's root,
+read-only on every input:
+
+  npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
+    --in $R/s1-vm2moved-nori-d10 --in $R/s1-vm2-folds10-rerun \
+    --in $R/s1-rebuild-samecard \
+    --supersede $R/s1=$R/s1-folds10-rerun \
+    --supersede $R/s1=$R/s1-rebuild-samecard \
+    --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+    --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+    --constant $R/constant-20261226/s1 --constant $R/constant-20261226-s1vm2 \
+    --constant $R/constant-20261226-s1vm2-b \
+    --constant $R/constant-samecard-20261226-tabpfn/s1 \
+    --constant $R/constant-samecard-20261227-nori/s1 \
+    --supersede $R/constant-20261226/s1=$R/constant-samecard-20261226-tabpfn/s1 \
+    --supersede $R/constant-20261226/s1=$R/constant-samecard-20261227-nori/s1 \
+    --adopt vine-folds10 --adopt 20=vine-folds20 \
+    --arm vine-folds10-onedir --arm vine-folds20-onedir \
+    --arm vine-folds10-refit --arm vine-folds20-refit --arm constant \
+    --s2-summary $R/summaries-5e742ce-20261227/s2 --out <this folder> \
+    --config configs/study_s1_tabicl.toml --config configs/study_s1_d20.toml \
+    --config configs/study_s1_tabpfn_nori.toml
+
+(the script runs python -m npcc.experiments.summary.cli with these arguments.)
+
+Inputs (manifest.json's signature of each output directory; every one holds
+6b130971bc80d91057f25b11ec49deb6e68d5af8e66aad5afc25c52385a8085a), cells in each:
+  $R/s1                     450
+  $R/s1-folds10-rerun        25, superseding $R/s1 (25 cells)
+  $R/s1-vm2                 135
+  $R/s1-vm2moved-nori-d10    45, superseding $R/s1-vm2
+  $R/s1-vm2-folds10-rerun     7, superseding $R/s1-vm2 (7 cells)
+  $R/s1-rebuild-samecard      2, superseding $R/s1 (2 cells: TabPFN's and Nori's
+                             same-card rebuilds, Nori's job 15424454)
+577 cells read (cell_commits.csv names each one's source and the commits of its
+added arms).
+Constant copulas, 540 read (constant_overlays.csv):
+  $R/constant-20261226/s1                  403
+  $R/constant-20261226-s1vm2                55
+  $R/constant-20261226-s1vm2-b              80
+  $R/constant-samecard-20261226-tabpfn/s1    1, superseding $R/constant-20261226/s1
+  $R/constant-samecard-20261227-nori/s1      1, superseding $R/constant-20261226/s1
+S2's control: $R/summaries-5e742ce-20261227/s2 (job 15440691, from 5e742ce),
+committed as summaries/s2_2026-12-27.
+
+Check: Experiments' independent comparison agreed, 2026-12-27: every d = 5 and
+d = 10 entry within 1e-15.
