@@ -468,10 +468,12 @@ def test_the_chain_reproduces_the_pilots_version_d() -> None:
   """The chain and the constant vine must give the pilot's (d) factors.
 
   The run's numbers are those of the tested version only if the chain on
-  corrected PITs is the pilot's ``d-tabpfn`` -- same correction, folds,
-  rows, orders and controls -- and the constant vine on corrected PITs its
-  ``constant-recal-vine-tabpfn`` on the same structures. A different row
-  set, fold or clamp would move them.
+  corrected PITs is the pilot's ``d-tabpfn-raw`` -- same correction, folds,
+  rows, orders and S1's controls unchanged -- and the constant vine on
+  corrected PITs its ``constant-recal-vine-tabpfn`` on the same structures.
+  A different row set, fold, clamp or feature transform would move them;
+  the pilot's other controls name ``probit`` features, which must reach
+  neither the chain nor the correction.
   """
   pilot: dict[str, Any] = runpy.run_path(str(PILOT_SCRIPT))
   d, t, n_test = 3, 260, 40
@@ -499,10 +501,17 @@ def test_the_chain_reproduces_the_pilots_version_d() -> None:
     orders=[list(o) for o in draw_orders(d, list(range(5)))],
     structures=structures,
   )
-  controls = replace(_controls(), pit_folds=5)
-  fitted, recal, _ = pilot["run_cell"](stored, data.x, controls, CPU)
-  version = fitted["pilot-d-tabpfn"]
+  raw = replace(_controls(), pit_folds=5)
+  assert raw.feature_transform == "identity"
+  probit = replace(raw, feature_transform="probit")
+  fitted, recal, _ = pilot["run_cell"](
+    stored, data.x, probit, CPU, raw, ("d-tabpfn", "d-tabpfn-raw")
+  )
+  version = fitted["pilot-d-tabpfn-raw"]
   np.testing.assert_array_equal(fit.arms[CHAIN].factors_fitted, version.fitted)
+  assert not np.array_equal(
+    fit.arms[CHAIN].factors_fitted, fitted["pilot-d-tabpfn"].fitted
+  )
   np.testing.assert_array_equal(fit.correction_logs, recal["fitted"])
   constant = fitted["constant-recal-vine-tabpfn"].fitted[:, 0, :]
   np.testing.assert_allclose(fit.arms[CONSTANT_VINE].fitted, constant)
