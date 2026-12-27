@@ -47,7 +47,7 @@ the first member, the first structure and the mixture of the first ``k`` of
 them, for every ``k``, are all read from one fit.
 
 **Draws.** :meth:`CorrectedFit.sample` draws ``V`` from a copula arm at given
-uniforms, and :meth:`CorrectedFit.uncorrect` maps ``V`` back to the margins'
+uniforms, and :meth:`CorrectedFit.invert_correction` maps ``V`` back to the margins'
 PITs through the correction's inverse, checking that the correction gives
 the draws back (:data:`ROUND_TRIP_TOLERANCE`).
 """
@@ -530,7 +530,7 @@ class CorrectedFit:
     return out
 
   @torch.inference_mode()
-  def uncorrect(
+  def invert_correction(
     self, v: np.ndarray, rows: np.ndarray
   ) -> tuple[np.ndarray, dict[str, float]]:
     """The margins' PITs whose correction is ``v``, with the round trip.
@@ -783,8 +783,9 @@ def fit_corrected(
       "hfunc": settings.hfunc_folds,
       **nesting,
     }
-    if settings.hfunc_folds % settings.correction_folds == 0 and not (
-      nesting["nested"]
+    if (
+      settings.hfunc_folds % settings.correction_folds == 0
+      and not (nesting["nested"])
     ):
       raise ValueError(
         f"the vine's {settings.hfunc_folds} folds must split each of the "
@@ -854,7 +855,9 @@ def _members(fit: CorrectedFit, arm: str) -> tuple[str, list[Member], int]:
   return arm, chains, settings.correction_folds
 
 
-def _fit_members(fit: CorrectedFit, arm: str, u_true: np.ndarray | None) -> None:
+def _fit_members(
+  fit: CorrectedFit, arm: str, u_true: np.ndarray | None
+) -> None:
   """Fit one chain or vine arm's members and read their test densities."""
   settings, device, timer, data = fit.settings, fit.device, fit.timer, fit.data
   d = data.u.shape[1]

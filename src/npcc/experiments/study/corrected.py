@@ -65,7 +65,6 @@ import torch
 from npcc.core import draw_orders
 from npcc.experiments._study import (
   code_provenance,
-  read_table,
   replace_text,
   write_table,
 )
@@ -242,7 +241,9 @@ def check_design(
       truth[1], points["true_copula_logpdf"].to_numpy(), True
     )
     gaps["margin_logpdf"] = _gap(
-      stored["margin_logs"].sum(axis=1), points["margin_logpdf"].to_numpy(), True
+      stored["margin_logs"].sum(axis=1),
+      points["margin_logpdf"].to_numpy(),
+      True,
     )
     columns = [f"u_{j}" for j in range(d)]
     if set(columns) <= set(points.columns):
@@ -684,7 +685,9 @@ def corrected_cell(
     point_columns[f"u_true_{j}"] = u_true[:, j]
   timing = pd.DataFrame(timer.rows)
   if device.type == "cuda":
-    timing["gpu_peak_alloc_mb"] = torch.cuda.max_memory_allocated(device) / 2**20
+    timing["gpu_peak_alloc_mb"] = (
+      torch.cuda.max_memory_allocated(device) / 2**20
+    )
   tables = {
     "cells": cells,
     "pits": pits,
@@ -801,7 +804,10 @@ def run(args: argparse.Namespace) -> int:
     )
     _write(dest, tables, args.format)
     logger.info(
-      "%s: %.1f s on %s", cell.key, record["cell_seconds"], record["device_name"]
+      "%s: %.1f s on %s",
+      cell.key,
+      record["cell_seconds"],
+      record["device_name"],
     )
   return 0
 
