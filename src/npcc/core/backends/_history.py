@@ -357,12 +357,57 @@ class OneStepMargin(ConditionalMargin):
 
     target = self._target
     rows = torch.arange(len(target), device=target.device)
-    ready = target.isfinite() & (
+    cdf, logpdf = self._read_rows(rows)
+    self._prequential = (cfg, self.eps, cdf, logpdf)
+    return cdf, logpdf
+
+  def prequential_at(
+    self, rows: torch.Tensor
+  ) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return the prequential PIT and log density of some fitted rows.
+
+    The values :meth:`fitted_cdf` and :meth:`fitted_logpdf` give at
+    ``rows``, read off the same forecasts, without forecasting the other
+    rows. Only the rows forecast together change: the windows of ``rows``
+    alone are batched, by length and missing slots.
+
+    Parameters
+    ----------
+    rows : torch.Tensor
+        Fitted rows, between 0 and ``n - 1``.
+
+    Returns
+    -------
+    cdf, logpdf : torch.Tensor
+        One value per row, in the order of ``rows``; NaN where
+        :meth:`fitted_cdf` is.
+
+    Raises
+    ------
+    RuntimeError
+        If the margin has not been fitted.
+    ValueError
+        If a row lies outside the fitted series.
+    """
+    self._check_fitted()
+    rows = torch.as_tensor(rows, device=self._target.device).long()
+    n = len(self._target)
+    if len(rows) and ((rows < 0) | (rows >= n)).any():
+      raise ValueError(
+        f"rows must lie between 0 and {n - 1}, the fitted rows; got "
+        f"{rows.min().item()} to {rows.max().item()}"
+      )
+    return self._read_rows(rows)
+
+  def _read_rows(self, rows: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """The prequential PIT and log density of ``rows``, NaN where not ready."""
+    target = self._target
+    ready = target[rows].isfinite() & (
       self._observed_before(rows) >= self.min_history
     )
     responses = self._response_transform.inverse(target)
-    cdf = torch.full_like(responses, math.nan)
-    logpdf = torch.full_like(responses, math.nan)
+    cdf = responses.new_full((len(rows),), math.nan)
+    logpdf = responses.new_full((len(rows),), math.nan)
     fitted = rows[ready]
     if len(fitted):
       quantiles = self._forecast_rows(
@@ -370,10 +415,8 @@ class OneStepMargin(ConditionalMargin):
       )
       table = self._reconstruct(quantiles, self._native_levels(quantiles))
       values = responses[fitted, None].to(quantiles)
-      cdf[fitted] = table.cdf(values).squeeze(1)
-      logpdf[fitted] = table.pdf(values).squeeze(1).log()
-
-    self._prequential = (cfg, self.eps, cdf, logpdf)
+      cdf[ready] = table.cdf(values).squeeze(1)
+      logpdf[ready] = table.pdf(values).squeeze(1).log()
     return cdf, logpdf
 
   def _forecast_rows(

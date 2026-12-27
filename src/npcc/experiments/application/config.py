@@ -297,12 +297,16 @@ class ApplicationConfig:
     }
     out["model_paths"] = {k: str(v) for k, v in self.model_paths.items()}
     out["data_dir"] = str(self.data_dir)
-    out["selection"] = {
+    selection: dict[str, object] = {
       "train": [d.isoformat() for d in self.selection.train],
       "test": [d.isoformat() for d in self.selection.test],
       "lead_hours": self.selection.lead_hours,
       "init_hour": self.selection.init_hour,
     }
+    # Only when set, so a configuration without history keeps its signature.
+    if self.selection.history is not None:
+      selection["history"] = [d.isoformat() for d in self.selection.history]
+    out["selection"] = selection
     out["stations"] = None if self.stations is None else list(self.stations)
     out["context_lengths"] = list(self.context_lengths)
     return out
@@ -337,6 +341,9 @@ def load_config(path: Path) -> ApplicationConfig:
     selection = CaseSelection(
       train=_dates(args.pop("train"), "train"),
       test=_dates(args.pop("test"), "test"),
+      history=(
+        _dates(args.pop("history"), "history") if "history" in args else None
+      ),
       init_hour=args.pop("init_hour", 0),
       lead_hours=args.pop("lead_hours", 24),
       min_cases=2,

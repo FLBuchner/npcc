@@ -397,7 +397,8 @@ def _readout(
   with np.load(cell_dir / "draws.npz") as stored:
     draw_issue = stored["issue"]
     variables = tuple(str(v) for v in stored["variables"])
-    draws = {arm: stored[arm] for arm in SAMPLED}
+    # A confirmation cell stores the independence copula's draws alone.
+    draws = {arm: stored[arm] for arm in SAMPLED if arm in stored.files}
   if variables != VARIABLES or not np.array_equal(
     draw_issue, series.issue[scored]
   ):

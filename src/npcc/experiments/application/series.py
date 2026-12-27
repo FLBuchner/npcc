@@ -97,6 +97,9 @@ class DailySeries:
       The clock and window settings.
   context_length : int
       The cell's ``L``.
+  train : numpy.ndarray of bool, optional
+      The rows of the training split, the only ones a training sample may
+      hold; ``None`` allows every row before the test period.
   """
 
   issue: np.ndarray
@@ -107,6 +110,7 @@ class DailySeries:
   station: int
   cfg: ApplicationConfig
   context_length: int
+  train: np.ndarray | None = None
 
   @cached_property
   def observed(self) -> np.ndarray:
@@ -132,11 +136,14 @@ class DailySeries:
     Returns
     -------
     numpy.ndarray of bool
-        Observed training rows whose observation is reported by then.
+        Observed training rows whose observation is reported by then; with
+        :attr:`train`, only rows of the training split, so history rows
+        between the splits never enter a training sample.
     """
     first = self.issue[self.test][0]
     lag = np.timedelta64(self.cfg.reporting_lag_hours, "h")
-    return self.observed & ~self.test & (self.valid + lag <= first)
+    rows = self.observed & ~self.test & (self.valid + lag <= first)
+    return rows if self.train is None else rows & self.train
 
   def available(self, values: np.ndarray) -> np.ndarray:
     """The rows a one-step forecaster gives a value at, for these inputs.
@@ -220,6 +227,11 @@ def daily_series(
   x[slot] = np.vstack([data.x_train, data.x_test])
   test = np.zeros(n, dtype=bool)
   test[slot[len(data.time_train) :]] = True
+  train = np.zeros(n, dtype=bool)
+  train[slot[: len(data.time_train)]] = True
+  # History rows are loaded with the test split but are the forecasters'
+  # past alone: neither scored nor in a training sample.
+  test &= first + np.arange(n) >= np.datetime64(cfg.selection.test[0], "D")
   complete = np.isfinite(y[:, : len(MODELED)]).all(1) & np.isfinite(x).all(1)
   y[~complete] = np.nan
   x[~complete] = np.nan
@@ -236,4 +248,5 @@ def daily_series(
     station=data.station,
     cfg=cfg,
     context_length=context_length,
+    train=train,
   )

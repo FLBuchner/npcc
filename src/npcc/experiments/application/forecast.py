@@ -146,7 +146,13 @@ class Margins:
 
 
 @torch.inference_mode()
-def fit_margins(series: DailySeries, device: str, timer: StepTimer) -> Margins:
+def fit_margins(
+  series: DailySeries,
+  device: str,
+  timer: StepTimer,
+  *,
+  test_only: bool = False,
+) -> Margins:
   """Fit the three margins once and read the test period off them.
 
   Parameters
@@ -157,11 +163,17 @@ def fit_margins(series: DailySeries, device: str, timer: StepTimer) -> Margins:
       The device of every forecaster.
   timer : StepTimer
       Receives a fit and a quantile step per variable.
+  test_only : bool, default=False
+      Read the PITs and log densities at the test rows alone
+      (:meth:`~npcc.core.backends._history.OneStepMargin.prequential_at`),
+      for a run that reuses another run's training PITs; the other rows are
+      NaN. Only the windows forecast together change.
 
   Returns
   -------
   Margins
-      PITs and log densities at every row, quantiles at the test rows.
+      PITs and log densities at every row (the test rows alone with
+      ``test_only``), quantiles at the test rows.
 
   Raises
   ------
@@ -192,8 +204,19 @@ def fit_margins(series: DailySeries, device: str, timer: StepTimer) -> Margins:
     y = _torch(series.y[:, j] / scale, device)
     with timer.step("margin_fit", variable=j, regressions=1):
       margin.fit(y, x=x)
-      pits[:, j] = to_numpy(margin.fitted_cdf())
-      logpdf[:, j] = to_numpy(margin.fitted_logpdf()) - np.log(scale)
+      if test_only:
+        read = getattr(margin, "prequential_at", None)
+        if read is None:
+          raise ValueError(
+            f"test_only must read a one-step forecaster's own rows; got "
+            f"{type(margin).__name__}"
+          )
+        cdf, density = read(torch.as_tensor(tests))
+        pits[tests, j] = to_numpy(cdf)
+        logpdf[tests, j] = to_numpy(density) - np.log(scale)
+      else:
+        pits[:, j] = to_numpy(margin.fitted_cdf())
+        logpdf[:, j] = to_numpy(margin.fitted_logpdf()) - np.log(scale)
     with timer.step("margin_quantiles", variable=j), forecast_at(rows):
       q = margin.icdf(grid, x=x[rows])
     quantiles[..., j] = to_numpy(q).reshape(len(tests), -1) * scale

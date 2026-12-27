@@ -101,6 +101,7 @@ from npcc.experiments.application.scores import (
   paired_difference,
   score_draws,
 )
+from npcc.experiments.application.seal import check_dates, check_unsealed
 from npcc.experiments.application.series import DERIVED, MODELED
 from npcc.experiments.corrected import (
   CHAIN,
@@ -947,6 +948,7 @@ def run(args: argparse.Namespace) -> int:
   cfg = load_config(args.config)
   if args.backend is not None:
     cfg = cfg.with_backend(args.backend)
+  check_unsealed(cfg.selection.test[1], "the corrected stage")
   device = torch.device(args.device)
   stations = None if args.stations is None else tuple(args.stations)
   cells = application_cells(cfg, stations)
@@ -1109,6 +1111,7 @@ def collect(args: argparse.Namespace) -> int:
     frames[name] = pd.concat(
       [read(p / f"{name}.{args.format}") for p in done], ignore_index=True
     )
+  check_dates(frames["log_scores"]["issue"], "collect")
   checks = pd.json_normalize(
     [json.loads((p / "check.json").read_text()) for p in done]
   )
