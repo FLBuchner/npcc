@@ -916,7 +916,11 @@ root and writes `chain_noz.csv`: chain-noz less chain, joint (`kl`) and
 copula (`copula_kl`) KL, paired within a replicate, by DGP, d, n and
 backend in Table S1-d's columns, then pooled over n and the DGPs by d
 (`dgp = n = all`), then over d as well; a positive value says the
-covariates help the chain. `cells.csv` lists the cells and their roots.
+covariates help the chain (their gain). `cells.csv` lists the cells and
+their roots, `units.csv` each cell's gain. With `--compare <S1 folder>
+... --compare-dgp vine`, S4-d's cells are paired with S1's simplified-vine
+cells of the same d, n and replicate, whose recorded seeds must be theirs,
+and `design.csv` gives S1's gain less S4-d's, by d and n and pooled over d.
 The script prints counts alone, so a table of cells not yet read is
 written unseen.
 

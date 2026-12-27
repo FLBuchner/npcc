@@ -9,7 +9,9 @@ read other transforms, would show in its numbers.
 
 from __future__ import annotations
 
+import json
 import runpy
+import shutil
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -335,3 +337,38 @@ def test_the_summary_refuses_noz_of_other_orders_and_an_old_table(
   members.to_csv(cell / "members.csv", index=False)
   with pytest.raises(SystemExit, match="must draw the chain's orders"):
     _script()(["--into", str(into), "--out", str(tmp_path / "other")])
+
+
+def test_the_design_comparison_pairs_replicates_of_shared_seeds(
+  tmp_path: Path,
+) -> None:
+  """Each replicate's gain must be set against the other design's alike.
+
+  Compared with itself, a design's gain less its own is zero in every
+  replicate; a pairing by anything but the replicate would mix two
+  replicates' gains and read as a difference. A replicate whose cells
+  record other seeds must be refused, since the comparison rests on them.
+  """
+  out, into, _ = _added_into(tmp_path)
+  argv = ["--into", str(into), "--compare", str(into), "--compare-dgp"]
+  assert _script()([*argv, "gauss", "--out", str(tmp_path / "same")]) == 0
+  table = pd.read_csv(tmp_path / "same" / "design.csv")
+  entries = table[table["d"] != "all"]
+  assert set(entries["metric"]) == {"kl", "copula_kl"}
+  assert (entries["units"] == 2).all()
+  assert entries["mean"].abs().max() == 0.0
+  units = pd.read_csv(tmp_path / "same" / "units.csv")
+  assert len(units) == 4
+  other = tmp_path / "other"
+  shutil.copytree(out, other / "out")
+  shutil.copytree(into, other / "into")
+  manifest = other / "into" / "manifest.json"
+  record = json.loads(manifest.read_text())
+  manifest.write_text(json.dumps({**record, "source": str(other / "out")}))
+  cell = next(p for p in (other / "out" / "cells").iterdir() if p.is_dir())
+  cells = pd.read_csv(cell / "cells.csv")
+  cells["train_seed"] += 1
+  cells.to_csv(cell / "cells.csv", index=False)
+  argv = ["--into", str(into), "--compare", str(other / "into")]
+  with pytest.raises(SystemExit, match="must share its seeds"):
+    _script()([*argv, "--compare-dgp", "gauss", "--out", str(tmp_path / "x")])

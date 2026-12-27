@@ -15,14 +15,29 @@ divergence, and ``copula_kl``, the copula's alone at the true transforms),
 the mean over replicates of ``chain-noz``'s divergence less the chain's,
 then pooled over ``n`` and the DGPs by ``d`` (``dgp = n = all``), then over
 ``d`` as well (:func:`~npcc.experiments.summary.simulation.paired_arm_table`).
-A positive value says the covariates help the chain. ``cells.csv`` lists
-each cell paired and the root its chain was read from. Only counts are
-printed, so the table of a study not yet read can be written unseen.
+A positive value says the covariates help the chain: it is their gain.
+``cells.csv`` lists each cell paired and the root its chain was read from,
+and ``units.csv`` each cell's gain by metric.
+
+**Another design.** ``--compare`` names the ``--into`` folders of a study
+whose cells share the seeds of these, such as S1's beside S4-d's: each cell
+here is paired with that study's cell of the DGP ``--compare-dgp``, the same
+``d``, ``n``, backend and replicate, and its recorded truth, training and
+test seeds must be the same. ``design.csv`` then gives, by ``d``, ``n``,
+backend and metric and pooled over ``d``, the mean over replicates of the
+other study's gain less this one's.
+
+Only counts are printed, so the tables of a study not yet read can be
+written unseen.
 
 Usage::
 
     python scripts/paper/chain_noz.py --into $R/chain-noz-s1-20261227/s1 \
       --into $R/chain-noz-s1-20261227/s1-vm2 --out summaries/s1_chain_noz
+    python scripts/paper/chain_noz.py --into $R/chain-noz-s4d-20261227/s4d \
+      --compare $R/chain-noz-s1-20261227/s1 \
+      --compare $R/chain-noz-s1-20261227/s1-vm2 --compare-dgp vine \
+      --out summaries/s4d_chain_noz
 """
 
 from __future__ import annotations
@@ -34,10 +49,19 @@ from pathlib import Path
 
 import pandas as pd
 
-from npcc.experiments.summary.simulation import full_scores, paired_arm_table
+from npcc.experiments.summary.simulation import (
+  describe,
+  full_scores,
+  paired_arm_table,
+  pool,
+)
 
 #: The arm read, and the arm it is read against.
 ARM, VERSUS = "chain-noz", "chain"
+#: What pairs a cell with its other design's: all but the DGP.
+PAIR = ("d", "n", "backend", "rep", "metric")
+#: The seeds two paired cells must share, from their ``cells`` tables.
+SEEDS = ("truth_seed", "train_seed", "test_seed")
 
 
 def read_table(cell: Path, name: str) -> pd.DataFrame:
@@ -121,12 +145,78 @@ def collect(intos: list[Path]) -> tuple[pd.DataFrame, pd.DataFrame]:
   return pd.concat(frames, ignore_index=True), pd.DataFrame(cells)
 
 
+def units(scores: pd.DataFrame) -> pd.DataFrame:
+  """Each cell's gain, chain-noz's divergence less the chain's, by metric."""
+  full = full_scores(scores)
+  keys = ["cell", "dgp", *PAIR]
+  wide = full.pivot_table(
+    index=keys, columns="arm", values="value", aggfunc="first"
+  ).reset_index()
+  wide["gain"] = wide[ARM] - wide[VERSUS]
+  return wide[[*keys, "gain"]].dropna(subset=["gain"])
+
+
+def seeds(cells: pd.DataFrame) -> pd.DataFrame:
+  """Each paired cell's recorded seeds, from its source root."""
+  rows = []
+  for cell, source in zip(cells["cell"], cells["source"], strict=True):
+    table = read_table(Path(source) / "cells" / cell, "cells")
+    if table.empty or not set(SEEDS) <= set(table.columns):
+      raise SystemExit(
+        f"cell {cell} must record its seeds {list(SEEDS)} in its cells "
+        f"table to be paired across designs; got none in {source}"
+      )
+    rows.append({"cell": cell, **table.iloc[0][list(SEEDS)].to_dict()})
+  return pd.DataFrame(rows)
+
+
+def design(
+  mine: pd.DataFrame,
+  theirs: pd.DataFrame,
+  my_cells: pd.DataFrame,
+  their_cells: pd.DataFrame,
+  dgp: str,
+) -> pd.DataFrame:
+  """The other design's gain less this one's, paired by replicate."""
+  theirs = theirs[theirs["dgp"] == dgp]
+  paired = mine.merge(
+    theirs, on=list(PAIR), suffixes=("", "_other"), validate="one_to_one"
+  )
+  if paired.empty:
+    raise SystemExit(
+      f"--compare must hold cells of DGP {dgp!r} pairing these; got none"
+    )
+  mine_seeds = seeds(my_cells).set_index("cell")
+  their_seeds = seeds(their_cells).set_index("cell")
+  for cell, other in zip(paired["cell"], paired["cell_other"], strict=True):
+    a, b = mine_seeds.loc[cell], their_seeds.loc[other]
+    if not a.equals(b):
+      raise SystemExit(
+        f"cell {cell} must share its seeds with {other}; got "
+        f"{a.to_dict()} against {b.to_dict()}"
+      )
+  paired["diff"] = paired["gain_other"] - paired["gain"]
+  paired = paired.assign(design=dgp)
+  by = ["d", "n", "backend", "metric", "design"]
+  entries = describe(paired, by, "diff")
+  pooled = pool(paired, [c for c in by if c != "d"], "diff").assign(d="all")
+  table = pd.concat(
+    [entries.assign(cells=entries["units"]), pooled], ignore_index=True
+  )
+  table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
+  return table
+
+
 def main(argv: list[str] | None = None) -> int:
-  """Write ``chain_noz.csv`` and ``cells.csv`` into ``--out``; print counts."""
+  """Write the tables into ``--out``; print counts alone."""
   parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
   parser.add_argument("--into", type=Path, action="append", required=True)
+  parser.add_argument("--compare", type=Path, action="append", default=[])
+  parser.add_argument("--compare-dgp", default=None)
   parser.add_argument("--out", type=Path, required=True)
   args = parser.parse_args(argv)
+  if bool(args.compare) != (args.compare_dgp is not None):
+    parser.error("--compare and --compare-dgp must be given together")
   target = args.out / "chain_noz.csv"
   if target.exists():
     raise SystemExit(
@@ -138,14 +228,30 @@ def main(argv: list[str] | None = None) -> int:
   entries = table[table["dgp"] != "all"]
   if entries.empty:
     raise SystemExit("--into must hold a cell whose chain-noz pairs; got none")
+  gains = units(scores)
+  compared = None
+  if args.compare:
+    their_scores, their_cells = collect(args.compare)
+    compared = design(
+      gains, units(their_scores), cells, their_cells, args.compare_dgp
+    )
   args.out.mkdir(parents=True, exist_ok=True)
   table.to_csv(target, index=False)
   cells.to_csv(args.out / "cells.csv", index=False)
+  gains.to_csv(args.out / "units.csv", index=False)
   print(
     f"{len(cells)} cells paired; {len(entries)} entries of "
     f"{int(entries['units'].min())} to {int(entries['units'].max())} "
     f"replicates; written to {target}"
   )
+  if compared is not None:
+    compared.to_csv(args.out / "design.csv", index=False)
+    rows = compared[compared["d"] != "all"]
+    print(
+      f"design: {len(rows)} entries of {int(rows['units'].min())} to "
+      f"{int(rows['units'].max())} replicates paired with "
+      f"{args.compare_dgp}; written to {args.out / 'design.csv'}"
+    )
   return 0
 
 
