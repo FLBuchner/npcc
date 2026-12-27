@@ -856,6 +856,79 @@ training day, on S3's stored PITs. It fits no margin and no forecaster.
   per cell. The d = 3 table is recomputed into a new folder with
   `--table-out`, beside the first one.
 
+## S3 and A1 on corrected PITs (prepared, not run)
+
+If pilot 1's version (d) is adopted, S3 and A1 are refitted with every
+copula estimator on the same corrected margins.
+
+- **The correction.** TabPFN-3's recalibrated independence copula
+  (`tabpfn-quantiles`, S1's controls) corrects the stored PITs given Z, out
+  of fold on the training days. Its out-of-fold values `V` are the inputs
+  of every copula estimator.
+- **Arms.** All arms are fitted on `V`:
+  - `chain`: K = 5 orders from the cell's chain seed;
+  - `chain-noz`;
+  - `vine-onedir` and `vine-orders`, with h-functions over ten folds;
+  - `constant-vine` and `constant-gaussian`;
+  - `independence` on the corrected margins.
+
+  `independence-uncorrected` is the copula on the margins' own PITs.
+- **Shared fits and members.** Structures are selected and drawn on the
+  training `V` (Dissmann's first), from the cell's vine seed, and shared by
+  the vine and the constant vine. Every member is kept, so K = 1 to 5, a
+  single order and a single structure can each be read afterwards.
+- **Settings.** S1's controls are used unchanged, so the copula features
+  are untransformed (`identity`) whatever the S3 or A1 configuration
+  names. The pipeline does not call `RosenblattVinecop.select`.
+- **Folds.** The folds are random: `fold_assignment` deals one seeded
+  permutation of the rows into folds by position. The correction uses 5
+  folds (`--correction-folds`) and the vine's h-functions 10
+  (`--hfunc-folds`), drawn from the same permutation. So the 10 folds split
+  the 5 exactly when the rows are the same, in the same order, with no
+  duplicate. Every fit checks this on its own rows, records the result in
+  `check.json`, and refuses a cell where the folds do not nest.
+- **S3.** One task per d, learner and L, reps 3-12:
+  ```bash
+  sbatch --export=ALL,SHA=<sha>,OUT=$R/s3-corrected-<date> scripts/paper/corrected/s3.sbatch
+  python -m npcc.experiments.study.corrected table --out $R/s3-corrected-<date>/d3
+  ```
+  - `kl` is read at the fitted PITs: margins, then correction, then the
+    copula at `V`.
+  - `copula_kl` is the copula factor alone, at the true PITs, with no
+    correction term, for the constant copulas too.
+  - `table` writes `table_s3a`, `table_s3a_pooled`, `table_s3a_constant`
+    and `table_s3a_constant_pooled` under the arm names above. The
+    quantities read `X - chain` and `X - vine-orders`, and `--paper-vine
+    onedir` switches the second reference. `ref_*` and `cv_*` stay blank.
+  - Each cell also writes:
+    - `factors.csv`, in the pilot's format;
+    - `corrected_pits.csv`, the SD of the corrected and uncorrected PITs
+      per variable on the training and test days.
+- **A1.** The stage runs from the finished TimesFM cells' stored PITs,
+  quantiles and draws, and rebuilds Z from the station data:
+  ```bash
+  sbatch --array=0-<n-1> --export=ALL,SHA=<sha>,SHARDS=<n>,LENGTHS="730 365",NOZ=1,OUT=$R/a1-corrected-<date> scripts/paper/corrected/a1.sbatch
+  python -m npcc.experiments.application.corrected collect \
+    --config $R/a1-prepared/application_a1.toml --out $R/a1-corrected-<date>
+  ```
+  - **Log score**, per test day: the stored margins, then the correction,
+    then the copula at `V`.
+  - **Draws.** They are made on the run's scored days from its common
+    random numbers. Each one goes from the copula to `V`, through the
+    correction's inverse given Z to `U`, then through TimesFM's quantile
+    function, rebuilt from the stored quantiles, to `Y`.
+  - **Round-trip check.** Every cell checks that the correction gives back
+    each draw. A draw whose inverse stops at the margins' clamp is counted
+    and left out of that check.
+  - **Scores.** The draws are scored as the run scores them, and again on
+    the corrected independence copula's margins (`margins =
+    independence`).
+  - `collect` writes `a1_paired.csv` and `table_a1a.csv` in today's
+    columns, every arm less `chain` and less each vine output, and
+    `a1_structures.csv`, the stations with fewer than K structures.
+  - With `--learner timesfm`, the same code refits A1's own copula step on
+    TimesFM's PITs, with no correction.
+
 ## S4, ablations (supplement)
 
 S4's four runs rerun S1's cells under S1's keys and seeds (configs

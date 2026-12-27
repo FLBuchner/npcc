@@ -647,6 +647,8 @@ def run(args: argparse.Namespace) -> int:
   if out == run_dir or run_dir in out.parents:
     raise ValueError(f"--out must lie outside the run {run_dir}; got {out}")
   cfg = load_config(args.config)
+  if args.backend is not None:
+    cfg = cfg.with_backend(args.backend)
   device = torch.device(args.device)
   stations = None if args.stations is None else tuple(args.stations)
   cells = application_cells(cfg, stations)
@@ -666,6 +668,7 @@ def run(args: argparse.Namespace) -> int:
       {
         "config": str(args.config),
         "run": str(run_dir),
+        "backend": cfg.backend,
         "learner": args.learner,
         "corrected": not chronological,
         "correction_folds": args.correction_folds,
@@ -789,6 +792,9 @@ def main(argv: Sequence[str] | None = None) -> int:
   p.add_argument("--config", type=Path, required=True)
   p.add_argument("--run", type=Path, required=True)
   p.add_argument("--learner", required=True)
+  p.add_argument(
+    "--backend", help="the margins' learner, as the run was given it"
+  )
   p.add_argument("--s1-config", type=Path)
   p.add_argument("--correction-folds", type=int, default=5)
   p.add_argument("--hfunc-folds", type=int, default=10)
