@@ -555,8 +555,9 @@ def learners(args: argparse.Namespace) -> Tabular:
       rows.append(shown)
   others = [name for key, name in LEARNERS.items() if key != FIRST_LEARNER]
   first = LEARNERS[FIRST_LEARNER]
+  size = [f"n{n}" for n in args.n] if len(args.n) == 1 else []
   return Tabular(
-    f"learners_{args.metric}",
+    "_".join(["learners", *size, args.metric]),
     "@{}rlrrr@{}",
     [
       *spanning(f"Difference from {first}", 4, 5),
