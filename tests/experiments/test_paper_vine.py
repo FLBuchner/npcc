@@ -68,7 +68,9 @@ def _reference_rows(frame: pd.DataFrame) -> pd.Series:
   """The rows an independence reference adds to a constant table."""
   added = pd.Series(False, index=frame.index)
   if "arm" in frame.columns and "versus" in frame.columns:
-    added |= frame["arm"].isin(simulation.REFERENCE_ARMS)
+    # A per-arm table stacked beside it has independence rows of its own.
+    held = frame["versus"].notna()
+    added |= frame["arm"].isin(simulation.REFERENCE_ARMS) & held
   if "quantity" in frame.columns:
     added |= frame["quantity"].isin(REFERENCE_QUANTITIES)
   return added
