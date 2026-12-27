@@ -69,7 +69,6 @@ def _iid() -> dict[str, pd.DataFrame]:
   chain = levels["mean"].where(levels["arm"] == "chain").ffill()
   paired = levels.assign(mean=levels["mean"] - chain, se=0.01)
   vine = paired[paired["arm"] == ONEDIR]
-  gain = paired[paired["arm"] == "independence"].assign(arm="chain")
   s1c = pd.DataFrame(
     [
       {
@@ -90,10 +89,11 @@ def _iid() -> dict[str, pd.DataFrame]:
     # The chain rule less the vine, as the summary takes it.
     "table_s1b_onedir": vine.assign(mean=-vine["mean"]),
     "table_s1d": paired.assign(versus="chain"),
-    "s1_high_d": gain.rename(
-      columns={"mean": "gain", "se": "gain_se", "units": "gain_units"}
+    # Another n comes first, with the same zeros for the reference itself.
+    "table_s1c_n": pd.concat(
+      [s1c.assign(n=500, mean=s1c["mean"] * 2), s1c.assign(n=1000)]
     ),
-    "table_s1c": s1c,
+    "table_s1c": s1c.assign(cells=90),
   }
 
 
@@ -267,18 +267,28 @@ def test_each_learner_is_compared_within_its_decomposition(
   assert rf"Chain rule & $0.200$ & {todo} & {todo} \\" in text
   assert rf"One-direction vine & $0.300$ & {known} & {known} \\" in text
 
-  vine = tables["table_s1c"].assign(versus_arm=ONEDIR)
+  vine = tables["table_s1c_n"].assign(reference="onedir")
   own = (vine["backend"] == TABPFN) & (vine["arm"] == "chain")
   chain = vine.assign(
     mean=vine["mean"] + LEVELS[ONEDIR] - LEVELS["chain"],
     se=vine["se"].mask(own, 0.0).where(vine["se"] > 0, 0.004),
-    versus_arm="chain",
+    reference="chain",
   )
-  tables["table_s1c"] = pd.concat([vine, chain])
+  tables["table_s1c_n"] = pd.concat([vine, chain])
   folder = _write(tmp_path / "two", tables)
   text = _run(main, "learners", folder, tmp_path, *options)
   assert rf"Chain rule & $0.200$ & {known} & {known} \\" in text
   assert rf"One-direction vine & $0.300$ & {known} & {known} \\" in text
+
+
+def test_differences_over_other_sample_sizes_are_refused(
+  main: Main, tmp_path: Path
+) -> None:
+  """Table S1-c is pooled over every n, a table at one n needs its own."""
+  folder = _write(tmp_path, _iid())
+  options = ("-d", "10", "-n", "1000", "-r", "table_s1c.csv", "-a")
+  with pytest.raises(SystemExit, match="pools 90 cells instead of 30"):
+    _run(main, "learners", folder, tmp_path, *options)
 
 
 def test_the_forecasting_table_reads_both_directions(

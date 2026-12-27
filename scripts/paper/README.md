@@ -1595,14 +1595,14 @@ which nothing checks. All take `--summary <folder> --out <dir>`:
   tabicl nori` leaves TabPFN-3 for a table of its own.
 - **Learners** (main text): `tables.py learners`, Table S1-c pooled over the
   processes and n: TabPFN-3's level, and TabICLv2 and Nori less TabPFN-3 with
-  the same decomposition.
+  the same decomposition. `--n 1000` reads one n from `table_s1c_n.csv`.
 - **Forecasting** (main text): `tables.py forecasting --d 3`, on S3's summary,
   learner by context length.
 - **Application** (main text): `tables.py application --context-length 730`,
   on the folder `a1` of A1's summary, estimator by score, with 95% intervals.
 
 The summary of 2026-12-27 lacks two sets of standard errors: of independence
-less the chain rule at d = 5 (`s1_high_d.csv` starts at d = 10), and of the
+less the chain rule (`table_s1d.csv` has the constant copulas only), and of the
 learners' differences with the chain rule (the one reference of
 `table_s1c.csv` is the vine). Until a summary holds them, `--allow-missing`
 takes the difference of the levels and writes `\se{TODO}`. For another vine,

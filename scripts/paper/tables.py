@@ -322,17 +322,15 @@ def independence(
 ) -> Difference:
   """The independence copula less the chain rule, in the i.i.d. simulations.
 
-  ``s1_high_d`` holds it from d = 10 on, as the gain of the chain rule.
+  Summaries made before December 28, 2026 lack its rows in Table S1-d.
   """
-  gains = load(args.summary, "s1_high_d.csv")
-  if args.allow_missing and not gains.has(**key, arm="chain"):
-    own, units = levels.read("mean", "units", **key, arm="independence")
+  paired = load(args.summary, "table_s1d.csv")
+  own = {**key, "arm": "independence", "versus": "chain"}
+  if args.allow_missing and not paired.has(**own):
+    mean, units = levels.read("mean", "units", **key, arm="independence")
     (chain,) = levels.read("mean", **key, arm="chain")
-    return Difference("independence", own - chain, None, units)
-  return Difference(
-    "independence",
-    *gains.read("gain", "gain_se", "gain_units", **key, arm="chain"),
-  )
+    return Difference("independence", mean - chain, None, units)
+  return Difference("independence", *paired.read("mean", "se", "units", **own))
 
 
 def iid_cells(args: argparse.Namespace, key: dict[str, object]) -> list[str]:
@@ -445,8 +443,11 @@ def referenced(
   references apart whatever column or file separates them. None if ``arm``
   is no reference at ``d``.
   """
-  for name in args.references:
+  whole = "table_s1c.csv" if len(args.n) > 1 else "table_s1c_n.csv"
+  for name in args.references or [whole]:
     rows = load(args.summary, name).rows
+    if "n" in rows.columns:
+      rows = rows[rows["n"].isin(args.n)]
     extra = [column for column in rows.columns if column not in S1C_COLUMNS]
     parts = (
       [part for _, part in rows.groupby(extra, dropna=False)]
@@ -468,8 +469,8 @@ def referenced(
 
 def pooled(
   args: argparse.Namespace, d: int, learner: str, arm: list[str]
-) -> tuple[float, float]:
-  """A level over the processes and ``n``, and the cells it is the mean of.
+) -> float:
+  """A level over the processes and ``n``.
 
   It is the mean of the committed means, which all have as many repetitions.
   """
@@ -490,10 +491,7 @@ def pooled(
   ]
   for _, units in read:
     enough(args, units, {"backend": learner, "d": d, "arm": arm})
-  return (
-    sum(mean for mean, _ in read) / len(read),
-    len(read) * needed(args, d),
-  )
+  return sum(mean for mean, _ in read) / len(read)
 
 
 def learners(args: argparse.Namespace) -> Tabular:
@@ -504,14 +502,15 @@ def learners(args: argparse.Namespace) -> Tabular:
       (["chain"], ESTIMATORS["chain"]),
       (args.vine_arm, args.vine_name),
     ):
-      level, cells = pooled(args, d, FIRST_LEARNER, arm)
+      level = pooled(args, d, FIRST_LEARNER, arm)
+      cells = len(PROCESSES) * len(args.n) * needed(args, d)
       table = referenced(args, d, arm)
       if table is None and not args.allow_missing:
         raise SystemExit(
           f"no difference from the {name} with {LEARNERS[FIRST_LEARNER]} at "
-          f"d = {d} in {', '.join(args.references)}: the summary needs it as "
-          "a reference (--allow-missing takes the difference of the levels, "
-          "with TODO for its standard error)"
+          f"d = {d}: the summary needs it as a reference (--allow-missing "
+          "takes the difference of the levels, with TODO for its standard "
+          "error)"
         )
       shown = [f"${d}$", upper(name), number(level)]
       for learner in LEARNERS:
@@ -532,7 +531,7 @@ def learners(args: argparse.Namespace) -> Tabular:
               f"--left-out names a part of the sample sizes of "
               f"{LEARNERS[learner]} at d = {d}, over which this table is a mean"
             )
-        own, own_cells = pooled(args, d, learner, arm)
+        own = pooled(args, d, learner, arm)
         key = {
           "dgp": "all",
           "d": d,
@@ -542,15 +541,17 @@ def learners(args: argparse.Namespace) -> Tabular:
         }
         if table is None:
           found = Difference(arm, own - level, None, needed(args, d))
-          same = True
         else:
           mean, se, units, count = table.read(
             "mean", "se", "units", "cells", **key
           )
+          if count != cells:
+            raise SystemExit(
+              f"{table.name} pools {count:g} cells instead of {cells} with "
+              f"{spell(key)}: it is not over the processes and n of the levels"
+            )
           found = Difference(arm, mean, se, units)
-          same = count == cells == own_cells
-        gap = own - level if same else None
-        shown.append(cell(args, found, gap, key))
+        shown.append(cell(args, found, own - level, key))
       rows.append(shown)
   others = [name for key, name in LEARNERS.items() if key != FIRST_LEARNER]
   first = LEARNERS[FIRST_LEARNER]
@@ -563,9 +564,10 @@ def learners(args: argparse.Namespace) -> Tabular:
       r"\midrule",
       *body(rows, 1, r"\addlinespace"),
     ],
-    f"{METRICS[args.metric]}, over the processes and n: {first}'s, then every "
-    f"other learner's less {first}'s with the same decomposition, paired, "
-    "with its standard error.",
+    f"{METRICS[args.metric]}, over the processes and n = "
+    f"{', '.join(map(str, args.n))}: {first}'s, then every other learner's "
+    f"less {first}'s with the same decomposition, paired, with its standard "
+    "error.",
   )
 
 
@@ -878,8 +880,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
   learner.add_argument(
     *flags("references"),
     nargs="+",
-    default=["table_s1c.csv"],
-    help="the tables of the differences from TabPFN-3",
+    default=[],
+    help="the tables of the differences from TabPFN-3 (default: table_s1c.csv, "
+    "or table_s1c_n.csv for a single n)",
   )
   for command in (some, learner):
     command.add_argument(
