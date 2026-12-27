@@ -584,8 +584,9 @@ def test_orders_draws_along_the_sampler_order_are_the_onedir_draws(
   The orders sampler splits a block's draws by order, and each split must
   still forecast its own issue's row. Draws that land on order ``0`` invert
   the same levels as the one-direction sampler through the same pairs, so
-  they must equal its draws bit for bit; a split that read another row's
-  forecast would move them. Draws along the other orders must differ.
+  they must equal its draws up to rounding; a split that read another
+  row's forecast would move them. Draws along the other orders must
+  differ.
   """
   series, _, mixtures = fitted
   rows = scored_issues(series)
@@ -598,7 +599,9 @@ def test_orders_draws_along_the_sampler_order_are_the_onedir_draws(
   assert ((vine > 0) & (vine < 1)).all()
   own = member_index(order_choices(orders_series, rows), 4) == 0
   assert own.any() and (~own).any()
-  np.testing.assert_array_equal(vine[own], onedir[own])
+  # Equal up to the last place, which a cascade over fewer rows may round
+  # differently; a forecast read at another row is far beyond that.
+  np.testing.assert_allclose(vine[own], onedir[own], atol=1e-12, rtol=0.0)
   assert np.abs(vine[~own] - onedir[~own]).max(axis=-1).min() > 0
 
 

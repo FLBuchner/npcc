@@ -523,14 +523,34 @@ class TestRosenblattBicopSampling:
 
     assert result.shape == (8, 2)
 
-  def test_flip_remains_unsupported(
+  def test_flip_swaps_the_two_arguments(
     self,
     patch_tabpfn: None,
   ) -> None:
-    model = fit_bicop(patch_tabpfn)
+    """The flipped pair must be this pair with its arguments exchanged.
 
-    with pytest.raises(NotImplementedError):
-      model.flip()
+    A vine relabeled to draw along another order moves a pair onto a slot
+    whose arguments come the other way round, through ``flip``. A flip that
+    kept a regression in its old direction would evaluate the slot's
+    density, h-functions or inverses off the wrong conditional law, and one
+    that refitted or copied the regressions would no longer be the fitted
+    pair. The original pair must be left as it was.
+    """
+    model = fit_bicop(patch_tabpfn)
+    uv = random_uv(10, seed=12)
+    vu = uv.flip(1)
+    before = model.pdf(uv)
+
+    flipped = model.flip()
+
+    assert flipped.v_given_ux_ is model.u_given_vx_
+    assert flipped.u_given_vx_ is model.v_given_ux_
+    torch.testing.assert_close(flipped.pdf(vu), before)
+    torch.testing.assert_close(flipped.hfunc1(vu), model.hfunc2(uv))
+    torch.testing.assert_close(flipped.hfunc2(vu), model.hfunc1(uv))
+    torch.testing.assert_close(flipped.hinv1(vu), model.hinv2(uv))
+    torch.testing.assert_close(flipped.hinv2(vu), model.hinv1(uv))
+    assert torch.equal(model.pdf(uv), before)
 
 
 class TestRosenblattBicopTau:

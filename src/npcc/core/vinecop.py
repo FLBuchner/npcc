@@ -1114,7 +1114,9 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     those drawn before it, in the directions the order takes. Column ``j``
     of ``w`` is the level of variable ``j + 1`` whatever the order, as in
     :meth:`inverse_rosenblatt`, so order ``0``, the sampler's own, gives
-    :meth:`inverse_rosenblatt`'s draws. With ``w`` uniform and ``orders``
+    :meth:`inverse_rosenblatt`'s draws: bit for bit when every point takes
+    it, and up to rounding otherwise, its points then forming a smaller
+    cascade. With ``w`` uniform and ``orders``
     uniform on the ``2 ** (d - 1)`` orders, independently, the draws have
     :meth:`order_mixture_logpdf`'s density.
 

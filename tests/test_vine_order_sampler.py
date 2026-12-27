@@ -370,8 +370,8 @@ def test_seeded_draws_repeat_and_both_allocations_share_their_levels(
 
   A sampler whose seeded draws moved from call to call could not be
   reproduced. The two allocations read the same levels, so a draw that
-  lands on the same order under both must be the same draw, and the
-  covariates must be read row by row.
+  lands on the same order under both must be the same draw up to rounding,
+  and the covariates must be read row by row.
   """
   vine, _ = vine3
   n = 64
@@ -390,7 +390,11 @@ def test_seeded_draws_repeat_and_both_allocations_share_their_levels(
   random = torch.clamp((uniforms[:, 0] * 4).long(), max=3)
   same = random == torch.arange(n) % 4
   assert bool(same.any())
-  assert torch.equal(first[same], stratified[same])
+  # The same draw, through a cascade over other rows, whose vectorized
+  # arithmetic may round differently in the last place.
+  torch.testing.assert_close(
+    first[same], stratified[same], atol=1e-12, rtol=0.0
+  )
   expected = vine.order_inverse_rosenblatt(uniforms[:, 1:], orders=random, x=x)
   assert torch.equal(first, expected)
 
