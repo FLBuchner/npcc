@@ -1,0 +1,36 @@
+The Kendall's tau that the corrected application predicts for each day,
+against that of the observations on the same days.
+
+  python scripts/paper/tau_reliability.py --cells <run>/cells --out <here> \
+    --workers 8
+
+npcc 24bd99b1e84b078d907f81f441d0debf2b80f35d (#160), from a git archive in
+/srv/beegfs/scratch/users/v/vattert/npcc-runs/paper-figures-src-24bd99b1e84b078d907f81f441d0debf2b80f35d,
+venv npcc-prepared-gpu-venv-a763113, CPU only: job 15443989 (debug-cpu, 19 s),
+script job.sbatch. The tables are copied byte for byte from
+/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-tau-reliability-20261227.
+
+Input, read only: the 262 cells of
+/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-corrected-20261227/cells
+(131 stations at L = 730 and 365; see summaries/a1_corrected_2026-12-27 on
+#170), their draws.npz (100 draws per scored day and estimator, and the
+observations' corrected PITs) and the scored days of draw_scores.csv: 6,804
+station-days at each L.
+
+  - fifths.csv: per fifth of a station's days, ordered by the predicted tau
+    (one half of the draws orders the days, the other gives their tau, both
+    ways averaged): the predicted and the observed tau, averaged over the
+    stations, with the 95% interval of the latter.
+  - change.csv: the last less the first fifth.
+  - spread.csv: the mean of the predicted tau, its standard deviation within
+    a station without the noise of the draws, and the share of the months in
+    that variance. The constant copulas have their mean alone.
+
+Added on 2026-12-27, after panel (c) of the figure of Kendall's tau was read:
+its monthly means vary little, and average the days away.
+
+md5:
+58e81ad2c447960febd292df2acb47b0  change.csv
+06e5cd1f0bb166166a36c62b2e5dc8f6  fifths.csv
+a1f0a738c65ce2dc1138055129eb9109  spread.csv
+07738201ccee33c949bcf5f7e387d61b  job.sbatch

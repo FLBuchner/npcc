@@ -414,11 +414,11 @@ def draw_reliability(
     )
     ax.annotate(
       ESTIMATORS["constant-vine"],
-      (limits[1], constant),
-      xytext=(-2, -3),
+      (limits[0], constant),
+      xytext=(4, 2),
       textcoords="offset points",
-      ha="right",
-      va="top",
+      ha="left",
+      va="bottom",
       fontsize=7.5,
       color="#404040",
     )
