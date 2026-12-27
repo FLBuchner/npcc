@@ -62,6 +62,7 @@ __all__ = [
   "PAPER_VINE_TABLES",
   "REFERENCES",
   "REFIT_SUFFIX",
+  "S1_CHAIN_REFERENCE",
   "S1_REPS",
   "S2_CONTROL_VERSUS",
   "S2_REFERENCE",
@@ -178,6 +179,13 @@ REFERENCES: Mapping[str, Mapping[str, object]] = MappingProxyType(
       "copula_backend": "tabpfn-quantiles",
     },
   }
+)
+
+#: Table S1-c's second reference: the chain rule with TabPFN, which each
+#: backend's chain is read against, so that every decomposition has a
+#: reference of its own; the vine's is the study's (:data:`REFERENCES`).
+S1_CHAIN_REFERENCE: Mapping[str, object] = MappingProxyType(
+  {"backend": "tabpfn-quantiles", "arm": "chain"}
 )
 
 #: The axes of a cell besides the replicate, in the order tables list them.
@@ -959,7 +967,10 @@ def s1_tables(
       (:data:`REFERENCES`: the one-direction vine with TabPFN), paired, by
       backend, decomposition and ``d``,
       per DGP pooled over ``n`` and, as ``dgp = "all"``, pooled over DGPs
-      and ``n``. ``table_s1c_gain``: the gain over independence on the same
+      and ``n``, with ``reference`` ``onedir`` (``orders`` where the
+      order mixture is the paper's vine); then each backend's chain
+      less the chain with TabPFN (:data:`S1_CHAIN_REFERENCE`), pooled
+      alike, with ``reference`` ``chain``. ``table_s1c_gain``: the gain over independence on the same
       margins, pooled alike. ``s1_margin_kl``: the margins' divergence,
       summed over the variables, by DGP, ``d``, ``n`` and backend, and as
       ``dgp = "all"`` pooled over DGPs and ``n``. ``mass`` and
@@ -1066,9 +1077,19 @@ def _s1_comparisons(
       scores, masses, failed, paper_vine
     )
     out.update(onedir_cv_tables(scores, masses, failed, paper_vine))
-  versus = against(scores, _reference("s1", paper_vine), _pairing("pit_folds"))
-  out["table_s1c"] = _per_dgp_and_all(
-    versus, ("d", "backend", "arm", "metric"), "diff"
+  by_s1c = ("d", "backend", "arm", "metric")
+  reference = _reference("s1", paper_vine)
+  versus = against(scores, reference, _pairing("pit_folds"))
+  chains = scores[(scores["arm"] == "chain").to_numpy(dtype=bool)]
+  chain = against(chains, S1_CHAIN_REFERENCE, _pairing("pit_folds"))
+  out["table_s1c"] = pd.concat(
+    [
+      _per_dgp_and_all(versus, by_s1c, "diff").assign(
+        reference=reference["vine_kind"]
+      ),
+      _per_dgp_and_all(chain, by_s1c, "diff").assign(reference="chain"),
+    ],
+    ignore_index=True,
   )
   out["table_s1c_gain"] = _per_dgp_and_all(
     _gain(scores), ("d", "backend", "arm", "metric"), "gain"

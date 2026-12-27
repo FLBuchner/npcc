@@ -183,6 +183,43 @@ def test_the_backend_table_pools_each_replicate_first(tmp_path: Path) -> None:
   assert pooled["mean"] == pytest.approx(0.2 - 0.03)
 
 
+def test_table_s1c_reads_each_chain_against_tabpfns_chain(
+  tmp_path: Path,
+) -> None:
+  """The chain rule had no same-decomposition reference: Table S1-c read
+  every arm against TabPFN's one-direction vine, so a learner's chain was
+  never set against TabPFN's chain, as the learner table needs. Its rows
+  against the chain carry ``reference = "chain"``, pooled as the vine's
+  are, and the rows against the one-direction vine are unchanged."""
+  for rep in range(3):
+    for dgp in ("mixture", "vine"):
+      for n in (500, 1000):
+        base = 0.1 * rep + (0.05 if dgp == "vine" else 0.0)
+        for backend, shift in ((TABPFN, 0.0), ("nori", 0.2)):
+          value = base + shift
+          chain = value + 0.01 + (0.04 if backend == "nori" else 0.0)
+          arms = _arms(chain, value, 1.0, backend=backend)
+          arms[("vine-onedir", backend)] = (_const(value + 0.03), _const(0.1))
+          write_cell(tmp_path, arms, rep=rep, dgp=dgp, n=n, backend=backend)
+  read = collect([tmp_path], arms=["vine-onedir"])
+  table = simulation.s1_tables(read)["table_s1c"]
+  pooled = table[(table["dgp"] == "all") & (table["metric"] == "kl")]
+  chain = pooled[pooled["reference"] == "chain"].set_index("backend")
+  assert set(chain["arm"]) == {"chain"}
+  assert chain.loc["nori", "units"] == 3
+  assert chain.loc["nori", "cells"] == 12
+  assert chain.loc["nori", "mean"] == pytest.approx(0.2 + 0.04)
+  assert chain.loc[TABPFN, "mean"] == pytest.approx(0.0)
+  onedir = pooled[pooled["reference"] == "onedir"]
+  vine = onedir[(onedir["backend"] == "nori") & (onedir["arm"] == "vine")]
+  assert vine["mean"].iloc[0] == pytest.approx(0.2 - 0.03)
+  assert {"chain", "vine", "independence"} <= set(onedir["arm"])
+  copula = table[
+    (table["reference"] == "chain") & (table["metric"] == "copula_kl")
+  ]
+  assert not copula.empty
+
+
 def test_the_margin_divergence_is_independences_joint_less_copula(
   tmp_path: Path,
 ) -> None:
@@ -2978,7 +3015,10 @@ def test_table_s1d_reads_each_constant_copula_against_the_read_vines(
   assert kl.loc[(5, "constant-gaussian", "chain"), "mean"] == pytest.approx(0.1)
   s1c = tables["table_s1c"]
   chain = s1c[
-    (s1c["dgp"] == "all") & (s1c["arm"] == "chain") & (s1c["metric"] == "kl")
+    (s1c["dgp"] == "all")
+    & (s1c["arm"] == "chain")
+    & (s1c["metric"] == "kl")
+    & (s1c["reference"] == "onedir")
   ].set_index("d")
   assert chain.loc[5, "mean"] == pytest.approx(0.3 - 0.25)
   assert chain.loc[20, "mean"] == pytest.approx(0.3 - 0.25)
@@ -3132,6 +3172,42 @@ def test_constant_copulas_are_read_beside_the_cell_never_in_its_place(
   hidden = replaced.hidden
   assert set(hidden["arm"]) == {f"vine-folds10-onedir:{TABPFN}"}
   assert len(hidden) == 3
+
+
+def test_a_superseded_copys_unasked_arm_is_listed_as_hidden(
+  tmp_path: Path,
+) -> None:
+  """A superseded copy's recal was dropped silently: recal is read without
+  being asked for, so a rerun copy that lacks it, read in place of a copy
+  that holds it, left the replicate out of every recal entry while
+  ``hidden_arms`` listed nothing. Every arm read unasked must be checked
+  as an asked-for one is, except the study's own vine where an adopted
+  training is read in its place; the comparisons themselves do not
+  change."""
+  first, rerun = tmp_path / "first", tmp_path / "rerun"
+  base = {
+    ("chain", TABPFN): (_const(0.3), _const(0.1)),
+    ("vine-folds10", TABPFN): (_const(0.2), _const(0.1)),
+    ("independence", "none"): (_const(0.6), _const(0.3)),
+  }
+  write_cell(
+    first,
+    {
+      **base,
+      ("vine", TABPFN): (_const(0.25), _const(0.1)),
+      ("recal", TABPFN): (_const(0.5), _const(0.3)),
+    },
+  )
+  write_cell(rerun, base)
+  read = collect(
+    [first, rerun],
+    supersede=[(first, rerun)],
+    adopt=[Adopted("vine-folds10")],
+  )
+  assert read.hidden["arm"].tolist() == [f"recal:{TABPFN}"]
+  assert read.hidden["new"].tolist() == [str(rerun)]
+  figure = simulation.s1_tables(read)["figure_s1a"]
+  assert "recal" not in set(figure["arm"])
 
 
 def test_s3_repeats_its_comparisons_without_the_clipped_points(
