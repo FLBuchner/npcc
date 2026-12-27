@@ -58,6 +58,7 @@ __all__ = [
   "ONEDIR_SUFFIX",
   "REFERENCES",
   "REFIT_SUFFIX",
+  "S1_CHAIN_REFERENCE",
   "S1_REPS",
   "S2_CONTROL_VERSUS",
   "S2_REFERENCE",
@@ -157,6 +158,13 @@ REFERENCES: Mapping[str, Mapping[str, object]] = MappingProxyType(
       "copula_backend": "tabpfn-quantiles",
     },
   }
+)
+
+#: Table S1-c's second reference: the chain rule with TabPFN, which each
+#: backend's chain is read against, so that every decomposition has a
+#: reference of its own; the vine's is the study's (:data:`REFERENCES`).
+S1_CHAIN_REFERENCE: Mapping[str, object] = MappingProxyType(
+  {"backend": "tabpfn-quantiles", "arm": "chain"}
 )
 
 #: The axes of a cell besides the replicate, in the order tables list them.
@@ -881,7 +889,9 @@ def s1_tables(
       (:data:`REFERENCES`: the one-direction vine with TabPFN), paired, by
       backend, decomposition and ``d``,
       per DGP pooled over ``n`` and, as ``dgp = "all"``, pooled over DGPs
-      and ``n``. ``table_s1c_gain``: the gain over independence on the same
+      and ``n``, with ``reference`` ``onedir``; then each backend's chain
+      less the chain with TabPFN (:data:`S1_CHAIN_REFERENCE`), pooled
+      alike, with ``reference`` ``chain``. ``table_s1c_gain``: the gain over independence on the same
       margins, pooled alike. ``s1_margin_kl``: the margins' divergence,
       summed over the variables, by DGP, ``d``, ``n`` and backend, and as
       ``dgp = "all"`` pooled over DGPs and ``n``. ``mass`` and
@@ -925,6 +935,10 @@ def s1_tables(
       ``table``, the table they repeat. ``s1_clip_share``: the share of
       those points, fitted and true, by ``d`` and margin backend
       (:func:`clip_share`).
+      A refit-averaged vine (:data:`REFIT_SUFFIX`) is a rebuild's check,
+      held by the rebuilt cells alone: it is no row of any table with an
+      ``arm`` column, and enters only as the averaged side of the
+      one-direction tables in a rebuilt cell.
   """
   scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
   if scores.empty:
@@ -939,7 +953,7 @@ def s1_tables(
     out["mass"] = masses["mass"]
     out["mass_units"] = masses["mass_units"]
     out["mass_side"] = masses["mass_side"]
-    out["mass_reporting"] = mass_reporting(masses["mass"])
+    out["mass_reporting"] = mass_reporting(_without_refits(masses["mass"]))
   out.update(_s1_comparisons(scores, masses, failed))
   out.update(_unclipped("s1", collected, scores, masses, failed))
   if s2 is not None and "table_s1d" in out:
@@ -959,7 +973,17 @@ def s1_tables(
     ],
     ignore_index=True,
   )
-  return out
+  return {name: _without_refits(frame) for name, frame in out.items()}
+
+
+def _without_refits(frame: pd.DataFrame) -> pd.DataFrame:
+  """``frame`` without the rows whose ``arm`` is a refit-averaged vine."""
+  if "arm" not in frame.columns:
+    return frame
+  refit = frame["arm"].astype(str).str.endswith(REFIT_SUFFIX)
+  if not refit.any():
+    return frame
+  return cast("pd.DataFrame", frame[~refit].reset_index(drop=True))
 
 
 def _s1_comparisons(
@@ -979,9 +1003,16 @@ def _s1_comparisons(
     out["table_s1b_onedir"] = _s1b_onedir(scores, failed)
     out["table_s1b_onedir_vine"] = _onedir_vine(scores, masses, failed)
     out.update(onedir_cv_tables(scores, masses, failed))
+  by_s1c = ("d", "backend", "arm", "metric")
   versus = against(scores, REFERENCES["s1"], _pairing("pit_folds"))
-  out["table_s1c"] = _per_dgp_and_all(
-    versus, ("d", "backend", "arm", "metric"), "diff"
+  chains = scores[(scores["arm"] == "chain").to_numpy(dtype=bool)]
+  chain = against(chains, S1_CHAIN_REFERENCE, _pairing("pit_folds"))
+  out["table_s1c"] = pd.concat(
+    [
+      _per_dgp_and_all(versus, by_s1c, "diff").assign(reference="onedir"),
+      _per_dgp_and_all(chain, by_s1c, "diff").assign(reference="chain"),
+    ],
+    ignore_index=True,
   )
   out["table_s1c_gain"] = _per_dgp_and_all(
     _gain(scores), ("d", "backend", "arm", "metric"), "gain"

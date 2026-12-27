@@ -238,7 +238,11 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   DGPs and n as `dgp = all`, per DGP (pooled over n) for the supplement;
   the gain over independence is `table_s1c_gain.csv`, pooled alike. A
   replicate without the reference (a failed refit, or a one-direction
-  vine still to add) has no difference.
+  vine still to add) has no difference. Those rows carry `reference =
+  onedir`; the rows with `reference = chain` set each backend's chain
+  against the chain with TabPFN, pooled and with SEs alike, for the
+  learner table's same-decomposition differences, so a reader of
+  `table_s1c.csv` picks its rows by `reference` as well as by `arm`.
 - **Table S1-d** (the constant copulas, read with `--arm constant`):
   `table_s1d.csv`, by DGP x d x n x backend, metric (`kl`, `copula_kl` for
   the supplement) and constant copula (`arm`: `constant-vine`,
@@ -282,7 +286,10 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   `vine-folds20-onedir`, read off one Rosenblatt direction of the vine, and
   `vine-folds10-refit`, the averaged vine of a cell whose vine was rebuilt
   to read it. Each is asked for with `--arm` (one flag per label; not asked
-  for, it is left out) and is its own arm in every per-arm table. The
+  for, it is left out). The one-direction vine is its own arm in every
+  per-arm table; the refit is a rebuild's check, held by the rebuilt cells
+  alone, so it is no row of any per-arm table or figure (it stays in
+  `check_table.csv`) and is read only as the averaged side below. The
   one-direction vine is a density, so it is never corrected for mass; the
   refit, a vine, is corrected by its own. A cell holding a one-direction
   vine but not its adopted vine is refused, as any other training is.
