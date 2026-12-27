@@ -887,6 +887,23 @@ copula estimator on the same corrected margins.
   the 5 exactly when the rows are the same, in the same order, with no
   duplicate. Every fit checks this on its own rows, records the result in
   `check.json`, and refuses a cell where the folds do not nest.
+- **Reproduction rule.** A refit must match the run it is checked against:
+  - on the same card type, within 1e-6 at every point;
+  - on another card type, within 0.001 on the mean over the test days, per
+    arm. Here that mean is |mean d|, the difference of the two arms' means
+    over the test days, because that difference is what enters a score. It
+    is not the mean of the absolute differences.
+- **Checks against the pilot.** All three ran my code at d6e33d0 (one cell each: timesfm, L = 730, rep 12).
+  - **d = 5, same card** (RTX PRO 4500 Blackwell, job 15442054):
+    - The correction and the constant Gaussian copula agree to 2e-15.
+    - The chain is bit-identical to the pilot's `d-tabpfn-raw`.
+    - The constant vine is a different model by design: its structures are
+      reselected on `V`, while the pilot's are the stored ones.
+  - **d = 3, on an A100-40** (job 15442108), against:
+    - the pilot's 2080 Ti cell: |mean d| is at most 0.0006 per arm;
+    - the pilot's cell rerun from 4705097 on an A100-40 (job 15442172, into
+      `$R/corrected-pilot-d3-a100-20261227`): the correction, the chain,
+      the constant vine and the constant Gaussian agree to 1e-15.
 - **S3.** One task per d, learner and L, reps 3-12:
   ```bash
   sbatch --export=ALL,SHA=<sha>,OUT=$R/s3-corrected-<date> scripts/paper/corrected/s3.sbatch
