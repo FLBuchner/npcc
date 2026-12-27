@@ -146,6 +146,9 @@ OUTPUTS: tuple[str, ...] = ("onedir", "orders")
 #: How far the correction may put a draw from the copula's after its inverse,
 #: on the draws whose every coordinate is inside ``[eps, 1 - eps]``.
 ROUND_TRIP_TOLERANCE = 1e-6
+#: How close to ``eps``, relative to it, an inverse correction counts as
+#: clamped there.
+EDGE_TOLERANCE = 1e-6
 #: The copula features of a tabular learner's every regression, S1's: the
 #: forecasting studies' configurations name ``probit`` for their time
 #: series learners, which this step does not read.
@@ -558,9 +561,12 @@ class CorrectedFit:
         The correction's inverse at ``v``; ``v`` itself when not corrected.
     check : dict of str to float
         ``round_trip_max_abs_diff``, the largest gap between the
-        correction of ``u`` and ``v`` on the points whose every coordinate
-        is inside ``[eps, 1 - eps]``, and ``round_trip_outside``, the points
-        left out of it.
+        correction of ``u`` and ``v`` on the points whose every coordinate,
+        of ``v`` and of ``u``, is inside ``[eps, 1 - eps]``;
+        ``round_trip_outside``, the points left out because ``v`` is not;
+        and ``round_trip_clamped``, those left out because the inverse
+        reached ``eps`` or ``1 - eps``, where the correction puts more than
+        ``eps`` of mass beyond the clamp and its inverse stops there.
 
     Raises
     ------
@@ -572,13 +578,18 @@ class CorrectedFit:
       return v.copy(), {
         "round_trip_max_abs_diff": 0.0,
         "round_trip_outside": 0.0,
+        "round_trip_clamped": 0.0,
       }
     z = self._on(self.data.x[np.asarray(rows, dtype=np.int64)])
     u = self.correction.inverse_rosenblatt(self._on(v), x=z)
     back = to_numpy(self.correction.rosenblatt(u, x=z))
     eps = self.settings.controls.eps
+    u_np = to_numpy(u)
     inside = ((v >= eps) & (v <= 1.0 - eps)).all(axis=1)
-    gap = float(np.abs(back - v)[inside].max(initial=0.0))
+    edge = EDGE_TOLERANCE * eps
+    clamped = ((u_np <= eps + edge) | (u_np >= 1.0 - eps - edge)).any(axis=1)
+    kept = inside & ~clamped
+    gap = float(np.abs(back - v)[kept].max(initial=0.0))
     if not gap <= ROUND_TRIP_TOLERANCE:
       raise ValueError(
         f"the correction must give back the copula's draws within "
@@ -587,8 +598,9 @@ class CorrectedFit:
     check = {
       "round_trip_max_abs_diff": gap,
       "round_trip_outside": float((~inside).sum()),
+      "round_trip_clamped": float((inside & clamped).sum()),
     }
-    return to_numpy(u), check
+    return u_np, check
 
 
 def open_unit(v: np.ndarray, eps: float) -> tuple[np.ndarray, int]:

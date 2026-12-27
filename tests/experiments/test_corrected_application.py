@@ -165,19 +165,25 @@ def test_corrected_draws_go_back_through_the_correction_and_the_quantiles(
     if arm == app_corrected.UNCORRECTED:
       np.testing.assert_array_equal(v, levels)
       continue
-    back = correction.rosenblatt(torch.as_tensor(pits.reshape(-1, 3)), x=x)
+    flat = pits.reshape(-1, 3)
+    back = correction.rosenblatt(torch.as_tensor(flat), x=x).numpy()
+    eps = result.fit.settings.controls.eps
+    edge = ((flat <= eps * (1 + 1e-6)) | (flat >= 1 - eps * (1 + 1e-6))).any(1)
+    kept = ~edge
     np.testing.assert_allclose(
-      back.numpy().reshape(v.shape), v, atol=ROUND_TRIP_TOLERANCE
+      back[kept], v.reshape(-1, 3)[kept], atol=ROUND_TRIP_TOLERANCE
     )
+    check = result.checks["round_trip"]
+    assert isinstance(check, dict)
+    assert check[arm]["round_trip_max_abs_diff"] <= ROUND_TRIP_TOLERANCE
+    flat_v = v.reshape(-1, 3)
+    inside = ((flat_v >= eps) & (flat_v <= 1 - eps)).all(1)
+    assert check[arm]["round_trip_clamped"] == (edge & inside).sum()
     assert np.abs(pits - v).max() > 1e-3
   np.testing.assert_array_equal(result.copula_draws["independence"], levels)
   stored = read.draws["independence"][..., :3].astype(np.float64)
   gap = np.abs(result.draws[app_corrected.UNCORRECTED] - stored)
   assert (gap <= STORED_TOLERANCE * (1.0 + np.abs(stored))).all()
-  for name, value in result.checks.items():
-    if name.startswith("round_trip_"):
-      assert isinstance(value, float)
-      assert value <= ROUND_TRIP_TOLERANCE
 
 
 def test_the_log_score_adds_the_correction_to_the_margins_alone(

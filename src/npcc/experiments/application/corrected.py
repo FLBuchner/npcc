@@ -385,7 +385,7 @@ def a1_cell(
   copula_draws: dict[str, np.ndarray] = {}
   pit_draws: dict[str, np.ndarray] = {}
   draws: dict[str, np.ndarray] = {}
-  round_trip: dict[str, float] = {}
+  round_trip: dict[str, dict[str, float]] = {}
   for name, (label, size) in sampled.items():
     with timer.step("sample", decomposition=name):
       v = fit.sample(
@@ -398,7 +398,7 @@ def a1_cell(
     if not ((v >= 0.0) & (v <= 1.0)).all():
       raise ValueError(f"The {name} arm must draw in the unit cube")
     pits, check = fit.invert_correction(v, at)
-    round_trip[name] = check["round_trip_max_abs_diff"]
+    round_trip[name] = check
     copula_draws[name] = v.reshape(n, m, d)
     pit_draws[name] = pits.reshape(n, m, d)
     draws[name] = read.margins.icdf(pit_draws[name])
@@ -433,7 +433,7 @@ def a1_cell(
     "folds": fit.info.get("folds"),
     "clamped_v": fit.info.get("clamped_v"),
     **read.gaps,
-    **{f"round_trip_{k}": v for k, v in round_trip.items()},
+    "round_trip": round_trip,
     "nonfinite": {
       name: int((~np.isfinite(values)).sum()) for name, values in logs.items()
     },
