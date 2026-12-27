@@ -13,7 +13,9 @@ It writes into ``--out``:
 
 - ``contrast.csv``: by ``d`` and metric, each constant copula less the chain
   on S4-d (``quantity`` ``s4d``), on S1 (``s1``), and the second less the
-  first within a replicate (``s1 - s4d``): mean, SE and ``beyond_2se``.
+  first within a replicate (``s1 - s4d``): mean, SE, ``beyond_2se``,
+  ``t``, the mean over its SE, and ``clear``, whether the mean's 95% t
+  interval leaves zero out.
 - ``contrast_pairs.csv``: per pair of cells, the root S1's cell and its
   constant copulas are read from, the seeds, and what the two designs share.
   The truths are drawn again from ``--s4d-config``, ``--s1-config`` and
@@ -24,7 +26,9 @@ It writes into ``--out``:
   at every test point, of ``pairs``. ``x_test_gap`` and ``x_train_gap`` are
   the largest differences between the stored covariates, and ``w_test_gap``
   and ``w_train_gap`` those between the uniforms the responses are drawn
-  from, the true Rosenblatt transforms of the true transforms. The training
+  from, the true Rosenblatt transforms of the true transforms;
+  ``w_test_off`` and ``w_train_off`` count the rows where that gap passes
+  ``1e-6``, since the transform and its inverse are numerical. The training
   responses are drawn again, on the stored covariates' own seed.
   ``y_test_moved`` is the share of test points whose true transforms differ,
   ``chain_orders_same`` compares the chain's stored orders, and
@@ -57,7 +61,14 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
-from s4d_constant import CONSTANTS, TRUTH_TOL, VERSUS, any_table, pairs_of
+from s4d_constant import (
+  CONSTANTS,
+  TRUTH_TOL,
+  VERSUS,
+  any_table,
+  clear,
+  pairs_of,
+)
 
 from npcc.experiments.constant import structure_from_json
 from npcc.experiments.dgps import VineDGP
@@ -76,6 +87,8 @@ from npcc.experiments.summary.simulation import S4D_DGPS, s4d_tables
 S1, S4D = "s1", "s4d"
 #: The seeds a pair must share.
 SEEDS = ("truth_seed", "train_seed", "test_seed")
+#: The gap between two uniforms past which a row is counted.
+W_TOL = 1e-6
 #: What a pair is matched on, beside the DGP.
 UNIT = ("d", "n", "backend", "rep")
 
@@ -183,12 +196,11 @@ def compared(s4d: Design, s1: Design) -> dict[str, object]:
   ]
   taus = np.abs(s4d.taus() - s1.taus()).max(axis=0)
   moved = np.abs(s4d.u_test - s1.u_test).max(axis=1) > 0.0
-  w_test, w_train = (
-    np.abs(
-      s4d.uniforms(getattr(s4d, u), getattr(s4d, x))
-      - s1.uniforms(getattr(s1, u), getattr(s1, x))
-    ).max()
-    for u, x in (("u_test", "x_test"), ("u_train", "x_train"))
+  w_test = s4d.uniforms(s4d.u_test, s4d.x_test) - s1.uniforms(
+    s1.u_test, s1.x_test
+  )
+  w_train = s4d.uniforms(s4d.u_train, s4d.x_train) - s1.uniforms(
+    s1.u_train, s1.x_train
   )
   return {
     "margins_same": all(mine[k] == theirs[k] for k in margins),
@@ -199,8 +211,10 @@ def compared(s4d: Design, s1: Design) -> dict[str, object]:
     "pairs": len(edges),
     "x_test_gap": float(np.abs(s4d.x_test - s1.x_test).max()),
     "x_train_gap": float(np.abs(s4d.x_train - s1.x_train).max()),
-    "w_test_gap": float(w_test),
-    "w_train_gap": float(w_train),
+    "w_test_gap": float(np.abs(w_test).max()),
+    "w_train_gap": float(np.abs(w_train).max()),
+    "w_test_off": int((np.abs(w_test).max(axis=1) > W_TOL).sum()),
+    "w_train_off": int((np.abs(w_train).max(axis=1) > W_TOL).sum()),
     "y_test_moved": float(moved.mean()),
     "chain_orders_same": s4d.orders() == s1.orders(),
   }
@@ -278,6 +292,8 @@ def contrast(collected: Collected) -> pd.DataFrame:
   kept = table[table["comparison"].isin(list(names))]
   arms = kept["comparison"].map(names)
   kept = kept.assign(arm=arms, versus=VERSUS).drop(columns="comparison")
+  kept["t"] = kept["mean"] / kept["se"]
+  kept["clear"] = clear(kept)
   first = ["d", "n", "backend", "metric", "arm", "versus", "quantity"]
   return kept[[*first, *(c for c in kept.columns if c not in first)]]
 

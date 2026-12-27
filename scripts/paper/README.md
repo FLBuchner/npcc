@@ -916,9 +916,14 @@ python scripts/paper/s4d_constant.py --constant $R/constant-s4d-<date> \
   `constant-vine-member-<j>` each of them alone, `0` on Dissmann's.
   `reference-true-copula` is no estimator: the true copula at the fitted
   transforms, with the constant vine's clamp (`kl` alone).
-- `paired.csv`: each constant copula, and Dissmann's member alone, less
-  the chain, paired within a replicate (a positive value says the chain is
-  the closer to the truth); `units.csv` holds each cell's values.
+- `paired.csv`: `arm` less `versus`, paired within a replicate (a positive
+  value says `versus` is the closer to the truth): each constant copula,
+  and Dissmann's member alone, less the chain, and in `kl` the true copula
+  at the fitted transforms less the chain, `chain-noz` and the constant
+  vine. `beyond_2se` is the tables' two-SE rule; `t` is the mean over its
+  SE and `clear` whether the 95% t interval on `units - 1` degrees of
+  freedom leaves zero out; `same_sign` counts the replicates of the mean's
+  sign. `units.csv` holds each cell's values.
 - `structure.csv`, by replicate: the pairs Dissmann's member shares with
   the true vine, in the first tree and in all, with the families,
   rotations and first-tree Kendall's taus on them; the true first tree's
@@ -934,15 +939,21 @@ python scripts/paper/s4d_constant.py --constant $R/constant-s4d-<date> \
 S4-d cell it is one simplified vine fitted on the TRUE structure, which
 nothing fitted to data knows. Everything else is the constant vine's: the
 stored cross-fitted training transforms, the candidate families, AIC and
-the clamp; there is no mixture. Its divergence says what a conditional
-estimator loses to a well-specified constant copula fitted on the same
-transforms. `s4d_true_structure.py fit` fits it into a new folder, on the
+the clamp. Its divergence says what a conditional estimator loses to a
+well-specified constant copula fitted on the same transforms. It is a
+single vine, and `constant-vine` a mixture of five, so the row against
+`constant-vine` changes the structure and the mixture at once. The row
+against `constant-vine-member-0`, one vine fitted by the same call on
+Dissmann's structure, is the one that isolates the structure.
+`s4d_true_structure.py fit` fits it into a new folder, on the
 machine of the constant pass: it first refits Dissmann's member and stops
 unless that gives the stored one bit for bit. `table` then writes
 `true_structure_levels.csv`, `true_structure_paired.csv` (the reference
-less the chain, less `chain-noz` and less `constant-vine`, paired within a
-replicate), `true_structure_units.csv` and `true_structure_edges.csv` (its
-pair copulas against the true ones):
+less the chain, `chain-noz`, `constant-vine` and `constant-vine-member-0`,
+paired within a replicate, in the columns of `paired.csv`),
+`true_structure_units.csv`, `true_structure_matrices.csv` (the structure
+in each cell) and `true_structure_edges.csv` (its pair copulas against the
+true ones):
 
 ```bash
 python scripts/paper/s4d_true_structure.py fit \

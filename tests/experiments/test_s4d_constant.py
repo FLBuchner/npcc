@@ -20,7 +20,11 @@ import pytest
 import pyvinecopulib as pv
 import torch
 
-from npcc.experiments.constant import structure_json
+from npcc.experiments.constant import (
+  fit_mixture,
+  structure_from_json,
+  structure_json,
+)
 from npcc.experiments.dgps import VineDGP, sobol_test_points
 from npcc.experiments.study import constant as study_constant
 from npcc.experiments.study.config import load_study
@@ -265,12 +269,19 @@ def test_the_arms_are_paired_with_the_chain_of_their_cell(
     assert vine["k"].max() == 3
     chain = at.loc[at["decomposition"] == "chain", "value"].iloc[0]
     diffs.append(float(vine.loc[vine["k"].idxmax(), "value"]) - chain)
-  paired = tables["paired"].set_index(["metric", "arm"])
-  row = paired.loc[("kl", "constant-vine")]
+  paired = tables["paired"]
+  mine = paired[(paired["metric"] == "kl") & (paired["versus"] == "chain")]
+  row = mine.set_index("arm").loc["constant-vine"]
   assert row["units"] == 3
   assert row["mean"] == pytest.approx(np.mean(diffs))
   assert row["se"] == pytest.approx(np.std(diffs, ddof=1) / np.sqrt(3))
   assert row["versus_closer"] == sum(d > 0 for d in diffs)
+  assert row["same_sign"] == sum(
+    np.sign(d) == np.sign(row["mean"]) for d in diffs
+  )
+  true = paired[paired["arm"] == "reference-true-copula"]
+  assert set(true["metric"]) == {"kl"}
+  assert set(true["versus"]) == {"chain", "chain-noz", "constant-vine"}
   levels = tables["levels"].set_index(["metric", "arm"])["mean"]
   gap = levels["kl", "chain-noz"] - levels["kl", "chain"]
   assert gap == pytest.approx(0.5)
@@ -278,6 +289,28 @@ def test_the_arms_are_paired_with_the_chain_of_their_cell(
   assert ("copula_kl", "reference-true-copula") not in levels.index
   with pytest.raises(SystemExit, match="new folder"):
     _main()([*argv, str(out)])
+
+
+def test_clear_is_the_t_interval_and_beyond_2se_stays_two_se(
+  argv: list[str], tmp_path: Path
+) -> None:
+  """``clear`` must use the t quantile of the replicates it rests on.
+
+  Two SE is a 95% interval for many replicates only. At three, the quantile
+  is 4.30, and a mean at three SE read as clear would be a result the tables'
+  own rule denies; ``beyond_2se`` keeps its meaning for the tables that have
+  it alone.
+  """
+  assert _main()([*argv, str(tmp_path / "out")]) == 0
+  clear = runpy.run_path(str(SCRIPTS / "s4d_constant.py"))["clear"]
+  table = pd.DataFrame(
+    {"units": [3, 3, 10, 10], "mean": [3.0, -4.4, 2.1, 2.3], "se": 1.0}
+  )
+  assert clear(table).tolist() == [False, True, False, True]
+  paired = pd.read_csv(tmp_path / "out" / "paired.csv")
+  ratio = (paired["mean"] / paired["se"]).abs()
+  assert (paired["beyond_2se"] == (ratio > 2.0)).all()
+  assert (paired["clear"] == (ratio > 4.302652729911275)).all()
 
 
 def test_the_checks_rebuild_every_stored_fit(
@@ -356,13 +389,26 @@ def test_the_reference_is_the_true_structure_fitted_as_a_member_is(
   first = wide["constant-vine-member-0"].sort_index()
   assert value.to_numpy() == pytest.approx(first.to_numpy(), abs=1e-3)
   paired = pd.read_csv(out / "true_structure_paired.csv")
-  assert set(paired["versus"]) == {"chain", "chain-noz", "constant-vine"}
+  against = {"chain", "chain-noz", "constant-vine", "constant-vine-member-0"}
+  assert set(paired["versus"]) == against
   for versus, frame in paired.groupby("versus"):
     diff = (value - wide[str(versus)]).groupby("metric")
     mean = frame.set_index("metric")["mean"]
     assert mean.to_dict() == pytest.approx(diff.mean().to_dict())
   edges = pd.read_csv(out / "true_structure_edges.csv")
   assert len(edges) == 3 * 3
+  # Refitted from what is stored alone, the reference must come out the same.
+  row = pd.read_csv(out / "true_structure_matrices.csv").iloc[0]
+  with np.load(s4d["run"] / "cells" / row["cell"] / "copula_data.npz") as data:
+    u, u_test = data["u"], data["u_test"]
+  structure = structure_from_json(row["structure"])
+  (vine,) = fit_mixture(u, [structure], criterion="aic")
+  points = pd.read_parquet(
+    s4d["run"] / "cells" / row["cell"] / "points.parquet"
+  )
+  margin = (points["margin_logpdf"] - points["true_logpdf"]).to_numpy()
+  stored = pd.read_parquet(made / "cells" / row["cell"] / "pointwise.parquet")
+  assert np.array_equal(stored["log_ratio"], vine.logpdf(u_test) + margin)
   with pytest.raises(SystemExit, match="already"):
     script([*summing, "--out", str(out)])
 
@@ -436,6 +482,7 @@ def test_the_contrast_pairs_the_two_designs_by_replicate(
   assert not pairs["torch_seed_same"].any()
   assert (pairs[["x_test_gap", "x_train_gap"]] == 0.0).all(axis=None)
   assert pairs[["w_test_gap", "w_train_gap"]].max(axis=None) < 1e-6
+  assert (pairs[["w_test_off", "w_train_off"]] == 0).all(axis=None)
   assert (pairs["taus_same"] < pairs["pairs"]).any()
   assert (pairs["y_test_moved"] > 0.5).any()
   assert set(pairs["s1_root"]) == {str(s1["run"])}

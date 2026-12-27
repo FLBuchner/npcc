@@ -16,19 +16,24 @@ ratios at every test point, bit for bit; otherwise the script stops. The truth
 is drawn again from ``--config`` and ``--base-seed`` and checked as
 ``s4d_constant.py`` checks it. ``--out``, a new folder, gets per cell
 ``cells/<key>/scores`` (the arm ``constant-vine-true-structure``, at the full
-test design), ``pointwise``, ``constant_pairs`` and ``shared_pairs`` (every
-pair, fitted against true), and ``true_structure.json``: the inputs, the
-commit and the cells.
+test design), ``pointwise`` (its log ratios at every test point),
+``members`` (the structure, as every cell's ``members`` stores one),
+``constant_pairs`` and ``shared_pairs`` (every pair, fitted against true), and
+``true_structure.json``: the inputs, the commit and the cells.
 
 ``table`` reads that folder and the ``units.csv`` of ``s4d_constant.py``, and
 writes into ``--out``, beside it: ``true_structure_levels.csv``, the
 reference's mean divergence and SE by ``d`` and metric beside those of the
 arms it is read against; ``true_structure_paired.csv``, the reference less the
-chain, ``chain-noz`` and ``constant-vine``, paired within a replicate (a
-positive value says the other arm is the closer to the truth; ``versus_closer``
-counts the replicates where it is); ``true_structure_units.csv``, its value in
-each cell; and ``true_structure_edges.csv``, its pair copulas against the true
-ones, in the columns of ``edges.csv``.
+chain, ``chain-noz``, ``constant-vine`` and ``constant-vine-member-0``, paired
+within a replicate (``constant-vine`` is a mixture of five vines and the
+reference is one, so the row against member ``0``, one vine on Dissmann's
+structure fitted by the same call, is the one that changes the structure alone; a
+positive value says the other arm is the closer to the truth), in the columns
+of ``paired.csv``; ``true_structure_units.csv``, its value in
+each cell; ``true_structure_matrices.csv``, the structure in each cell; and
+``true_structure_edges.csv``, its pair copulas against the true ones, in the
+columns of ``edges.csv``.
 
 Usage::
 
@@ -52,6 +57,7 @@ import numpy as np
 import pandas as pd
 import torch
 from s4d_constant import (
+  MEMBER,
   NOZ,
   VERSUS,
   CellRead,
@@ -62,7 +68,13 @@ from s4d_constant import (
 )
 
 from npcc.experiments._study import code_provenance, write_table
-from npcc.experiments.constant import SELECTION_CRITERION, TreeVine, fit_mixture
+from npcc.experiments.constant import (
+  SELECTION_CRITERION,
+  TreeVine,
+  fit_mixture,
+  structure_from_json,
+  structure_json,
+)
 from npcc.experiments.study.constant import cell_transforms
 from npcc.experiments.summary.simulation import describe, full_scores
 
@@ -71,7 +83,7 @@ BACKEND = "vine-true-structure"
 #: The reference's name, as the summaries read it.
 ARM = f"constant-{BACKEND}"
 #: The arms it is read against.
-AGAINST = (VERSUS, NOZ, "constant-vine")
+AGAINST = (VERSUS, NOZ, "constant-vine", f"{MEMBER}0")
 #: What tells one stored pair copula from another.
 PAIR_COLUMNS = ("tree", "edge", "family", "rotation", "npars", "p1", "p2", "p3")
 
@@ -121,9 +133,13 @@ def cell_tables(read: CellRead, run: Path) -> dict[str, pd.DataFrame]:
       f"--run must be the run --constant was made from; cell {cell.key}'s "
       "test transforms differ"
     )
+  # The structure written is the one fitted, as the constant pass reads its
+  # members' from their stored matrices.
+  text = structure_json(read.truth.structure)
+  structure = structure_from_json(text)
   first, true = (
-    fit_mixture(stored.train, [structure], criterion=SELECTION_CRITERION)[0]
-    for structure in (read.structures[0], read.truth.structure)
+    fit_mixture(stored.train, [s], criterion=SELECTION_CRITERION)[0]
+    for s in (read.structures[0], structure)
   )
   check_first_member(read, first)
   ratios = log_ratios(read, true)
@@ -153,10 +169,14 @@ def cell_tables(read: CellRead, run: Path) -> dict[str, pd.DataFrame]:
     }
   )
   pairs = true.pairs().assign(cell=cell.key, member=0, **arm)
-  shared = shared_pairs(read.truth, {0: read.truth.structure}, pairs)
+  shared = shared_pairs(read.truth, {0: structure}, pairs)
+  members = pd.DataFrame(
+    [{"cell": cell.key, **arm, "member": 0, "structure": text}]
+  )
   return {
     "scores": scores,
     "pointwise": pointwise,
+    "members": members,
     "constant_pairs": pairs,
     "shared_pairs": shared,
   }
@@ -221,11 +241,14 @@ def table(args: argparse.Namespace) -> None:
     ignore_index=True,
   )
   edges = keys.merge(edges, on="cell").drop(columns="member")
+  members = pd.concat([any_table(p, "members") for p in done])
+  matrices = keys.merge(members[["cell", "structure"]], on="cell")
   order = ["d", "rep"]
   tables = {
     "levels": describe(kept, ["d", "metric", "arm"]),
     "paired": paired(both, [(ARM, versus) for versus in AGAINST]),
     "units": mine.sort_values(order, kind="stable"),
+    "matrices": matrices.sort_values(order, kind="stable"),
     "edges": edges.sort_values(order, kind="stable"),
   }
   args.out.mkdir(parents=True, exist_ok=True)

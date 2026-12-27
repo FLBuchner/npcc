@@ -22,9 +22,15 @@ It writes into ``--out``, a folder that must not hold ``levels.csv``:
   copula evaluated at the fitted transforms, every argument clamped as the
   constant vine's are (``kl`` alone, since at the true transforms its
   divergence is zero).
-- ``paired.csv``: each constant copula, and Dissmann's member alone, less the
-  chain, paired within a replicate; a positive value says the chain is the
-  closer to the truth. ``versus_closer`` counts the replicates where it is.
+- ``paired.csv``: ``arm`` less ``versus``, paired within a replicate, so that a
+  positive value says ``versus`` is the closer to the truth: each constant
+  copula, and Dissmann's member alone, less the chain; and, in ``kl``, the true
+  copula at the fitted transforms less the chain, less ``chain-noz`` and less
+  the constant vine. ``beyond_2se`` says whether the mean is more than two SE
+  from zero; ``t`` is the mean over its SE, and ``clear`` whether the 95% t
+  interval, with ``units - 1`` degrees of freedom, leaves zero out;
+  ``versus_closer`` counts the replicates where ``versus`` is the closer, and
+  ``same_sign`` those whose difference has the mean's sign.
 - ``units.csv``: each cell's divergence, by arm and metric.
 - ``structure.csv``: per cell, the true first tree's sum of absolute
   Kendall's taus at the true transforms of the test points, that of the
@@ -71,8 +77,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyvinecopulib as pv
+from scipy import stats
 from scipy.sparse.csgraph import minimum_spanning_tree
-from scipy.stats import kendalltau
 
 from npcc.experiments._study import read_table
 from npcc.experiments.constant import TreeVine, structure_from_json
@@ -152,7 +158,7 @@ def tau_matrix(u: np.ndarray) -> np.ndarray:
   out = np.zeros((d, d))
   for i in range(d):
     for j in range(i):
-      out[i, j] = out[j, i] = abs(float(kendalltau(u[:, i], u[:, j])[0]))
+      out[i, j] = out[j, i] = abs(float(stats.kendalltau(u[:, i], u[:, j])[0]))
   return out
 
 
@@ -488,33 +494,48 @@ def read_cell(
   return out
 
 
+def clear(table: pd.DataFrame) -> pd.Series:
+  """Whether each mean's 95% t interval, on ``units - 1`` df, omits zero."""
+  quantile = stats.t.ppf(0.975, table["units"] - 1)
+  return table["mean"].abs() > quantile * table["se"]
+
+
 def paired(
   units: pd.DataFrame, comparisons: Sequence[tuple[str, str]]
 ) -> pd.DataFrame:
-  """Each arm less the one it is read against, over the replicates."""
+  """Each arm less the one it is read against, over the replicates.
+
+  A metric enters a comparison where some cell holds both arms in it, and
+  must then hold both in every cell.
+  """
   wide = units.pivot(
     index=["d", "metric", "cell"], columns="arm", values="value"
   )
-  arms = sorted({arm for pair in comparisons for arm in pair})
-  lacking = [arm for arm in arms if arm not in wide or wide[arm].isna().any()]
-  if lacking:
-    raise SystemExit(
-      f"every cell must hold {arms}; got some that lack {lacking}"
-    )
-  frames = [
-    (wide[arm] - wide[versus])
-    .rename("diff")
-    .reset_index()
-    .assign(arm=arm, versus=versus)
-    for arm, versus in comparisons
-  ]
+  frames = []
+  for arm, versus in comparisons:
+    both = wide.reindex(columns=[arm, versus])
+    held = both.notna().all(axis=1).groupby(level="metric").agg(["any", "all"])
+    metrics = held.index[held["any"]]
+    if not len(metrics) or not held.loc[metrics, "all"].all():
+      raise SystemExit(
+        f"every cell must hold {arm} and {versus} in the metrics they are "
+        f"compared in; got some that lack one"
+      )
+    kept = both[both.index.get_level_values("metric").isin(metrics)]
+    diff = (kept[arm] - kept[versus]).rename("diff").reset_index()
+    frames.append(diff.assign(arm=arm, versus=versus))
   rows = pd.concat(frames, ignore_index=True)
   by = ["d", "metric", "arm", "versus"]
   table = describe(rows, by, "diff")
   table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
+  table["t"] = table["mean"] / table["se"]
+  table["clear"] = clear(table)
   closer = rows.assign(versus_closer=rows["diff"] > 0.0)
   counts = closer.groupby(by, as_index=False)["versus_closer"].sum()
-  return table.merge(counts, on=by, validate="one_to_one")
+  table = table.merge(counts, on=by, validate="one_to_one")
+  ahead = table["versus_closer"]
+  table["same_sign"] = ahead.where(table["mean"] > 0.0, table["units"] - ahead)
+  return table
 
 
 def finished_cells(
@@ -560,9 +581,9 @@ def main(argv: list[str] | None = None) -> int:
     for name in parts[0]
   }
   tables["levels"] = describe(tables["units"], ["d", "metric", "arm"])
-  tables["paired"] = paired(
-    tables["units"], [(arm, VERSUS) for arm in (*CONSTANTS, f"{MEMBER}0")]
-  )
+  comparisons = [(arm, VERSUS) for arm in (*CONSTANTS, f"{MEMBER}0")]
+  comparisons += [(TRUE, arm) for arm in (VERSUS, NOZ, CONSTANTS[0])]
+  tables["paired"] = paired(tables["units"], comparisons)
   args.out.mkdir(parents=True, exist_ok=True)
   for name, table in tables.items():
     table.to_csv(args.out / f"{name}.csv", index=False)
