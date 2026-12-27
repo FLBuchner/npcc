@@ -12,8 +12,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Iterator
-from typing import ClassVar, cast
+from typing import cast
 
 import pytest
 import pyvinecopulib as pv
@@ -26,9 +25,6 @@ from npcc import (
   RosenblattVinecop,
   select_structure,
 )
-from npcc.core import registry
-from npcc.core.margin import MarginOptions
-from tests.conftest import SkewedShiftBackend
 
 
 def gaussian_copula_sample(
@@ -352,50 +348,6 @@ def test_order_mixture_refuses_a_truncated_vine_and_misshaped_directions(
   truncated = fit(u, RVineStructure.from_order([1, 2, 3, 4], trunc_lvl=2))
   with pytest.raises(ValueError, match="untruncated"):
     truncated.order_mixture_logpdf(u[:8])
-
-
-class ContextShiftBackend(SkewedShiftBackend):
-  """:class:`SkewedShiftBackend`, shifted by the mean of its other features.
-
-  ``Normal(1.2 w + 0.9 m, 0.7^2)`` on the probit scale, ``w`` the
-  conditioning copula score and ``m`` the mean of every feature after it,
-  zero where there is none. Under a simplified context those are the
-  covariates alone; under the default one, the conditioning-set scores
-  too. So the directions of every pair disagree, move with the covariates,
-  and tell a simplified vine from a non-simplified one. The intercept is
-  zero: added to the covariate's shift, ``SkewedShiftBackend``'s moves a
-  first-tree law so far into the tail that the ``eps`` clamp on the pair's
-  argument caps its h-function short of one, and the mass a higher tree's
-  density puts above that cap, about one percent of an order's, is lost.
-  """
-
-  intercept: ClassVar[float] = 0.0
-  shift: ClassVar[float] = 0.9
-
-  def _predict_quantiles(
-    self, x: torch.Tensor, alphas: torch.Tensor
-  ) -> torch.Tensor:
-    quantiles = super()._predict_quantiles(x, alphas)
-    if x.shape[1] < 2:
-      return quantiles
-    return quantiles + self.shift * x[:, 1:].mean(dim=1, keepdim=True)
-
-
-@pytest.fixture
-def register_context_shift_backend() -> Iterator[None]:
-  """Register :class:`ContextShiftBackend` as ``"context-shift"``."""
-
-  def factory(**kwargs: object) -> ContextShiftBackend:
-    margin = {
-      k: v for k, v in kwargs.items() if k in MarginOptions.__annotations__
-    }
-    return ContextShiftBackend(**cast("MarginOptions", margin))
-
-  registry.register_backend("context-shift", factory)
-  try:
-    yield
-  finally:
-    registry._REGISTRY.pop("context-shift", None)
 
 
 def fit_context_shift(

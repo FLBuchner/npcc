@@ -500,6 +500,33 @@ class MildShiftBackend(SkewedShiftBackend):
   center: ClassVar[float] = 0.5
 
 
+class ContextShiftBackend(SkewedShiftBackend):
+  """:class:`SkewedShiftBackend`, shifted by the mean of its other features.
+
+  ``Normal(1.2 w + 0.9 m, 0.7^2)`` on the probit scale, ``w`` the
+  conditioning copula score and ``m`` the mean of every feature after it,
+  zero where there is none. Under a simplified context those are the
+  covariates alone; under the default one, the conditioning-set scores
+  too. So the directions of every pair disagree, move with the covariates,
+  and tell a simplified vine from a non-simplified one. The intercept is
+  zero: added to the covariate's shift, ``SkewedShiftBackend``'s moves a
+  first-tree law so far into the tail that the ``eps`` clamp on the pair's
+  argument caps its h-function short of one, and the mass a higher tree's
+  density puts above that cap, about one percent of an order's, is lost.
+  """
+
+  intercept: ClassVar[float] = 0.0
+  shift: ClassVar[float] = 0.9
+
+  def _predict_quantiles(
+    self, x: torch.Tensor, alphas: torch.Tensor
+  ) -> torch.Tensor:
+    quantiles = super()._predict_quantiles(x, alphas)
+    if x.shape[1] < 2:
+      return quantiles
+    return quantiles + self.shift * x[:, 1:].mean(dim=1, keepdim=True)
+
+
 def _shift_factory(
   backend: type[SkewedShiftBackend], **kwargs: object
 ) -> SkewedShiftBackend:
@@ -524,6 +551,18 @@ def register_skewed_shift_backend() -> Iterator[None]:
   finally:
     for name in names:
       registry._REGISTRY.pop(name, None)
+
+
+@pytest.fixture
+def register_context_shift_backend() -> Iterator[None]:
+  """Register :class:`ContextShiftBackend` as ``"context-shift"``."""
+  registry.register_backend(
+    "context-shift", partial(_shift_factory, ContextShiftBackend)
+  )
+  try:
+    yield
+  finally:
+    registry._REGISTRY.pop("context-shift", None)
 
 
 @pytest.fixture

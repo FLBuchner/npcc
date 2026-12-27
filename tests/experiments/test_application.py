@@ -8,7 +8,7 @@ import math
 import runpy
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import numpy as np
 import pandas as pd
@@ -45,6 +45,7 @@ from npcc.experiments.application.forecast import (
   fit_mixtures,
   inverse_margins,
   member_index,
+  order_choices,
   scored_issues,
   simulate,
 )
@@ -53,6 +54,7 @@ from npcc.experiments.application.runner import (
   case_counts,
   humidity_on_test_days,
   load_series,
+  signature,
   summarize_members,
 )
 from npcc.experiments.application.scores import (
@@ -510,6 +512,120 @@ def test_the_arms_draw_from_common_random_numbers(
   later_choices, later_levels = common_uniforms(other, scored_issues(other)[1:])
   np.testing.assert_array_equal(later_choices, choices[1:])
   np.testing.assert_array_equal(later_levels, levels[1:])
+
+
+def test_orders_draws_pick_a_member_then_one_of_its_orders(
+  fitted: tuple[DailySeries, Margins, dict[str, RosenblattMixture]],
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  """Under ``vine_draws = "orders"`` a vine draw must pick its order per draw.
+
+  The orders sampler draws a member as before, then an order of that
+  member's structure, uniform among its four and independent of the member
+  choice and the levels. With each vine member's order transform replaced
+  by one that writes its member's index into the first column and the
+  order's into the second, the draws must hold the member the shared choice
+  picks, the order :func:`order_choices` picks, and the shared levels in the
+  last column; the chain mixture and the reference must draw exactly what
+  they draw under the one-direction setting. A day's order choices must
+  depend on the base seed, the station and the day only.
+  """
+  series, _, mixtures = fitted
+  rows = scored_issues(series)
+  onedir = simulate(series, mixtures, rows, "cpu", _timer())
+  vines = mixtures["vine-mixture"].members
+  size = len(vines)
+  for j, member in enumerate(vines):
+
+    def tagged(
+      w: torch.Tensor,
+      /,
+      *,
+      orders: torch.Tensor,
+      x: torch.Tensor | None = None,
+      j: int = j,
+    ) -> torch.Tensor:
+      del x
+      out = w.clone()
+      out[:, 0] = (j + 0.5) / size
+      out[:, 1] = (orders.to(out.dtype) + 0.5) / 4
+      return out
+
+    monkeypatch.setattr(member, "order_inverse_rosenblatt", tagged)
+  cfg = replace(series.cfg, vine_draws="orders")
+  orders_series = load_series(cfg, Cell(0, 8))
+  draws = simulate(orders_series, mixtures, rows, "cpu", _timer())
+  choices, levels = common_uniforms(series, rows)
+  picks = order_choices(orders_series, rows)
+  vine = draws["vine-mixture"]
+  np.testing.assert_array_equal(
+    vine[..., 0], (member_index(choices, size) + 0.5) / size
+  )
+  np.testing.assert_array_equal(
+    vine[..., 1], (member_index(picks, 4) + 0.5) / 4
+  )
+  np.testing.assert_array_equal(vine[..., 2], levels[..., 2])
+  assert len(np.unique(member_index(picks, 4))) == 4
+  for name in ("chain-mixture", "independence"):
+    np.testing.assert_array_equal(draws[name], onedir[name])
+  # The order choices are a stream of their own, not the member choices.
+  assert not np.array_equal(picks, choices)
+
+  other = load_series(cfg, Cell(0, 6))
+  later = order_choices(other, scored_issues(other)[1:])
+  np.testing.assert_array_equal(later, picks[1:])
+
+
+def test_orders_draws_along_the_sampler_order_are_the_onedir_draws(
+  fitted: tuple[DailySeries, Margins, dict[str, RosenblattMixture]],
+) -> None:
+  """A draw whose order is its member's own must be its one-direction draw.
+
+  The orders sampler splits a block's draws by order, and each split must
+  still forecast its own issue's row. Draws that land on order ``0`` invert
+  the same levels as the one-direction sampler through the same pairs, so
+  they must equal its draws bit for bit; a split that read another row's
+  forecast would move them. Draws along the other orders must differ.
+  """
+  series, _, mixtures = fitted
+  rows = scored_issues(series)
+  onedir = simulate(series, mixtures, rows, "cpu", _timer())["vine-mixture"]
+  orders_series = load_series(
+    replace(series.cfg, vine_draws="orders"), Cell(0, 8)
+  )
+  draws = simulate(orders_series, mixtures, rows, "cpu", _timer())
+  vine = draws["vine-mixture"]
+  assert ((vine > 0) & (vine < 1)).all()
+  own = member_index(order_choices(orders_series, rows), 4) == 0
+  assert own.any() and (~own).any()
+  np.testing.assert_array_equal(vine[own], onedir[own])
+  assert np.abs(vine[~own] - onedir[~own]).max(axis=-1).min() > 0
+
+
+def test_the_vine_sampler_is_a_setting_of_the_signature(
+  config: Path, calls: list[tuple[int, int, int]]
+) -> None:
+  """``vine_draws`` must be read, checked, and change only its runs' hash.
+
+  A run of the orders sampler draws other scenarios, so resuming it under
+  the one-direction setting must be refused, while naming the default
+  must leave the signature as it is. An unknown sampler must be refused,
+  and ``--vine-draws`` must be read off the command line.
+  """
+  del calls
+  cfg = load_config(config)
+  assert cfg.vine_draws == "onedir"
+  config.write_text(config.read_text() + 'vine_draws = "orders"\n')
+  orders = load_config(config)
+  assert orders.vine_draws == "orders"
+  assert signature(orders) != signature(cfg)
+  assert signature(orders.with_vine_draws("onedir")) == signature(cfg)
+  with pytest.raises(ValueError, match="vine_draws must be one of"):
+    replace(cfg, vine_draws=cast("Literal['onedir', 'orders']", "both"))
+  args = cli.build_parser().parse_args(
+    ["run", "--config", str(config), "--out", "o", "--vine-draws", "onedir"]
+  )
+  assert args.vine_draws == "onedir"
 
 
 def test_humidity_draws_stay_below_saturation(
