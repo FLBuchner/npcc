@@ -2317,7 +2317,9 @@ def test_one_direction_and_refit_vines_are_arms_of_their_own(
   must be its own arm beside the adopted vine and enter no chain - vine
   pair; the refit-averaged vine is corrected by its own mass, and the
   one-direction vine, a density, by none. Not asked for, each must be left
-  out without refusing the cell."""
+  out without refusing the cell. The refit is a rebuild's check, so it is
+  read only as the one-direction table's averaged side, never as a row of
+  its own."""
   arms = {
     ("chain", TABPFN): (_const(0.5), _const(0.0)),
     ("vine-folds10", TABPFN): (_const(0.2), _const(0.1)),
@@ -2333,10 +2335,17 @@ def test_one_direction_and_refit_vines_are_arms_of_their_own(
   tables = simulation.s1_tables(asked)
   figure = tables["figure_s1a"]
   kl = figure[figure["metric"] == "kl"].set_index("arm")
-  assert set(kl.index) == {"chain", "vine", *extra, "independence"}
+  assert set(kl.index) == {
+    "chain",
+    "vine",
+    "vine-folds10-onedir",
+    "independence",
+  }
   assert kl.loc["vine", "mean"] == pytest.approx(0.2)
   assert kl.loc["vine-folds10-onedir", "cv_mean"] == pytest.approx(0.3)
-  assert kl.loc["vine-folds10-refit", "cv_mean"] == pytest.approx(0.25 - 0.15)
+  versus = tables["table_s1b_onedir_vine"]
+  cv = versus[(versus["metric"] == "kl") & (versus["version"] == "cv")]
+  assert cv["mean"].tolist() == pytest.approx([0.3 - (0.25 - 0.15)])
   s1b = tables["table_s1b"]
   s1b = s1b[s1b["metric"] == "kl"]
   assert s1b["units"].tolist() == [2]
@@ -2348,6 +2357,55 @@ def test_one_direction_and_refit_vines_are_arms_of_their_own(
     "vine",
     "independence",
   }
+
+
+def test_refit_vines_are_no_row_of_a_per_arm_table(tmp_path: Path) -> None:
+  """A refit-averaged vine was its own row in every per-arm table, read on
+  the few rebuilt cells that hold it (one replicate here, against two for
+  every other arm), so a figure or table could report a rebuild's check as
+  a result. It must be no row of any table with an ``arm`` column, and
+  every other arm's rows must be those of the same cells read without it."""
+  stored = {
+    ("chain", TABPFN): (_const(0.5), _const(0.0)),
+    ("vine-folds10", TABPFN): (_const(0.2), _const(0.1)),
+    ("vine-folds10-onedir", TABPFN): (_const(0.3), _const(0.2)),
+    ("independence", "none"): (_const(0.9), _const(0.6)),
+  }
+  rebuilt = {
+    **stored,
+    ("vine-folds10-refit", TABPFN): (_const(0.25), _const(0.15)),
+  }
+  for d in (5, 10):
+    write_cell(tmp_path, rebuilt, d=d, rep=0)
+    write_cell(tmp_path, stored, d=d, rep=1)
+  adopt = [Adopted("vine-folds10")]
+  onedir = ("vine-folds10-onedir",)
+  with_refit = simulation.s1_tables(
+    collect([tmp_path], arms=(*onedir, "vine-folds10-refit"), adopt=adopt)
+  )
+  without = simulation.s1_tables(collect([tmp_path], arms=onedir, adopt=adopt))
+  per_arm = [
+    name for name, frame in with_refit.items() if "arm" in frame.columns
+  ]
+  assert {"figure_s1a", "table_s1c", "table_s1c_gain", "mass"} <= set(per_arm)
+  for name in per_arm:
+    frame = with_refit[name]
+    assert not frame["arm"].astype(str).str.endswith("-refit").any(), name
+    if name.startswith(("table_s1b_onedir", "table_s1_onedir_cv")):
+      continue
+    if name == "table_s1_unclipped":
+      frame = frame[~frame["table"].str.startswith("table_s1b_onedir")]
+      other = without[name]
+      other = other[~other["table"].str.startswith("table_s1b_onedir")]
+    else:
+      other = without[name]
+    pd.testing.assert_frame_equal(
+      frame.reset_index(drop=True),
+      other.reset_index(drop=True),
+      check_dtype=False,
+    )
+  reporting = with_refit["mass_reporting"]
+  assert not any("refit" in column for column in reporting.columns)
 
 
 ONEDIR = "vine-folds10-onedir"

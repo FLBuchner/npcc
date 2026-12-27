@@ -935,6 +935,10 @@ def s1_tables(
       ``table``, the table they repeat. ``s1_clip_share``: the share of
       those points, fitted and true, by ``d`` and margin backend
       (:func:`clip_share`).
+      A refit-averaged vine (:data:`REFIT_SUFFIX`) is a rebuild's check,
+      held by the rebuilt cells alone: it is no row of any table with an
+      ``arm`` column, and enters only as the averaged side of the
+      one-direction tables in a rebuilt cell.
   """
   scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
   if scores.empty:
@@ -949,7 +953,7 @@ def s1_tables(
     out["mass"] = masses["mass"]
     out["mass_units"] = masses["mass_units"]
     out["mass_side"] = masses["mass_side"]
-    out["mass_reporting"] = mass_reporting(masses["mass"])
+    out["mass_reporting"] = mass_reporting(_without_refits(masses["mass"]))
   out.update(_s1_comparisons(scores, masses, failed))
   out.update(_unclipped("s1", collected, scores, masses, failed))
   if s2 is not None and "table_s1d" in out:
@@ -969,7 +973,17 @@ def s1_tables(
     ],
     ignore_index=True,
   )
-  return out
+  return {name: _without_refits(frame) for name, frame in out.items()}
+
+
+def _without_refits(frame: pd.DataFrame) -> pd.DataFrame:
+  """``frame`` without the rows whose ``arm`` is a refit-averaged vine."""
+  if "arm" not in frame.columns:
+    return frame
+  refit = frame["arm"].astype(str).str.endswith(REFIT_SUFFIX)
+  if not refit.any():
+    return frame
+  return cast("pd.DataFrame", frame[~refit].reset_index(drop=True))
 
 
 def _s1_comparisons(
