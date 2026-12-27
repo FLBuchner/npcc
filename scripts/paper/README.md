@@ -1607,7 +1607,9 @@ interval; by default 500 replicates, seed 2026 and blocks of
 `round(n_dates ** (1 / 3))` dates, those of the application's scores. The
 seed is also that of the simulated checks. `--every 7` keeps only every
 seventh scored day of a station, counted from its first, so that cells drawn
-on every day give the days of a run drawn on every seventh. A day from
+on every day give the days of a run drawn on every seventh. `--between START
+END` keeps only the scored days of that window first, so that `--every` counts
+from a station's first day in it. A day from
 2022-01-01 on is refused unless `NPCC_A1_2022_GO=reading-plan-committed`. It was added on 2026-12-27, after panel (c) of the figure of
 Kendall's tau had shown that the monthly means of the predicted tau vary
 little: it asks the same question for single days.

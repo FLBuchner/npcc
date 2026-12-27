@@ -35,7 +35,9 @@ of the simulations of the last two checks.
 per station, only the scored days a multiple of ``N`` days after the station's
 first scored day, and drops the others before anything is computed; a cell
 drawn on every day, read with ``--every 7``, gives the days of a cell drawn on
-every seventh.
+every seventh. ``--between START END`` keeps only the scored days from
+``START`` to ``END``, both included, first; ``--every`` then counts from a
+station's first day kept.
 
 **Sealed year.** Every day from 2022-01-01 on is refused unless the
 environment variable ``NPCC_A1_2022_GO`` is ``reading-plan-committed``: the
@@ -318,13 +320,40 @@ def every_nth(issue: np.ndarray, every: int | None) -> np.ndarray:
   return after % every == 0
 
 
+def within(
+  issue: np.ndarray, between: tuple[np.datetime64, np.datetime64] | None
+) -> np.ndarray:
+  """Which days lie from the first to the last day of ``between``; all if None.
+
+  Parameters
+  ----------
+  issue : numpy.ndarray of datetime64, shape (n_days,)
+      The days.
+  between : tuple of numpy.datetime64, or None
+      The first and the last day kept.
+
+  Returns
+  -------
+  numpy.ndarray of bool, shape (n_days,)
+      Whether each day is kept.
+  """
+  if between is None:
+    return np.ones(len(issue), dtype=bool)
+  day = issue.astype("datetime64[D]")
+  return (day >= between[0]) & (day <= between[1])
+
+
 def read_station(
-  cell: Path, cfg: ApplicationConfig | None = None, every: int | None = None
+  cell: Path,
+  cfg: ApplicationConfig | None = None,
+  every: int | None = None,
+  between: tuple[np.datetime64, np.datetime64] | None = None,
 ) -> tuple[Station, list[str]]:
   """One station's taus and PITs, and the names of its variables.
 
-  ``every`` keeps only the scored days a multiple of that many days after the
-  first (:func:`every_nth`).
+  ``between`` keeps only the scored days in that window (:func:`within`), and
+  ``every`` then only those a multiple of that many days after the first day
+  kept (:func:`every_nth`).
   """
   check_cell(cell)
   arms = (*ARMS, *CONSTANT_ARMS)
@@ -342,7 +371,13 @@ def read_station(
       f"{cell.name} must hold draws of its {len(issue)} scored days; got "
       f"{sorted(days)}"
     )
-  keep = every_nth(issue, every)
+  keep = within(issue, between)
+  if between is not None and not keep.any():
+    raise ValueError(
+      f"{cell.name} must have scored days from {between[0]} to {between[1]}; "
+      "got none"
+    )
+  keep[keep] = every_nth(issue[keep], every)
   issue, reference = issue[keep], reference[keep]
   draws = {arm: x[keep] for arm, x in draws.items()}
   row = {t: i for i, t in enumerate(test_issue.astype("datetime64[ns]"))}
@@ -659,14 +694,30 @@ def main(argv: list[str] | None = None) -> int:
     help="keep the scored days a multiple of this many days after a "
     "station's first; every scored day if unset",
   )
+  parser.add_argument(
+    "--between",
+    type=np.datetime64,
+    nargs=2,
+    metavar=("START", "END"),
+    help="keep the scored days from START to END (ISO dates, both included); "
+    "every scored day if unset",
+  )
   args = parser.parse_args(argv)
+  between = None
+  if args.between is not None:
+    start, end = (np.datetime64(d, "D") for d in args.between)
+    if start > end:
+      parser.error(
+        f"--between must end on or after its start; got {start} > {end}"
+      )
+    between = (start, end)
   boot = Bootstrap(n_boot=args.n_boot, seed=args.seed, block=args.block)
   cfg = None
   if args.config is not None:
     cfg = load_config(args.config)
     if args.data_dir is not None:
       cfg = replace(cfg, data_dir=args.data_dir)
-  read = partial(read_station, cfg=cfg, every=args.every)
+  read = partial(read_station, cfg=cfg, every=args.every, between=between)
   rows: dict[str, list[pd.DataFrame]] = {"fifths": [], "checks": []}
   changes, spreads = [], []
   finished: dict[int, list[Path]] = {}

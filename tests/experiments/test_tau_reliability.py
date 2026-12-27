@@ -438,15 +438,19 @@ def test_every_seventh_day_of_a_daily_cell(
 
 
 def test_every_day_by_default(script: dict[str, Any], tmp_path: Path) -> None:
-  """Without ``--every``, every scored day must enter, as with ``None``.
+  """Without ``--every`` or ``--between``, every scored day must enter.
 
   A default that thinned the days, or a stride of one that dropped a day,
   would change every table of a rerun without anything saying so.
   """
   cells = _cells(tmp_path / "cells", follow=True, stations=8)
   got = _run(script, cells, tmp_path / "o")
-  for options in (("--every", "1"), ("--every", "7")):
-    # The stored days are a week apart, so neither stride drops one.
+  for options in (
+    ("--every", "1"),
+    ("--every", "7"),
+    ("--between", "2021-01-01", "2021-12-31"),
+  ):
+    # The stored days are a week apart and all of 2021, so none is dropped.
     again = _run(script, cells, tmp_path / options[1], options)
     for name, frame in got.items():
       pd.testing.assert_frame_equal(again[name], frame)
@@ -460,6 +464,44 @@ def test_every_day_by_default(script: dict[str, Any], tmp_path: Path) -> None:
     np.testing.assert_array_equal(halves, explicit.halves[arm])
   with pytest.raises(ValueError, match="every must be a positive number"):
     script["every_nth"](station.issue, 0)
+
+
+def test_window_of_days(script: dict[str, Any], tmp_path: Path) -> None:
+  """``--between`` must give the tables of cells with only those days.
+
+  The plan reports January to September 2021 beside 2022. A window applied
+  after the days were grouped, or a stride counted from a day outside it,
+  would compare other days than cells that scored only the window.
+  """
+  days = pd.date_range("2021-01-01", periods=245, freq="D")
+  daily = _cells(
+    tmp_path / "daily", follow=True, stations=8, days=days, early=0
+  )
+  # The stations start on different days, some before the window and some in
+  # it, so a stride from the first scored day would differ from one from the
+  # first day kept.
+  for s, cell in enumerate(sorted(daily.iterdir())):
+    start = days[0] + pd.Timedelta(days=17 + s % 5)
+    _subset(cell, cell, lambda d, start=start: d >= start)
+  first, last = pd.Timestamp("2021-01-21"), pd.Timestamp("2021-08-20")
+  window = ("--between", "2021-01-21", "2021-08-20")
+  inside, weekly = tmp_path / "inside", tmp_path / "weekly"
+  for cell in sorted(daily.iterdir()):
+    _subset(cell, inside / cell.name, lambda d: (d >= first) & (d <= last))
+    _subset(
+      inside / cell.name,
+      weekly / cell.name,
+      lambda d: (d - d.min()).days % 7 == 0,
+    )
+  for options, built in ((window, inside), ((*window, "--every", "7"), weekly)):
+    got = _run(script, daily, tmp_path / f"o{len(options)}", options)
+    expected = _run(script, built, tmp_path / f"e{len(options)}")
+    for name, frame in expected.items():
+      pd.testing.assert_frame_equal(got[name], frame)
+  with pytest.raises(ValueError, match="must have scored days from"):
+    _run(
+      script, daily, tmp_path / "x", ("--between", "2021-11-01", "2021-11-30")
+    )
 
 
 @pytest.mark.parametrize("value", [None, "yes"], ids=["unset", "wrong"])
