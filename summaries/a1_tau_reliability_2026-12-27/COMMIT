@@ -4,11 +4,14 @@ against that of the observations on the same days.
   python scripts/paper/tau_reliability.py --cells <run>/cells --out <here> \
     --workers 8
 
-npcc 24bd99b1e84b078d907f81f441d0debf2b80f35d (#160), from a git archive in
-/srv/beegfs/scratch/users/v/vattert/npcc-runs/paper-figures-src-24bd99b1e84b078d907f81f441d0debf2b80f35d,
-venv npcc-prepared-gpu-venv-a763113, CPU only: job 15443989 (debug-cpu, 19 s),
-script job.sbatch. The tables are copied byte for byte from
-/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-tau-reliability-20261227.
+npcc 379f9d0728230e73019c8e2102f1187d80c7361f (#160), from a git archive in
+/srv/beegfs/scratch/users/v/vattert/npcc-runs/paper-figures-src-379f9d0728230e73019c8e2102f1187d80c7361f,
+venv npcc-prepared-gpu-venv-a763113, CPU only: job 15444175, script job.sbatch
+(which adds --config and --data-dir, for the observations of 2021). The tables
+are copied byte for byte from
+/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-tau-reliability-checks-20261227/tables.
+The first three are identical to those of the first run, from 24bd99b (job
+15443989), which had no checks.csv.
 
 Input, read only: the 262 cells of
 /srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-corrected-20261227/cells
@@ -25,6 +28,10 @@ station-days at each L.
   - spread.csv: the mean of the predicted tau, its standard deviation within
     a station without the noise of the draws, and the share of the months in
     that variance. The constant copulas have their mean alone.
+  - checks.csv: the change of tau under four checks, described at the top of the
+    script: the days ordered within their months, the PITs under the
+    estimator's own margins, and observations simulated from a constant copula
+    or from the estimator (means over 200 simulations).
 
 Added on 2026-12-27, after panel (c) of the figure of Kendall's tau was read:
 its monthly means vary little, and average the days away.
@@ -33,4 +40,9 @@ md5:
 58e81ad2c447960febd292df2acb47b0  change.csv
 06e5cd1f0bb166166a36c62b2e5dc8f6  fifths.csv
 a1f0a738c65ce2dc1138055129eb9109  spread.csv
-07738201ccee33c949bcf5f7e387d61b  job.sbatch
+366e848b54a3da887e26ba7e6cd717cf  checks.csv
+8dbba3da89c9bc28b0e5f5926daf5d04  job.sbatch
+
+checks.csv was added on the same day, after a review of the paper had asked
+whether the comparison can produce a change by itself, and whether the change
+is more than the season.
