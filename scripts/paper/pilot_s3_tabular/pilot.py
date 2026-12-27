@@ -138,7 +138,13 @@ VERSIONS: tuple[str, ...] = (
   "d-tabpfn",
   "e-stored",
   "e-tabpfn",
+  "d-tabpfn-raw",
+  "e-tabpfn-raw",
 )
+#: The versions fitted with S1's controls unchanged, whose chains read
+#: their conditioning scores untransformed (identity); every other
+#: regression reads them through the probit.
+RAW_VERSIONS: tuple[str, ...] = ("d-tabpfn-raw", "e-tabpfn-raw")
 #: The references this script fits, on TabPFN-3's recalibration.
 TABPFN_REFERENCES: tuple[str, ...] = (
   "recal-tabpfn",
@@ -168,26 +174,29 @@ REFERENCE_PAIRS: tuple[tuple[str, str], ...] = (
 RECAL_PAIRS: tuple[tuple[str, str], ...] = (
   ("pilot-d-stored", "pilot-e-stored"),
   ("pilot-d-tabpfn", "pilot-e-tabpfn"),
+  ("pilot-d-tabpfn-raw", "pilot-e-tabpfn-raw"),
 )
 #: The decision lines, each fixed before its run: a name, then the version
 #: and the arms it must be more than two standard errors below, on
 #: :data:`RULE_BACKEND`'s cells pooled over ``L`` in :data:`RULE_METRIC`.
-#: ``decides`` is the test at ``d = 5``; ``varying dependence`` reads what
-#: ``Z`` adds once the margins are recalibrated. At ``d = 3`` both are
-#: information.
+#: ``decides`` is the test at ``d = 5``; ``varying dependence``, for the
+#: sentence on what ``Z`` adds once the margins are recalibrated, adds the
+#: same chain without ``Z``. Both read the version on S1's controls
+#: unchanged. At ``d = 3`` both are information.
 RULE_BACKEND = "timesfm"
 RULE_METRIC = "kl"
 RULES: dict[str, tuple[str, tuple[str, ...]]] = {
   "decides": (
-    "d-tabpfn",
+    "d-tabpfn-raw",
     ("chain", "constant-recal-vine-tabpfn", "constant-recal-gaussian-tabpfn"),
   ),
   "varying dependence": (
-    "d-tabpfn",
+    "d-tabpfn-raw",
     (
-      "pilot-e-tabpfn",
+      "chain",
       "constant-recal-vine-tabpfn",
       "constant-recal-gaussian-tabpfn",
+      "pilot-e-tabpfn-raw",
     ),
   ),
 }
@@ -449,9 +458,12 @@ def rebuild_design(
 
 
 def s1_controls(
-  path: Path, backend: str, device: torch.device
+  path: Path,
+  backend: str,
+  device: torch.device,
+  feature_transform: str | None = "probit",
 ) -> FitControlsRosenblattVinecop:
-  """S1's copula controls on ``backend``, with the probit feature transform.
+  """S1's copula controls on ``backend``, with a feature transform.
 
   Parameters
   ----------
@@ -461,14 +473,18 @@ def s1_controls(
       The copula backend.
   device : torch.device
       The device.
+  feature_transform : str, or None, default="probit"
+      The transform of the conditioning scores; ``None`` keeps S1's own.
 
   Returns
   -------
   FitControlsRosenblattVinecop
       What an S1 cell's chain on ``backend`` is fitted with, but the
-      feature transform.
+      feature transform where one is given.
   """
-  config = replace(load_study(path), feature_transform="probit")
+  config = load_study(path)
+  if feature_transform is not None:
+    config = replace(config, feature_transform=feature_transform)
   cell = config.cells()[0]
   return copula_controls(config, cell, backend, device)
 
@@ -554,8 +570,10 @@ def run_cell(
   x: np.ndarray,
   controls: FitControlsRosenblattVinecop,
   device: torch.device,
+  raw_controls: FitControlsRosenblattVinecop | None = None,
+  versions: Sequence[str] = VERSIONS,
 ) -> tuple[dict[str, Fitted], dict[str, np.ndarray], dict[str, object]]:
-  """Fit every version and TabPFN-3's references on one cell.
+  """Fit the versions and TabPFN-3's references on one cell.
 
   Parameters
   ----------
@@ -564,9 +582,15 @@ def run_cell(
   x : numpy.ndarray, shape (T, p)
       The covariates of every day, checked by :func:`check_design`.
   controls : FitControlsRosenblattVinecop
-      Every regression's controls.
+      Every regression's controls but those of :data:`RAW_VERSIONS`.
   device : torch.device
       The device.
+  raw_controls : FitControlsRosenblattVinecop, or None, default=None
+      The chains' controls in :data:`RAW_VERSIONS`, S1's unchanged;
+      required where ``versions`` names one.
+  versions : sequence of str, default=VERSIONS
+      The versions to fit. TabPFN-3's recalibration and its constant
+      copulas are fitted whichever are named.
 
   Returns
   -------
@@ -654,14 +678,27 @@ def run_cell(
     "e-stored": ((v_train, None), (v_test, v_true, None)),
     "e-tabpfn": ((tv_train, None), (tv_test, tv_true, None)),
   }
+  plans["d-tabpfn-raw"] = plans["d-tabpfn"]
+  plans["e-tabpfn-raw"] = plans["e-tabpfn"]
+  unknown = sorted(set(versions) - set(plans))
+  if unknown:
+    raise ValueError(f"versions must be among {list(plans)}; got {unknown}")
   fitted: dict[str, Fitted] = {}
-  for version, (train, test) in plans.items():
+  for version in versions:
+    train, test = plans[version]
+    chosen = controls
+    if version in RAW_VERSIONS:
+      if raw_controls is None:
+        raise ValueError(
+          f"run_cell must be given raw_controls to fit {version}; got None"
+        )
+      chosen = raw_controls
     fitted[arm_name(version)] = cast(
       "Fitted",
       timed(
         version,
-        lambda train=train, test=test: fit_chain(
-          orders, controls, train, test, device
+        lambda train=train, test=test, chosen=chosen: fit_chain(
+          orders, chosen, train, test, device
         ),
       ),
     )
@@ -724,11 +761,7 @@ def compose(
   arms: dict[str, tuple[np.ndarray, np.ndarray]] = {"recal-tabpfn": tab}
   for arm, f in fitted.items():
     which = (
-      "stored"
-      if arm.endswith("-stored")
-      else "tabpfn"
-      if arm.endswith("-tabpfn")
-      else "none"
+      "stored" if "-stored" in arm else "tabpfn" if "tabpfn" in arm else "none"
     )
     r_fit, r_true = base[which]
     arms[arm] = (
@@ -885,6 +918,8 @@ def run(args: argparse.Namespace) -> int:
     cells = cells[: args.limit]
   device = torch.device(args.device)
   controls = s1_controls(args.s1_config, args.copula_backend, device)
+  raw = s1_controls(args.s1_config, args.copula_backend, device, None)
+  versions = VERSIONS if args.versions is None else args.versions.split(",")
   out = args.out / "cells"
   out.mkdir(parents=True, exist_ok=True)
   for cell in cells:
@@ -905,7 +940,7 @@ def run(args: argparse.Namespace) -> int:
     if device.type == "cuda":
       torch.cuda.reset_peak_memory_stats(device)
     fit_start = time.perf_counter()
-    fitted, recal, info = run_cell(stored, x, controls, device)
+    fitted, recal, info = run_cell(stored, x, controls, device, raw, versions)
     gpu_seconds = time.perf_counter() - fit_start
     days = compose(stored, fitted, recal)
     labels = _labels(
@@ -1158,6 +1193,48 @@ def structure_table(constant: Path, keys: Sequence[str]) -> pd.DataFrame:
   return pd.concat(frames, ignore_index=True)
 
 
+def added_scores(
+  scores: pd.DataFrame, extra: Path, keys: Sequence[str]
+) -> pd.DataFrame:
+  """``scores`` with the arms a second run of the same cells adds.
+
+  Parameters
+  ----------
+  scores : pandas.DataFrame
+      The first run's ``scores`` rows.
+  extra : pathlib.Path
+      The second run's ``--out``, such as a run of
+      :data:`RAW_VERSIONS` alone.
+  keys : sequence of str
+      The cells, each of which the second run must have finished.
+
+  Returns
+  -------
+  pandas.DataFrame
+      ``scores`` and each arm of the second run's that ``scores`` does not
+      hold for the cell; an arm both hold is read from the first run.
+
+  Raises
+  ------
+  ValueError
+      If a cell is not finished in ``extra``, so that no table is read off
+      a partial run.
+  """
+  missing = [k for k in keys if not (extra / "cells" / k / "DONE").exists()]
+  if missing:
+    raise ValueError(
+      f"{extra} must have finished every cell of the table; got "
+      f"{len(missing)} missing, such as {missing[0]}"
+    )
+  frames = [scores]
+  held = set(zip(scores["cell"], scores["arm"], strict=True))
+  for key in keys:
+    rows = pd.read_csv(extra / "cells" / key / "scores.csv")
+    pairs = zip(rows["cell"], rows["arm"], strict=True)
+    frames.append(rows[[pair not in held for pair in pairs]])
+  return pd.concat(frames, ignore_index=True)
+
+
 def table(args: argparse.Namespace) -> int:
   """Write ``table.csv`` and ``decision.txt`` from the finished cells.
 
@@ -1171,6 +1248,8 @@ def table(args: argparse.Namespace) -> int:
   pilot = pd.concat(
     [pd.read_csv(p / "scores.csv") for p in done], ignore_index=True
   )
+  for extra in args.add or []:
+    pilot = added_scores(pilot, extra, keys)
   scores = pd.concat(
     [
       pilot,
@@ -1230,6 +1309,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if name == "table":
       p.add_argument("--units", type=int, default=10)
       p.add_argument("--table-out", type=Path)
+      p.add_argument("--add", type=Path, action="append")
       continue
     p.add_argument("--stored", type=Path, required=True)
     p.add_argument("--config", type=Path, required=True)
@@ -1244,6 +1324,7 @@ def main(argv: Sequence[str] | None = None) -> int:
       p.add_argument("--device", default="cuda")
       p.add_argument("--limit", type=int)
       p.add_argument("--commit", default="")
+      p.add_argument("--versions", help="comma-separated; default all")
   args = parser.parse_args(argv)
   command = {"run": run, "check": check, "table": table}[args.command]
   return command(args)

@@ -18,7 +18,7 @@ import pytest
 import pyvinecopulib as pv
 import torch
 
-from npcc.core import FitControlsRosenblattVinecop, draw_orders
+from npcc.core import FitControlsRosenblattVinecop, Transform, draw_orders
 from npcc.experiments.constant import log_mean_exp, structure_json
 from npcc.experiments.study.config import (
   DgpSpec,
@@ -33,6 +33,17 @@ SCRIPT = (
 )
 PILOT: dict[str, Any] = runpy.run_path(str(SCRIPT))
 TEST_STEPS = 20
+CPU = torch.device("cpu")
+
+
+def _controls(feature_transform: Transform) -> FitControlsRosenblattVinecop:
+  return FitControlsRosenblattVinecop(
+    backend="linear-gaussian",
+    transform="probit",
+    feature_transform=feature_transform,
+    device="cpu",
+    pit_folds=5,
+  )
 
 
 def _config(d: int) -> StudyConfig:
@@ -175,15 +186,8 @@ def test_every_arm_is_fitted_at_d_5() -> None:
   """
   d, t, n_test, k = 5, 260, 40, 3
   stored = _synthetic(d, t, n_test, k)
-  controls = FitControlsRosenblattVinecop(
-    backend="linear-gaussian",
-    transform="probit",
-    feature_transform="probit",
-    device="cpu",
-    pit_folds=5,
-  )
   fitted, recal, info = PILOT["run_cell"](
-    stored, stored.x, controls, torch.device("cpu")
+    stored, stored.x, _controls("probit"), CPU, _controls("identity")
   )
   rows = info["train_rows"]
   assert rows["a"] == t - n_test - 10
@@ -214,6 +218,72 @@ def test_every_arm_is_fitted_at_d_5() -> None:
   )
 
 
+@pytest.mark.usefixtures("register_linear_gaussian_backend")
+def test_raw_versions_change_only_the_chains_feature_transform() -> None:
+  """S1's identity features must reach the raw chains and nothing else.
+
+  The decisive version reads S1's controls unchanged. Fitted with the
+  probit controls by mistake, it would equal ``d-tabpfn``; and since the
+  recalibration has no copula score among its features, its ``V``, its
+  density and both constant copulas on ``V`` must be the same whichever
+  controls the chains read, or the raw and probit versions would not share
+  their references.
+  """
+  stored = _synthetic(3, 220, 30, 3)
+  raw = list(PILOT["RAW_VERSIONS"])
+  fitted, recal, _ = PILOT["run_cell"](
+    stored, stored.x, _controls("probit"), CPU, _controls("identity")
+  )
+  alone, recal_alone, _ = PILOT["run_cell"](
+    stored, stored.x, _controls("probit"), CPU, _controls("identity"), raw
+  )
+  assert set(alone) == {
+    *(PILOT["arm_name"](v) for v in raw),
+    "constant-recal-vine-tabpfn",
+    "constant-recal-gaussian-tabpfn",
+  }
+  for name in ("fitted", "true"):
+    np.testing.assert_array_equal(recal[name], recal_alone[name])
+  for arm in alone:
+    np.testing.assert_array_equal(fitted[arm].fitted, alone[arm].fitted)
+    np.testing.assert_array_equal(fitted[arm].true, alone[arm].true)
+  for version in ("d-tabpfn", "e-tabpfn"):
+    probit = fitted[PILOT["arm_name"](version)].fitted
+    identity = fitted[PILOT["arm_name"](f"{version}-raw")].fitted
+    assert np.abs(probit - identity).max() > 1e-3
+  with pytest.raises(ValueError, match="raw_controls"):
+    PILOT["run_cell"](stored, stored.x, _controls("probit"), CPU, None, raw)
+
+
+def test_a_second_run_adds_only_the_arms_the_first_lacks(
+  tmp_path: Path,
+) -> None:
+  """The raw run's arms must join the first run's, and only when finished.
+
+  The raw run refits the recalibration and its constant copulas; read from
+  it, they would replace the first run's in the table. A table read while
+  the second run is partial would mix finished and missing series.
+  """
+  first = pd.DataFrame(
+    {"cell": ["k1", "k1"], "arm": ["pilot-a", "recal-tabpfn"], "value": [1, 2]}
+  )
+  cell = tmp_path / "cells" / "k1"
+  cell.mkdir(parents=True)
+  pd.DataFrame(
+    {
+      "cell": ["k1", "k1"],
+      "arm": ["recal-tabpfn", "pilot-d-tabpfn-raw"],
+      "value": [9, 3],
+    }
+  ).to_csv(cell / "scores.csv", index=False)
+  with pytest.raises(ValueError, match="must have finished every cell"):
+    PILOT["added_scores"](first, tmp_path, ["k1"])
+  (cell / "DONE").touch()
+  added = PILOT["added_scores"](first, tmp_path, ["k1"])
+  values = dict(zip(added["arm"], added["value"], strict=True))
+  assert values == {"pilot-a": 1, "recal-tabpfn": 2, "pilot-d-tabpfn-raw": 3}
+
+
 def _rule_table(
   version: str, means: dict[str, float], units: int = 10
 ) -> pd.DataFrame:
@@ -236,14 +306,15 @@ def _rule_table(
 
 @pytest.mark.parametrize("name", ["decides", "varying dependence"])
 def test_a_decision_line_needs_every_reference_beaten(name: str) -> None:
-  """A line must hold only when all three references lose by over 2 SE.
+  """A line must hold only when every reference loses by over 2 SE.
 
   Read with the wrong sign, off another version's rows, or with one
   reference left out, the line would report a win the table does not show;
   an entry short of series must not pass as decided.
   """
   version, refs = PILOT["RULES"][name]
-  assert len(refs) == 3
+  assert version == "d-tabpfn-raw"
+  assert len(refs) == (3 if name == "decides" else 4)
   decide = PILOT["decision"]
   win = dict.fromkeys(refs, -0.05)
   line = decide(_rule_table(version, win), 10, name, version, refs)
