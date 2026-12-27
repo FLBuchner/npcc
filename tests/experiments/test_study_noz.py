@@ -372,3 +372,34 @@ def test_the_design_comparison_pairs_replicates_of_shared_seeds(
   argv = ["--into", str(into), "--compare", str(other / "into")]
   with pytest.raises(SystemExit, match="must share its seeds"):
     _script()([*argv, "--compare-dgp", "gauss", "--out", str(tmp_path / "x")])
+
+
+def test_a_chain_refitted_beside_noz_is_read_apart_from_the_stored_one(
+  tmp_path: Path,
+) -> None:
+  """A chain refitted in the pass must be its own column block and record.
+
+  The main table must stay chain-noz less the stored chain, as S1's is; the
+  refit enters only as ``refit_*`` columns and ``refit.csv``. Rebuilt on the
+  CPU from the stored transforms and random state, the refit must not move
+  the stored chain at any point: a shift there would mean the pass read
+  other data than the chain did.
+  """
+  config = _config(reps=2)
+  run = RunConfig(out=tmp_path / "out", device="cpu", fmt="csv")
+  runner.run_study(config, run, resume=True, truths=TRUTHS)
+  into = tmp_path / "into"
+  arms = [NOZ, runner.ArmSpec("chain")]
+  assert runner.add_arms(config, run, arms, truths=TRUTHS, into=into) == 4
+  assert _script()(["--into", str(into), "--out", str(tmp_path / "sum")]) == 0
+  table = pd.read_csv(tmp_path / "sum" / "chain_noz.csv")
+  entries = table[table["dgp"] != "all"]
+  assert (entries["refit_units"] == 2).all()
+  pd.testing.assert_series_equal(
+    entries["refit_mean"], entries["mean"], check_names=False
+  )
+  refit = pd.read_csv(tmp_path / "sum" / "refit.csv")
+  assert len(refit) == 4
+  assert refit["max_abs"].max() == 0.0
+  units = pd.read_csv(tmp_path / "sum" / "units.csv")
+  assert units["gain_refit"].equals(units["gain"])

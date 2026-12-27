@@ -19,6 +19,15 @@ A positive value says the covariates help the chain: it is their gain.
 ``cells.csv`` lists each cell paired and the root its chain was read from,
 and ``units.csv`` each cell's gain by metric.
 
+**A refitted chain.** Where an ``--into`` folder also holds the chain,
+fitted again beside chain-noz in the same job (``--add-arm chain:noz
+--add-arm chain``), the table reads chain-noz less the stored chain as
+before, and adds chain-noz less that refit as ``refit_units``,
+``refit_mean``, ``refit_se`` and ``refit_beyond_2se``; ``units.csv`` adds
+``gain_refit``; and ``refit.csv`` gives, per cell and metric, how far the
+refit's full-mixture log ratio is from the stored chain's over the test
+points (``mean``, ``mean_abs``, ``max_abs``), with both chains' cards.
+
 **Another design.** ``--compare`` names the ``--into`` folders of a study
 whose cells share the seeds of these, such as S1's beside S4-d's: each cell
 here is paired with that study's cell of the DGP ``--compare-dgp``, the same
@@ -47,8 +56,10 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
+from npcc.experiments.summary.collect import log_mean_exp
 from npcc.experiments.summary.simulation import (
   describe,
   full_scores,
@@ -58,6 +69,11 @@ from npcc.experiments.summary.simulation import (
 
 #: The arm read, and the arm it is read against.
 ARM, VERSUS = "chain-noz", "chain"
+#: The label the chain refitted beside chain-noz in an ``--into`` folder is
+#: read under, apart from the stored chain.
+REFIT = "chain-refit"
+#: The pointwise column of each metric.
+RATIOS = {"kl": "log_ratio", "copula_kl": "copula_log_ratio"}
 #: What pairs a cell with its other design's: all but the DGP.
 PAIR = ("d", "n", "backend", "rep", "metric")
 #: The seeds two paired cells must share, from their ``cells`` tables.
@@ -109,9 +125,11 @@ def pair_cell(added: Path, stored: Path) -> pd.DataFrame:
     )
   mine = read_table(added, "scores")
   theirs = read_table(stored, "scores")
+  refit = mine[mine["decomposition"] == VERSUS].assign(decomposition=REFIT)
   frame = pd.concat(
     [
       mine[mine["decomposition"] == ARM],
+      refit,
       theirs[
         (theirs["decomposition"] == VERSUS)
         & theirs["copula_backend"].isin(list(noz))
@@ -122,10 +140,54 @@ def pair_cell(added: Path, stored: Path) -> pd.DataFrame:
   return frame
 
 
-def collect(intos: list[Path]) -> tuple[pd.DataFrame, pd.DataFrame]:
-  """Both arms' scores over every ``--into`` folder, and the cells paired."""
+def mixture(pointwise: pd.DataFrame, label: str, column: str) -> np.ndarray:
+  """The full mixture's log ratio of the arm ``label`` at each test point."""
+  mine = pointwise[pointwise["decomposition"] == label]
+  wide = mine.pivot(index="member", columns="test_index", values=column)
+  return log_mean_exp(wide.sort_index().to_numpy(dtype=np.float64))
+
+
+def refit_record(added: Path, stored: Path) -> list[dict[str, object]]:
+  """How far the chain refitted beside chain-noz is from the stored one.
+
+  Per metric, over the test points, the mean, mean absolute and largest
+  absolute change of the full mixture's log ratio, with both chains' cards;
+  empty where the folder holds no refitted chain.
+  """
+  mine = read_table(added, "pointwise")
+  if mine.empty or not (mine["decomposition"] == VERSUS).any():
+    return []
+  theirs = read_table(stored, "pointwise")
+  cards = {}
+  for name, cell in (("refit", added), ("stored", stored)):
+    timing = read_table(cell, "timing")
+    chain = timing.loc[timing["decomposition"] == VERSUS, "device_name"]
+    cards[name] = ",".join(sorted(set(chain.astype(str))))
+  rows: list[dict[str, object]] = []
+  for metric, column in RATIOS.items():
+    shift = mixture(mine, VERSUS, column) - mixture(theirs, VERSUS, column)
+    rows.append(
+      {
+        "cell": added.name,
+        "metric": metric,
+        "points": int(shift.size),
+        "mean": float(shift.mean()),
+        "mean_abs": float(np.abs(shift).mean()),
+        "max_abs": float(np.abs(shift).max()),
+        "card_refit": cards["refit"],
+        "card_stored": cards["stored"],
+      }
+    )
+  return rows
+
+
+def collect(
+  intos: list[Path],
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+  """Both arms' scores over the ``--into`` folders, the cells, the refits."""
   frames: list[pd.DataFrame] = []
   cells: list[dict[str, str]] = []
+  refits: list[dict[str, object]] = []
   for into in intos:
     source = source_of(into)
     for added in sorted((into / "cells").glob("*")):
@@ -136,13 +198,16 @@ def collect(intos: list[Path]) -> tuple[pd.DataFrame, pd.DataFrame]:
           f"cell {added.name} must be in one --into folder; got another copy "
           f"in {into}"
         )
-      frames.append(pair_cell(added, source / "cells" / added.name))
+      stored = source / "cells" / added.name
+      frames.append(pair_cell(added, stored))
+      refits.extend(refit_record(added, stored))
       cells.append(
         {"cell": added.name, "into": str(into), "source": str(source)}
       )
   if not frames:
     raise SystemExit("--into must hold a finished cell; got none")
-  return pd.concat(frames, ignore_index=True), pd.DataFrame(cells)
+  scores = pd.concat(frames, ignore_index=True)
+  return scores, pd.DataFrame(cells), pd.DataFrame(refits)
 
 
 def units(scores: pd.DataFrame) -> pd.DataFrame:
@@ -153,7 +218,10 @@ def units(scores: pd.DataFrame) -> pd.DataFrame:
     index=keys, columns="arm", values="value", aggfunc="first"
   ).reset_index()
   wide["gain"] = wide[ARM] - wide[VERSUS]
-  return wide[[*keys, "gain"]].dropna(subset=["gain"])
+  if REFIT in wide.columns:
+    wide["gain_refit"] = wide[ARM] - wide[REFIT]
+  extra = ["gain_refit"] if "gain_refit" in wide.columns else []
+  return wide[[*keys, "gain", *extra]].dropna(subset=["gain"])
 
 
 def seeds(cells: pd.DataFrame) -> pd.DataFrame:
@@ -178,7 +246,8 @@ def design(
   dgp: str,
 ) -> pd.DataFrame:
   """The other design's gain less this one's, paired by replicate."""
-  theirs = theirs[theirs["dgp"] == dgp]
+  mine = mine[["cell", "dgp", *PAIR, "gain"]]
+  theirs = theirs.loc[theirs["dgp"] == dgp, ["cell", "dgp", *PAIR, "gain"]]
   paired = mine.merge(
     theirs, on=list(PAIR), suffixes=("", "_other"), validate="one_to_one"
   )
@@ -207,6 +276,19 @@ def design(
   return table
 
 
+def with_refit(table: pd.DataFrame, refit: pd.DataFrame) -> pd.DataFrame:
+  """``table`` with chain-noz less the refitted chain as ``refit_*`` columns."""
+  keys = ["dgp", "d", "n", "backend", "metric", "arm"]
+  stats = ["units", "mean", "se", "beyond_2se"]
+  block = refit[[*keys, *stats]].rename(
+    columns={c: f"refit_{c}" for c in stats}
+  )
+  for frame in (table, block):
+    for column in ("d", "n"):
+      frame[column] = frame[column].astype(str)
+  return table.merge(block, on=keys, how="left", validate="one_to_one")
+
+
 def main(argv: list[str] | None = None) -> int:
   """Write the tables into ``--out``; print counts alone."""
   parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -223,15 +305,18 @@ def main(argv: list[str] | None = None) -> int:
       f"--out must not hold a chain_noz.csv already; got {target}. Write "
       "into a new folder."
     )
-  scores, cells = collect(args.into)
-  table = paired_arm_table(full_scores(scores), ARM, VERSUS)
+  scores, cells, refits = collect(args.into)
+  full = full_scores(scores)
+  table = paired_arm_table(full, ARM, VERSUS)
   entries = table[table["dgp"] != "all"]
   if entries.empty:
     raise SystemExit("--into must hold a cell whose chain-noz pairs; got none")
+  if (full["decomposition"] == REFIT).any():
+    table = with_refit(table, paired_arm_table(full, ARM, REFIT))
   gains = units(scores)
   compared = None
   if args.compare:
-    their_scores, their_cells = collect(args.compare)
+    their_scores, their_cells, _ = collect(args.compare)
     compared = design(
       gains, units(their_scores), cells, their_cells, args.compare_dgp
     )
@@ -239,6 +324,9 @@ def main(argv: list[str] | None = None) -> int:
   table.to_csv(target, index=False)
   cells.to_csv(args.out / "cells.csv", index=False)
   gains.to_csv(args.out / "units.csv", index=False)
+  if not refits.empty:
+    refits.to_csv(args.out / "refit.csv", index=False)
+    print(f"refit record of {refits['cell'].nunique()} cells: refit.csv")
   print(
     f"{len(cells)} cells paired; {len(entries)} entries of "
     f"{int(entries['units'].min())} to {int(entries['units'].max())} "
