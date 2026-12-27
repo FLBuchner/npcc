@@ -234,7 +234,8 @@ passed.
 
 ```bash
 make help             # list the targets
-make check            # ruff, numpydoc, codespell, then ty
+make check-ci         # CI's lint job: ruff, numpydoc, codespell, then ty
+make check            # the same, in the environment installed above
 make test             # pytest -n auto, hermetic
 make test-notebooks   # executes the notebooks; needs a TabPFN token
 make hooks            # install the pre-commit hooks

@@ -45,14 +45,22 @@ Everything goes through `make`; run `make help` for the list.
 uv sync --extra cpu
 uv sync --extra cu130 --extra backends --extra experiments
 
-make check            # lint + format-check + numpydoc + codespell, then `ty`
+make check-ci         # CI's lint job; run it before every push
+make check            # the same checks, in the environment installed above
 make test             # pytest -n auto
 make test-notebooks   # executes the notebooks; needs TABPFN_TOKEN
-make hooks            # install the pre-commit hooks
+make hooks            # install the pre-commit hooks, which run `make check`
 ```
 
-`make check` and `make test` are what CI runs, `check` running before `test`. Both
-must be zero-error before a pull request.
+CI runs `make check-ci`, then the test suite on each Python version of its
+matrix. Both must be zero-error before a pull request.
+
+**Run `make check-ci` before every push**, whatever the change: ruff, numpydoc,
+codespell, the banned phrases and `ty`. It needs no `.venv`, so it works in a
+new worktree. The first run downloads an environment, which every checkout then
+shares (`~/.cache/npcc/check-env`), and later ones take seconds. `uvx ruff` is
+no substitute: it runs the newest ruff, where CI runs the one in `uv.lock`, and
+it leaves out the type check.
 
 ## The layers, and which way they depend
 
