@@ -1,0 +1,4 @@
+cell,d,arm,members,n_test,averaged_eval_seconds,stored_on,orders_extra_seconds,share,timed_on,reps
+iid__vine-b30df83c.1c8f0e21__d5__n1000__tabpfn-quantiles__pf5__r0,5,vine-folds10,5,8192,203.4133062089968,NVIDIA GeForce RTX 3090,0.005741177446907386,2.8224198081754883e-05,NVIDIA GeForce RTX 3090,50
+iid__vine-b30df83c.c74f3643__d10__n1000__tabpfn-quantiles__pf5__r0,10,vine-folds10,5,8192,1060.0251599210023,NVIDIA GeForce RTX 3090,0.027336337516317144,2.5788385549598054e-05,NVIDIA GeForce RTX 3090,50
+iid__vine-b30df83c.3437b309__d20__n1000__tabpfn-quantiles__pf5__r0,20,vine-folds20,5,8192,5168.930301261891,NVIDIA GeForce RTX 3090,0.14095068487222306,2.7268830620101953e-05,NVIDIA GeForce RTX 3090,50
