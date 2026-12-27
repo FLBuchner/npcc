@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import runpy
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pandas as pd
 import pytest
@@ -21,7 +21,8 @@ CARD = "NVIDIA GeForce RTX 3090"
 
 
 def _main() -> Callable[[list[str]], int]:
-  return runpy.run_path(str(SCRIPT))["main"]
+  main = runpy.run_path(str(SCRIPT))["main"]
+  return cast("Callable[[list[str]], int]", main)
 
 
 def _cell(out: Path, scale: float) -> None:
