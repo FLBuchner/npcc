@@ -508,10 +508,10 @@ def test_the_chain_reproduces_the_pilots_version_d() -> None:
     stored, data.x, probit, CPU, raw, ("d-tabpfn", "d-tabpfn-raw")
   )
   version = fitted["pilot-d-tabpfn-raw"]
-  np.testing.assert_array_equal(fit.arms[CHAIN].factors_fitted, version.fitted)
-  assert not np.array_equal(
-    fit.arms[CHAIN].factors_fitted, fitted["pilot-d-tabpfn"].fitted
-  )
+  factors = fit.arms[CHAIN].factors_fitted
+  assert factors is not None
+  np.testing.assert_array_equal(factors, version.fitted)
+  assert not np.array_equal(factors, fitted["pilot-d-tabpfn"].fitted)
   np.testing.assert_array_equal(fit.correction_logs, recal["fitted"])
   constant = fitted["constant-recal-vine-tabpfn"].fitted[:, 0, :]
   np.testing.assert_allclose(fit.arms[CONSTANT_VINE].fitted, constant)
