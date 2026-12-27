@@ -1575,6 +1575,14 @@ and the constant stage's tables in `constant/`, without the per-issue
 `constant_log_scores.csv` and `constant_draw_scores.csv`, which stay on
 Baobab. Its `COMMIT` names the source, the run and its signature, the
 one-direction pass and both checks of the result.
+`a1/a1_added_after_l365_station_nll.csv`, the station figure's source, is
+every arm's mean joint log score per station and L (recal, independence,
+the chain mixture, the one-direction vine mixture at L = 730, the averaged
+vine mixture, the constant vine and Gaussian copulas), in the layout of
+`a1_added_after_l365_constant_station_scores.csv`, from `python
+scripts/paper/a1_additions/station_nll.py --final $R/a1-final-20261227
+--out <new folder>`, which holds it to `a1_station_recal.csv` and to the
+constant station scores within 1e-12 before writing.
 
 ## Figure: Kendall's tau against Z (main text)
 

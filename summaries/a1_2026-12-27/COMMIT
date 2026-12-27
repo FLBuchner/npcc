@@ -44,3 +44,13 @@ same.
 
 Check: Experiments' independent check agreed, 2026-12-27 (job 15440985: no
 failure at either L; the 1,732 distinct parametric constant-vine pairs exact).
+
+Added: a1/a1_added_after_l365_station_nll.csv (1,703 rows, md5
+1084ae18259d058bd73ea41d69865815), every arm's station mean joint log score,
+written by scripts/paper/a1_additions/station_nll.py at npcc
+2df2900d8878b71d1273cf724c1e5e9de5cbfc29 (archive $R/a1-station-nll-src-2df2900),
+venv npcc-prepared-gpu-venv-a763113, CPU, on the login node, 2026-12-27, from
+$R/a1-final-20261227/collect/log_scores.csv and constant/constant_log_scores.csv,
+into $R/a1-station-nll-20261227 (log $R/a1-station-nll-20261227.log). Its checks
+passed: a1_station_recal.csv reproduced within 1.89e-15 and the constant station
+scores' joint_nll within 2.66e-15 (tolerance 1e-12).
