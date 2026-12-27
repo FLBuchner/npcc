@@ -867,6 +867,12 @@ copula estimator on the same corrected margins.
   the 120 cells of job 15442330. `tables.sh` is the script that wrote them,
   and `COMMIT` gives the source, jobs, cards, conventions and every file's
   md5.
+- **A1's tables.** `summaries/a1_corrected_2026-12-27/` holds the summary
+  tables of the 262 cells (`vine-orders` is the main text's vine), with
+  `collect.sbatch`, the job that wrote them, and `COMMIT`. The stacked rows
+  (`log_scores.csv`, `draw_scores.csv`, `members.csv`, `corrected_pits.csv`,
+  `timing.csv`, `checks.csv`) stay on Baobab in
+  `$R/a1-corrected-20261227/summary-5f62a6c/`.
 
 - **The correction.** TabPFN-3's recalibrated independence copula
   (`tabpfn-quantiles`, S1's controls) corrects the stored PITs given Z, out

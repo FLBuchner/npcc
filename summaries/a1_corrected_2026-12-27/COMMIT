@@ -1,0 +1,67 @@
+A1 on corrected PITs (pilot 1's version d adopted): the summary tables.
+
+The adopted vine is vine-orders (the main text's); vine-onedir rows are the
+supplement's. Every table holds both, beside the chain, chain-noz (log score
+only), the two constant copulas and the two independence copulas.
+
+Tables: npcc 5f62a6cd6652b9cbfd7cee83ce7c7bbab06cf87c (#170's truth-covariates, carrying #168's corrected-pits),
+  python -m npcc.experiments.application.corrected collect \
+    --config $R/a1-prepared/application_a1.toml --backend timesfm --out <summary>
+run as collect.sbatch (shared-cpu job 15443747), copied byte for byte from
+/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-corrected-20261227/summary-5f62a6c/ (its COMMIT is COMMIT.baobab). Only the small tables are here; the
+stacked rows stay on Baobab in that folder: log_scores.csv, draw_scores.csv,
+members.csv, corrected_pits.csv, timing.csv and checks.csv. Experiments
+recomputed all 262 cells from the raw files (tables to 7e-7, log scores to
+3e-14); the structure count, a1_members, pit_spread and the constant
+references were added after and are checked against its values.
+
+Cells: $R/a1-corrected-20261227/cells, 262 (131 stations x L = 730 and 365):
+job 15442846 (one test cell, s000_L365, RTX A5000) and array 15442900 (20
+shards; RTX A5000, RTX PRO 4500 Blackwell, RTX 3090), npcc dd6f0b0, from the
+stored TimesFM run $R/a1-timesfm-20261224 (its PITs, quantiles and draws).
+Interpreter npcc-corrected-a1-venv-a763113-timesfm: S3's venv
+(torch 2.11.0+cu130, tabpfn 9.2.0, pyvinecopulib 1.0.0) plus timesfm 3.0.2;
+see $R/a1-corrected-20261227/COMMIT (the first array, 15442412, failed on its
+interpreter before any cell). check.json clean in all 262: folds nested
+(correction 5, h-functions 10), no duplicates, 0 nonfinite, round trip below
+1e-6. Single-station check: job 15443028 refitted s000_L730 alone on an RTX
+A5000, bit-identical to the array's cell ($R/a1-corrected-single-20261227).
+4.64 GPU-h, 89.5 billing units.
+
+Conventions:
+  - Correction: TabPFN-3's recalibration of TimesFM's stored PITs given Z,
+    out of fold (5 random folds) on the training days; every copula is fitted
+    on its values V. Draws: V from the copula, U by the correction's inverse
+    given Z, Y by TimesFM's quantile function rebuilt from the stored knots.
+  - Log score per test day (joint_nll): margins, correction and copula at V.
+    In log_scores.csv copula_logpdf includes the correction's log density (for
+    corrected independence it is the correction alone); in members.csv it is
+    the copula's alone.
+  - Pairs ("primary - reference"): primary minus reference within a station
+    and day; positive is worse than the reference; 95% date-block intervals.
+  - a1_paired: every arm less chain and less each vine output, independence
+    less independence-uncorrected (the correction's worth), and chain-noz less
+    each constant copula; table_a1a: levels and differences from the chain.
+  - a1_same_margins: draws ranked onto corrected independence's: every arm
+    less it, each vine output less the chain, and chain and vine-orders less
+    each constant copula.
+  - a1_structures: short_of_k counts the stations whose vine mixture holds
+    fewer than possible = min(k, 3) structures (three variables admit three).
+  - a1_members: each member's log score (corrected independence less the
+    member's copula) and the mixture's less it; chain orders by name.
+  - a1_paired_first: each mixture less its own first member.
+  - pit_spread: the PITs' SD before and after the correction, over stations.
+
+md5:
+42b708dbf744afd311178337d8ed0f10  table_a1a.csv
+afcab1a989589ecd71057048f248c1b3  a1_paired.csv
+3f2a169caaf76aff912875b400be1e08  a1_same_margins.csv
+55291e53fbef0a9f22083e7549e955a4  a1_paired_rh_lt100.csv
+ef1cb55e47b6d82e2b0796e99169c2fe  a1_crps_margins.csv
+9b3ea9e49ea9fc3b9df0f47b5c990e0f  a1_station_scores.csv
+5172e36bd91066df5ed964e5e9a14251  a1_structures.csv
+fe77528abaec6541132e5624f4ab9c81  a1_members.csv
+4ee4a8751ec4063f7dcc3b826b6ed219  pit_spread.csv
+514ca12668d0979885fe56d39e2ffbef  a1_paired_first.csv
+d5a3f6fa76e53096db11056efa0b376c  collect.sbatch
+2a33a31d864b933c241a7afe53610237  COMMIT.baobab

@@ -1,0 +1,6 @@
+5f62a6cd6652b9cbfd7cee83ce7c7bbab06cf87c
+A1 on corrected PITs, the opening summary: python -m npcc.experiments.application.corrected collect
+from the git archive /srv/beegfs/scratch/users/v/vattert/npcc-runs/corrected-src-5f62a6cd6652b9cbfd7cee83ce7c7bbab06cf87c (#170's truth-covariates, which carries #168's corrected-pits; the structure count fixed; a1_members, pit_spread and the constant references added),
+--config $R/a1-prepared/application_a1.toml --backend timesfm. cells is a symlink to /srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-corrected-20261227/cells
+(262 cells: job 15442846, the test cell, and array 15442900, source dd6f0b0; see /srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-corrected-20261227/COMMIT).
+The job script is collect.sbatch.
