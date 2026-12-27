@@ -65,7 +65,7 @@ def _by_key(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def _reference_rows(frame: pd.DataFrame) -> pd.Series:
-  """The rows an independence reference adds to a constant table."""
+  """The rows the change adds to a table it already wrote."""
   added = pd.Series(False, index=frame.index)
   if "arm" in frame.columns and "versus" in frame.columns:
     # A per-arm table stacked beside it has independence rows of its own.
@@ -73,6 +73,9 @@ def _reference_rows(frame: pd.DataFrame) -> pd.Series:
     added |= frame["arm"].isin(simulation.REFERENCE_ARMS) & held
   if "quantity" in frame.columns:
     added |= frame["quantity"].isin(REFERENCE_QUANTITIES)
+  if "table" in frame.columns:
+    # The check without the clipped points repeats every table, new ones too.
+    added |= frame["table"].isin(ADDED_FILES)
   return added
 
 
