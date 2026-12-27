@@ -163,25 +163,35 @@ def line(
 
 
 def draw_kl(
-  table: pd.DataFrame, *, learner: str, metric: str, log: bool
+  table: pd.DataFrame,
+  *,
+  learner: str,
+  metric: str,
+  log: bool,
+  dims: list[int] | None = None,
 ) -> Figure:
-  """The divergence against ``n``: processes in rows, dimensions in columns."""
+  """The divergence against ``n``: processes in rows, dimensions in columns.
+
+  Only the dimensions of ``dims`` are read, all of the table's if it is None.
+  """
   rows = table[(table["metric"] == metric) & (table["backend"] == learner)]
+  if dims is not None:
+    rows = rows[rows["d"].isin(dims)]
   rows = rows.assign(name=rows["arm"].map(estimator)).dropna(subset=["name"])
   rows = rows[rows["name"] != "averaged"]
-  dims = sorted(rows["d"].unique())
+  columns = sorted(rows["d"].unique())
   names = [p for p in PROCESSES if p in set(rows["dgp"])]
   if not names:
     raise SystemExit(f"no row of {learner} and {metric} in the table")
   fig, axes = plt.subplots(
     len(names),
-    len(dims),
+    len(columns),
     figsize=(WIDTH, 1.65 * len(names) + 0.55),
     squeeze=False,
     sharex=True,
   )
   for i, process in enumerate(names):
-    for j, d in enumerate(dims):
+    for j, d in enumerate(columns):
       ax = axes[i][j]
       panel = rows[(rows["dgp"] == process) & (rows["d"] == d)]
       for name in reversed(list(STYLE)):
@@ -312,6 +322,13 @@ def main(argv: list[str] | None = None) -> int:
   )
   kl.add_argument("--metric", choices=["kl", "copula_kl"], default="kl")
   kl.add_argument("--log", action="store_true", help="logarithmic divergence")
+  kl.add_argument(
+    "--dims",
+    type=int,
+    nargs="+",
+    default=None,
+    help="the dimensions to draw, such as 5 10 (default: all of the table's)",
+  )
   members = commands.add_parser("members", help="divergence against K")
   members.add_argument("--d", type=int, default=10)
   members.add_argument("--n", type=int, default=1000)
@@ -323,7 +340,13 @@ def main(argv: list[str] | None = None) -> int:
   args = parser.parse_args(argv)
   table = pd.read_csv(args.table)
   if args.command == "kl":
-    fig = draw_kl(table, learner=args.learner, metric=args.metric, log=args.log)
+    fig = draw_kl(
+      table,
+      learner=args.learner,
+      metric=args.metric,
+      log=args.log,
+      dims=args.dims,
+    )
   elif args.command == "members":
     fig = draw_members(table, d=args.d, n=args.n)
   else:

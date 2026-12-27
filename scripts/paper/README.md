@@ -1559,7 +1559,8 @@ tau below. It reads a table and fits nothing.
   `--metric copula_kl` in the supplement): `figures.py kl --log --table
   <S1>/figure_s1a.csv --out <pdf>`, one panel per process and dimension, with
   the chain rule, the one-direction vine, both constant copulas and
-  independence, and bars of two standard errors.
+  independence, and bars of two standard errors. `--dims 5 10` draws these
+  dimensions alone, as long as d = 20 is not complete.
 - **Divergence against the number of members** (supplement): `figures.py
   members --table <S4>/figure_s4b.csv --out <pdf>`, at d = 10 and n = 1000.
 - **Gain per weather station** (main text): `figures.py stations --table
