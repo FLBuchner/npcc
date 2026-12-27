@@ -875,7 +875,8 @@ def variants_table(
       length in dates.
   """
   rows: list[dict[str, object]] = []
-  for (length, score), group in long.groupby(["context_length", "score"]):
+  for key, group in long.groupby(["context_length", "score"]):
+    length, score = cast("tuple[int, str]", key)
     wide = group.pivot_table(
       index=["station", "issue"], columns="arm", values="value"
     )
@@ -894,7 +895,7 @@ def variants_table(
       diff = (both[arm] - both[reference]).to_numpy(dtype=np.float64)
       n_dates = len(np.unique(issues))
       row: dict[str, object] = {
-        "context_length": int(cast("int", length)),
+        "context_length": int(length),
         "score": score,
         "primary": arm,
         "reference": reference,
@@ -922,11 +923,12 @@ def variants_table(
 
 def _logs_long(log_scores: pd.DataFrame) -> pd.DataFrame:
   """The log scores as ``variants_table`` reads them."""
-  return log_scores.assign(
+  long = log_scores.assign(
     issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]"),
     score="joint_nll",
     value=log_scores["joint_nll"],
-  )[_LONG]
+  )
+  return cast("pd.DataFrame", long[_LONG])
 
 
 def blocks_table(
