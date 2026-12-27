@@ -1,0 +1,21 @@
+{
+  "pipeline": "corrected",
+  "context_length": 365,
+  "run": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-corrected-20261227",
+  "cells": 131,
+  "summary": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-corrected-20261227/summary-5f62a6c",
+  "arms": [
+    "chain",
+    "vine-orders"
+  ],
+  "constants": [
+    "constant-vine",
+    "constant-gaussian"
+  ],
+  "pair": [
+    0,
+    1
+  ],
+  "npcc_commit": "ef6281253b2026738346ca70fde5acda08ed76d3",
+  "uncommitted": null
+}
