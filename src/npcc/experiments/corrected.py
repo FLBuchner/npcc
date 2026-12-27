@@ -67,6 +67,7 @@ import torch
 from pyvinecopulib.core.extend import to_numpy
 
 from npcc.core import (
+  FitControlsRosenblattBicop,
   FitControlsRosenblattVinecop,
   RosenblattChaincop,
   RosenblattVinecop,
@@ -268,7 +269,7 @@ class CorrectedSettings:
 
   Attributes
   ----------
-  controls : FitControlsRosenblattVinecop
+  controls : FitControlsRosenblattBicop
       Every regression's controls but the fold count, which the two
       attributes below set.
   correct : bool, default=True
@@ -291,7 +292,7 @@ class CorrectedSettings:
       The constant vine's family selection criterion.
   """
 
-  controls: FitControlsRosenblattVinecop
+  controls: FitControlsRosenblattBicop
   correct: bool = True
   correction_folds: int = 5
   hfunc_folds: int = 10
@@ -338,7 +339,7 @@ class CorrectedSettings:
     """
     return backend_spec(self.controls.backend).requires_chronological_history
 
-  def at_folds(self, folds: int) -> FitControlsRosenblattVinecop:
+  def at_folds(self, folds: int) -> FitControlsRosenblattBicop:
     """The controls with ``folds`` folds.
 
     Parameters
@@ -348,7 +349,7 @@ class CorrectedSettings:
 
     Returns
     -------
-    FitControlsRosenblattVinecop
+    FitControlsRosenblattBicop
         :attr:`controls`, its ``pit_folds`` replaced; unchanged for a
         chronological learner, which reads every value prequentially and
         keeps its default fold count.
@@ -473,8 +474,11 @@ class CorrectedFit:
         Independent uniforms in ``(0, 1)``.
     rows : numpy.ndarray of int, shape (n,)
         Each draw's row, whose covariates it is drawn at.
-    orders : numpy.ndarray of int, shape (n,), or None
-        Each draw's removal order, for the vine's ``-orders`` output.
+    orders : numpy.ndarray, shape (n,), or None
+        Each draw's uniform choice in ``[0, 1)`` of a drawing order, for the
+        vine's ``-orders`` output: a member draws along the order the choice
+        picks among its own removal orders, as A1's vine mixture draws
+        (:func:`~npcc.experiments.application.forecast.order_choices`).
 
     Returns
     -------
@@ -526,7 +530,9 @@ class CorrectedFit:
       with self._at(at):
         if along:
           vine = cast("RosenblattVinecop", member)
-          which = torch.as_tensor(np.asarray(orders)[pick], dtype=torch.long)
+          k = len(vine.removal_orders())
+          picked = np.minimum((np.asarray(orders)[pick] * k).astype(int), k - 1)
+          which = torch.as_tensor(picked, dtype=torch.long)
           v = vine.order_inverse_rosenblatt(w, orders=which, x=z)
         else:
           v = member.inverse_rosenblatt(w, x=z)

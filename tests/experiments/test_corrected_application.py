@@ -1,0 +1,367 @@
+"""A1's copula step on corrected PITs, from a finished run's stored arrays.
+
+The run's margins are :class:`~tests.experiments.test_application._WeatherAR`
+forecasters, whose quantile tables are closed form; the correction and the
+tabular copulas are ``linear-gaussian`` regressions, and the chronological
+branch is the run's own ``ar-forecaster``.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+
+from npcc.core import registry
+from npcc.experiments.application import cli
+from npcc.experiments.application import corrected as app_corrected
+from npcc.experiments.application.config import load_config
+from npcc.experiments.application.constant import (
+  STORED_TOLERANCE,
+  _readout,
+  knot_levels,
+)
+from npcc.experiments.application.data import write_synthetic
+from npcc.experiments.application.forecast import common_uniforms
+from npcc.experiments.application.runner import application_cells
+from npcc.experiments.corrected import (
+  CHAIN,
+  CONSTANT_GAUSSIAN,
+  CONSTANT_VINE,
+  ROUND_TRIP_TOLERANCE,
+  VINE_ARM,
+  CorrectedSettings,
+)
+
+from .test_application import _WeatherAR
+
+if TYPE_CHECKING:
+  from collections.abc import Iterator
+
+ROOT = Path(__file__).resolve().parents[2]
+S1_CONFIG = ROOT / "configs" / "study_s1.toml"
+CPU = torch.device("cpu")
+pytestmark = pytest.mark.usefixtures("register_linear_gaussian_backend")
+
+_CONFIG = """[application]
+backend = "ar-forecaster"
+data_dir = "{root}"
+stations = [0]
+verify = false
+train = [2020-10-01, 2020-12-31]
+test = [2021-01-01, 2021-01-06]
+context_lengths = [8]
+feature_transform = "identity"
+min_history = 3
+past_observations = false
+k = 3
+device = "cpu"
+batch_size = 16
+n_draws = 6
+draw_stride = 2
+save_draws = true
+"""
+_N_TEST = 6
+_N_SCORED = 3
+
+
+def _register_ar() -> None:
+  registry.register_backend(
+    "ar-forecaster",
+    _WeatherAR,
+    supports_missing_history=True,
+    requires_chronological_history=True,
+    default_batch_size=registry.ONE_STEP_BATCH_SIZE,
+  )
+
+
+@pytest.fixture(scope="module")
+def finished(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+  """A finished one-cell A1 run: a quarter of training days, six test days."""
+  root = tmp_path_factory.mktemp("a1")
+  write_synthetic(
+    root,
+    n_stations=1,
+    start=dt.date(2020, 10, 1),
+    end=dt.date(2021, 1, 6),
+    measured=True,
+  )
+  config = root / "application.toml"
+  config.write_text(_CONFIG.format(root=root))
+  _register_ar()
+  try:
+    out = root / "run"
+    argv = ["run", "--config", str(config), "--out", str(out)]
+    assert cli.main(argv) == 0
+    yield config
+  finally:
+    registry._REGISTRY.pop("ar-forecaster", None)
+
+
+@pytest.fixture
+def ar_backend() -> Iterator[None]:
+  """The run's margins' learner, for the chronological branch."""
+  _register_ar()
+  try:
+    yield
+  finally:
+    registry._REGISTRY.pop("ar-forecaster", None)
+
+
+def _cell(
+  config: Path,
+  learner: str,
+  arms: tuple[str, ...] = (CHAIN, VINE_ARM, CONSTANT_VINE, CONSTANT_GAUSSIAN),
+) -> app_corrected.A1Cell:
+  cfg = load_config(config)
+  cell = application_cells(cfg)[0]
+  controls = app_corrected.learner_controls(
+    cfg, cell, learner, CPU, S1_CONFIG
+  )
+  settings = CorrectedSettings(
+    controls=controls, correct=learner == "linear-gaussian", arms=arms
+  )
+  return app_corrected.a1_cell(
+    cfg,
+    cell,
+    config.parent / "run" / "cells" / cell.key,
+    settings=settings,
+    device=CPU,
+    knots=knot_levels(cfg, cell.context_length),
+  )
+
+
+def test_corrected_draws_go_back_through_the_correction_and_the_quantiles(
+  finished: Path,
+) -> None:
+  """A draw must go copula -> correction's inverse -> margins' quantiles.
+
+  An arm's ``V`` read through the margins' quantile function directly, or
+  through the correction's forward map, would put the corrected arms' draws
+  on margins the log score does not evaluate. The uncorrected independence
+  copula's draws must be the run's own independence draws, which pins the
+  last step to the run's quantile function.
+  """
+  result = _cell(finished, "linear-gaussian")
+  cfg = load_config(finished)
+  cell = application_cells(cfg)[0]
+  cell_dir = finished.parent / "run" / "cells" / cell.key
+  read = _readout(cfg, cell, cell_dir, knot_levels(cfg, cell.context_length))
+  _, levels = common_uniforms(read.series, read.scored)
+  correction = result.fit.correction
+  assert correction is not None
+  x = torch.as_tensor(read.series.features()[np.repeat(read.scored, 6)])
+  for arm, v in result.copula_draws.items():
+    pits = result.pit_draws[arm]
+    np.testing.assert_allclose(result.draws[arm], read.margins.icdf(pits))
+    if arm == app_corrected.UNCORRECTED:
+      np.testing.assert_array_equal(v, levels)
+      continue
+    back = correction.rosenblatt(torch.as_tensor(pits.reshape(-1, 3)), x=x)
+    np.testing.assert_allclose(
+      back.numpy().reshape(v.shape), v, atol=ROUND_TRIP_TOLERANCE
+    )
+    assert np.abs(pits - v).max() > 1e-3
+  np.testing.assert_array_equal(result.copula_draws["independence"], levels)
+  stored = read.draws["independence"][..., :3].astype(np.float64)
+  gap = np.abs(result.draws[app_corrected.UNCORRECTED] - stored)
+  assert (gap <= STORED_TOLERANCE * (1.0 + np.abs(stored))).all()
+  for name, value in result.checks.items():
+    if name.startswith("round_trip_"):
+      assert isinstance(value, float)
+      assert value <= ROUND_TRIP_TOLERANCE
+
+
+def test_the_log_score_adds_the_correction_to_the_margins_alone(
+  finished: Path,
+) -> None:
+  """Every corrected arm's joint must hold the correction once.
+
+  The joint density on corrected PITs is the margins' density times the
+  correction's times the copula's at ``V``; the uncorrected independence
+  copula carries the margins alone. A correction left out, or counted in
+  the copula's column and again in the margins', moves every corrected arm
+  against the uncorrected baseline by the correction's log density.
+  """
+  result = _cell(finished, "linear-gaussian")
+  logs = result.log_scores
+  cfg = load_config(finished)
+  cell = application_cells(cfg)[0]
+  with np.load(
+    finished.parent / "run" / "cells" / cell.key / "predictions.npz"
+  ) as stored:
+    margin = stored["logpdf"][stored["test"]].sum(axis=1)
+  correction = result.fit.correction_logs.sum(axis=0)
+  plain = logs[logs["arm"] == app_corrected.UNCORRECTED]
+  np.testing.assert_allclose(plain["joint_nll"], -margin)
+  recal = logs[logs["arm"] == "independence"]
+  np.testing.assert_allclose(recal["joint_nll"], -(margin + correction))
+  np.testing.assert_allclose(recal["copula_logpdf"], correction)
+  for _, arm in logs.groupby("arm"):
+    np.testing.assert_allclose(
+      arm["joint_nll"], -(arm["copula_logpdf"].to_numpy() + margin)
+    )
+  assert len(logs) == _N_TEST * logs["arm"].nunique()
+
+
+@pytest.mark.usefixtures("ar_backend")
+def test_the_chronological_branch_is_the_runs_own_copula_step(
+  finished: Path,
+) -> None:
+  """With the margins' learner as the copula learner, A1's arms come back.
+
+  The same code serves both branches; on the stored PITs, uncorrected, with
+  the run's own learner and controls, the chain and vine mixtures' log
+  densities and draws must be the run's. A branch that refit on other rows,
+  read another day's forecast, or drew from other numbers would not be the
+  run it is compared with.
+  """
+  result = _cell(finished, "ar-forecaster", arms=(CHAIN, VINE_ARM))
+  assert result.fit.correction is None
+  cfg = load_config(finished)
+  cell = application_cells(cfg)[0]
+  cell_dir = finished.parent / "run" / "cells" / cell.key
+  with np.load(cell_dir / "logs.npz") as stored:
+    chain_run = stored["chain-mixture"]
+    vine_run = stored["vine-mixture"]
+  with np.load(cell_dir / "predictions.npz") as stored:
+    tests = np.flatnonzero(stored["test"])
+  logs = result.log_scores.set_index("arm")
+  np.testing.assert_allclose(
+    logs.loc[CHAIN, "copula_logpdf"], chain_run[tests], rtol=1e-10
+  )
+  np.testing.assert_allclose(
+    logs.loc["vine-averaged", "copula_logpdf"], vine_run[tests], rtol=1e-10
+  )
+  with np.load(cell_dir / "draws.npz") as stored:
+    for mine, theirs in ((CHAIN, "chain-mixture"), ("vine-onedir", "vine-mixture")):
+      run = stored[theirs][..., :3].astype(np.float64)
+      gap = np.abs(result.draws[mine] - run)
+      assert (gap <= STORED_TOLERANCE * (1.0 + np.abs(run))).all()
+  assert app_corrected.UNCORRECTED not in set(result.log_scores["arm"])
+
+
+def test_the_a1_commands_run_and_collect_end_to_end(finished: Path) -> None:
+  """``run`` then ``collect`` must write every arm, check and table.
+
+  A1 is fitted on a GPU cluster from these two commands alone; an arm
+  missing from a cell, a cell rewritten on a rerun, or a summary that does
+  not pair every arm with the chain would only show after the run.
+  """
+  out = finished.parent / "corrected"
+  argv = [
+    "run",
+    "--config",
+    str(finished),
+    "--run",
+    str(finished.parent / "run"),
+    "--learner",
+    "linear-gaussian",
+    "--s1-config",
+    str(S1_CONFIG),
+    "--noz",
+    "--device",
+    "cpu",
+    "--out",
+    str(out),
+  ]
+  assert app_corrected.main(argv) == 0
+  cell = out / "cells" / "s000_L8"
+  assert (cell / "DONE").exists()
+  stamp = (cell / "log_scores.csv").stat().st_mtime_ns
+  assert app_corrected.main(argv) == 0
+  assert (cell / "log_scores.csv").stat().st_mtime_ns == stamp
+  logs = pd.read_csv(cell / "log_scores.csv")
+  fitted = {
+    "chain",
+    "chain-noz",
+    "vine-averaged",
+    "vine-onedir",
+    "vine-orders",
+    "constant-vine",
+  }
+  assert set(logs["arm"]) == {
+    *fitted,
+    *(f"{a}-first" for a in fitted),
+    "constant-gaussian",
+    "independence",
+    "independence-uncorrected",
+  }
+  draws = pd.read_csv(cell / "draw_scores.csv")
+  sampled = {
+    "chain",
+    "vine-onedir",
+    "vine-orders",
+    "constant-vine",
+    "constant-gaussian",
+    "independence",
+    "independence-uncorrected",
+  }
+  for margins in ("own", "independence"):
+    rows = draws[draws["margins"] == margins]
+    assert set(rows["arm"]) == sampled
+    assert rows.groupby("arm").size().eq(_N_SCORED).all()
+  spread = pd.read_csv(cell / "corrected_pits.csv")
+  assert len(spread) == 4 * 3
+  check = json.loads((cell / "check.json").read_text())
+  assert check["corrected"] is True
+  assert check["folds"]["nested"] is True
+  assert check["structures"] == 3
+  with np.load(cell / "draws.npz") as stored:
+    assert set(stored.files) == sampled
+  collect = ["collect", "--config", str(finished), "--out", str(out)]
+  assert app_corrected.main(collect) == 0
+  paired = pd.read_csv(out / "a1_paired.csv")
+  assert list(paired.columns) == [
+    "context_length",
+    "score",
+    "primary",
+    "reference",
+    "n_cases",
+    "primary_minus_reference",
+    "low",
+    "high",
+    "added_after_l365",
+    "source",
+  ]
+  chain = paired[paired["reference"] == "chain"]
+  assert set(chain["primary"]) == set(logs["arm"]) - {"chain"}
+  assert {"joint_nll", "energy", "variogram_centered"} <= set(chain["score"])
+  table = pd.read_csv(out / "table_a1a.csv")
+  assert set(table["arm"]) == set(logs["arm"])
+  structures = pd.read_csv(out / "a1_structures.csv")
+  assert structures["short_of_k"].tolist() == [0]
+
+
+def test_stations_short_of_k_structures_are_counted() -> None:
+  """The summary must count the stations whose vine holds fewer than ``k``.
+
+  At d = 3 only three vines exist, so a station's mixture can hold fewer
+  members than ``k``; uncounted, a vine mixture of two would read as one
+  of three in the table.
+  """
+  logs = pd.DataFrame(
+    {
+      "station": [0, 1],
+      "context_length": [730, 730],
+      "issue": ["2021-01-01", "2021-01-01"],
+      "arm": ["chain", "chain"],
+      "copula_logpdf": [0.0, 0.0],
+      "joint_nll": [1.0, 2.0],
+    }
+  )
+  draws = pd.DataFrame(columns=["station", "context_length", "issue", "arm"])
+  draws["margins"] = []
+  checks = pd.DataFrame(
+    {"station": [0, 1], "context_length": [730, 730], "structures": [3, 2]}
+  )
+  tables = app_corrected.summarize(logs, draws, checks, k=3)
+  short = tables["a1_structures"]
+  assert short["short_of_k"].tolist() == [1]
+  assert short["stations"].tolist() == [2]

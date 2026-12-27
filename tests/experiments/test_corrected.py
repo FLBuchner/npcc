@@ -390,7 +390,7 @@ def test_draws_go_back_through_the_correction() -> None:
       torch.as_tensor(u), x=torch.as_tensor(data.x[rows])
     ).numpy()
     np.testing.assert_allclose(back, v, atol=ROUND_TRIP_TOLERANCE)
-  orders = gen.integers(0, 4, size=len(rows))
+  orders = gen.random(len(rows))
   v = fit.sample("vine-folds10-orders", members % 3, levels, rows, orders)
   assert ((v > 0) & (v < 1)).all()
   with pytest.raises(ValueError, match="has no sampler|to be drawn from"):

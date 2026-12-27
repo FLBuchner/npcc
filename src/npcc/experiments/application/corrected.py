@@ -1,0 +1,813 @@
+"""A1 on corrected PITs, from the arrays the finished cells stored.
+
+``python -m npcc.experiments.application.corrected run --config CFG --run
+RUN --out OUT --learner LEARNER`` refits A1's copula step on the margins'
+PITs every finished cell stored (``predictions.npz``), through the copula
+step S3 runs (:func:`~npcc.experiments.corrected.fit_corrected`), with the
+PITs and the copula learner as inputs:
+
+- ``--learner tabpfn-quantiles`` (a tabular learner): the PITs are
+  corrected given ``Z`` out of fold on the training days, and every copula
+  is fitted on the corrected PITs with S1's controls (``--s1-config``).
+- ``--learner timesfm`` (the margins' own time series learner): the
+  margins' own PITs, no correction, every copula a one-step forecaster with
+  A1's copula controls, as the run fitted them.
+
+No margin is fitted again. ``Z`` is drawn again from the station's data
+(:meth:`~npcc.experiments.application.series.DailySeries.features`), and
+the cell's stored issues and test rows must be the station's. Before any
+fit, the margins' read-out is rebuilt from the stored quantiles and checked
+as the constant stage checks it (:func:`~npcc.experiments.application.
+constant.readout_check`).
+
+**Arms** (the ``arm`` of every table): ``chain`` (the mixture of the ``k``
+orders drawn from the base seed) and ``chain-first`` (its first order);
+``vine-onedir`` and ``vine-orders`` (the vine on structures selected and
+drawn on the copula's training PITs, its h-functions over ten folds, read
+as the one-direction and the all-orders density), with ``-first`` for the
+first structure, and ``vine-averaged``, log score only; ``constant-vine``
+(on the same structures) and ``constant-gaussian``; ``independence`` (on
+the copula's margins: corrected ones when corrected) and, when corrected,
+``independence-uncorrected`` (on the margins' own PITs). With ``--noz``,
+``chain-noz``, log score only.
+
+**Log score** per test day: the margins' stored log densities, the
+correction's, and the copula's at the corrected PITs.
+
+**Draws** at the run's scored days, ``n_draws`` each, from the run's common
+random numbers (:func:`~npcc.experiments.application.forecast.
+common_uniforms`), the all-orders vine's orders from
+:func:`~npcc.experiments.application.forecast.order_choices`: each arm's
+copula draw ``V`` goes back through the correction's inverse given ``Z``
+(:meth:`~npcc.experiments.corrected.CorrectedFit.invert_correction`, which
+checks that the correction gives ``V`` back) and through the margins'
+quantile function. They are scored as the run scores its arms, rescored
+with the centered variogram score among the columns, and again on the
+margins of the independence copula on the copula's margins (the
+same-margins diagnostic, ``margins = "independence"``).
+
+**Outputs**, under a new ``--out``, per cell: ``log_scores``,
+``draw_scores``, ``members`` (each member's copula log density per test
+day), ``corrected_pits`` (the corrected and uncorrected PITs' SD per
+variable on the training and test days), ``timing``, ``check.json``,
+``draws.npz`` and ``DONE`` last. ``collect`` stacks them at the root and
+writes the thin tables of :func:`summarize`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
+
+import numpy as np
+import pandas as pd
+import torch
+
+from npcc.core import draw_orders
+from npcc.core.registry import backend_spec
+from npcc.experiments._study import code_provenance, replace_text, write_table
+from npcc.experiments.application.config import load_config
+from npcc.experiments.application.constant import (
+  _readout,
+  _refuse,
+  _training,
+  knot_levels,
+)
+from npcc.experiments.application.derived import derive
+from npcc.experiments.application.forecast import (
+  copula_controls,
+  copula_data,
+  member_index,
+  order_choices,
+)
+from npcc.experiments.application.rescore import same_margins, triple_scores
+from npcc.experiments.application.runner import Cell, application_cells
+from npcc.experiments.application.scores import (
+  CENTERED,
+  DRAW_PAIRED,
+  paired_difference,
+  score_draws,
+)
+from npcc.experiments.application.series import DERIVED, MODELED
+from npcc.experiments.corrected import (
+  CHAIN,
+  CONSTANT_GAUSSIAN,
+  CONSTANT_VINE,
+  INDEPENDENCE,
+  NOZ_CHAIN,
+  VINE_ARM,
+  CopulaData,
+  CorrectedFit,
+  CorrectedSettings,
+  fit_corrected,
+  tabular_controls,
+  vine_label,
+)
+from npcc.experiments.scores import joint_nll
+from npcc.experiments.study._timing import StepTimer
+
+if TYPE_CHECKING:
+  from collections.abc import Sequence
+
+  from npcc.core import FitControlsRosenblattBicop
+  from npcc.experiments.application.config import ApplicationConfig
+  from npcc.experiments.application.series import DailySeries
+
+__all__ = [
+  "UNCORRECTED",
+  "A1Cell",
+  "a1_cell",
+  "main",
+  "summarize",
+]
+
+logger = logging.getLogger(__name__)
+
+#: The independence copula on the margins' own PITs, beside a correction.
+UNCORRECTED = "independence-uncorrected"
+#: The suffix of an arm's first member alone.
+FIRST = "-first"
+#: The tables each cell writes, beside ``check.json`` and ``draws.npz``.
+TABLES = ("log_scores", "draw_scores", "members", "corrected_pits", "timing")
+#: The draw scores paired with the chain's in :func:`summarize`.
+DRAW_SCORES = (*DRAW_PAIRED, CENTERED)
+#: The reference every arm is paired with, and the sign of every pair.
+REFERENCE = CHAIN
+SIGN = "arm minus reference; positive is worse than the reference"
+
+
+def _arm_names(hfunc_folds: int) -> dict[str, str]:
+  """Each fitted arm's name in A1's tables."""
+  vine = vine_label(hfunc_folds)
+  return {
+    CHAIN: CHAIN,
+    NOZ_CHAIN: NOZ_CHAIN,
+    vine: "vine-averaged",
+    f"{vine}-onedir": "vine-onedir",
+    f"{vine}-orders": "vine-orders",
+    CONSTANT_VINE: CONSTANT_VINE,
+    CONSTANT_GAUSSIAN: CONSTANT_GAUSSIAN,
+  }
+
+
+@dataclass(frozen=True)
+class A1Cell:
+  """One cell's corrected copula step, as rows and arrays.
+
+  Attributes
+  ----------
+  log_scores : pandas.DataFrame
+      Per test day and arm: ``copula_logpdf`` (the correction's and the
+      copula's log densities) and ``joint_nll``.
+  draw_scores : pandas.DataFrame
+      Per scored day, sampled arm and ``margins`` (``own``, or
+      ``independence`` for the same-margins diagnostic): the run's draw
+      scores and the rescored columns.
+  members : pandas.DataFrame
+      Per test day, arm and member: the member's copula log density.
+  spread : pandas.DataFrame
+      Per source, split and variable: the PITs' rows, mean and SD.
+  timing : pandas.DataFrame
+      Every timed step.
+  checks : dict
+      The read-out checks' gaps, the training rows, the structures, the
+      fold check and the round trip of every sampled arm.
+  copula_draws : dict of str to numpy.ndarray
+      Each sampled arm's copula draws ``V``, ``(n, m, 3)``.
+  pit_draws : dict of str to numpy.ndarray
+      The same through the correction's inverse, the margins' PITs.
+  draws : dict of str to numpy.ndarray
+      The same on the variables' scales, ``(n, m, 3)``.
+  fit : CorrectedFit
+      The fit.
+  """
+
+  log_scores: pd.DataFrame
+  draw_scores: pd.DataFrame
+  members: pd.DataFrame
+  spread: pd.DataFrame
+  timing: pd.DataFrame
+  checks: dict[str, object]
+  copula_draws: dict[str, np.ndarray]
+  pit_draws: dict[str, np.ndarray]
+  draws: dict[str, np.ndarray]
+  fit: CorrectedFit
+
+
+def learner_controls(
+  cfg: ApplicationConfig,
+  cell: Cell,
+  learner: str,
+  device: torch.device,
+  s1_config: Path | None,
+) -> FitControlsRosenblattBicop:
+  """The copula learner's controls: S1's for a tabular one, A1's otherwise.
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The run's settings.
+  cell : Cell
+      The cell, whose ``L`` sets a forecaster's window.
+  learner : str
+      The copula learner's backend.
+  device : torch.device
+      The device.
+  s1_config : pathlib.Path or None
+      S1's configuration, which a tabular learner needs.
+
+  Returns
+  -------
+  FitControlsRosenblattBicop
+      The controls of every regression of the copula step.
+
+  Raises
+  ------
+  ValueError
+      If a tabular learner lacks S1's configuration.
+  """
+  if backend_spec(learner).requires_chronological_history:
+    return copula_controls(cfg, cell.context_length, str(device))
+  if s1_config is None:
+    raise ValueError(
+      f"s1_config must name S1's configuration for the tabular learner "
+      f"{learner!r}; got none"
+    )
+  return tabular_controls(s1_config, learner, device)
+
+
+def a1_cell(
+  cfg: ApplicationConfig,
+  cell: Cell,
+  cell_dir: Path,
+  *,
+  settings: CorrectedSettings,
+  device: torch.device,
+  knots: np.ndarray,
+) -> A1Cell:
+  """The corrected copula step of one finished cell, scored as its arms.
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings the cell was computed under.
+  cell : Cell
+      The cell.
+  cell_dir : pathlib.Path
+      Its folder, holding ``predictions.npz`` and ``draws.npz``.
+  settings : CorrectedSettings
+      The copula step; its ``orders``, ``structure_seed`` and ``k_max`` are
+      replaced by the run's.
+  device : torch.device
+      The device.
+  knots : numpy.ndarray
+      The margins' knot levels (:func:`~npcc.experiments.application.
+      constant.knot_levels`).
+
+  Returns
+  -------
+  A1Cell
+      Its rows and arrays.
+
+  Raises
+  ------
+  ValueError
+      If the stored arrays do not match the station's series, a read-out
+      check fails, or the correction does not give a draw back.
+  """
+  start = time.perf_counter()
+  read = _readout(cfg, cell, cell_dir, knots)
+  _refuse(cell, read.gaps)
+  series, logpdf, tests, scored = read.series, read.logpdf, read.tests, read.scored
+  d = len(MODELED)
+  u = copula_data(read.pits)
+  data = CopulaData(
+    u=u, x=series.features(), train=series.training_rows(), test=tests
+  )
+  orders = draw_orders(d, [cfg.base_seed + j for j in range(cfg.k)])
+  cell_settings = CorrectedSettings(
+    controls=settings.controls,
+    correct=settings.correct,
+    correction_folds=settings.correction_folds,
+    hfunc_folds=settings.hfunc_folds,
+    orders=tuple(tuple(int(v) for v in o) for o in orders),
+    structure_seed=cfg.base_seed,
+    k_max=cfg.k,
+    arms=settings.arms,
+    criterion=settings.criterion,
+  )
+  timer = StepTimer(
+    device,
+    {
+      "station": cell.station,
+      "context_length": cell.context_length,
+      "backend": settings.controls.backend,
+    },
+  )
+  fit = fit_corrected(data, cell_settings, device=device, timer=timer)
+  names = _arm_names(settings.hfunc_folds)
+  corrected = fit.correction is not None
+  margins = logpdf[tests] + fit.correction_logs.T
+  case = {
+    "station": cell.station,
+    "context_length": cell.context_length,
+    "issue": series.issue[tests],
+  }
+  correction = fit.correction_logs.sum(axis=0)
+  logs: dict[str, np.ndarray] = {}
+  member_frames = []
+  for label, arm in fit.arms.items():
+    name = names[label]
+    logs[name] = _log_mean_exp(arm.fitted)
+    if arm.fitted.shape[0] > 1 and label != CONSTANT_GAUSSIAN:
+      logs[name + FIRST] = arm.fitted[0]
+    for j in range(arm.fitted.shape[0]):
+      member_frames.append(
+        pd.DataFrame(
+          {
+            **case,
+            "arm": name,
+            "member": j,
+            "described": arm.described[j],
+            "copula_logpdf": arm.fitted[j],
+          }
+        )
+      )
+  logs[INDEPENDENCE] = np.zeros(len(tests))
+  rows = [
+    pd.DataFrame(
+      {
+        **case,
+        "arm": name,
+        "copula_logpdf": values + correction,
+        "joint_nll": joint_nll(values, margins),
+      }
+    )
+    for name, values in logs.items()
+  ]
+  if corrected:
+    rows.append(
+      pd.DataFrame(
+        {
+          **case,
+          "arm": UNCORRECTED,
+          "copula_logpdf": 0.0,
+          "joint_nll": joint_nll(np.zeros(len(tests)), logpdf[tests]),
+        }
+      )
+    )
+  log_scores = pd.concat(rows, ignore_index=True)
+
+  choices, levels = read.choices, read.levels
+  n, m, _ = levels.shape
+  at = np.repeat(scored, m)
+  flat = levels.reshape(-1, d)
+  pick = choices.reshape(-1)
+  orders_of = order_choices(series, scored)
+  vine = vine_label(settings.hfunc_folds)
+  sampled: dict[str, tuple[str, int]] = {INDEPENDENCE: (INDEPENDENCE, 1)}
+  for label in fit.arms:
+    if label == vine or label == NOZ_CHAIN:
+      continue
+    size = fit.arms[label].fitted.shape[0]
+    sampled[names[label]] = (label, size)
+  copula_draws: dict[str, np.ndarray] = {}
+  pit_draws: dict[str, np.ndarray] = {}
+  draws: dict[str, np.ndarray] = {}
+  round_trip: dict[str, float] = {}
+  for name, (label, size) in sampled.items():
+    with timer.step("sample", decomposition=name):
+      v = fit.sample(
+        label,
+        member_index(pick, size),
+        flat,
+        at,
+        orders_of.reshape(-1) if label.endswith("-orders") else None,
+      )
+    if not ((v >= 0.0) & (v <= 1.0)).all():
+      raise ValueError(f"The {name} arm must draw in the unit cube")
+    pits, check = fit.invert_correction(v, at)
+    round_trip[name] = check["round_trip_max_abs_diff"]
+    copula_draws[name] = v.reshape(n, m, d)
+    pit_draws[name] = pits.reshape(n, m, d)
+    draws[name] = read.margins.icdf(pit_draws[name])
+  if corrected:
+    copula_draws[UNCORRECTED] = levels
+    pit_draws[UNCORRECTED] = levels
+    draws[UNCORRECTED] = read.margins.icdf(levels)
+  draw_scores = _draw_scores(series, cell, scored, draws)
+  spread = cast("dict[str, list[dict[str, float]]]", fit.info["spread"])
+  spread_rows = pd.DataFrame(
+    [
+      {
+        "station": cell.station,
+        "context_length": cell.context_length,
+        "source": key.split("_")[0],
+        "split": key.split("_")[1],
+        **values,
+      }
+      for key, entries in spread.items()
+      for values in entries
+    ]
+  )
+  checks: dict[str, object] = {
+    "station": cell.station,
+    "context_length": cell.context_length,
+    "learner": settings.controls.backend,
+    "corrected": corrected,
+    "test_days": len(tests),
+    "scored_days": n,
+    "training_days_with_pseudo_obs": fit.info["train_rows"],
+    "structures": fit.info["structures"],
+    "folds": fit.info.get("folds"),
+    "clamped_v": fit.info.get("clamped_v"),
+    **read.gaps,
+    **{f"round_trip_{k}": v for k, v in round_trip.items()},
+    "nonfinite": {
+      name: int((~np.isfinite(values)).sum()) for name, values in logs.items()
+    },
+    "seconds": time.perf_counter() - start,
+    "device_name": timer.device_name,
+  }
+  return A1Cell(
+    log_scores=log_scores,
+    draw_scores=draw_scores,
+    members=pd.concat(member_frames, ignore_index=True),
+    spread=spread_rows,
+    timing=pd.DataFrame(timer.rows),
+    checks=checks,
+    copula_draws=copula_draws,
+    pit_draws=pit_draws,
+    draws=draws,
+    fit=fit,
+  )
+
+
+def _log_mean_exp(member_logs: np.ndarray) -> np.ndarray:
+  """The equal-weight mixture's log density from its members', ``(k, n)``."""
+  top = np.max(member_logs, axis=0)
+  safe = np.where(np.isfinite(top), top, 0.0)
+  return safe + np.log(np.mean(np.exp(member_logs - safe), axis=0))
+
+
+def _draw_scores(
+  series: DailySeries,
+  cell: Cell,
+  scored: np.ndarray,
+  draws: dict[str, np.ndarray],
+) -> pd.DataFrame:
+  """Every sampled arm's draw scores, on its own margins and on the reference.
+
+  The same-margins diagnostic re-ranks each arm's draws onto the draws of
+  the independence copula on the copula's margins, so that two arms differ
+  there by their dependence alone.
+  """
+  daily = series
+  observed = daily.y[scored]
+  scale = np.nanstd(daily.y[daily.training_rows()], axis=0)
+  mean3, scale3 = _training(daily)
+  reference = draws[INDEPENDENCE]
+  frames = []
+  for name, measured in draws.items():
+    full = np.concatenate([measured, derive(measured, MODELED, DERIVED)], -1)
+    frame = score_draws(observed, full, scale)
+    rescored = pd.DataFrame(triple_scores(measured, observed, mean3, scale3))
+    frame = pd.concat(
+      [frame, rescored.drop(columns=frame.columns, errors="ignore")], axis=1
+    )
+    frame.insert(0, "margins", "own")
+    frame.insert(0, "arm", name)
+    frames.append(frame)
+    ranked = measured if name == INDEPENDENCE else same_margins(measured, reference)
+    same = pd.DataFrame(triple_scores(ranked, observed, mean3, scale3))
+    same.insert(0, "margins", INDEPENDENCE)
+    same.insert(0, "arm", name)
+    frames.append(same)
+  out = pd.concat(frames, ignore_index=True)
+  out.insert(0, "issue", np.tile(daily.issue[scored], len(frames)))
+  out.insert(0, "context_length", cell.context_length)
+  out.insert(0, "station", cell.station)
+  return out
+
+
+def summarize(
+  log_scores: pd.DataFrame,
+  draw_scores: pd.DataFrame,
+  checks: pd.DataFrame,
+  k: int,
+) -> dict[str, pd.DataFrame]:
+  """The thin tables: levels, differences from the chain, and counts.
+
+  Parameters
+  ----------
+  log_scores, draw_scores : pandas.DataFrame
+      The collected cells' rows.
+  checks : pandas.DataFrame
+      One row per cell, with ``structures``.
+  k : int
+      The members a vine mixture holds where the station allows.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``a1_paired`` (every arm less the chain, and less each vine output,
+      per ``L`` and score, with its date-block interval, ``a1_paired.csv``'s
+      columns), ``table_a1a`` (each arm's equal-station mean and its
+      difference from the chain, ``table_a1a.csv``'s columns) and
+      ``a1_structures`` (per ``L``, the stations with fewer structures
+      than ``k``).
+  """
+  long = [
+    log_scores.assign(score="joint_nll", value=log_scores["joint_nll"])[
+      ["station", "context_length", "issue", "arm", "score", "value"]
+    ]
+  ]
+  own = draw_scores[draw_scores["margins"] == "own"]
+  for score in DRAW_SCORES:
+    if score in own.columns:
+      long.append(
+        own.assign(score=score, value=own[score])[
+          ["station", "context_length", "issue", "arm", "score", "value"]
+        ]
+      )
+  frame = pd.concat(long, ignore_index=True)
+  paired, levels = [], []
+  for (length, score), group in frame.groupby(["context_length", "score"]):
+    wide = group.pivot_table(
+      index=["station", "issue"], columns="arm", values="value"
+    )
+    references = [REFERENCE, "vine-onedir", "vine-orders"]
+    for reference in (r for r in references if r in wide.columns):
+      for arm in wide.columns:
+        if arm == reference:
+          continue
+        both = wide[[arm, reference]].dropna()
+        if both.empty:
+          continue
+        row = paired_difference(
+          both,
+          arm,
+          reference,
+          context_length=int(length),
+          score=str(score),
+          margins="own",
+        )
+        paired.append(
+          {
+            "context_length": int(length),
+            "score": score,
+            "primary": arm,
+            "reference": reference,
+            "n_cases": row["n_cases"],
+            "primary_minus_reference": row["mean"],
+            "low": row["low"],
+            "high": row["high"],
+            "added_after_l365": True,
+            "source": "corrected",
+          }
+        )
+    station = wide.groupby(level="station").mean()
+    for arm in wide.columns:
+      chain = next(
+        (
+          p
+          for p in paired
+          if p["context_length"] == int(length)
+          and p["score"] == score
+          and p["primary"] == arm
+          and p["reference"] == REFERENCE
+        ),
+        None,
+      )
+      levels.append(
+        {
+          "context_length": int(length),
+          "score": score,
+          "arm": arm,
+          "units": int(station[arm].notna().sum()),
+          "mean": float(station[arm].mean()),
+          "chain_pairs": None if chain is None else chain["n_cases"],
+          "diff_chain_mean": (
+            None if chain is None else chain["primary_minus_reference"]
+          ),
+          "diff_chain_low": None if chain is None else chain["low"],
+          "diff_chain_high": None if chain is None else chain["high"],
+          "added_after_l365": True,
+          "sign": SIGN,
+          "note": "",
+        }
+      )
+  short = (
+    checks.assign(short=checks["structures"] < k)
+    .groupby("context_length")
+    .agg(stations=("station", "nunique"), short_of_k=("short", "sum"))
+    .reset_index()
+    .assign(k=k)
+  )
+  return {
+    "a1_paired": pd.DataFrame(paired),
+    "table_a1a": pd.DataFrame(levels),
+    "a1_structures": short,
+  }
+
+
+def run(args: argparse.Namespace) -> int:
+  """Fit every finished cell of the run not yet ``DONE`` under ``--out``.
+
+  Parameters
+  ----------
+  args : argparse.Namespace
+      The parsed command line.
+
+  Returns
+  -------
+  int
+      The exit status.
+
+  Raises
+  ------
+  ValueError
+      If ``--out`` lies inside ``--run``.
+  """
+  out = cast("Path", args.out).resolve()
+  run_dir = cast("Path", args.run).resolve()
+  if out == run_dir or run_dir in out.parents:
+    raise ValueError(f"--out must lie outside the run {run_dir}; got {out}")
+  cfg = load_config(args.config)
+  device = torch.device(args.device)
+  stations = None if args.stations is None else tuple(args.stations)
+  cells = application_cells(cfg, stations)
+  if args.context_lengths is not None:
+    cells = [c for c in cells if c.context_length in args.context_lengths]
+  if args.shard is not None:
+    index, count = (int(v) for v in args.shard.split("/"))
+    cells = [c for i, c in enumerate(cells) if i % count == index]
+  arms = [CHAIN, VINE_ARM, CONSTANT_VINE, CONSTANT_GAUSSIAN]
+  if args.noz:
+    arms.insert(1, NOZ_CHAIN)
+  chronological = backend_spec(args.learner).requires_chronological_history
+  (out / "cells").mkdir(parents=True, exist_ok=True)
+  replace_text(
+    out / "corrected.json",
+    json.dumps(
+      {
+        "config": str(args.config),
+        "run": str(run_dir),
+        "learner": args.learner,
+        "corrected": not chronological,
+        "correction_folds": args.correction_folds,
+        "hfunc_folds": args.hfunc_folds,
+        "arms": arms,
+        "commit": code_provenance()["npcc_commit"],
+      },
+      indent=2,
+    )
+    + "\n",
+  )
+  for cell in cells:
+    source = run_dir / "cells" / cell.key
+    dest = out / "cells" / cell.key
+    if (dest / "DONE").exists() or not (source / "DONE").exists():
+      continue
+    controls = learner_controls(cfg, cell, args.learner, device, args.s1_config)
+    settings = CorrectedSettings(
+      controls=controls,
+      correct=not chronological,
+      correction_folds=args.correction_folds,
+      hfunc_folds=args.hfunc_folds,
+      arms=tuple(arms),
+    )
+    result = a1_cell(
+      cfg,
+      cell,
+      source,
+      settings=settings,
+      device=device,
+      knots=knot_levels(cfg, cell.context_length),
+    )
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, frame in zip(
+      TABLES,
+      (
+        result.log_scores,
+        result.draw_scores,
+        result.members,
+        result.spread,
+        result.timing,
+      ),
+      strict=True,
+    ):
+      write_table(frame, dest / name, args.format)
+    np.savez(
+      dest / "draws.npz",
+      allow_pickle=False,
+      **{k: v.astype(np.float32) for k, v in result.draws.items()},
+    )
+    replace_text(
+      dest / "check.json",
+      json.dumps(result.checks, indent=2, default=str) + "\n",
+    )
+    replace_text(dest / "DONE", "")
+    logger.info(
+      "%s: %.1f s on %s",
+      cell.key,
+      result.checks["seconds"],
+      result.checks["device_name"],
+    )
+  return 0
+
+
+def collect(args: argparse.Namespace) -> int:
+  """Stack the finished cells' tables at ``--out`` and write the summary.
+
+  Parameters
+  ----------
+  args : argparse.Namespace
+      The parsed command line.
+
+  Returns
+  -------
+  int
+      The exit status.
+  """
+  out = cast("Path", args.out)
+  done = sorted(p.parent for p in (out / "cells").glob("*/DONE"))
+  if not done:
+    raise ValueError(f"--out must hold finished cells; got none in {out}")
+  read = pd.read_csv if args.format == "csv" else pd.read_parquet
+  frames: dict[str, pd.DataFrame] = {}
+  for name in TABLES:
+    frames[name] = pd.concat(
+      [read(p / f"{name}.{args.format}") for p in done], ignore_index=True
+    )
+  checks = pd.json_normalize(
+    [json.loads((p / "check.json").read_text()) for p in done]
+  )
+  frames["checks"] = checks
+  for name, frame in frames.items():
+    write_table(frame, out / name, args.format)
+  cfg = load_config(args.config)
+  tables = summarize(
+    frames["log_scores"], frames["draw_scores"], checks, cfg.k
+  )
+  for name, frame in tables.items():
+    frame.to_csv(out / f"{name}.csv", index=False)
+  logger.info("%d cells collected under %s", len(done), out)
+  return 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+  """Run the command line.
+
+  Parameters
+  ----------
+  argv : sequence of str, or None
+      The arguments; ``None`` reads ``sys.argv``.
+
+  Returns
+  -------
+  int
+      The exit status.
+  """
+  parser = argparse.ArgumentParser(
+    prog="python -m npcc.experiments.application.corrected",
+    description=(__doc__ or "").split("\n")[0],
+  )
+  sub = parser.add_subparsers(dest="command", required=True)
+  p = sub.add_parser("run", help="fit every finished cell not yet done")
+  p.add_argument("--config", type=Path, required=True)
+  p.add_argument("--run", type=Path, required=True)
+  p.add_argument("--learner", required=True)
+  p.add_argument("--s1-config", type=Path)
+  p.add_argument("--correction-folds", type=int, default=5)
+  p.add_argument("--hfunc-folds", type=int, default=10)
+  p.add_argument("--noz", action="store_true")
+  p.add_argument("--stations", type=int, nargs="+")
+  p.add_argument("--context-lengths", type=int, nargs="+")
+  p.add_argument("--shard")
+  p.add_argument("--device", default="cuda")
+  p.add_argument("--format", default="csv", choices=["csv", "parquet"])
+  p.add_argument("--out", type=Path, required=True)
+  c = sub.add_parser("collect", help="stack the cells and write the tables")
+  c.add_argument("--config", type=Path, required=True)
+  c.add_argument("--format", default="csv", choices=["csv", "parquet"])
+  c.add_argument("--out", type=Path, required=True)
+  args = parser.parse_args(argv)
+  logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
+  )
+  try:
+    return {"run": run, "collect": collect}[args.command](args)
+  except ValueError as error:
+    parser.error(str(error))
+  return 2
+
+
+if __name__ == "__main__":
+  sys.exit(main())
