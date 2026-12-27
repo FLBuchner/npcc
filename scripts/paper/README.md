@@ -1657,6 +1657,23 @@ QT_AB_RESULTS=results/qt_ab_2026-11 \
   uv run --no-sync python scripts/qt_ab/exact_readout_bias.py
 ```
 
+### Interpolation of the table (supplement A, "Interior")
+
+`summaries/qt_ab_2026-11/exact_interpolation.csv`: the integrated absolute
+error of the interpolated density on exact Clayton and Gaussian conditional
+quantiles (Kendall's tau 0.5 or 0.7, u = 0.05 or 0.5), linear in the normal
+score on 21 levels (`lin_t_m21_L3.25`, the library's), on 19 and 41 levels,
+and linear in alpha on 21 (`lin_alpha_m21_L3.25`); the supplement cites
+the probit rows. No learner and no smoothing; CPU, seconds. It was run at
+cb04041 on 2026-11-09 and again on 2026-12-27, bit-identical; it imports
+the true quantiles from `exact_readout_bias.py`:
+
+```bash
+git checkout cb04041
+QT_AB_RESULTS=results/qt_ab_2026-11 \
+  uv run --no-sync python scripts/qt_ab/exact_interpolation.py
+```
+
 ## Earlier results kept here
 
 - `summaries/qnorm_screen_2026-11-11/` (`pairs.csv`, `groups.csv`,

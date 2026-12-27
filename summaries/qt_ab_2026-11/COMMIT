@@ -1,5 +1,5 @@
 HEAD cb040411f52b6b5b67268aea31fd1e45b4ed7d49
-script scripts/qt_ab/exact_readout_bias.py at that commit (the same file at ca4e52c), QT_AB_RESULTS=results/qt_ab_2026-11, run from the E7a worktree ~/npcc-e7a (checkout cb04041, clean) on text-analytics-vm2 with ~/npcc/.venv's interpreter, 2026-11-09 17:09
-inputs none: the script computes exact Clayton and Gaussian conditional quantiles itself
-source text-analytics-vm2:~/npcc/results/qt_ab_2026-11/exact_readout_bias.csv, a copy made on 2026-11-12 of ~/npcc-e7a/results/qt_ab_2026-11 (COPIED_FROM.txt there), copied unchanged on 2026-12-27
-check 2026-12-27: the script at cb04041, run again (a clone at cb04041, ~/npcc-e7a/.venv, CPU), writes the file bit-identical
+script scripts/qt_ab/exact_readout_bias.py (exact_readout_bias.csv) and scripts/qt_ab/exact_interpolation.py (exact_interpolation.csv) at that commit (both files the same at ca4e52c), QT_AB_RESULTS=results/qt_ab_2026-11, run from the E7a worktree ~/npcc-e7a (checkout cb04041, clean) on text-analytics-vm2 with ~/npcc/.venv's interpreter, 2026-11-09 17:09
+inputs none: both scripts compute exact Clayton and Gaussian conditional quantiles themselves
+source text-analytics-vm2:~/npcc/results/qt_ab_2026-11/{exact_readout_bias.csv,exact_interpolation.csv}, a copy made on 2026-11-12 of ~/npcc-e7a/results/qt_ab_2026-11 (COPIED_FROM.txt there), copied unchanged on 2026-12-27
+check 2026-12-27: both scripts at cb04041, run again (a clone at cb04041, ~/npcc-e7a/.venv, CPU), write both files bit-identical
