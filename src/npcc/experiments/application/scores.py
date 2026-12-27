@@ -381,7 +381,7 @@ def date_block_interval(
   mean, low, high, _ = date_block_summary(
     stations, dates, values, seed=seed, n_boot=n_boot, block=block
   )
-  return mean, low, high
+  return mean, float(low), float(high)
 
 
 def paired_difference(
