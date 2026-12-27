@@ -16,10 +16,10 @@ as ``diff_chain_low`` and ``diff_chain_high``.
 The bootstrap must not move anything else, so the script stops if the tables
 differ in another column, by more than ``--tolerance`` where it is a number,
 and prints the largest difference of each table. Columns named ``se`` or
-``se_<...>`` hold standard errors and may differ. The rows of a table that
-have no interval are not compared unless ``--every-row`` is given: in
-``checks.csv`` of the comparison of Kendall's tau they are simulations, which
-the seed moves too.
+``se_<...>`` hold standard errors and may differ, and so may ``source``, the
+folder that a row was read from. The rows of a table that have no interval are
+not compared unless ``--every-row`` is given: in ``checks.csv`` of the
+comparison of Kendall's tau they are simulations, which the seed moves too.
 
 The output has a row per comparison and interval: the ``table``, the
 ``interval`` (its columns' name without ``low``), the ``comparison`` (the
@@ -98,7 +98,7 @@ def difference(
   name : str
       The table's name, for the messages.
   first, other : pandas.DataFrame
-      The tables without their intervals and standard errors.
+      The tables without the columns that may differ.
   tolerance : float
       The largest difference allowed between two numbers.
 
@@ -218,7 +218,7 @@ def compare(
     first = tables[labels[0]]
     lows = [low for low, _ in ends.values()]
     moving = {c for pair in ends.values() for c in pair}
-    moving |= {c for c in first.columns if re.fullmatch(r"se(_.*)?", c)}
+    moving |= {c for c in first.columns if re.fullmatch(r"se(_.*)?|source", c)}
     fixed = [
       (t if every_row else t[t[lows].notna().any(axis=1)]).drop(
         columns=list(moving)
