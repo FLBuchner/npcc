@@ -64,6 +64,7 @@ from ..conftest import LinearGaussianBackend
 ROOT = Path(__file__).resolve().parents[2]
 S1_CONFIG = ROOT / "configs" / "study_s1.toml"
 CPU = torch.device("cpu")
+pytestmark = pytest.mark.usefixtures("register_linear_gaussian_backend")
 
 
 class MemorizingBackend(LinearGaussianBackend):
@@ -74,18 +75,18 @@ class MemorizingBackend(LinearGaussianBackend):
   is the linear regression. A training value read in sample shows as 0.5.
   """
 
-  _rows: torch.Tensor
+  _seen_rows: torch.Tensor
   _responses: torch.Tensor
 
   def _fit_model(self, x: torch.Tensor, z: torch.Tensor) -> None:
     super()._fit_model(x, z)
-    self._rows, self._responses = x.clone(), z.clone()
+    self._seen_rows, self._responses = x.clone(), z.clone()
 
   def _predict_quantiles(
     self, x: torch.Tensor, alphas: torch.Tensor
   ) -> torch.Tensor:
     quantiles = super()._predict_quantiles(x, alphas)
-    same = (x[:, None, :] == self._rows[None, :, :]).all(dim=2)
+    same = (x[:, None, :] == self._seen_rows[None, :, :]).all(dim=2)
     seen = same.any(dim=1)
     mean = quantiles.mean(dim=1, keepdim=True)
     own = self._responses[same.float().argmax(dim=1)].unsqueeze(1)

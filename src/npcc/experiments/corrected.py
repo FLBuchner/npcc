@@ -349,8 +349,12 @@ class CorrectedSettings:
     Returns
     -------
     FitControlsRosenblattVinecop
-        :attr:`controls`, its ``pit_folds`` replaced.
+        :attr:`controls`, its ``pit_folds`` replaced; unchanged for a
+        chronological learner, which reads every value prequentially and
+        keeps its default fold count.
     """
+    if self.chronological:
+      return self.controls
     return replace(self.controls, pit_folds=folds)
 
 
