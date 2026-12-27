@@ -534,8 +534,9 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
         Backend and numerical configuration; its ``device``, when it names
         one, is the vine's.
     structure : RVineStructure
-        The structure. Required: a Rosenblatt pair has no ``flip``, which
-        selection needs; choose one with :func:`select_structure`.
+        The structure. Required: selection would fit a Rosenblatt pair,
+        two backend regressions, on every candidate edge; choose one with
+        :func:`select_structure`, which scores the edges with TLL pairs.
     var_types : list of str, or None, optional
         One ``"c"`` per variable.
     x : array, shape (n, p), or None, optional
@@ -555,8 +556,8 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     """
     if structure is None:
       raise NotImplementedError(
-        f"{cls.__name__}.from_data must be given a structure: a Rosenblatt "
-        "pair has no flip, which selection needs. Pass "
+        f"{cls.__name__}.from_data must be given a structure: selection "
+        "would fit a Rosenblatt pair on every candidate edge. Pass "
         "structure=select_structure(u)."
       )
     vine = cls(
