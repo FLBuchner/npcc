@@ -1136,8 +1136,8 @@ def application(args: argparse.Namespace) -> Tabular:
 def same_margins(args: argparse.Namespace) -> Tabular:
   """Estimator by score of the draws, on the same draws of each variable.
 
-  One block per context length and reference: every copula less independence,
-  then the two decompositions less each constant copula and less each other.
+  One block per reference: every copula less independence, then the two
+  decompositions less each constant copula and less each other.
   """
   table = load(args.summary, "a1_same_margins.csv")
   constant = ["constant-vine", "constant-gaussian"]
@@ -1153,38 +1153,33 @@ def same_margins(args: argparse.Namespace) -> Tabular:
     "chain": [args.vine_arm],
   }
   scores = [score for score in SCORES if score != "joint_nll"]
-  columns = 1 + len(scores)
   lines = [row(["", *(SCORES[score] for score in scores)])]
-  for length in args.context_length:
-    for reference, arms in wanted.items():
-      lines += [
-        r"\midrule",
-        block(f"$L = {length}$, difference from {names[reference]}", columns)
-        if reference == "independence"
-        else block(f"Difference from the {names[reference]}", columns),
+  for reference, arms in wanted.items():
+    article = "" if reference == "independence" else "the "
+    title = f"Difference from {article}{names[reference]}"
+    lines += [r"\midrule", block(title, 1 + len(scores))]
+    for arm in arms:
+      found = [
+        with_interval(
+          score,
+          *table.read(
+            "primary_minus_reference",
+            "low",
+            "high",
+            context_length=args.context_length,
+            score=score,
+            primary=arm,
+            reference=reference,
+          ),
+        )
+        for score in scores
       ]
-      for arm in arms:
-        found = [
-          with_interval(
-            score,
-            *table.read(
-              "primary_minus_reference",
-              "low",
-              "high",
-              context_length=length,
-              score=score,
-              primary=arm,
-              reference=reference,
-            ),
-          )
-          for score in scores
-        ]
-        lines += [
-          row([upper(names[arm]), *(mean for mean, _ in found)]),
-          row(["", *(interval for _, interval in found)]),
-        ]
+      lines += [
+        row([upper(names[arm]), *(mean for mean, _ in found)]),
+        row(["", *(interval for _, interval in found)]),
+      ]
   return Tabular(
-    "same_margins",
+    f"same_margins_L{args.context_length}",
     "@{}l" + "c" * len(scores) + "@{}",
     lines,
     "Differences between estimators that share the draws of each variable, "
@@ -1460,7 +1455,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
       default=["10"],
       help="the repetitions of every entry, with D=N for another number at d",
     )
-  weather.add_argument(*flags("context_length"), type=int, default=730)
+  for command in (weather, same):
+    command.add_argument(*flags("context_length"), type=int, default=730)
   weather.add_argument(
     *flags("vine_arm"),
     help="the vine's label (default: vine-orders, or vine-mixture in the first "
@@ -1486,9 +1482,6 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     *flags("from_vine"),
     action="store_true",
     help="take the differences from the vine, on corrected margins",
-  )
-  same.add_argument(
-    *flags("context_length"), type=int, nargs="+", default=[730, 365]
   )
   same.add_argument(*flags("vine_arm"), default="vine-orders")
   args = parser.parse_args(argv)

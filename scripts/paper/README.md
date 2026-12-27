@@ -1625,7 +1625,7 @@ and `versions` take several folders:
   (`a1_paired.csv`).
 - **Application, same margins** (supplement): `tables.py same-margins`, from
   `a1_same_margins.csv`: the estimators' differences in the scores of the draws
-  when all of them share the draws of each variable, by context length.
+  when all of them share the draws of each variable, for one context length.
 - **Versions of the copula step** (supplement): `tables.py versions --summary
   <pilot>/d3 <pilot>/d5`, on the tables of the pilot of S3's copula step. A
   version that was not run at a dimension is a dash where `--left-out` names
