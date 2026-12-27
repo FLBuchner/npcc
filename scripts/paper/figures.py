@@ -7,13 +7,15 @@ the paper's text width, so that the fonts keep their size there::
     python scripts/paper/figures.py members --table S4/figure_s4b.csv \
       --out members.pdf
     python scripts/paper/figures.py stations \
-      --table A1/a1_added_after_l365_station_nll.csv --out stations.pdf
+      --table A1/a1_station_scores.csv --out stations.pdf
 
 ``kl`` is the divergence against ``n`` for one learner, one panel per process
 and dimension; ``members`` the divergence against the number of orders or
 structures averaged, one panel per process and learner; ``stations`` the log
-score that each weather station gains over recalibrated independence, the
-chain rule's against the constant vine's and the one-direction vine's.
+score that each weather station gains over independence on corrected margins,
+the chain rule's against the constant vine's and the vine's. On the table of
+the first version of the forecasting estimator, the reference is recalibrated
+independence, which is the same without the change of the margins.
 
 An estimator has one color, line and marker in every figure, those of the
 figure of Kendall's tau (``tau_figure/plot.py``), so that a panel without one
@@ -50,6 +52,12 @@ STYLE: dict[str, dict[str, object]] = {
     "linestyle": "-",
     "marker": "o",
   },
+  "orders": {
+    "color": "#f47230",
+    "label": ESTIMATORS["orders"],
+    "linestyle": "-",
+    "marker": "s",
+  },
   "onedir": {
     "color": "#f47230",
     "label": ESTIMATORS["onedir"],
@@ -83,19 +91,43 @@ STYLE: dict[str, dict[str, object]] = {
 }
 
 
+#: The two densities of a fitted vine that the paper can show, by the end of
+#: their labels.
+VINES: tuple[str, ...] = ("orders", "onedir")
+
+
 def estimator(arm: str) -> str | None:
   """The key of :data:`STYLE` that the label ``arm`` of a table names.
 
-  A one-direction vine carries its training, ``vine-folds10-onedir``; a refit
-  of the averaged vine (``-refit``) is a check and is not drawn.
+  A vine carries its training, ``vine-folds10-onedir`` for one direction and
+  ``vine-folds10-orders`` for the average over its orders; a refit of the
+  averaged vine (``-refit``) is a check and is not drawn.
   """
   if arm in STYLE:
     return arm
   if arm == "vine":
     return "averaged"
-  if arm.startswith("vine") and arm.endswith("-onedir") and "refit" not in arm:
-    return "onedir"
+  if arm.startswith("vine") and "refit" not in arm:
+    for name in VINES:
+      if arm.endswith(f"-{name}"):
+        return name
   return None
+
+
+def one_vine(names: set[str], vine: str | None) -> set[str]:
+  """``names`` with the vine ``vine`` alone, or as they are if only one is there.
+
+  A table can hold two densities of the same fitted vines, and the figures of
+  the paper show one of them.
+  """
+  held = names & set(VINES)
+  if vine is None:
+    if len(held) > 1:
+      raise SystemExit(f"name one of the vines {sorted(held)} with --vine")
+    return names
+  if vine not in held:
+    raise SystemExit(f"no {vine} vine in the table, which has {sorted(held)}")
+  return names - (set(VINES) - {vine})
 
 
 def tidy(ax: Axes) -> None:
@@ -155,16 +187,19 @@ def draw_kl(
   metric: str,
   log: bool,
   dims: list[int] | None = None,
+  vine: str | None = None,
 ) -> Figure:
   """The divergence against ``n``: processes in rows, dimensions in columns.
 
   Only the dimensions of ``dims`` are read, all of the table's if it is None.
+  ``vine`` names the vine to draw where the table has two (:func:`one_vine`).
   """
   rows = table[(table["metric"] == metric) & (table["backend"] == learner)]
   if dims is not None:
     rows = rows[rows["d"].isin(dims)]
   rows = rows.assign(name=rows["arm"].map(estimator)).dropna(subset=["name"])
   rows = rows[rows["name"] != "averaged"]
+  rows = rows[rows["name"].isin(one_vine(set(rows["name"]), vine))]
   columns = sorted(rows["d"].unique())
   names = [p for p in PROCESSES if p in set(rows["dgp"])]
   if not names:
@@ -210,12 +245,22 @@ def draw_kl(
   return fig
 
 
-def draw_members(table: pd.DataFrame, *, d: int, n: int) -> Figure:
-  """The divergence against the number of members: learners in rows."""
+def draw_members(
+  table: pd.DataFrame, *, d: int, n: int, vine: str | None = None
+) -> Figure:
+  """The divergence against the number of members: learners in rows.
+
+  A table with several densities of the vines needs ``vine``, and the averaged
+  one is drawn only from a table that has no other.
+  """
   rows = table[
     (table["metric"] == "kl") & (table["d"] == d) & (table["n"] == n)
   ]
   rows = rows.assign(name=rows["arm"].map(estimator)).dropna(subset=["name"])
+  shown = one_vine(set(rows["name"]), vine)
+  if shown & set(VINES):
+    shown.discard("averaged")
+  rows = rows[rows["name"].isin(shown)]
   learners = [b for b in LEARNERS if b in set(rows["backend"])]
   names = [p for p in PROCESSES if p in set(rows["dgp"])]
   if not learners or not names:
@@ -231,7 +276,7 @@ def draw_members(table: pd.DataFrame, *, d: int, n: int) -> Figure:
     for j, process in enumerate(names):
       ax = axes[i][j]
       panel = rows[(rows["backend"] == learner) & (rows["dgp"] == process)]
-      for name in ("averaged", "onedir", "chain"):
+      for name in ("averaged", *VINES, "chain"):
         part = panel[panel["name"] == name]
         if not part.empty:
           line(ax, part, "k", name)
@@ -250,24 +295,39 @@ def draw_members(table: pd.DataFrame, *, d: int, n: int) -> Figure:
   return fig
 
 
-def draw_stations(table: pd.DataFrame, *, context_length: int) -> Figure:
-  """Each station's gain over recalibrated independence, two by two.
+def draw_stations(
+  table: pd.DataFrame, *, context_length: int, vine: str = "orders"
+) -> Figure:
+  """Each station's gain over independence on corrected margins, two by two.
 
   The chain rule's gain is on the vertical axis of both panels, the constant
-  vine's and the one-direction vine's on the horizontal ones; a station above
-  the diagonal gains more with the chain rule.
+  vine's and the vine's on the horizontal ones; a station above the diagonal
+  gains more with the chain rule. The table of the first version of the
+  forecasting estimator calls its mixtures ``chain-mixture`` and
+  ``vine-mixture``, a one-direction vine, and its reference is ``recal``.
   """
   rows = table[
     (table["score"] == "joint_nll")
     & (table["context_length"] == context_length)
   ]
   wide = rows.pivot(index="station", columns="arm", values="value")
-  gain = wide.rsub(wide["recal"], axis=0)
-  others = {
-    "constant-vine": "constant vine",
-    "vine-mixture": "one-direction vine",
-  }
-  used = gain[["chain-mixture", *others]]
+  if "chain-mixture" in wide:
+    chain, reference = "chain-mixture", "recal"
+    others = {
+      "constant-vine": ESTIMATORS["constant-vine"],
+      "vine-mixture": ESTIMATORS["onedir"],
+    }
+  else:
+    chain, reference = "chain", "independence"
+    others = {
+      "constant-vine": ESTIMATORS["constant-vine"],
+      f"vine-{vine}": ESTIMATORS[vine],
+    }
+  missing = [arm for arm in (chain, reference, *others) if arm not in wide]
+  if missing:
+    raise SystemExit(f"no log score of {missing} at L = {context_length}")
+  gain = wide.rsub(wide[reference], axis=0)
+  used = gain[[chain, *others]]
   if used.isna().any(axis=None):
     raise SystemExit("every station needs a score of every estimator drawn")
   low, high = float(used.min().min()), float(used.max().max())
@@ -280,7 +340,7 @@ def draw_stations(table: pd.DataFrame, *, context_length: int) -> Figure:
     ax.plot(limits, limits, color="#767676", linewidth=0.8, zorder=1)
     ax.scatter(
       gain[arm],
-      gain["chain-mixture"],
+      gain[chain],
       s=20,
       color=str(STYLE["chain"]["color"]),
       edgecolor="white",
@@ -318,8 +378,16 @@ def main(argv: list[str] | None = None) -> int:
   members = commands.add_parser("members", help="divergence against K")
   members.add_argument("--d", type=int, default=10)
   members.add_argument("--n", type=int, default=1000)
+  for command in (kl, members):
+    command.add_argument(
+      "--vine",
+      choices=list(VINES),
+      default=None,
+      help="the vine to draw, for a table that has both",
+    )
   stations = commands.add_parser("stations", help="gain per station")
   stations.add_argument("--context-length", type=int, default=730)
+  stations.add_argument("--vine", choices=list(VINES), default="orders")
   for command in (kl, members, stations):
     command.add_argument("--table", type=Path, required=True)
     command.add_argument("--out", type=Path, required=True)
@@ -332,11 +400,14 @@ def main(argv: list[str] | None = None) -> int:
       metric=args.metric,
       log=args.log,
       dims=args.dims,
+      vine=args.vine,
     )
   elif args.command == "members":
-    fig = draw_members(table, d=args.d, n=args.n)
+    fig = draw_members(table, d=args.d, n=args.n, vine=args.vine)
   else:
-    fig = draw_stations(table, context_length=args.context_length)
+    fig = draw_stations(
+      table, context_length=args.context_length, vine=args.vine
+    )
   args.out.parent.mkdir(parents=True, exist_ok=True)
   # A fixed creation date, so that the same table gives the same file.
   fig.savefig(args.out, metadata={"CreationDate": None})

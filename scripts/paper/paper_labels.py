@@ -36,7 +36,7 @@ ESTIMATORS: dict[str, str] = {
   "chain": "chain rule",
   "onedir": "one-direction vine",
   "orders": "RCBicop vine",
-  "averaged": "RCBicop vine",
+  "averaged": "pair-averaged vine",
   "constant-vine": "constant vine",
   "constant-gaussian": "constant Gaussian",
   "recal": "recalibrated independence",

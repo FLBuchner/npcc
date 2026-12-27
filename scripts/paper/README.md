@@ -1558,15 +1558,21 @@ tau below. It reads a table and fits nothing.
 - **Divergence against n** (main text, TabPFN-3; the other learners and
   `--metric copula_kl` in the supplement): `figures.py kl --log --table
   <S1>/figure_s1a.csv --out <pdf>`, one panel per process and dimension, with
-  the chain rule, the one-direction vine, both constant copulas and
-  independence, and bars of two standard errors. `--dims 5 10` draws these
-  dimensions alone, as long as d = 20 is not complete.
+  the chain rule, the vine, both constant copulas and independence, and bars of
+  two standard errors. `--dims 5 10` draws these dimensions alone, as long as
+  d = 20 is not complete.
 - **Divergence against the number of members** (supplement): `figures.py
   members --table <S4>/figure_s4b.csv --out <pdf>`, at d = 10 and n = 1000.
 - **Gain per weather station** (main text): `figures.py stations --table
-  <A1>/a1_added_after_l365_station_nll.csv --out <pdf>`, at L = 730: each
-  station's gain in log score over recalibrated independence, the chain
-  rule's against the constant vine's and the one-direction vine's.
+  <A1>/a1_station_scores.csv --out <pdf>`, at L = 730: each station's gain in
+  log score over independence on corrected margins, the chain rule's against
+  the constant vine's and the vine's. The first version's table,
+  `a1_added_after_l365_station_nll.csv`, works too: its reference is
+  recalibrated independence and its vine the one-direction vine.
+
+The vine is the one averaged over its orders (`orders`) or the one-direction
+vine (`onedir`), whichever the table has; `--vine` picks one from a table with
+both, and `stations` takes `orders` unless it says otherwise.
 
 ## The paper's tables
 
