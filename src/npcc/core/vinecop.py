@@ -575,6 +575,60 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
       fit_level=fit_level,
     )
 
+  def select(
+    self,
+    u: np.ndarray | torch.Tensor,
+    /,
+    controls: ControlsLike | None = None,
+    *,
+    var_types: list[str] | None = None,
+    x: torch.Tensor | None = None,
+    fit_edge: FitEdge | None = None,
+    fit_level: FitLevel | None = None,
+  ) -> Self:
+    """Refuse: this vine is fitted along a structure chosen elsewhere.
+
+    Upstream's selection fits a pair on every candidate edge of every tree
+    and keeps the best, so here it would fit a Rosenblatt pair, two backend
+    regressions, on each; that is not supported and not tested. Its pairs
+    can be flipped, so the base would otherwise run it.
+
+    Parameters
+    ----------
+    u : array, shape (n, d), dtype float
+        Pseudo-observations.
+    controls : ControlsLike, or None, optional
+        Fit configuration.
+    var_types : list of str, or None, optional
+        One ``"c"`` per variable.
+    x : torch.Tensor, shape (n, p), or None, optional
+        External covariates.
+    fit_edge, fit_level : callable, or None, optional
+        As in :meth:`fit`.
+
+    Returns
+    -------
+    RosenblattVinecop
+        Never; this raises.
+
+    Raises
+    ------
+    NotImplementedError
+        Always. Choose the structure on the pseudo-observations with
+        :func:`select_structure`, or a parametric pyvinecopulib vine, and
+        pass it to :meth:`fit` or :meth:`from_data`.
+    """
+    del u, controls, var_types, x, fit_edge, fit_level
+    raise NotImplementedError(
+      f"{type(self).__name__}.select must not be called: selection would "
+      "fit a Rosenblatt pair on every candidate edge, which is unsupported "
+      "and untested. Select the structure elsewhere, on the "
+      "pseudo-observations, with select_structure(u) or a parametric "
+      "pyvinecopulib vine, then pass it to from_data(u, controls, "
+      "structure=...) or to RosenblattVinecop(None, structure).fit(u, "
+      "controls)."
+    )
+
   def fitted_logpdf(self) -> torch.Tensor:
     """The copula log-density at each fitted row, out of fold.
 
