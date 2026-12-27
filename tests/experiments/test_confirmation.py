@@ -563,11 +563,17 @@ def test_drawing_every_day_keeps_each_scored_days_draws(
   days = every.draw_scores["issue"].drop_duplicates().to_numpy()
   at = np.searchsorted(days, strided.draw_scores["issue"].unique())
   assert 0 < len(at) < len(days)
+  # The same numbers through batches of another size: equal to rounding.
   for arm in ("chain", "vine-orders", "constant-vine", "independence"):
-    np.testing.assert_array_equal(
-      every.copula_draws[arm][at], strided.copula_draws[arm]
+    np.testing.assert_allclose(
+      every.copula_draws[arm][at],
+      strided.copula_draws[arm],
+      rtol=1e-12,
+      atol=1e-14,
     )
-    np.testing.assert_array_equal(every.draws[arm][at], strided.draws[arm])
+    np.testing.assert_allclose(
+      every.draws[arm][at], strided.draws[arm], rtol=1e-12, atol=1e-12
+    )
 
 
 def test_a_second_block_length_keeps_the_estimates_and_first_intervals(
