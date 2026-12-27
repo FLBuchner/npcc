@@ -29,5 +29,3 @@ tabpfn-quantiles,tabpfn-quantiles,5,vine-folds10-onedir,copula_kl,all,9,0.011454
 tabpfn-quantiles,tabpfn-quantiles,5,vine-folds10-onedir,kl,all,9,0.015758809100461093,0.0018263969566164682,,"mixture,nsvine,vine",,folds10
 tabpfn-quantiles,tabpfn-quantiles,10,vine-folds10-onedir,copula_kl,all,0,,,,,"mixture,nsvine,vine",folds10
 tabpfn-quantiles,tabpfn-quantiles,10,vine-folds10-onedir,kl,all,0,,,,,"mixture,nsvine,vine",folds10
-tabpfn-quantiles,tabpfn-quantiles,20,vine-folds20-onedir,copula_kl,all,0,,,,,"mixture,nsvine,vine",folds20
-tabpfn-quantiles,tabpfn-quantiles,20,vine-folds20-onedir,kl,all,0,,,,,"mixture,nsvine,vine",folds20

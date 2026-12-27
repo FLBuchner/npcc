@@ -35,12 +35,6 @@ mixture,10,2000,tabicl,tabicl,vine-folds10-onedir,copula_kl,5,,,10,False,folds10
 mixture,10,2000,tabicl,tabicl,vine-folds10-onedir,kl,5,,,10,False,folds10
 mixture,10,2000,tabpfn-quantiles,tabpfn-quantiles,vine-folds10-onedir,copula_kl,7,,,10,False,folds10
 mixture,10,2000,tabpfn-quantiles,tabpfn-quantiles,vine-folds10-onedir,kl,7,,,10,False,folds10
-mixture,20,500,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,copula_kl,0,,,6,False,folds20
-mixture,20,500,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,kl,0,,,6,False,folds20
-mixture,20,1000,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,copula_kl,0,,,6,False,folds20
-mixture,20,1000,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,kl,0,,,6,False,folds20
-mixture,20,2000,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,copula_kl,0,,,1,False,folds20
-mixture,20,2000,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,kl,0,,,1,False,folds20
 nsvine,5,500,nori,nori,vine-folds10-onedir,copula_kl,10,0.011222850404593851,0.005279098607390414,10,True,folds10
 nsvine,5,500,nori,nori,vine-folds10-onedir,kl,10,0.012218325219402554,0.007124942924578873,10,True,folds10
 nsvine,5,500,tabicl,tabicl,vine-folds10-onedir,copula_kl,10,0.010946793961638812,0.005998704809064538,10,True,folds10
@@ -77,12 +71,6 @@ nsvine,10,2000,tabicl,tabicl,vine-folds10-onedir,copula_kl,4,,,10,False,folds10
 nsvine,10,2000,tabicl,tabicl,vine-folds10-onedir,kl,4,,,10,False,folds10
 nsvine,10,2000,tabpfn-quantiles,tabpfn-quantiles,vine-folds10-onedir,copula_kl,6,,,10,False,folds10
 nsvine,10,2000,tabpfn-quantiles,tabpfn-quantiles,vine-folds10-onedir,kl,6,,,10,False,folds10
-nsvine,20,500,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,copula_kl,0,,,5,False,folds20
-nsvine,20,500,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,kl,0,,,5,False,folds20
-nsvine,20,1000,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,copula_kl,0,,,4,False,folds20
-nsvine,20,1000,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,kl,0,,,4,False,folds20
-nsvine,20,2000,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,copula_kl,0,,,2,False,folds20
-nsvine,20,2000,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,kl,0,,,2,False,folds20
 vine,5,500,nori,nori,vine-folds10-onedir,copula_kl,6,,,10,False,folds10
 vine,5,500,nori,nori,vine-folds10-onedir,kl,6,,,10,False,folds10
 vine,5,500,tabicl,tabicl,vine-folds10-onedir,copula_kl,6,,,10,False,folds10
@@ -119,9 +107,3 @@ vine,10,2000,tabicl,tabicl,vine-folds10-onedir,copula_kl,5,,,10,False,folds10
 vine,10,2000,tabicl,tabicl,vine-folds10-onedir,kl,5,,,10,False,folds10
 vine,10,2000,tabpfn-quantiles,tabpfn-quantiles,vine-folds10-onedir,copula_kl,7,,,10,False,folds10
 vine,10,2000,tabpfn-quantiles,tabpfn-quantiles,vine-folds10-onedir,kl,7,,,10,False,folds10
-vine,20,500,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,copula_kl,0,,,6,False,folds20
-vine,20,500,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,kl,0,,,6,False,folds20
-vine,20,1000,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,copula_kl,0,,,5,False,folds20
-vine,20,1000,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,kl,0,,,5,False,folds20
-vine,20,2000,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,copula_kl,0,,,2,False,folds20
-vine,20,2000,tabpfn-quantiles,tabpfn-quantiles,vine-folds20-onedir,kl,0,,,2,False,folds20

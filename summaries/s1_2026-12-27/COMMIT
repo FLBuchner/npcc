@@ -10,6 +10,7 @@ THE d = 20 ROWS ARE PARTIAL: the d = 20 runs are unfinished, and those rows are
 not to be read. 53 d = 20 cells are refused for lacking the adopted vine-folds20
 (adoption_refused.csv). The final summary replaces this folder once d = 20, its
 constant copulas and S2's one-direction pass are in.
+d = 20 rows are left out of the result tables until every d = 20 cell of the design is complete; the progress tables keep them.
 The vine-folds10-refit arm, at 1 unit in the rebuilt cells, is a rebuild check,
 not a result.
 

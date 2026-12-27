@@ -17,9 +17,6 @@ mixture,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.05739766425897054
 mixture,10,2000.0,nori,nori,kl,10.0,0.0016013681182435457,0.005211095738385554,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,10,2000.0,tabicl,tabicl,kl,10.0,-0.06925212009715129,0.012459163068245252,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.029011695738277287,0.008378273856309843,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
-mixture,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,-0.7350019536174619,0.03879824481469569,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-mixture,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,-0.31924807594831023,0.04259021485791651,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-mixture,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,1.0,-0.24333533001233,,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds20
 nsvine,5,500.0,nori,nori,kl,10.0,0.009565573887286261,0.006025314491720133,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,5,500.0,tabicl,tabicl,kl,10.0,0.01722379033714428,0.0068064873551187685,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,0.0023443311890877757,0.005055380114601203,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
@@ -38,9 +35,6 @@ nsvine,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.03204943062019609,
 nsvine,10,2000.0,nori,nori,kl,10.0,0.030722778391057793,0.009012008204816645,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,10,2000.0,tabicl,tabicl,kl,10.0,0.021888701262974986,0.006903057185013774,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.004268099615003196,0.010226704852485545,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
-nsvine,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,5.0,-0.7157882229812621,0.05374842783953841,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-nsvine,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,4.0,-0.2580294919382738,0.04005235478082202,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-nsvine,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,2.0,-0.033444666929831834,0.043071035614111956,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds20
 vine,5,500.0,nori,nori,kl,10.0,0.01576267349579465,0.005987270006265302,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 vine,5,500.0,tabicl,tabicl,kl,10.0,0.020780097979086597,0.00597772463474564,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 vine,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.004266170131106803,0.006197882097572426,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
@@ -59,9 +53,6 @@ vine,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.059272919577042185,0
 vine,10,2000.0,nori,nori,kl,10.0,0.02078393476796675,0.007492736886896944,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 vine,10,2000.0,tabicl,tabicl,kl,10.0,0.024082531588284883,0.007969866621332955,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 vine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.00970558556532004,0.008555578293643232,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds10
-vine,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,-0.7599702416991025,0.08514098543128999,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-vine,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,5.0,-0.30225018032364065,0.029910375920147062,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-vine,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,2.0,-0.11014741469063638,0.0021162040458321263,table_s1b,,,,,,,,,,,,,,,,,,,,,,,,,,folds20
 mixture,5,500.0,nori,nori,kl,9.0,0.0010609536404908705,0.0024300818196212283,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,5,500.0,tabicl,tabicl,kl,7.0,,,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,9.0,-0.02294454801001064,0.006630012591135429,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
@@ -80,9 +71,6 @@ mixture,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,,,table_s1b_mass_corr
 mixture,10,2000.0,nori,nori,kl,3.0,,,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,10,2000.0,tabicl,tabicl,kl,5.0,,,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,7.0,,,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
-mixture,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_corrected,6.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-mixture,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_corrected,6.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-mixture,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_corrected,1.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
 nsvine,5,500.0,nori,nori,kl,10.0,-0.0002860077813211737,0.006920503516882827,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,5,500.0,tabicl,tabicl,kl,10.0,0.005859937336709836,0.006928020538116585,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.0027700841456568593,0.0055606663233591066,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
@@ -101,9 +89,6 @@ nsvine,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,4.0,,,table_s1b_mass_corre
 nsvine,10,2000.0,nori,nori,kl,2.0,,,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,10,2000.0,tabicl,tabicl,kl,4.0,,,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,,,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
-nsvine,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_corrected,5.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-nsvine,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_corrected,4.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-nsvine,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_corrected,2.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
 vine,5,500.0,nori,nori,kl,6.0,,,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 vine,5,500.0,tabicl,tabicl,kl,6.0,,,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 vine,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,7.0,,,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
@@ -122,9 +107,6 @@ vine,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,4.0,,,table_s1b_mass_correct
 vine,10,2000.0,nori,nori,kl,3.0,,,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 vine,10,2000.0,tabicl,tabicl,kl,5.0,,,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 vine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,7.0,,,table_s1b_mass_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
-vine,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_corrected,6.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-vine,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_corrected,5.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-vine,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_corrected,2.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
 mixture,5,500.0,nori,nori,kl,9.0,-0.000787895553291044,0.002576674958964862,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,5,500.0,tabicl,tabicl,kl,7.0,,,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,9.0,-0.02520618389582928,0.007208644670687652,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
@@ -143,9 +125,6 @@ mixture,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,,,table_s1b_mass_cv_c
 mixture,10,2000.0,nori,nori,kl,3.0,,,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,10,2000.0,tabicl,tabicl,kl,5.0,,,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,7.0,,,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
-mixture,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_cv_corrected,6.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-mixture,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_cv_corrected,6.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-mixture,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_cv_corrected,1.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
 nsvine,5,500.0,nori,nori,kl,10.0,-0.003975853862144579,0.007969816771890587,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,5,500.0,tabicl,tabicl,kl,10.0,0.005042786406237221,0.007431872992777145,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.004356116576988592,0.0062508364327771735,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
@@ -164,9 +143,6 @@ nsvine,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,4.0,,,table_s1b_mass_cv_co
 nsvine,10,2000.0,nori,nori,kl,2.0,,,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,10,2000.0,tabicl,tabicl,kl,4.0,,,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,,,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
-nsvine,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_cv_corrected,5.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-nsvine,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_cv_corrected,4.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-nsvine,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_cv_corrected,2.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
 vine,5,500.0,nori,nori,kl,6.0,,,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 vine,5,500.0,tabicl,tabicl,kl,6.0,,,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 vine,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,7.0,,,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
@@ -185,9 +161,6 @@ vine,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,4.0,,,table_s1b_mass_cv_corr
 vine,10,2000.0,nori,nori,kl,3.0,,,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 vine,10,2000.0,tabicl,tabicl,kl,5.0,,,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
 vine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,7.0,,,table_s1b_mass_cv_corrected,10.0,,,,,,,,,,,,,,,,,,,,,,,,,folds10
-vine,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_cv_corrected,6.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-vine,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_cv_corrected,5.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
-vine,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1b_mass_cv_corrected,2.0,,,,,,,,,,,,,,,,,,,,,,,,,folds20
 mixture,5,500.0,nori,nori,kl,10.0,-0.0176313574251934,0.005695032736529787,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,5,500.0,tabicl,tabicl,kl,10.0,-0.03114898241005005,0.006417451181557312,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.03879288601798105,0.009637483325702436,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
@@ -206,9 +179,6 @@ mixture,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.10874898860017619
 mixture,10,2000.0,nori,nori,kl,10.0,-0.060764473161741495,0.008609002215510227,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,10,2000.0,tabicl,tabicl,kl,10.0,-0.12178685307230812,0.013666083773553802,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
 mixture,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.07687697602448662,0.011499694964920787,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
-mixture,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,,,table_s1b_onedir,,vine-folds20-onedir,"0-3,5-6",False,0.0,,,,,,,,,,,,,,,,,,,,,folds20
-mixture,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,,,table_s1b_onedir,,vine-folds20-onedir,"0-3,5-6",False,0.0,,,,,,,,,,,,,,,,,,,,,folds20
-mixture,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,1.0,,,table_s1b_onedir,,vine-folds20-onedir,1,False,0.0,,,,,,,,,,,,,,,,,,,,,folds20
 nsvine,5,500.0,nori,nori,kl,10.0,-0.014369619618767931,0.005747163914867282,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,5,500.0,tabicl,tabicl,kl,10.0,0.0011122434547282123,0.00768270121933592,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.014050657870697019,0.005879776807907347,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
@@ -227,9 +197,6 @@ nsvine,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.06939276088131684,
 nsvine,10,2000.0,nori,nori,kl,10.0,-0.03650149191405876,0.008954321085139482,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,10,2000.0,tabicl,tabicl,kl,10.0,-0.01964523388844252,0.0070547429175176245,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
 nsvine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.03966972392008729,0.009905143007070584,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
-nsvine,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,5.0,,,table_s1b_onedir,,vine-folds20-onedir,"0-3,5",False,0.0,,,,,,,,,,,,,,,,,,,,,folds20
-nsvine,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,4.0,,,table_s1b_onedir,,vine-folds20-onedir,"0-2,5",False,0.0,,,,,,,,,,,,,,,,,,,,,folds20
-nsvine,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,2.0,,,table_s1b_onedir,,vine-folds20-onedir,0-1,False,0.0,,,,,,,,,,,,,,,,,,,,,folds20
 vine,5,500.0,nori,nori,kl,10.0,-0.015134314434444351,0.006354628082016497,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
 vine,5,500.0,tabicl,tabicl,kl,10.0,-0.004291177850582734,0.007747238490918287,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
 vine,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.02474291357420778,0.007177560884387371,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
@@ -248,9 +215,6 @@ vine,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.11100321969577003,0.
 vine,10,2000.0,nori,nori,kl,10.0,-0.05058565690431034,0.006815349897713745,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
 vine,10,2000.0,tabicl,tabicl,kl,10.0,-0.03368344268835292,0.008736088492745575,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
 vine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,-0.05651550679524353,0.008471967469252993,table_s1b_onedir,,vine-folds10-onedir,0-9,True,0.0,,,,,,,,,,,,,,,,,,,,,folds10
-vine,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,,,table_s1b_onedir,,vine-folds20-onedir,"0-3,5-6",False,0.0,,,,,,,,,,,,,,,,,,,,,folds20
-vine,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,5.0,,,table_s1b_onedir,,vine-folds20-onedir,"0-3,5",False,0.0,,,,,,,,,,,,,,,,,,,,,folds20
-vine,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,2.0,,,table_s1b_onedir,,vine-folds20-onedir,0-1,False,0.0,,,,,,,,,,,,,,,,,,,,,folds20
 mixture,5,500.0,nori,nori,kl,9.0,0.017096797728725282,0.006039235689030669,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,cv,1.0,,,,,,,,,,,,,,,,,,,folds10
 mixture,5,500.0,nori,nori,kl,10.0,0.02176537270762858,0.0037339448972069753,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,raw,1.0,,,,,,,,,,,,,,,,,,,folds10
 mixture,5,500.0,tabicl,tabicl,kl,7.0,,,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,cv,0.0,,,,,,,,,,,,,,,,,,,folds10
@@ -287,9 +251,6 @@ mixture,10,2000.0,tabicl,tabicl,kl,5.0,,,table_s1b_onedir_vine,10.0,vine-folds10
 mixture,10,2000.0,tabicl,tabicl,kl,10.0,0.05253473297515683,0.005307001688673432,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds10
 mixture,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,7.0,,,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,cv,1.0,,,,,,,,,,,,,,,,,,,folds10
 mixture,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,0.04786528028620933,0.004080972541247307,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,raw,1.0,,,,,,,,,,,,,,,,,,,folds10
-mixture,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,0.08471799457690683,0.028839749389620518,table_s1b_onedir_vine,6.0,vine-folds20-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds20
-mixture,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,0.12057343566086871,0.011913724355201745,table_s1b_onedir_vine,6.0,vine-folds20-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds20
-mixture,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,1.0,0.11658365964429329,,table_s1b_onedir_vine,1.0,vine-folds20-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds20
 nsvine,5,500.0,nori,nori,kl,10.0,0.010393765756623352,0.006826421897270001,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,cv,0.0,,,,,,,,,,,,,,,,,,,folds10
 nsvine,5,500.0,nori,nori,kl,10.0,0.023935193506054192,0.005380158804137687,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds10
 nsvine,5,500.0,tabicl,tabicl,kl,10.0,0.003930526439312587,0.005278827314235214,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,cv,1.0,,,,,,,,,,,,,,,,,,,folds10
@@ -324,9 +285,6 @@ nsvine,10,2000.0,tabicl,tabicl,kl,4.0,,,table_s1b_onedir_vine,10.0,vine-folds10-
 nsvine,10,2000.0,tabicl,tabicl,kl,10.0,0.041537686417534865,0.0013618534498655278,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,raw,1.0,,,,,,,,,,,,,,,,,,,folds10
 nsvine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,,,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,cv,0.0,,,,,,,,,,,,,,,,,,,folds10
 nsvine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,0.03540162430508409,0.001676044100814319,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds10
-nsvine,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,5.0,0.12202755303715049,0.02590965368901825,table_s1b_onedir_vine,5.0,vine-folds20-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds20
-nsvine,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,4.0,0.12448447407651281,0.010002736975239214,table_s1b_onedir_vine,4.0,vine-folds20-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds20
-nsvine,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,2.0,0.12592015921891764,0.032979540072670455,table_s1b_onedir_vine,2.0,vine-folds20-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds20
 vine,5,500.0,nori,nori,kl,6.0,,,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,cv,0.0,,,,,,,,,,,,,,,,,,,folds10
 vine,5,500.0,nori,nori,kl,10.0,0.030896987930239,0.003485335061865549,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds10
 vine,5,500.0,tabicl,tabicl,kl,6.0,,,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,cv,0.0,,,,,,,,,,,,,,,,,,,folds10
@@ -361,9 +319,6 @@ vine,10,2000.0,tabicl,tabicl,kl,5.0,,,table_s1b_onedir_vine,10.0,vine-folds10-on
 vine,10,2000.0,tabicl,tabicl,kl,10.0,0.05776136498499573,0.0041579891770222675,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,raw,1.0,,,,,,,,,,,,,,,,,,,folds10
 vine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,7.0,,,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,cv,0.0,,,,,,,,,,,,,,,,,,,folds10
 vine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,0.04680992122992349,0.0036083229634132604,table_s1b_onedir_vine,10.0,vine-folds10-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds10
-vine,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,0.11100542198415815,0.02968107443943164,table_s1b_onedir_vine,6.0,vine-folds20-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds20
-vine,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,5.0,0.11742851570995247,0.009886351782984621,table_s1b_onedir_vine,5.0,vine-folds20-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds20
-vine,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,2.0,0.11619705111669143,0.026187281911767887,table_s1b_onedir_vine,2.0,vine-folds20-onedir,,,0.0,raw,0.0,,,,,,,,,,,,,,,,,,,folds20
 mixture,5,500.0,nori,nori,kl,9.0,0.017096797728725282,0.006039235689030669,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,True,,,,,,,,,,,,,,,,,,folds10
 mixture,5,500.0,tabicl,tabicl,kl,7.0,,,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds10
 mixture,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,9.0,0.016053905066988533,0.00571838227922368,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,True,,,,,,,,,,,,,,,,,,folds10
@@ -382,9 +337,6 @@ mixture,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,,,table_s1_onedir_cv,
 mixture,10,2000.0,nori,nori,kl,3.0,,,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds10
 mixture,10,2000.0,tabicl,tabicl,kl,5.0,,,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds10
 mixture,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,7.0,,,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds10
-mixture,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1_onedir_cv,6.0,vine-folds20-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds20
-mixture,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1_onedir_cv,6.0,vine-folds20-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds20
-mixture,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1_onedir_cv,1.0,vine-folds20-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds20
 nsvine,5,500.0,nori,nori,kl,10.0,0.010393765756623352,0.006826421897270001,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,True,,,,,,,,,,,,,,,,,,folds10
 nsvine,5,500.0,tabicl,tabicl,kl,10.0,0.003930526439312587,0.005278827314235214,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,True,,,,,,,,,,,,,,,,,,folds10
 nsvine,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,10.0,0.009694541293708428,0.0027222436791248133,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,True,,,,,,,,,,,,,,,,,,folds10
@@ -403,9 +355,6 @@ nsvine,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,4.0,,,table_s1_onedir_cv,1
 nsvine,10,2000.0,nori,nori,kl,2.0,,,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds10
 nsvine,10,2000.0,tabicl,tabicl,kl,4.0,,,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds10
 nsvine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,6.0,,,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds10
-nsvine,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1_onedir_cv,5.0,vine-folds20-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds20
-nsvine,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1_onedir_cv,4.0,vine-folds20-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds20
-nsvine,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1_onedir_cv,2.0,vine-folds20-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds20
 vine,5,500.0,nori,nori,kl,6.0,,,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds10
 vine,5,500.0,tabicl,tabicl,kl,6.0,,,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds10
 vine,5,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,7.0,,,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds10
@@ -424,9 +373,6 @@ vine,10,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,4.0,,,table_s1_onedir_cv,10.
 vine,10,2000.0,nori,nori,kl,3.0,,,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds10
 vine,10,2000.0,tabicl,tabicl,kl,5.0,,,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds10
 vine,10,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,7.0,,,table_s1_onedir_cv,10.0,vine-folds10-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds10
-vine,20,500.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1_onedir_cv,6.0,vine-folds20-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds20
-vine,20,1000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1_onedir_cv,5.0,vine-folds20-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds20
-vine,20,2000.0,tabpfn-quantiles,tabpfn-quantiles,kl,0.0,,,table_s1_onedir_cv,2.0,vine-folds20-onedir,,,,,,False,,,,,,,,,,,,,,,,,,folds20
 mixture,5,,nori,nori,kl,,0.014648804476844432,0.004284571268361071,table_s1_onedir_cv_pooled,,vine-folds10-onedir,9,,,,,,"500,1000,2000",,,,,,,,,,,,,,,,,folds10
 nsvine,5,,nori,nori,kl,,0.011873051398571624,0.0047537302459624165,table_s1_onedir_cv_pooled,,vine-folds10-onedir,10,,,,,,"500,1000,2000",,,,,,,,,,,,,,,,,folds10
 vine,5,,nori,nori,kl,,0.013845788142584975,0.002709385493199526,table_s1_onedir_cv_pooled,,vine-folds10-onedir,10,,,,,,"1000,2000",,,,,,,,,,,,,,,,,folds10
@@ -442,7 +388,6 @@ all,5,,tabicl,tabicl,kl,,0.010485242866586137,0.0019275729890129805,table_s1_one
 all,10,,tabicl,tabicl,kl,,,,table_s1_onedir_cv_pooled,,vine-folds10-onedir,0,,,,,,,,"mixture,nsvine,vine",,,,,,,,,,,,,,,folds10
 all,5,,tabpfn-quantiles,tabpfn-quantiles,kl,,0.013341555847876033,0.0016162999431118149,table_s1_onedir_cv_pooled,,vine-folds10-onedir,9,,,,,,,"mixture,nsvine,vine",,,,,,,,,,,,,,,,folds10
 all,10,,tabpfn-quantiles,tabpfn-quantiles,kl,,,,table_s1_onedir_cv_pooled,,vine-folds10-onedir,0,,,,,,,,"mixture,nsvine,vine",,,,,,,,,,,,,,,folds10
-all,20,,tabpfn-quantiles,tabpfn-quantiles,kl,,,,table_s1_onedir_cv_pooled,,vine-folds20-onedir,0,,,,,,,,"mixture,nsvine,vine",,,,,,,,,,,,,,,folds20
 mixture,5,,nori,,kl,10.0,0.061907658038077476,0.005029452661944839,table_s1c,,chain,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 mixture,5,,nori,,kl,10.0,0.31278830816588943,0.05043481075373504,table_s1c,,constant-gaussian,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 mixture,5,,nori,,kl,10.0,0.33323021195512953,0.03428769831115673,table_s1c,,constant-tll-vine,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
@@ -491,10 +436,6 @@ mixture,10,,tabpfn-quantiles,,kl,10.0,2.1731184329777724,0.2215005897556792,tabl
 mixture,10,,tabpfn-quantiles,,kl,10.0,-0.04931252581838262,0.003642087866228571,table_s1c,,vine,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 mixture,10,,tabpfn-quantiles,,kl,10.0,0.0,0.0,table_s1c,,vine-folds10-onedir,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 mixture,10,,tabpfn-quantiles,,kl,1.0,-0.058863082025244796,,table_s1c,,vine-folds10-refit,,,,,,,,,,3.0,,,,,,,,,,,,,,folds10
-mixture,20,,tabpfn-quantiles,,kl,6.0,-0.6078749887982368,0.02405305129742739,table_s1c,,chain,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
-mixture,20,,tabpfn-quantiles,,kl,6.0,4.908147615347439,0.43682530049980445,table_s1c,,independence,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
-mixture,20,,tabpfn-quantiles,,kl,6.0,-0.10570448291342278,0.01665506816620899,table_s1c,,vine,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
-mixture,20,,tabpfn-quantiles,,kl,6.0,0.0,0.0,table_s1c,,vine-folds20-onedir,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
 nsvine,5,,nori,,kl,10.0,0.07162583987298246,0.006310492109519721,table_s1c,,chain,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 nsvine,5,,nori,,kl,10.0,0.4823110540248933,0.04300089493655062,table_s1c,,constant-gaussian,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 nsvine,5,,nori,,kl,10.0,0.4605204906293438,0.03692852449983236,table_s1c,,constant-tll-vine,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
@@ -541,10 +482,6 @@ nsvine,10,,tabpfn-quantiles,,kl,10.0,2.9551482025939,0.07819679760500592,table_s
 nsvine,10,,tabpfn-quantiles,,kl,10.0,2.953828026459394,0.08150687757526887,table_s1c,,recal,,,,,,,,,,10.0,,,,,,,,,,,,,,folds10
 nsvine,10,,tabpfn-quantiles,,kl,10.0,-0.04097810444992339,0.0019208728596481171,table_s1c,,vine,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 nsvine,10,,tabpfn-quantiles,,kl,10.0,0.0,0.0,table_s1c,,vine-folds10-onedir,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
-nsvine,20,,tabpfn-quantiles,,kl,5.0,-0.592227730155684,0.08227190114211194,table_s1c,,chain,,,,,,,,,,11.0,,,,,,,,,,,,,,folds20
-nsvine,20,,tabpfn-quantiles,,kl,5.0,5.6517721390514195,0.2634428912826636,table_s1c,,independence,,,,,,,,,,11.0,,,,,,,,,,,,,,folds20
-nsvine,20,,tabpfn-quantiles,,kl,5.0,-0.12420428041975337,0.017021457023745048,table_s1c,,vine,,,,,,,,,,11.0,,,,,,,,,,,,,,folds20
-nsvine,20,,tabpfn-quantiles,,kl,5.0,0.0,0.0,table_s1c,,vine-folds20-onedir,,,,,,,,,,11.0,,,,,,,,,,,,,,folds20
 vine,5,,nori,,kl,10.0,0.05277751123258467,0.006834773884584374,table_s1c,,chain,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 vine,5,,nori,,kl,10.0,0.447170142708967,0.05411128698995139,table_s1c,,constant-gaussian,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 vine,5,,nori,,kl,10.0,0.4508391941239885,0.041110254312178095,table_s1c,,constant-tll-vine,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
@@ -590,10 +527,6 @@ vine,10,,tabpfn-quantiles,,kl,10.0,2.917786843985713,0.10561788163640208,table_s
 vine,10,,tabpfn-quantiles,,kl,10.0,2.910632624935653,0.10623807254345041,table_s1c,,recal,,,,,,,,,,10.0,,,,,,,,,,,,,,folds10
 vine,10,,tabpfn-quantiles,,kl,10.0,-0.05130459431439771,0.003173140729322984,table_s1c,,vine,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 vine,10,,tabpfn-quantiles,,kl,10.0,0.0,0.0,table_s1c,,vine-folds10-onedir,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
-vine,20,,tabpfn-quantiles,,kl,6.0,-0.6359033894135149,0.07826995915537267,table_s1c,,chain,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
-vine,20,,tabpfn-quantiles,,kl,6.0,5.642243573923786,0.16467162479761865,table_s1c,,independence,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
-vine,20,,tabpfn-quantiles,,kl,6.0,-0.10128042802718529,0.025327756911017633,table_s1c,,vine,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
-vine,20,,tabpfn-quantiles,,kl,6.0,0.0,0.0,table_s1c,,vine-folds20-onedir,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
 all,5,,nori,,kl,10.0,0.062103669714548206,0.003744281567068964,table_s1c,,chain,,,,,,,,,,90.0,,,,,,,,,,,,,,folds10
 all,5,,nori,,kl,10.0,0.41408983496658325,0.023787059832765342,table_s1c,,constant-gaussian,,,,,,,,,,90.0,,,,,,,,,,,,,,folds10
 all,5,,nori,,kl,10.0,0.4148632989028206,0.02037135467249363,table_s1c,,constant-tll-vine,,,,,,,,,,90.0,,,,,,,,,,,,,,folds10
@@ -644,10 +577,6 @@ all,10,,tabpfn-quantiles,,kl,10.0,2.6791930281242733,0.09158263608736061,table_s
 all,10,,tabpfn-quantiles,,kl,10.0,-0.04719840819423457,0.002079922131672099,table_s1c,,vine,,,,,,,,,,90.0,,,,,,,,,,,,,,folds10
 all,10,,tabpfn-quantiles,,kl,10.0,0.0,0.0,table_s1c,,vine-folds10-onedir,,,,,,,,,,90.0,,,,,,,,,,,,,,folds10
 all,10,,tabpfn-quantiles,,kl,1.0,-0.058863082025244796,,table_s1c,,vine-folds10-refit,,,,,,,,,,3.0,,,,,,,,,,,,,,folds10
-all,20,,tabpfn-quantiles,,kl,6.0,-0.6019444179364825,0.026283724659960674,table_s1c,,chain,,,,,,,,,,37.0,,,,,,,,,,,,,,folds20
-all,20,,tabpfn-quantiles,,kl,6.0,5.408206950499733,0.11695680710445068,table_s1c,,independence,,,,,,,,,,37.0,,,,,,,,,,,,,,folds20
-all,20,,tabpfn-quantiles,,kl,6.0,-0.10837239153766202,0.00851778819579902,table_s1c,,vine,,,,,,,,,,37.0,,,,,,,,,,,,,,folds20
-all,20,,tabpfn-quantiles,,kl,6.0,0.0,0.0,table_s1c,,vine-folds20-onedir,,,,,,,,,,37.0,,,,,,,,,,,,,,folds20
 mixture,5,,nori,,kl,10.0,0.66353876079577,0.09985736246988644,table_s1c_gain,,chain,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 mixture,5,,nori,,kl,10.0,0.41265811066795804,0.059880770505316934,table_s1c_gain,,constant-gaussian,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 mixture,5,,nori,,kl,10.0,0.39221620687871794,0.07647073525089172,table_s1c_gain,,constant-tll-vine,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
@@ -690,9 +619,6 @@ mixture,10,,tabpfn-quantiles,,kl,10.0,0.02870528392535816,0.0011274268923835817,
 mixture,10,,tabpfn-quantiles,,kl,10.0,2.2203982089412824,0.22383106950679582,table_s1c_gain,,vine,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 mixture,10,,tabpfn-quantiles,,kl,10.0,2.1710856831228997,0.22087362737443578,table_s1c_gain,,vine-folds10-onedir,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 mixture,10,,tabpfn-quantiles,,kl,1.0,2.770916113722741,,table_s1c_gain,,vine-folds10-refit,,,,,,,,,,3.0,,,,,,,,,,,,,,folds10
-mixture,20,,tabpfn-quantiles,,kl,6.0,5.516022604145676,0.44946725322158476,table_s1c_gain,,chain,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
-mixture,20,,tabpfn-quantiles,,kl,6.0,5.013852098260862,0.44620392512126567,table_s1c_gain,,vine,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
-mixture,20,,tabpfn-quantiles,,kl,6.0,4.908147615347439,0.43682530049980445,table_s1c_gain,,vine-folds20-onedir,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
 nsvine,5,,nori,,kl,10.0,1.1526281008999542,0.07402985582873556,table_s1c_gain,,chain,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 nsvine,5,,nori,,kl,10.0,0.7419428867480433,0.054772655763375235,table_s1c_gain,,constant-gaussian,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 nsvine,5,,nori,,kl,10.0,0.7637334501435928,0.061870783686414,table_s1c_gain,,constant-tll-vine,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
@@ -733,9 +659,6 @@ nsvine,10,,tabpfn-quantiles,,kl,10.0,2.3761103768072216,0.04690812421026351,tabl
 nsvine,10,,tabpfn-quantiles,,kl,10.0,0.027628989913465452,0.0014607437640314224,table_s1c_gain,,recal,,,,,,,,,,10.0,,,,,,,,,,,,,,folds10
 nsvine,10,,tabpfn-quantiles,,kl,10.0,2.996126307043824,0.07931249526084161,table_s1c_gain,,vine,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 nsvine,10,,tabpfn-quantiles,,kl,10.0,2.9551482025939,0.07819679760500592,table_s1c_gain,,vine-folds10-onedir,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
-nsvine,20,,tabpfn-quantiles,,kl,5.0,6.243999869207103,0.2581574705074074,table_s1c_gain,,chain,,,,,,,,,,11.0,,,,,,,,,,,,,,folds20
-nsvine,20,,tabpfn-quantiles,,kl,5.0,5.7759764194711725,0.2738255142161527,table_s1c_gain,,vine,,,,,,,,,,11.0,,,,,,,,,,,,,,folds20
-nsvine,20,,tabpfn-quantiles,,kl,5.0,5.6517721390514195,0.2634428912826636,table_s1c_gain,,vine-folds20-onedir,,,,,,,,,,11.0,,,,,,,,,,,,,,folds20
 vine,5,,nori,,kl,10.0,1.0906313355353456,0.0713974165784507,table_s1c_gain,,chain,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 vine,5,,nori,,kl,10.0,0.6962387040589634,0.040549582319767075,table_s1c_gain,,constant-gaussian,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 vine,5,,nori,,kl,10.0,0.6925696526439419,0.05106897983169363,table_s1c_gain,,constant-tll-vine,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
@@ -775,9 +698,6 @@ vine,10,,tabpfn-quantiles,,kl,10.0,2.328261470912893,0.06144232982853487,table_s
 vine,10,,tabpfn-quantiles,,kl,10.0,0.026077155059921076,0.001176564530566946,table_s1c_gain,,recal,,,,,,,,,,10.0,,,,,,,,,,,,,,folds10
 vine,10,,tabpfn-quantiles,,kl,10.0,2.9690914383001106,0.10628155611277146,table_s1c_gain,,vine,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
 vine,10,,tabpfn-quantiles,,kl,10.0,2.917786843985713,0.10561788163640208,table_s1c_gain,,vine-folds10-onedir,,,,,,,,,,30.0,,,,,,,,,,,,,,folds10
-vine,20,,tabpfn-quantiles,,kl,6.0,6.278146963337302,0.1530417955786768,table_s1c_gain,,chain,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
-vine,20,,tabpfn-quantiles,,kl,6.0,5.743524001950973,0.17292814188400255,table_s1c_gain,,vine,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
-vine,20,,tabpfn-quantiles,,kl,6.0,5.642243573923786,0.16467162479761865,table_s1c_gain,,vine-folds20-onedir,,,,,,,,,,13.0,,,,,,,,,,,,,,folds20
 all,5,,nori,,kl,10.0,0.9689327324103566,0.04743407439218678,table_s1c_gain,,chain,,,,,,,,,,90.0,,,,,,,,,,,,,,folds10
 all,5,,nori,,kl,10.0,0.6169465671583215,0.03448882002486772,table_s1c_gain,,constant-gaussian,,,,,,,,,,90.0,,,,,,,,,,,,,,folds10
 all,5,,nori,,kl,10.0,0.6161731032220843,0.0409320712765747,table_s1c_gain,,constant-tll-vine,,,,,,,,,,90.0,,,,,,,,,,,,,,folds10
@@ -822,9 +742,6 @@ all,10,,tabpfn-quantiles,,kl,10.0,0.027470476299581565,0.0006893805188898286,tab
 all,10,,tabpfn-quantiles,,kl,10.0,2.728538651428406,0.09157440733298691,table_s1c_gain,,vine,,,,,,,,,,90.0,,,,,,,,,,,,,,folds10
 all,10,,tabpfn-quantiles,,kl,10.0,2.681340243234171,0.0903209587787473,table_s1c_gain,,vine-folds10-onedir,,,,,,,,,,90.0,,,,,,,,,,,,,,folds10
 all,10,,tabpfn-quantiles,,kl,1.0,2.770916113722741,,table_s1c_gain,,vine-folds10-refit,,,,,,,,,,3.0,,,,,,,,,,,,,,folds10
-all,20,,tabpfn-quantiles,,kl,6.0,6.010151368436216,0.1283167929905856,table_s1c_gain,,chain,,,,,,,,,,37.0,,,,,,,,,,,,,,folds20
-all,20,,tabpfn-quantiles,,kl,6.0,5.516579342037396,0.11769139580686123,table_s1c_gain,,vine,,,,,,,,,,37.0,,,,,,,,,,,,,,folds20
-all,20,,tabpfn-quantiles,,kl,6.0,5.408206950499733,0.11695680710445068,table_s1c_gain,,vine-folds20-onedir,,,,,,,,,,37.0,,,,,,,,,,,,,,folds20
 mixture,5,500.0,nori,,kl,10.0,0.2087021185144428,0.04279870522600243,table_s1d,10.0,constant-gaussian,,,,,,,,,,,chain,chain,True,,,,,,,,,,,folds10
 mixture,5,500.0,nori,,kl,10.0,0.29447753103742497,0.03157251581009026,table_s1d,10.0,constant-tll-vine,,,,,,,,,,,chain,chain,True,,,,,,,,,,,folds10
 mixture,5,500.0,nori,,kl,10.0,0.12309660476910571,0.031373004770963414,table_s1d,10.0,constant-vine,,,,,,,,,,,chain,chain,True,,,,,,,,,,,folds10

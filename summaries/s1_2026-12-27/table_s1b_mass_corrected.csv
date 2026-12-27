@@ -35,12 +35,6 @@ mixture,10,2000,tabicl,tabicl,copula_kl,5,,,10,folds10
 mixture,10,2000,tabicl,tabicl,kl,5,,,10,folds10
 mixture,10,2000,tabpfn-quantiles,tabpfn-quantiles,copula_kl,7,,,10,folds10
 mixture,10,2000,tabpfn-quantiles,tabpfn-quantiles,kl,7,,,10,folds10
-mixture,20,500,tabpfn-quantiles,tabpfn-quantiles,copula_kl,0,,,6,folds20
-mixture,20,500,tabpfn-quantiles,tabpfn-quantiles,kl,0,,,6,folds20
-mixture,20,1000,tabpfn-quantiles,tabpfn-quantiles,copula_kl,0,,,6,folds20
-mixture,20,1000,tabpfn-quantiles,tabpfn-quantiles,kl,0,,,6,folds20
-mixture,20,2000,tabpfn-quantiles,tabpfn-quantiles,copula_kl,0,,,1,folds20
-mixture,20,2000,tabpfn-quantiles,tabpfn-quantiles,kl,0,,,1,folds20
 nsvine,5,500,nori,nori,copula_kl,10,-0.013085678740131706,0.004693476138894982,10,folds10
 nsvine,5,500,nori,nori,kl,10,0.0031478842200270253,0.007273093043280718,10,folds10
 nsvine,5,500,tabicl,tabicl,copula_kl,10,-0.004064321298543977,0.005233563099174076,10,folds10
@@ -77,12 +71,6 @@ nsvine,10,2000,tabicl,tabicl,copula_kl,4,,,10,folds10
 nsvine,10,2000,tabicl,tabicl,kl,4,,,10,folds10
 nsvine,10,2000,tabpfn-quantiles,tabpfn-quantiles,copula_kl,6,,,10,folds10
 nsvine,10,2000,tabpfn-quantiles,tabpfn-quantiles,kl,6,,,10,folds10
-nsvine,20,500,tabpfn-quantiles,tabpfn-quantiles,copula_kl,0,,,5,folds20
-nsvine,20,500,tabpfn-quantiles,tabpfn-quantiles,kl,0,,,5,folds20
-nsvine,20,1000,tabpfn-quantiles,tabpfn-quantiles,copula_kl,0,,,4,folds20
-nsvine,20,1000,tabpfn-quantiles,tabpfn-quantiles,kl,0,,,4,folds20
-nsvine,20,2000,tabpfn-quantiles,tabpfn-quantiles,copula_kl,0,,,2,folds20
-nsvine,20,2000,tabpfn-quantiles,tabpfn-quantiles,kl,0,,,2,folds20
 vine,5,500,nori,nori,copula_kl,6,,,10,folds10
 vine,5,500,nori,nori,kl,6,,,10,folds10
 vine,5,500,tabicl,tabicl,copula_kl,6,,,10,folds10
@@ -119,9 +107,3 @@ vine,10,2000,tabicl,tabicl,copula_kl,5,,,10,folds10
 vine,10,2000,tabicl,tabicl,kl,5,,,10,folds10
 vine,10,2000,tabpfn-quantiles,tabpfn-quantiles,copula_kl,7,,,10,folds10
 vine,10,2000,tabpfn-quantiles,tabpfn-quantiles,kl,7,,,10,folds10
-vine,20,500,tabpfn-quantiles,tabpfn-quantiles,copula_kl,0,,,6,folds20
-vine,20,500,tabpfn-quantiles,tabpfn-quantiles,kl,0,,,6,folds20
-vine,20,1000,tabpfn-quantiles,tabpfn-quantiles,copula_kl,0,,,5,folds20
-vine,20,1000,tabpfn-quantiles,tabpfn-quantiles,kl,0,,,5,folds20
-vine,20,2000,tabpfn-quantiles,tabpfn-quantiles,copula_kl,0,,,2,folds20
-vine,20,2000,tabpfn-quantiles,tabpfn-quantiles,kl,0,,,2,folds20
