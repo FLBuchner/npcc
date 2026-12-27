@@ -1,0 +1,528 @@
+{
+  "study": "s3",
+  "written": "2026-12-27T11:47:54+01:00",
+  "inputs": [
+    {
+      "label": "",
+      "dir": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit"
+    },
+    {
+      "label": "",
+      "dir": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "label": "",
+      "dir": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d5-20261224-probit"
+    },
+    {
+      "label": "",
+      "dir": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3b-20261223-probit"
+    }
+  ],
+  "configs": [
+    "configs/study_s3.toml"
+  ],
+  "cells": 140,
+  "supersede": [
+    {
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    }
+  ],
+  "superseded": [
+    {
+      "cell": "forecasting__seasonal-be4641fb.0813799c__d3__n1460__timesfm__L365__native__r9",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.0813799c__d3__n1460__timesfm__L730__native__r9",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.0813799c__d3__n1460__timestral__L365__native__r9",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.0813799c__d3__n1460__timestral__L730__native__r9",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.0813799c__d3__n1460__tsicl__L365__native__r9",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.0813799c__d3__n1460__tsicl__L730__native__r9",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timesfm__L365__native__r8",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timesfm__L730__native__r8",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timestral__L365__native__r8",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__timestral__L730__native__r8",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__tsicl__L365__native__r8",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.0c7a9df8__d3__n1460__tsicl__L730__native__r8",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.1e210400__d3__n1460__timesfm__L365__native__r7",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.1e210400__d3__n1460__timesfm__L730__native__r7",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.1e210400__d3__n1460__timestral__L365__native__r7",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.1e210400__d3__n1460__timestral__L730__native__r7",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.1e210400__d3__n1460__tsicl__L365__native__r7",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.1e210400__d3__n1460__tsicl__L730__native__r7",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.772ee750__d3__n1460__timesfm__L365__native__r5",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.772ee750__d3__n1460__timesfm__L730__native__r5",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.772ee750__d3__n1460__timestral__L365__native__r5",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.772ee750__d3__n1460__timestral__L730__native__r5",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.772ee750__d3__n1460__tsicl__L365__native__r5",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.772ee750__d3__n1460__tsicl__L730__native__r5",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timesfm__L365__native__r3",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timesfm__L730__native__r3",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timestral__L365__native__r3",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timestral__L730__native__r3",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.a490bb81__d3__n1460__tsicl__L365__native__r3",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.a490bb81__d3__n1460__tsicl__L730__native__r3",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timesfm__L365__native__r11",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timesfm__L730__native__r11",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timestral__L365__native__r11",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__timestral__L730__native__r11",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__tsicl__L365__native__r11",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.bb99e9af__d3__n1460__tsicl__L730__native__r11",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timesfm__L365__native__r12",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timesfm__L730__native__r12",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timestral__L365__native__r12",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.da6a0957__d3__n1460__timestral__L730__native__r12",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.da6a0957__d3__n1460__tsicl__L365__native__r12",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.da6a0957__d3__n1460__tsicl__L730__native__r12",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timesfm__L365__native__r6",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timesfm__L730__native__r6",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timestral__L365__native__r6",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f6e51316__d3__n1460__timestral__L730__native__r6",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f6e51316__d3__n1460__tsicl__L365__native__r6",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f6e51316__d3__n1460__tsicl__L730__native__r6",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timesfm__L365__native__r10",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timesfm__L730__native__r10",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timestral__L365__native__r10",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f6e81278__d3__n1460__timestral__L730__native__r10",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f6e81278__d3__n1460__tsicl__L365__native__r10",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f6e81278__d3__n1460__tsicl__L730__native__r10",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timesfm__L365__native__r4",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timesfm__L730__native__r4",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timestral__L365__native__r4",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__timestral__L730__native__r4",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__tsicl__L365__native__r4",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    },
+    {
+      "cell": "forecasting__seasonal-be4641fb.f7737e3f__d3__n1460__tsicl__L730__native__r4",
+      "part": "",
+      "old": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit",
+      "new": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-onedir-overlay-20261227"
+    }
+  ],
+  "constant": [
+    {
+      "label": "",
+      "dir": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/constant-s3-d3-20261227/s3"
+    },
+    {
+      "label": "",
+      "dir": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/constant-s3-d5-20261227/s3"
+    }
+  ],
+  "constant_overlays": {
+    "read": 120
+  },
+  "hidden": [],
+  "adopt": [],
+  "refused": [],
+  "commits": [
+    {
+      "part": "",
+      "backend": "timesfm",
+      "d": 3,
+      "n": 1460,
+      "cell": {
+        "unknown": 20
+      },
+      "added": {
+        "1b69cf6e68632132f342e520507819167887a6aa": 20,
+        "8e38a691857dfb4629c62c165803609d54095ed5": 20
+      }
+    },
+    {
+      "part": "",
+      "backend": "timesfm",
+      "d": 5,
+      "n": 1460,
+      "cell": {
+        "1b69cf6e68632132f342e520507819167887a6aa": 20
+      },
+      "added": {
+        "1b69cf6e68632132f342e520507819167887a6aa": 20,
+        "8e38a691857dfb4629c62c165803609d54095ed5": 20
+      }
+    },
+    {
+      "part": "",
+      "backend": "timestral",
+      "d": 3,
+      "n": 1460,
+      "cell": {
+        "unknown": 20
+      },
+      "added": {
+        "1b69cf6e68632132f342e520507819167887a6aa": 20,
+        "8e38a691857dfb4629c62c165803609d54095ed5": 20
+      }
+    },
+    {
+      "part": "",
+      "backend": "timestral",
+      "d": 5,
+      "n": 1460,
+      "cell": {
+        "1b69cf6e68632132f342e520507819167887a6aa": 20
+      },
+      "added": {
+        "1b69cf6e68632132f342e520507819167887a6aa": 20,
+        "8e38a691857dfb4629c62c165803609d54095ed5": 20
+      }
+    },
+    {
+      "part": "",
+      "backend": "tsicl",
+      "d": 3,
+      "n": 1460,
+      "cell": {
+        "unknown": 40
+      },
+      "added": {
+        "1b69cf6e68632132f342e520507819167887a6aa": 20,
+        "8e38a691857dfb4629c62c165803609d54095ed5": 20
+      }
+    },
+    {
+      "part": "",
+      "backend": "tsicl",
+      "d": 5,
+      "n": 1460,
+      "cell": {
+        "1b69cf6e68632132f342e520507819167887a6aa": 20
+      },
+      "added": {
+        "1b69cf6e68632132f342e520507819167887a6aa": 20,
+        "8e38a691857dfb4629c62c165803609d54095ed5": 20
+      }
+    }
+  ],
+  "tables": [
+    "a1_backend",
+    "cell_commits",
+    "cells",
+    "chain_vine",
+    "chain_vine_mass_corrected",
+    "chain_vine_mass_cv_corrected",
+    "check_costs",
+    "check_flags",
+    "check_table",
+    "check_units",
+    "constant_overlays",
+    "hidden_arms",
+    "mass",
+    "mass_reporting",
+    "mass_side",
+    "mass_units",
+    "progress",
+    "s3_clip_share",
+    "table_s3_length",
+    "table_s3_split",
+    "table_s3_split_units",
+    "table_s3_unclipped",
+    "table_s3a",
+    "table_s3a_backends",
+    "table_s3a_backends_pooled",
+    "table_s3a_chain_vine",
+    "table_s3a_constant",
+    "table_s3a_constant_pooled",
+    "table_s3a_recal",
+    "table_s3a_recal_pooled",
+    "table_s3a_vine_mass",
+    "table_s3a_vine_mass_pooled",
+    "table_s3b_grid",
+    "table_s3b_margins"
+  ],
+  "npcc_commit": "8e38a691857dfb4629c62c165803609d54095ed5",
+  "uncommitted": null
+}

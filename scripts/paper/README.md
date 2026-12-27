@@ -600,23 +600,29 @@ npcc-summary s3 --in $R/s3-d3-20261223-probit \
 run read-only on Baobab (`shared-cpu`, job 15414834) from 4866842; its
 `COMMIT` names the source, the inputs and their signatures.
 
-**Committed at d = 3 (constants and one-direction vine):**
-`summaries/s3_d3_2026-12-27/`, the same cells read through the
-one-direction overlay, which supersedes the d = 3 run, with the constant
-copulas beside them:
+**Committed at d = 3 and 5 (constants and one-direction vine):**
+`summaries/s3_2026-12-27/`, both dimensions, the d = 3 cells read through
+the one-direction overlay, which supersedes the d = 3 run, with S3b and
+both dimensions' constant copulas beside them:
 
 ```bash
 npcc-summary s3 --in $R/s3-d3-20261223-probit \
   --in $R/s3-d3-onedir-overlay-20261227 \
   --supersede $R/s3-d3-20261223-probit=$R/s3-d3-onedir-overlay-20261227 \
-  --in $R/s3b-20261223-probit --constant $R/constant-s3-d3-20261227/s3 \
-  --arm vine-onedir --arm constant --out summaries/s3_d3_2026-12-27 \
+  --in $R/s3-d5-20261224-probit --in $R/s3b-20261223-probit \
+  --constant $R/constant-s3-d3-20261227/s3 \
+  --constant $R/constant-s3-d5-20261227/s3 \
+  --arm vine-onedir --arm constant --out summaries/s3_2026-12-27 \
   --config configs/study_s3.toml --reps 3-12 --format csv
 ```
 
-run read-only on Baobab (`shared-cpu`, job 15441022, after the constants'
-job 15441021) from 8e38a69; its `COMMIT` names the source, the inputs and
-their signatures, the overlay, the constant folder and the checks.
+run read-only on Baobab (`shared-cpu`, job 15441097, after the constants'
+jobs 15441021 and 15441096) from 8e38a69; its `COMMIT` names the source,
+the inputs and their signatures, the overlay, the constant folders and the
+checks. It replaces `summaries/s3_d3_2026-12-27/`, whose d = 3 rows it
+holds unchanged. Experiments' comparison does not cover `check_*.csv`,
+`mass_units.csv`, `mass_side.csv`, `table_s3_split_units.csv` or
+`table_s3b_grid.csv`.
 
 - **Table S3-a**: `table_s3a.csv` (KL by backend x arm and d x L, with the
   gain over independence, `gain_*`, and the difference from TimesFM's
