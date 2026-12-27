@@ -1,0 +1,6 @@
+HEAD 0a96731ef70f2b12a3116751268a1ef63fba1318
+script scripts/paper/s5_repeat.py at that commit, from a git archive on Baobab ($R/s5-repeat-src-0a96731ef70f2b12a3116751268a1ef63fba1318), run on the login node with the venv npcc-prepared-gpu-venv-a763113 and HF_HUB_OFFLINE=1, 2026-12-27
+first $R/s5-6e1ffd2 (S5 at 6e1ffd2; cells 15427780_3, 15427781_4, 15427781_5 on gpu017)
+repeat $R/s5-6e1ffd2-repeat (15431703_3, 15431704_4, 15431705_5 on gpu021)
+nodes $R/s5-prepared-6e1ffd2/repeat-nodes.tsv, repeat_node filled by `s5-submit.sh repeat-status`
+card NVIDIA GeForce RTX 3090 in every run (sacct AllocTRES, scontrol gres, the cells' device_name)
