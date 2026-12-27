@@ -1214,7 +1214,7 @@ def test_the_orders_output_is_added_beside_onedir_from_one_fit(
   or a mixture that equaled one of the other two, would not pair with the
   arms beside it in a summary.
   """
-  out, into = tmp_path / "out", tmp_path / "into"
+  out = tmp_path / "out"
   config = _config()
   _run(config, out)
   fits: list[int] = []
@@ -1226,9 +1226,8 @@ def test_the_orders_output_is_added_beside_onedir_from_one_fit(
 
   monkeypatch.setattr(RosenblattVinecop, "fit", spy)
   arms = [runner.parse_arm("vine:onedir"), runner.parse_arm("vine:orders")]
-  run = RunConfig(out=out, device="cpu", fmt="csv")
-  runner.add_arms(config, run, arms, truths=TRUTHS, into=into)
-  cells = _cells(into)
+  _add(config, out, *arms)
+  cells = _cells(out)
   # One rebuild of each member gives the refit, onedir and orders arms.
   assert len(fits) == len(cells) * config.k_max
   labels = {"vine-refit", "vine-onedir", "vine-orders"}
