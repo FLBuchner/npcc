@@ -347,6 +347,54 @@ def test_the_a1_commands_run_and_collect_end_to_end(finished: Path) -> None:
   assert set(table["arm"]) == set(logs["arm"])
   structures = pd.read_csv(out / "a1_structures.csv")
   assert structures["short_of_k"].tolist() == [0]
+  dry = pd.read_csv(out / "a1_paired_rh_lt100.csv")
+  assert set(dry["score"]) == {"joint_nll"}
+  assert (dry["n_cases"] <= dry["n_cases_all"]).all()
+
+
+def test_the_log_score_is_repeated_without_saturated_days() -> None:
+  """The days of 100 % published humidity must leave the repeated log score.
+
+  The rules repeat every log-score comparison without them, since the
+  series moves a saturated humidity to a cap; a day left in, or a pair
+  dropped on one side only, would make the check repeat the main table.
+  """
+  days = ["2021-01-01", "2021-01-02", "2021-01-03"]
+  rows = [
+    {
+      "station": station,
+      "context_length": 730,
+      "issue": day,
+      "arm": arm,
+      "copula_logpdf": 0.0,
+      "joint_nll": value + i + station,
+    }
+    for station in (0, 1)
+    for i, day in enumerate(days)
+    for arm, value in (("chain", 1.0), ("vine-orders", 1.5))
+  ]
+  humidity = pd.DataFrame(
+    {
+      "station": [0, 0, 0, 1, 1, 1],
+      "context_length": 730,
+      "issue": pd.to_datetime(days * 2),
+      "saturated": [False, True, False, False, False, False],
+    }
+  )
+  draws = pd.DataFrame(
+    columns=["station", "context_length", "issue", "arm", "margins"]
+  )
+  checks = pd.DataFrame(
+    {"station": [0, 1], "context_length": [730, 730], "structures": [3, 3]}
+  )
+  tables = app_corrected.summarize(
+    pd.DataFrame(rows), draws, checks, 3, humidity
+  )
+  dry = tables["a1_paired_rh_lt100"].set_index(["primary", "reference"])
+  row = dry.loc[("vine-orders", "chain")]
+  assert row["n_cases"] == 5
+  assert row["n_cases_all"] == 6
+  assert row["primary_minus_reference"] == pytest.approx(0.5)
 
 
 def test_stations_short_of_k_structures_are_counted() -> None:

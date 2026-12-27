@@ -87,7 +87,11 @@ from npcc.experiments.application.forecast import (
   order_choices,
 )
 from npcc.experiments.application.rescore import same_margins, triple_scores
-from npcc.experiments.application.runner import Cell, application_cells
+from npcc.experiments.application.runner import (
+  Cell,
+  application_cells,
+  humidity_on_test_days,
+)
 from npcc.experiments.application.scores import (
   CENTERED,
   DRAW_PAIRED,
@@ -503,11 +507,58 @@ def _draw_scores(
   return out
 
 
+#: The columns of a day of one arm's score, in :func:`summarize`.
+_LONG = ["station", "context_length", "issue", "arm", "score", "value"]
+#: The vines every arm is also paired with, beside the chain.
+_VINES = ("vine-onedir", "vine-orders")
+
+
+def _paired_rows(
+  group: pd.DataFrame, length: int, score: str
+) -> list[dict[str, object]]:
+  """Every arm less the chain and less each vine output, on one score."""
+  wide = group.pivot_table(
+    index=["station", "issue"], columns="arm", values="value"
+  )
+  rows: list[dict[str, object]] = []
+  for reference in (r for r in (REFERENCE, *_VINES) if r in wide.columns):
+    for arm in wide.columns:
+      if arm == reference:
+        continue
+      both = wide[[arm, reference]].dropna()
+      if both.empty:
+        continue
+      row = paired_difference(
+        both,
+        arm,
+        reference,
+        context_length=length,
+        score=score,
+        margins="own",
+      )
+      rows.append(
+        {
+          "context_length": length,
+          "score": score,
+          "primary": arm,
+          "reference": reference,
+          "n_cases": row["n_cases"],
+          "primary_minus_reference": row["mean"],
+          "low": row["low"],
+          "high": row["high"],
+          "added_after_l365": True,
+          "source": "corrected",
+        }
+      )
+  return rows
+
+
 def summarize(
   log_scores: pd.DataFrame,
   draw_scores: pd.DataFrame,
   checks: pd.DataFrame,
   k: int,
+  humidity: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame]:
   """The thin tables: levels, differences from the chain, and counts.
 
@@ -519,6 +570,9 @@ def summarize(
       One row per cell, with ``structures``.
   k : int
       The members a vine mixture holds where the station allows.
+  humidity : pandas.DataFrame, optional
+      One row per station, ``L`` and test day, with ``saturated``
+      (:func:`~npcc.experiments.application.runner.humidity_on_test_days`).
 
   Returns
   -------
@@ -526,72 +580,31 @@ def summarize(
       ``a1_paired`` (every arm less the chain, and less each vine output,
       per ``L`` and score, with its date-block interval, ``a1_paired.csv``'s
       columns), ``table_a1a`` (each arm's equal-station mean and its
-      difference from the chain, ``table_a1a.csv``'s columns) and
+      difference from the chain, ``table_a1a.csv``'s columns),
       ``a1_structures`` (per ``L``, the stations with fewer structures
-      than ``k``).
+      than ``k``) and, given ``humidity``, ``a1_paired_rh_lt100``: the log
+      score's rows of ``a1_paired`` again without the days whose published
+      humidity is 100 %, with ``n_cases_all``, the cases before they were
+      left out.
   """
   long = [
-    log_scores.assign(score="joint_nll", value=log_scores["joint_nll"])[
-      ["station", "context_length", "issue", "arm", "score", "value"]
-    ]
+    log_scores.assign(score="joint_nll", value=log_scores["joint_nll"])[_LONG]
   ]
   own = draw_scores[draw_scores["margins"] == "own"]
   for score in DRAW_SCORES:
     if score in own.columns:
-      long.append(
-        own.assign(score=score, value=own[score])[
-          ["station", "context_length", "issue", "arm", "score", "value"]
-        ]
-      )
+      long.append(own.assign(score=score, value=own[score])[_LONG])
   frame = pd.concat(long, ignore_index=True)
-  paired, levels = [], []
+  frame["issue"] = pd.to_datetime(frame["issue"]).astype("datetime64[ns]")
+  paired: list[dict[str, object]] = []
+  levels: list[dict[str, object]] = []
   for (length, score), group in frame.groupby(["context_length", "score"]):
-    wide = group.pivot_table(
-      index=["station", "issue"], columns="arm", values="value"
-    )
-    references = [REFERENCE, "vine-onedir", "vine-orders"]
-    for reference in (r for r in references if r in wide.columns):
-      for arm in wide.columns:
-        if arm == reference:
-          continue
-        both = wide[[arm, reference]].dropna()
-        if both.empty:
-          continue
-        row = paired_difference(
-          both,
-          arm,
-          reference,
-          context_length=int(length),
-          score=str(score),
-          margins="own",
-        )
-        paired.append(
-          {
-            "context_length": int(length),
-            "score": score,
-            "primary": arm,
-            "reference": reference,
-            "n_cases": row["n_cases"],
-            "primary_minus_reference": row["mean"],
-            "low": row["low"],
-            "high": row["high"],
-            "added_after_l365": True,
-            "source": "corrected",
-          }
-        )
-    station = wide.groupby(level="station").mean()
-    for arm in wide.columns:
-      chain = next(
-        (
-          p
-          for p in paired
-          if p["context_length"] == int(length)
-          and p["score"] == score
-          and p["primary"] == arm
-          and p["reference"] == REFERENCE
-        ),
-        None,
-      )
+    rows = _paired_rows(group, int(length), str(score))
+    paired.extend(rows)
+    chains = {r["primary"]: r for r in rows if r["reference"] == REFERENCE}
+    station = group.groupby(["station", "arm"])["value"].mean().unstack("arm")
+    for arm in station.columns:
+      chain = chains.get(arm)
       levels.append(
         {
           "context_length": int(length),
@@ -617,11 +630,39 @@ def summarize(
     .reset_index()
     .assign(k=k)
   )
-  return {
+  out = {
     "a1_paired": pd.DataFrame(paired),
     "table_a1a": pd.DataFrame(levels),
     "a1_structures": short,
   }
+  if humidity is not None:
+    out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired)
+  return out
+
+
+def _unsaturated(
+  frame: pd.DataFrame,
+  humidity: pd.DataFrame,
+  paired: list[dict[str, object]],
+) -> pd.DataFrame:
+  """The log score's pairs without the days of 100 % published humidity."""
+  keys = ["station", "context_length", "issue"]
+  wet = humidity.loc[humidity["saturated"], keys].copy()
+  wet["issue"] = pd.to_datetime(wet["issue"]).astype("datetime64[ns]")
+  wet["saturated"] = True
+  logs = frame[frame["score"] == "joint_nll"].merge(wet, on=keys, how="left")
+  dry = logs[logs["saturated"].isna()].drop(columns="saturated")
+  all_cases = {
+    (r["context_length"], r["primary"], r["reference"]): r["n_cases"]
+    for r in paired
+    if r["score"] == "joint_nll"
+  }
+  rows = []
+  for length, group in dry.groupby("context_length"):
+    for row in _paired_rows(group, int(length), "joint_nll"):
+      key = (row["context_length"], row["primary"], row["reference"])
+      rows.append({**row, "n_cases_all": all_cases.get(key)})
+  return pd.DataFrame(rows)
 
 
 def run(args: argparse.Namespace) -> int:
@@ -763,7 +804,20 @@ def collect(args: argparse.Namespace) -> int:
   for name, frame in frames.items():
     write_table(frame, out / name, args.format)
   cfg = load_config(args.config)
-  tables = summarize(frames["log_scores"], frames["draw_scores"], checks, cfg.k)
+  if args.backend is not None:
+    cfg = cfg.with_backend(args.backend)
+  cells = sorted(
+    {
+      (int(c), int(length))
+      for c, length in zip(
+        checks["station"], checks["context_length"], strict=True
+      )
+    }
+  )
+  humidity = humidity_on_test_days(cfg, [Cell(*c) for c in cells])
+  tables = summarize(
+    frames["log_scores"], frames["draw_scores"], checks, cfg.k, humidity
+  )
   for name, frame in tables.items():
     frame.to_csv(out / f"{name}.csv", index=False)
   logger.info("%d cells collected under %s", len(done), out)
@@ -807,6 +861,7 @@ def main(argv: Sequence[str] | None = None) -> int:
   p.add_argument("--out", type=Path, required=True)
   c = sub.add_parser("collect", help="stack the cells and write the tables")
   c.add_argument("--config", type=Path, required=True)
+  c.add_argument("--backend")
   c.add_argument("--format", default="csv", choices=["csv", "parquet"])
   c.add_argument("--out", type=Path, required=True)
   args = parser.parse_args(argv)
