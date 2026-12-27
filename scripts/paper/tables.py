@@ -14,16 +14,18 @@ paper to ``\input`` inside a ``table`` that has the caption::
     python scripts/paper/tables.py application --summary A1 --out TABLES
     python scripts/paper/tables.py same-margins --summary A1 --out TABLES
     python scripts/paper/tables.py tau-change --summary TAU --out TABLES
+    python scripts/paper/tables.py tau-checks --summary TAU --out TABLES
 
 ``iid`` compares the estimators of the i.i.d. simulations for one learner
 and one ``n``, ``iid-all`` for all of them; ``learners`` compares the
 learners, and ``covariates`` the chain rule without covariates with the one
 that has them. ``corrected`` is the table of the simulated series, and
 ``application`` that of the weather stations, where ``same-margins`` compares
-the copulas on the same draws of each variable, and ``tau-change`` the change
-of Kendall's tau that they predict between days with the change observed. In
-all, TabPFN-3 corrects the margins of a time series learner and fits the
-copulas. In the first version of
+the copulas on the same draws of each variable, ``tau-change`` the change of
+Kendall's tau that they predict between days with the change observed, and
+``tau-checks`` what becomes of that comparison under four variations. In all,
+TabPFN-3 corrects the margins of a time series learner and fits the copulas.
+In the first version of
 that estimator, the margins' own learner fitted the copulas: ``forecasting`` is
 its table of the simulated series, ``application`` gives that of the stations
 from the first version's folder, and ``versions`` compares the copula steps
@@ -113,6 +115,15 @@ PAIRS: dict[str, str] = {
   "obs:air_temperature-obs:relative_humidity": r"$T$, $\mathit{RH}$",
   "obs:air_temperature-obs:surface_air_pressure": "$T$, $p$",
   "obs:relative_humidity-obs:surface_air_pressure": r"$\mathit{RH}$, $p$",
+}
+
+#: The checks of the comparison of Kendall's tau, as the paper names them, and
+#: whether the observations are simulated.
+TAU_CHECKS: dict[str, tuple[str, bool]] = {
+  "within months": ("Days ordered within months", False),
+  "own margins": ("PITs under own margins", False),
+  "constant copula": ("Days from a constant copula", True),
+  "own copula": ("Days from the estimator", True),
 }
 
 #: The application's context lengths, the main text's first.
@@ -946,14 +957,14 @@ def forecasting(args: argparse.Namespace) -> Tabular:
     rf"\cmidrule(l){{{left + 4}-{left + 7}}}",
     " & " * (left + 2)
     + rf"Chain & {over} & Constant & "
-    + r"\multicolumn{2}{c}{Constant, recalibrated} \\",
+    + r"\multicolumn{2}{c}{Constant, corrected} \\",
     rf"\cmidrule(l){{{left + 6}-{left + 7}}}",
     row(
       [
         "Learner",
         *(["Margins"] if margins else []),
         "plain",
-        "recalib.",
+        "corrected",
         "rule",
         under,
         "vine",
@@ -1250,6 +1261,72 @@ def tau_change(args: argparse.Namespace) -> Tabular:
   )
 
 
+def tau_checks(args: argparse.Namespace) -> Tabular:
+  """Check and decomposition by context length, for the first of the pairs.
+
+  The predicted and the observed change of :func:`tau_change`. A check with
+  simulated observations has the mean over the simulations with its standard
+  error, and, like the check with other PITs, the groups of days and thus the
+  predicted change of the comparison itself.
+  """
+  table = load(args.summary, "checks.csv")
+  names = {"chain": ESTIMATORS["chain"], args.vine_arm: args.vine_name}
+  first = 3
+  lines = [
+    row(
+      [
+        "",
+        "",
+        *(
+          rf"\multicolumn{{2}}{{c}}{{$L = {length}$}}"
+          for length in CONTEXT_LENGTHS
+        ),
+      ]
+    ),
+    " ".join(
+      rf"\cmidrule(l){{{first + 2 * i}-{first + 2 * i + 1}}}"
+      for i in range(len(CONTEXT_LENGTHS))
+    ),
+    row(["Check", "", *["Predicted", "Observed"] * len(CONTEXT_LENGTHS)]),
+    r"\midrule",
+  ]
+  for at, (check, (label, simulated)) in enumerate(TAU_CHECKS.items()):
+    if at:
+      lines.append(r"\addlinespace")
+    for arm, name in names.items():
+      cells = []
+      for length in CONTEXT_LENGTHS:
+        key = {
+          "context_length": length,
+          "estimator": arm,
+          "pair": next(iter(PAIRS)),
+        }
+        same_days = "own margins" if simulated else check
+        (predicted,) = table.read("predicted", **key, check=same_days)
+        if simulated:
+          observed, se = table.read("observed", "se", **key, check=check)
+          spread = rf"{{\scriptsize$({se:.3f})$}}"
+        else:
+          observed, low, high = table.read(
+            "observed", "low", "high", **key, check=check
+          )
+          spread = rf"{{\scriptsize$[{low:.2f}, {high:.2f}]$}}"
+        decimals = 3 if simulated else 2
+        cells += [
+          number(predicted, 2),
+          f"{number(observed, decimals)} {spread}",
+        ]
+      lines.append(row([label if arm == "chain" else "", upper(name), *cells]))
+  return Tabular(
+    "tau_checks",
+    "@{}ll" + "cc" * len(CONTEXT_LENGTHS) + "@{}",
+    lines,
+    "The change of Kendall's tau between the outer fifths of the days under "
+    "each check: with its 95% interval, or its mean over 200 simulations of "
+    "the days with the standard error of that mean.",
+  )
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace], Tabular]] = {
   "iid": iid,
   "iid-all": iid_all,
@@ -1261,6 +1338,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], Tabular]] = {
   "application": application,
   "same-margins": same_margins,
   "tau-change": tau_change,
+  "tau-checks": tau_checks,
 }
 
 
@@ -1397,6 +1475,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     "application": "weather stations, one context length",
     "same-margins": "weather stations, on the same draws of each variable",
     "tau-change": "weather stations, predicted and observed change of tau",
+    "tau-checks": "weather stations, checks of the change of tau",
   }
   made = {
     name: commands.add_parser(name, help=text, allow_abbrev=False)
@@ -1548,7 +1627,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     action="store_true",
     help="take the differences from the vine, on corrected margins",
   )
-  for command in (same, made["tau-change"]):
+  for command in (same, made["tau-change"], made["tau-checks"]):
     command.add_argument(*flags("vine_arm"), default="vine-orders")
   args = parser.parse_args(argv)
   if args.command == "application":

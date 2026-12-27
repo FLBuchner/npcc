@@ -1649,7 +1649,10 @@ and `versions` take several folders:
 - **Application, change of tau** (supplement): `tables.py tau-change --summary
   <TAU>`, the predicted and the observed change between the fifths of the days
   with the lowest and the highest predicted tau, for the three pairs and both
-  context lengths.
+  context lengths. `tables.py tau-checks`, from `checks.csv` in the same folder,
+  has that change for temperature and humidity under four checks: the days
+  ordered within their months, the PITs under the estimator's own margins, and
+  observations simulated from a constant copula or from the estimator.
 - **Application, same margins** (supplement): `tables.py same-margins`, from
   `a1_same_margins.csv`: the estimators' differences in the scores of the draws
   when all of them share the draws of each variable, for one context length.

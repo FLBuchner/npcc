@@ -926,3 +926,46 @@ def test_the_change_of_tau_needs_every_pair(main: Main, tmp_path: Path) -> None:
   folder = _write(tmp_path / "gone", {"change": table[~gone]})
   with pytest.raises(SystemExit, match="estimator = chain"):
     _run(main, "tau-change", folder, tmp_path)
+
+
+def test_the_checks_of_tau(main: Main, tmp_path: Path) -> None:
+  """An interval for the observations, a standard error for simulated ones."""
+  nothing = dict.fromkeys(("predicted", "low", "high", "se"), float("nan"))
+  seen = {"observed": 0.2, "low": 0.1, "high": 0.3}
+  drawn = {"observed": 0.0041, "se": 0.0013}
+  checks = {
+    "within months": {**nothing, "predicted": 0.12, **seen},
+    "own margins": {**nothing, "predicted": 0.15, **seen},
+    "constant copula": {**nothing, **drawn},
+    "own copula": {**nothing, **drawn},
+  }
+  table = pd.DataFrame(
+    [
+      {
+        "context_length": length,
+        "estimator": arm,
+        "pair": "obs:air_temperature-obs:relative_humidity",
+        "check": check,
+        **values,
+      }
+      for length in (730, 365)
+      for arm in ("chain", "vine-orders")
+      for check, values in checks.items()
+    ]
+  )
+  folder = _write(tmp_path / "whole", {"checks": table})
+  text = _run(main, "tau-checks", folder, tmp_path)
+  interval = r"$0.20$ {\scriptsize$[0.10, 0.30]$}"
+  assert (
+    rf"  Days ordered within months & Chain rule & $0.12$ & {interval} & "
+    rf"$0.12$ & {interval} \\"
+  ) in text
+  # Simulated days are grouped as the observed ones.
+  mean = r"$0.15$ & $0.004$ {\scriptsize$(0.001)$}"
+  assert (
+    f"  Days from a constant copula & Chain rule & {mean} & {mean} \\" in text
+  )
+  gone = table["check"] == "own copula"
+  folder = _write(tmp_path / "gone", {"checks": table[~gone]})
+  with pytest.raises(SystemExit, match="check = own copula"):
+    _run(main, "tau-checks", folder, tmp_path)
