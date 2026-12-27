@@ -1343,6 +1343,15 @@ signature, and the card and node of every cell.
   includes the fold refits that give each tree's pseudo-observations. It is
   not a per-regression cost to compare between decompositions, and the
   paper does not use it.
+- **TabICL's precision depends on n.** TabICL 2.1.1 runs a regression
+  under fp16 autocast only when it has at least 1024 training rows and
+  fewer than 60 features (`tabicl/_sklearn/base.py`, `_resolve_amp_fa3`:
+  `small_data`, with `use_amp="auto"`, which npcc leaves at its default).
+  In S5 every regression at n = 500 and 1000 has fewer than 1024 rows (the
+  main fit n, the PIT folds 0.8 n, the vine's fold refits 0.9 n) and runs in
+  fp32; every one at n = 2000 has at least 1600 and runs in fp16. TabICL's
+  trend in n in `figure_s5.csv` therefore mixes the context's size with
+  this switch of precision.
 - **Timing variation**: `summaries/s5_repeat/repeat.csv`, from
   `python scripts/paper/s5_repeat.py --first $R/s5-6e1ffd2 --repeat
   $R/s5-6e1ffd2-repeat --nodes $R/s5-prepared-6e1ffd2/repeat-nodes.tsv --out
