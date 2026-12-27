@@ -297,7 +297,9 @@ def test_order_mixture_has_mass_one_at_d3(vine3: RosenblattVinecop) -> None:
   axis = -limit + step * (torch.arange(m, dtype=torch.float64) + 0.5)
   z = torch.cartesian_prod(*([axis] * 3))
   log_weight = (
-    -0.5 * (z * z).sum(dim=1) - 1.5 * math.log(2.0 * math.pi) + 3 * math.log(step)
+    -0.5 * (z * z).sum(dim=1)
+    - 1.5 * math.log(2.0 * math.pi)
+    + 3 * math.log(step)
   )
   mixture = vine.order_mixture_logpdf(torch.special.ndtr(z))
   assert torch.exp(mixture + log_weight).sum().item() == pytest.approx(
