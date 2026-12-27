@@ -10,6 +10,8 @@ the paper's text width, so that the fonts keep their size there::
       --table A1/a1_station_scores.csv --out stations.pdf
     python scripts/paper/figures.py reliability --table TAU/fifths.csv \
       --out reliability.pdf
+    python scripts/paper/figures.py months --table A1/tau/L730/panel_c.csv \
+      --out months.pdf
 
 ``kl`` is the divergence against ``n`` for one learner, one panel per process
 and dimension; ``members`` the divergence against the number of orders or
@@ -20,7 +22,7 @@ the first version of the forecasting estimator, the reference is recalibrated
 independence, which is the same without the change of the margins.
 ``reliability`` is the observed Kendall's tau of temperature and humidity
 against the predicted one, by fifths of the days of a station, from the tables
-of ``tau_reliability.py``.
+of ``tau_reliability.py``, and ``months`` the monthly means of both.
 
 An estimator has one color, line and marker in every figure, those of the
 figure of Kendall's tau (``tau_figure/plot.py``), so that a panel without one
@@ -450,6 +452,71 @@ def draw_reliability(
   return fig
 
 
+def draw_months(table: pd.DataFrame, *, vine: str = "orders") -> Figure:
+  """Kendall's tau of temperature and humidity, by month of the test year.
+
+  The predicted taus are means over the days of a month and the stations, the
+  observed one the tau of the PITs within a station and month, averaged over
+  the stations. A constant copula has one tau, drawn as a line across.
+  """
+  fig, ax = plt.subplots(figsize=(0.62 * WIDTH, 2.6))
+  names = {
+    "constant-vine": "constant-vine",
+    "constant-gaussian": "constant-gaussian",
+    "chain": "chain",
+    f"vine-{vine}": vine,
+  }
+  for arm, name in names.items():
+    rows = table[table["estimator"] == arm].sort_values("month")
+    if rows.empty:
+      raise SystemExit(f"no {arm} in the table")
+    style = STYLE[name]
+    if name.startswith("constant"):
+      ax.axhline(
+        float(rows["tau"].iloc[0]),
+        color=str(style["color"]),
+        linestyle=str(style["linestyle"]),
+        linewidth=1.2,
+        label=str(style["label"]),
+        zorder=2,
+      )
+    else:
+      ax.plot(
+        rows["month"],
+        rows["tau"],
+        linewidth=1.4,
+        markersize=3.5,
+        markeredgecolor="white",
+        markeredgewidth=0.5,
+        zorder=3,
+        **style,
+      )
+  seen = table[table["estimator"] == "pits"].sort_values("month")
+  ax.plot(
+    seen["month"],
+    seen["tau"],
+    color="#191919",
+    linewidth=0.9,
+    marker="D",
+    markersize=3.5,
+    label="observed",
+    zorder=4,
+  )
+  ax.set_xticks(range(1, 13), list("JFMAMJJASOND"))
+  ax.set_xlabel("month", fontsize=8)
+  ax.set_ylabel("Kendall's tau", fontsize=8)
+  tidy(ax)
+  ax.legend(
+    loc="center left",
+    bbox_to_anchor=(1.01, 0.5),
+    fontsize=7.5,
+    frameon=False,
+    handlelength=2.4,
+  )
+  fig.tight_layout()
+  return fig
+
+
 def main(argv: list[str] | None = None) -> int:
   """Read one table and write one figure."""
   parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -485,7 +552,9 @@ def main(argv: list[str] | None = None) -> int:
   for command in (stations, reliability):
     command.add_argument("--context-length", type=int, default=730)
     command.add_argument("--vine", choices=list(VINES), default="orders")
-  for command in (kl, members, stations, reliability):
+  months = commands.add_parser("months", help="tau by month")
+  months.add_argument("--vine", choices=list(VINES), default="orders")
+  for command in (kl, members, stations, reliability, months):
     command.add_argument("--table", type=Path, required=True)
     command.add_argument("--out", type=Path, required=True)
   args = parser.parse_args(argv)
@@ -505,6 +574,8 @@ def main(argv: list[str] | None = None) -> int:
     fig = draw_stations(
       table, context_length=args.context_length, vine=args.vine
     )
+  elif args.command == "months":
+    fig = draw_months(table, vine=args.vine)
   else:
     fig = draw_reliability(
       table,

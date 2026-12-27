@@ -1575,6 +1575,10 @@ tau below. It reads a table and fits nothing.
   against the one predicted for these days, a panel for the chain rule and one
   for the vine. The dashed line is the constant vine's tau, from `spread.csv`
   beside the table.
+- **Tau by month** (supplement): `figures.py months --table
+  <A1>/tau/L730/panel_c.csv --out <pdf>`, for temperature and humidity: the
+  monthly means of the predicted tau, both constant copulas' and the observed
+  one.
 
 The vine is the one averaged over its orders (`orders`) or the one-direction
 vine (`onedir`), whichever the table has; `--vine` picks one from a table with
@@ -1642,6 +1646,10 @@ and `versions` take several folders:
   supplement, `--members` adds the one-direction vine, a single order and a
   single structure, and `--from-vine` takes the differences from the vine
   (`a1_paired.csv`).
+- **Application, change of tau** (supplement): `tables.py tau-change --summary
+  <TAU>`, the predicted and the observed change between the fifths of the days
+  with the lowest and the highest predicted tau, for the three pairs and both
+  context lengths.
 - **Application, same margins** (supplement): `tables.py same-margins`, from
   `a1_same_margins.csv`: the estimators' differences in the scores of the draws
   when all of them share the draws of each variable, for one context length.

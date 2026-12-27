@@ -13,14 +13,17 @@ paper to ``\input`` inside a ``table`` that has the caption::
     python scripts/paper/tables.py forecasting --summary S3 --out TABLES
     python scripts/paper/tables.py application --summary A1 --out TABLES
     python scripts/paper/tables.py same-margins --summary A1 --out TABLES
+    python scripts/paper/tables.py tau-change --summary TAU --out TABLES
 
 ``iid`` compares the estimators of the i.i.d. simulations for one learner
 and one ``n``, ``iid-all`` for all of them; ``learners`` compares the
 learners, and ``covariates`` the chain rule without covariates with the one
 that has them. ``corrected`` is the table of the simulated series, and
 ``application`` that of the weather stations, where ``same-margins`` compares
-the copulas on the same draws of each variable. In all, TabPFN-3 corrects the
-margins of a time series learner and fits the copulas. In the first version of
+the copulas on the same draws of each variable, and ``tau-change`` the change
+of Kendall's tau that they predict between days with the change observed. In
+all, TabPFN-3 corrects the margins of a time series learner and fits the
+copulas. In the first version of
 that estimator, the margins' own learner fitted the copulas: ``forecasting`` is
 its table of the simulated series, ``application`` gives that of the stations
 from the first version's folder, and ``versions`` compares the copula steps
@@ -104,6 +107,16 @@ VERSIONS: dict[str, dict[str, str]] = {
 
 #: The paper's names of the vines, by the end of their labels.
 VINES = {end: ESTIMATORS[end] for end in ("orders", "onedir")}
+
+#: The application's pairs of variables, by their names in its tables.
+PAIRS: dict[str, str] = {
+  "obs:air_temperature-obs:relative_humidity": r"$T$, $\mathit{RH}$",
+  "obs:air_temperature-obs:surface_air_pressure": "$T$, $p$",
+  "obs:relative_humidity-obs:surface_air_pressure": r"$\mathit{RH}$, $p$",
+}
+
+#: The application's context lengths, the main text's first.
+CONTEXT_LENGTHS = (730, 365)
 
 #: The first version's table of the application, which no other run writes.
 FIRST_APPLICATION = "table_a1a_supplement.csv"
@@ -1187,6 +1200,56 @@ def same_margins(args: argparse.Namespace) -> Tabular:
   )
 
 
+def tau_change(args: argparse.Namespace) -> Tabular:
+  """Pair and decomposition by context length: how much Kendall's tau changes.
+
+  The change is that from the fifth of a station's days with the lowest
+  predicted tau to the fifth with the highest: the predicted one and, with its
+  interval, the observed one.
+  """
+  table = load(args.summary, "change.csv")
+  names = {"chain": ESTIMATORS["chain"], args.vine_arm: args.vine_name}
+  first = 3
+  titles = [
+    rf"\multicolumn{{2}}{{c}}{{$L = {length}$}}" for length in CONTEXT_LENGTHS
+  ]
+  lines = [
+    row(["", "", *titles]),
+    " ".join(
+      rf"\cmidrule(l){{{first + 2 * i}-{first + 2 * i + 1}}}"
+      for i in range(len(CONTEXT_LENGTHS))
+    ),
+    row(["Pair", "", *["Predicted", "Observed"] * len(CONTEXT_LENGTHS)]),
+    r"\midrule",
+  ]
+  for at, (pair, label) in enumerate(PAIRS.items()):
+    if at:
+      lines.append(r"\addlinespace")
+    for arm, name in names.items():
+      cells = []
+      for length in CONTEXT_LENGTHS:
+        predicted, observed, low, high = table.read(
+          "predicted",
+          "observed",
+          "low",
+          "high",
+          context_length=length,
+          estimator=arm,
+          pair=pair,
+        )
+        interval = rf"{{\scriptsize$[{low:.2f}, {high:.2f}]$}}"
+        cells += [number(predicted, 2), f"{number(observed, 2)} {interval}"]
+      lines.append(row([label if arm == "chain" else "", upper(name), *cells]))
+  return Tabular(
+    "tau_change",
+    "@{}ll" + "cc" * len(CONTEXT_LENGTHS) + "@{}",
+    lines,
+    "Change of Kendall's tau from the fifth of a station's days with the "
+    "lowest predicted tau to the fifth with the highest, with the 95% "
+    "interval of the observed one.",
+  )
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace], Tabular]] = {
   "iid": iid,
   "iid-all": iid_all,
@@ -1197,6 +1260,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], Tabular]] = {
   "forecasting": forecasting,
   "application": application,
   "same-margins": same_margins,
+  "tau-change": tau_change,
 }
 
 
@@ -1332,6 +1396,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     "forecasting": "forecasting simulations, first version, one dimension",
     "application": "weather stations, one context length",
     "same-margins": "weather stations, on the same draws of each variable",
+    "tau-change": "weather stations, predicted and observed change of tau",
   }
   made = {
     name: commands.add_parser(name, help=text, allow_abbrev=False)
@@ -1483,7 +1548,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     action="store_true",
     help="take the differences from the vine, on corrected margins",
   )
-  same.add_argument(*flags("vine_arm"), default="vine-orders")
+  for command in (same, made["tau-change"]):
+    command.add_argument(*flags("vine_arm"), default="vine-orders")
   args = parser.parse_args(argv)
   if args.command == "application":
     args.first_version = first = (args.summary / FIRST_APPLICATION).exists()

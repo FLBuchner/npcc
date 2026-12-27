@@ -881,3 +881,48 @@ def test_the_same_margins_need_every_comparison(
   folder = _write(tmp_path / "gone", {"a1_same_margins": table[~gone]})
   with pytest.raises(SystemExit, match="reference = constant-vine"):
     _run(main, "same-margins", folder, tmp_path)
+
+
+def test_the_change_of_tau_needs_every_pair(main: Main, tmp_path: Path) -> None:
+  """Two rows per pair, with the interval of the observed change alone."""
+  variables = ("air_temperature", "relative_humidity", "surface_air_pressure")
+  pairs = [
+    f"obs:{first}-obs:{second}"
+    for i, first in enumerate(variables)
+    for second in variables[i + 1 :]
+  ]
+  table = pd.DataFrame(
+    [
+      {
+        "context_length": length,
+        "estimator": arm,
+        "pair": pair,
+        "predicted": predicted,
+        "observed": predicted + 0.02,
+        "low": predicted - 0.1,
+        "high": predicted + 0.1,
+      }
+      for length, longer in ((730, 0.0), (365, 0.3))
+      for at, pair in enumerate(pairs)
+      for arm, more in (("chain", 0.0), ("vine-orders", 0.01))
+      for predicted in [0.1 * (at + 1) + longer + more]
+    ]
+  )
+  folder = _write(tmp_path / "whole", {"change": table})
+  text = _run(main, "tau-change", folder, tmp_path)
+  assert (
+    r"  $T$, $\mathit{RH}$ & Chain rule & "
+    r"$0.10$ & $0.12$ {\scriptsize$[0.00, 0.20]$} & "
+    r"$0.40$ & $0.42$ {\scriptsize$[0.30, 0.50]$} \\"
+  ) in text
+  assert (
+    r"   & RCBicop vine & "
+    r"$0.31$ & $0.33$ {\scriptsize$[0.21, 0.41]$} & "
+    r"$0.61$ & $0.63$ {\scriptsize$[0.51, 0.71]$} \\"
+  ) in text
+  assert text.count("Chain rule") == len(pairs)
+
+  gone = (table["pair"] == pairs[1]) & (table["estimator"] == "chain")
+  folder = _write(tmp_path / "gone", {"change": table[~gone]})
+  with pytest.raises(SystemExit, match="estimator = chain"):
+    _run(main, "tau-change", folder, tmp_path)
