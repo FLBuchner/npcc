@@ -1613,13 +1613,19 @@ and `versions` take several folders:
   <S3>/d5`, on the tables of the run on corrected PITs: the chain rule's
   divergence and every other estimator's difference from it, by dimension and
   learner of the margins, first the joint divergence, then the copula's at the
-  true PITs. It takes each series' mean over its context lengths. For the
-  supplement, `--context-length 365` or `730` takes one of them, and `--noz`
-  adds the chain rule without covariates.
-- **Application** (main text): `tables.py application --context-length 730`,
-  on the folder of A1's run on corrected PITs, estimator by score, with 95%
-  intervals. For the supplement, `--members` adds a single order, a single
-  structure and the chain rule without covariates.
+  true PITs. It takes each series' mean over its context lengths; for the
+  supplement, `--context-length 365` or `730` takes one of them. `--noz` adds
+  the chain rule without covariates, in the paper's three tables.
+- **Application** (main text): `tables.py application --context-length 730
+  --noz`, on the folder of A1's run on corrected PITs, estimator by score, with
+  95% intervals: the log score, and the scores of the draws times 100 at two
+  decimals, since the copulas differ by less than one percent of them. For the
+  supplement, `--members` adds the one-direction vine, a single order and a
+  single structure, and `--from-vine` takes the differences from the vine
+  (`a1_paired.csv`).
+- **Application, same margins** (supplement): `tables.py same-margins`, from
+  `a1_same_margins.csv`: the estimators' differences in the scores of the draws
+  when all of them share the draws of each variable, by context length.
 - **Versions of the copula step** (supplement): `tables.py versions --summary
   <pilot>/d3 <pilot>/d5`, on the tables of the pilot of S3's copula step. A
   version that was not run at a dimension is a dash where `--left-out` names

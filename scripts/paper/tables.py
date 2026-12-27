@@ -12,12 +12,14 @@ paper to ``\input`` inside a ``table`` that has the caption::
     python scripts/paper/tables.py versions --summary P/d3 P/d5 --out TABLES
     python scripts/paper/tables.py forecasting --summary S3 --out TABLES
     python scripts/paper/tables.py application --summary A1 --out TABLES
+    python scripts/paper/tables.py same-margins --summary A1 --out TABLES
 
 ``iid`` compares the estimators of the i.i.d. simulations for one learner
 and one ``n``, ``iid-all`` for all of them; ``learners`` compares the
 learners, and ``covariates`` the chain rule without covariates with the one
 that has them. ``corrected`` is the table of the simulated series, and
-``application`` that of the weather stations. In both, TabPFN-3 corrects the
+``application`` that of the weather stations, where ``same-margins`` compares
+the copulas on the same draws of each variable. In all, TabPFN-3 corrects the
 margins of a time series learner and fits the copulas. In the first version of
 that estimator, the margins' own learner fitted the copulas: ``forecasting`` is
 its table of the simulated series, ``application`` gives that of the stations
@@ -29,9 +31,11 @@ is an estimator's score less the chain rule's, so that a positive one favors
 the chain rule; between learners, it is a learner's less TabPFN-3's, and
 between versions, a version's less that of the first one's chain rule. The
 summary takes some of them the other way around, so each is checked against
-the two levels it is the difference of. The inputs of ``versions`` and of
-``covariates`` hold no levels: the versions are checked through a third
-estimator, and the worth of the covariates is taken as it is. What a table
+the two levels it is the difference of. ``application --from-vine`` takes the
+differences from the vine, and ``same-margins`` between the estimators that its
+blocks name. The inputs of ``versions``, ``covariates`` and ``same-margins``
+hold no levels: the versions are checked through a third estimator, and the
+others' differences are taken as they are. What a table
 lacks stops the script, with the name of the table and of the row, and so does
 a level or a difference over other than ``--units`` repetitions: rows of an
 unfinished run do not reach the paper. A vine or a version that was never
@@ -131,6 +135,7 @@ SHORT: dict[str, str] = {
   "left_out": "-x",
   "noz": "-z",
   "members": "-k",
+  "from_vine": "-f",
   "allow_missing": "-a",
 }
 
@@ -148,14 +153,19 @@ S1C_COLUMNS = {
   "vine_training",
 }
 
-#: The application's scores and their headers.
+#: The application's scores and their headers: the log score, then those of the
+#: draws.
 SCORES: dict[str, str] = {
   "joint_nll": "Log score",
-  "energy": "Energy score",
-  "variogram_centered": "Variogram score",
+  "energy": "Energy",
+  "variogram_centered": "Variogram",
   "crps_dew_point_temperature": "CRPS $T_d$",
   "crps_water_vapor_mixing_ratio": "CRPS $w$",
 }
+
+#: What the scores of the draws are multiplied by, to be shown at two decimals:
+#: copulas on the same margins differ by less than one percent of them.
+DRAWN_TIMES = 100
 
 #: The two divergences, as a file's note names them.
 METRICS: dict[str, str] = {
@@ -248,9 +258,9 @@ def gather(args: argparse.Namespace, name: str) -> Table:
   return Table(name, pd.concat(parts, ignore_index=True))
 
 
-def number(value: float) -> str:
-  """``value`` at three decimals in math mode, without a negative zero."""
-  text = f"{value:.3f}"
+def number(value: float, decimals: int = 3) -> str:
+  """``value`` in math mode, without a negative zero."""
+  text = f"{value:.{decimals}f}"
   return f"${text.lstrip('-') if float(text) == 0.0 else text}$"
 
 
@@ -982,17 +992,34 @@ def forecasting(args: argparse.Namespace) -> Tabular:
   )
 
 
+def scaled(score: str) -> tuple[int, int]:
+  """What the application's tables multiply ``score`` by, and its decimals."""
+  return (1, 3) if score == "joint_nll" else (DRAWN_TIMES, 2)
+
+
+def with_interval(
+  score: str, mean: float, low: float, high: float
+) -> tuple[str, str]:
+  """A difference between two arms and its interval, for the line below."""
+  times, k = scaled(score)
+  # A bound keeps the sign of a zero, which says on which side it is.
+  bounds = f"{times * low:.{k}f}, {times * high:.{k}f}"
+  return number(times * mean, k), rf"{{\scriptsize$[{bounds}]$}}"
+
+
 def application(args: argparse.Namespace) -> Tabular:
   """Estimator by score, for one context length.
 
   The run on corrected margins and the first version name their arms
   differently, and the table of the first version has its members in any case.
-  A log score is the only score of the arms in ``undrawn``.
+  A log score is the only score of the arms in ``undrawn``. The differences are
+  from the chain rule or, with ``--from-vine``, from the vine.
   """
   members = {
     "chain" if args.first_version else "chain-first": "single order",
     args.structure_arm: "single structure",
   }
+  without = {"chain-noz": ESTIMATORS["chain-noz"]} if args.noz else {}
   constant = ["constant-vine", "constant-gaussian"]
   if args.first_version:
     table = load(args.summary, FIRST_APPLICATION)
@@ -1002,48 +1029,78 @@ def application(args: argparse.Namespace) -> Tabular:
   else:
     table = load(args.summary, "table_a1a.csv")
     first = "chain"
+    undrawn = {*members, "chain-noz"}
     members = (
-      {**members, "chain-noz": ESTIMATORS["chain-noz"]} if args.members else {}
+      {"vine-onedir": VINES["onedir"], **members} if args.members else {}
     )
-    undrawn = set(members)
     others = [*constant, "independence", UNCORRECTED]
+  named = {first: ESTIMATORS["chain"], args.vine_arm: args.vine_name}
+  if args.from_vine:
+    first = args.vine_arm
   arms = {
-    args.vine_arm: args.vine_name,
+    **{arm: name for arm, name in named.items() if arm != first},
     **members,
+    **without,
     **{arm: ESTIMATORS[arm] for arm in others},
   }
+  paired = load(args.summary, "a1_paired.csv") if args.from_vine else None
   key = {"context_length": args.context_length}
-  chain = {
+  reference = {
     score: table.read("mean", "units", **key, score=score, arm=first)
     for score in SCORES
   }
+  log, *drawn = SCORES.values()
+  above, _, below = log.rpartition(" ")
+  over = rf"Scores of the draws ($\times {DRAWN_TIMES}$)"
+  columns = 1 + len(SCORES)
   pairs: dict[str, float] = {}
   lines = [
-    *stacked(["", *SCORES.values()]),
+    rf" & {above} & \multicolumn{{{len(drawn)}}}{{c}}{{{over}}} \\",
+    rf"\cmidrule(l){{3-{columns}}}",
+    row(["", below, *drawn]),
     r"\midrule",
-    row([upper(ESTIMATORS["chain"]), *(number(m) for m, _ in chain.values())]),
+    row(
+      [
+        upper(named[first]),
+        *(
+          number(scaled(score)[0] * mean, scaled(score)[1])
+          for score, (mean, _) in reference.items()
+        ),
+      ]
+    ),
     r"\addlinespace",
-    block("Difference from the chain rule", 1 + len(SCORES)),
+    block(f"Difference from the {named[first]}", columns),
   ]
   for i, (arm, name) in enumerate(arms.items()):
-    first, second = broken(upper(name))
-    means, intervals = [first], [second]
-    for score, (level, stations) in chain.items():
+    start, end = broken(upper(name))
+    means, intervals = [start], [end]
+    for score, (level, stations) in reference.items():
       at = {**key, "score": score, "arm": arm}
       absent = score != "joint_nll" and arm in undrawn
       if absent or table.entry(**at).get("note") == "not computed":
         means.append(DASH)
         intervals.append("")
         continue
-      own, units, count, mean, low, high = table.read(
-        "mean",
-        "units",
-        "chain_pairs",
-        "diff_chain_mean",
-        "diff_chain_low",
-        "diff_chain_high",
-        **at,
-      )
+      own, units = table.read("mean", "units", **at)
+      if paired is None:
+        count, *found = table.read(
+          "chain_pairs",
+          "diff_chain_mean",
+          "diff_chain_low",
+          "diff_chain_high",
+          **at,
+        )
+      else:
+        count, *found = paired.read(
+          "n_cases",
+          "primary_minus_reference",
+          "low",
+          "high",
+          **key,
+          score=score,
+          primary=arm,
+          reference=first,
+        )
       if units != stations:
         raise SystemExit(f"{units:g} of {stations:g} stations with {spell(at)}")
       # Stations in the first version, days of all stations in the other.
@@ -1051,23 +1108,87 @@ def application(args: argparse.Namespace) -> Tabular:
         raise SystemExit(
           f"{count:g} pairs instead of {pairs[score]:g} with {spell(at)}"
         )
-      agree(mean, own - level, at)
-      means.append(number(mean))
-      # A bound keeps the sign of a zero, which says on which side it is.
-      intervals.append(rf"{{\scriptsize$[{low:.3f}, {high:.3f}]$}}")
+      agree(found[0], own - level, at)
+      mean, interval = with_interval(score, *found)
+      means.append(mean)
+      intervals.append(interval)
     if i:
       lines.append(r"\addlinespace[2pt]")
     lines.append(row(means))
     if any(intervals):
       lines.append(row(intervals))
-  counts = " or ".join(f"{n:g}" for n in sorted({n for _, n in chain.values()}))
+  counts = " or ".join(
+    f"{n:g}" for n in sorted({n for _, n in reference.values()})
+  )
+  suffix = (
+    "_noz" * args.noz + "_members" * args.members + "_vine" * args.from_vine
+  )
   return Tabular(
-    f"application_L{args.context_length}{'_members' if args.members else ''}",
+    f"application_L{args.context_length}{suffix}",
     "@{}l" + "c" * len(SCORES) + "@{}",
     lines,
-    f"Mean score of the chain rule over {counts} stations, then every other "
-    "estimator's less the chain rule's, with its 95% interval; negatively "
-    "oriented scores.",
+    f"Mean score of the {named[first]} over {counts} stations, then every "
+    f"other estimator's less the {named[first]}'s, with its 95% interval; "
+    f"negatively oriented scores, those of the draws times {DRAWN_TIMES}.",
+  )
+
+
+def same_margins(args: argparse.Namespace) -> Tabular:
+  """Estimator by score of the draws, on the same draws of each variable.
+
+  One block per context length and reference: every copula less independence,
+  then the two decompositions less each constant copula and less each other.
+  """
+  table = load(args.summary, "a1_same_margins.csv")
+  constant = ["constant-vine", "constant-gaussian"]
+  names = {
+    "chain": ESTIMATORS["chain"],
+    args.vine_arm: args.vine_name,
+    **{arm: ESTIMATORS[arm] for arm in (*constant, "independence")},
+  }
+  wanted = {
+    "independence": ["chain", args.vine_arm, *constant],
+    "constant-vine": ["chain", args.vine_arm],
+    "constant-gaussian": ["chain", args.vine_arm],
+    "chain": [args.vine_arm],
+  }
+  scores = [score for score in SCORES if score != "joint_nll"]
+  columns = 1 + len(scores)
+  lines = [row(["", *(SCORES[score] for score in scores)])]
+  for length in args.context_length:
+    for reference, arms in wanted.items():
+      lines += [
+        r"\midrule",
+        block(f"$L = {length}$, difference from {names[reference]}", columns)
+        if reference == "independence"
+        else block(f"Difference from the {names[reference]}", columns),
+      ]
+      for arm in arms:
+        found = [
+          with_interval(
+            score,
+            *table.read(
+              "primary_minus_reference",
+              "low",
+              "high",
+              context_length=length,
+              score=score,
+              primary=arm,
+              reference=reference,
+            ),
+          )
+          for score in scores
+        ]
+        lines += [
+          row([upper(names[arm]), *(mean for mean, _ in found)]),
+          row(["", *(interval for _, interval in found)]),
+        ]
+  return Tabular(
+    "same_margins",
+    "@{}l" + "c" * len(scores) + "@{}",
+    lines,
+    "Differences between estimators that share the draws of each variable, "
+    f"with their 95% intervals; negatively oriented scores, times {DRAWN_TIMES}.",
   )
 
 
@@ -1080,6 +1201,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], Tabular]] = {
   "versions": versions,
   "forecasting": forecasting,
   "application": application,
+  "same-margins": same_margins,
 }
 
 
@@ -1214,6 +1336,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     "versions": "the versions of the copula step in forecasting",
     "forecasting": "forecasting simulations, first version, one dimension",
     "application": "weather stations, one context length",
+    "same-margins": "weather stations, on the same draws of each variable",
   }
   made = {
     name: commands.add_parser(name, help=text, allow_abbrev=False)
@@ -1222,6 +1345,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
   some, single = made["iid-all"], made["iid"]
   learner, series = made["learners"], made["forecasting"]
   weather, second = made["application"], made["corrected"]
+  same = made["same-margins"]
   pilot, without = made["versions"], made["covariates"]
   iid_ones = (single, some, learner)
 
@@ -1350,16 +1474,30 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
   weather.add_argument(
     *flags("members"),
     action="store_true",
-    help="add a single order, a single structure and the chain rule without "
-    "covariates, on corrected margins",
+    help="add the one-direction vine, a single order and a single structure, "
+    "on corrected margins",
   )
+  weather.add_argument(
+    *flags("noz"),
+    action="store_true",
+    help="add the chain rule without covariates, on corrected margins",
+  )
+  weather.add_argument(
+    *flags("from_vine"),
+    action="store_true",
+    help="take the differences from the vine, on corrected margins",
+  )
+  same.add_argument(
+    *flags("context_length"), type=int, nargs="+", default=[730, 365]
+  )
+  same.add_argument(*flags("vine_arm"), default="vine-orders")
   args = parser.parse_args(argv)
   if args.command == "application":
     args.first_version = first = (args.summary / FIRST_APPLICATION).exists()
-    if first and args.members:
+    if first and (args.members or args.noz or args.from_vine):
       parser.error(
-        "--members is for corrected margins: the first version's "
-        "table has a single order and structure in any case"
+        "--members, --noz and --from-vine are for corrected margins: the first "
+        "version's table has a single order and structure in any case"
       )
     args.vine_arm = args.vine_arm or (
       "vine-mixture" if first else "vine-orders"
