@@ -11,7 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pandas as pd
@@ -30,6 +30,7 @@ from npcc.experiments.application.constant import (
 from npcc.experiments.application.data import write_synthetic
 from npcc.experiments.application.forecast import common_uniforms
 from npcc.experiments.application.runner import application_cells
+from npcc.experiments.application.scores import Bootstrap
 from npcc.experiments.corrected import (
   CHAIN,
   CONSTANT_GAUSSIAN,
@@ -333,7 +334,8 @@ def test_the_a1_commands_run_and_collect_end_to_end(finished: Path) -> None:
     assert stored["v_train"].shape == (len(stored["train_issue"]), 3)
     assert len(stored["test_issue"]) == _N_TEST
   collect = ["collect", "--config", str(finished), "--out", str(out)]
-  assert app_corrected.main(collect) == 0
+  assert app_corrected.main([*collect, "--extra-block", "4"]) == 0
+  assert (out / "a1_paired_blocks4.csv").exists()
   paired = pd.read_csv(out / "a1_paired.csv")
   assert list(paired.columns) == [
     "context_length",
@@ -531,6 +533,116 @@ def test_storing_the_pits_changes_nothing_else_written(
     assert set(a.files) - set(b.files) == set(PIT_ARRAYS)
     for key in b.files:
       np.testing.assert_array_equal(a[key], b[key])
+
+
+def _scored_run() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+  """Four stations' log scores, draw scores and members over twenty days."""
+  rng = np.random.default_rng(3)
+  arms = ("chain", "chain-first", "vine-orders", "independence")
+  keys = pd.MultiIndex.from_product(
+    [range(4), [730], pd.date_range("2021-01-01", periods=20), arms],
+    names=["station", "context_length", "issue", "arm"],
+  )
+  logs = keys.to_frame(index=False)
+  logs["copula_logpdf"] = 0.0
+  logs["joint_nll"] = rng.normal(size=len(logs))
+  drawn = logs.drop(columns=["copula_logpdf", "joint_nll"])
+  draws = pd.concat(
+    [drawn.assign(margins=m) for m in ("own", "independence")],
+    ignore_index=True,
+  )
+  for score in ("energy", *app_corrected.MODELED_CRPS):
+    draws[score] = rng.normal(size=len(draws))
+  chain = cast("pd.DataFrame", drawn[drawn["arm"] == "chain"])
+  members = chain.assign(member=0, described="1, 2, 3")
+  members["copula_logpdf"] = rng.normal(size=len(members))
+  return logs, draws, members
+
+
+def test_the_bootstraps_settings_move_the_intervals_alone() -> None:
+  """The replicates and seed must reach every interval and nothing else.
+
+  A table left at the defaults would mix two bootstraps in one summary, and
+  an estimate that moved with the seed would not be the estimate.
+  """
+  logs, draws, members = _scored_run()
+  checks = pd.DataFrame(
+    {"station": range(4), "context_length": 730, "structures": 3}
+  )
+  humidity = logs[["station", "context_length", "issue"]].drop_duplicates()
+  humidity = humidity.assign(saturated=humidity["issue"].dt.day == 5)
+  tables = {
+    seed: app_corrected.summarize(
+      logs,
+      draws,
+      checks,
+      3,
+      humidity,
+      members=members,
+      boot=Bootstrap(n_boot=200, seed=seed),
+    )
+    for seed in (2026, 1)
+  }
+  with_intervals = set()
+  for name, first in tables[2026].items():
+    second = tables[1][name]
+    ends = [c for c in first.columns if c.endswith(("low", "high"))]
+    pd.testing.assert_frame_equal(
+      first.drop(columns=ends), second.drop(columns=ends)
+    )
+    if ends:
+      with_intervals.add(name)
+      moved = first[ends].notna().to_numpy() & (
+        first[ends].to_numpy() != second[ends].to_numpy()
+      )
+      other = first.get("arm", pd.Series("", index=first.index)) != "chain"
+      assert moved[other.to_numpy()].all(), name
+  assert with_intervals == {
+    "a1_paired",
+    "table_a1a",
+    "a1_paired_first",
+    "a1_members",
+    "a1_same_margins",
+    "a1_crps_margins",
+    "a1_paired_rh_lt100",
+  }
+
+
+def test_a_second_block_length_keeps_the_estimates_and_first_intervals() -> (
+  None
+):
+  """The table of two block lengths must give back ``a1_paired``'s intervals.
+
+  Its first set uses the pairs, seed, replicates and block rule of
+  ``a1_paired``; only the second set's block length differs. A change in the
+  first set would compare the longer blocks with another interval than the
+  paper's.
+  """
+  logs, draws, _ = _scored_run()
+  checks = pd.DataFrame(
+    {"station": range(4), "context_length": 730, "structures": 3}
+  )
+  boot = Bootstrap(n_boot=200)
+  keys = ["context_length", "primary", "reference"]
+  paired = app_corrected.summarize(logs, draws, checks, 3, boot=boot)[
+    "a1_paired"
+  ]
+  paired = paired[paired["score"] == "joint_nll"].set_index(keys)
+  blocks = app_corrected.blocks_table(logs, 9, boot).set_index(keys)
+  assert set(blocks.index) == set(paired.index)
+  for column, theirs in (
+    ("primary_minus_reference", "primary_minus_reference"),
+    ("low_rule", "low"),
+    ("high_rule", "high"),
+  ):
+    np.testing.assert_allclose(
+      blocks.loc[paired.index, column].to_numpy(),
+      paired[theirs].to_numpy(),
+      rtol=1e-12,
+    )
+  assert set(blocks["rule_block"]) == {3}
+  assert (blocks["low_9"] != blocks["low_rule"]).all()
+  assert (blocks["se_9"] > 0).all()
 
 
 def test_station_scores_average_each_station_over_its_own_days() -> None:

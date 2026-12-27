@@ -20,6 +20,7 @@ both tails) and their PITs.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import cast
 
 import numpy as np
@@ -171,7 +172,7 @@ class Bootstrap:
 
   Attributes
   ----------
-  n_boot : int, default=500
+  n_boot : int, default=10_000
       Replicates.
   seed : int, default=2026
       Seed of the resampling.
@@ -179,7 +180,7 @@ class Bootstrap:
       The block length; ``None`` takes ``round(n_dates ** (1 / 3))``.
   """
 
-  n_boot: int = 500
+  n_boot: int = 10_000
   seed: int = 2026
   block: int | None = None
 
@@ -232,13 +233,32 @@ def date_block_counts(
   return counts
 
 
+@lru_cache(maxsize=4)
+def _resamples(
+  n_dates: int, n_stations: int, n_boot: int, seed: int, block: int | None
+) -> tuple[np.ndarray, np.ndarray]:
+  """How often each replicate draws each date, then each station.
+
+  They depend on the sizes and the settings alone, so every comparison of a
+  table on the same stations and dates reads one read-only pair.
+  """
+  rng = np.random.default_rng(seed)
+  counts = date_block_counts(n_dates, n_boot=n_boot, rng=rng, block=block)
+  picks = rng.integers(n_stations, size=(n_boot, n_stations))
+  weight = np.zeros((n_boot, n_stations))
+  np.add.at(weight, (np.arange(n_boot)[:, None], picks), 1.0)
+  counts.setflags(write=False)
+  weight.setflags(write=False)
+  return counts, weight
+
+
 def date_block_summary(
   stations: np.ndarray,
   dates: np.ndarray,
   values: np.ndarray,
   *,
   seed: int = 2026,
-  n_boot: int = 500,
+  n_boot: int = 10_000,
   block: int | None = None,
 ) -> tuple[float, float, float, float]:
   """The equal-station mean, a 95% block bootstrap interval and its SE.
@@ -265,7 +285,7 @@ def date_block_summary(
       One value per station and date, such as a paired score difference.
   seed : int, default=2026
       Seed of the resampling: the dates, then the stations.
-  n_boot : int, default=500
+  n_boot : int, default=10_000
       Replicates.
   block : int, optional
       The block length, as :func:`date_block_counts` takes it.
@@ -311,17 +331,13 @@ def date_block_summary(
   table = np.zeros((n_stations, n_dates))
   table[station, date] = values
   mean = float((table.sum(axis=1) / present.sum(axis=1)).mean())
-  rng = np.random.default_rng(seed)
-  counts = date_block_counts(n_dates, n_boot=n_boot, rng=rng, block=block)
+  counts, picked = _resamples(n_dates, n_stations, n_boot, seed, block)
   drawn = counts @ present.T
   totals = counts @ table.T
   station_means = np.divide(
     totals, drawn, out=np.zeros_like(totals), where=drawn > 0.0
   )
-  picks = rng.integers(n_stations, size=(n_boot, n_stations))
-  weight = np.zeros((n_boot, n_stations))
-  np.add.at(weight, (np.arange(n_boot)[:, None], picks), 1.0)
-  weight *= drawn > 0.0
+  weight = picked * (drawn > 0.0)
   kept = weight.sum(axis=1)
   replicates = np.divide(
     (weight * station_means).sum(axis=1),
@@ -339,7 +355,7 @@ def date_block_interval(
   values: np.ndarray,
   *,
   seed: int = 2026,
-  n_boot: int = 500,
+  n_boot: int = 10_000,
   block: int | None = None,
 ) -> tuple[float, float, float]:
   """The equal-station mean and a 95% block bootstrap interval over dates.
@@ -352,7 +368,7 @@ def date_block_interval(
       As :func:`date_block_summary` takes them.
   seed : int, default=2026
       Seed of the resampling.
-  n_boot : int, default=500
+  n_boot : int, default=10_000
       Replicates.
   block : int, optional
       The block length, as :func:`date_block_counts` takes it.
@@ -365,7 +381,7 @@ def date_block_interval(
   mean, low, high, _ = date_block_summary(
     stations, dates, values, seed=seed, n_boot=n_boot, block=block
   )
-  return mean, low, high
+  return mean, float(low), float(high)
 
 
 def paired_difference(

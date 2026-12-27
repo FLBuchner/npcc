@@ -1470,7 +1470,7 @@ def main(argv: Sequence[str] | None = None) -> int:
   c = sub.add_parser("collect", help="stack the cells and write the tables")
   c.add_argument("--config", type=Path, required=True)
   c.add_argument("--backend")
-  c.add_argument("--n-boot", type=int, default=500)
+  c.add_argument("--n-boot", type=int, default=10_000)
   c.add_argument("--seed", type=int, default=2026)
   c.add_argument(
     "--block", type=int, help="block length; n_dates ** (1 / 3) by default"

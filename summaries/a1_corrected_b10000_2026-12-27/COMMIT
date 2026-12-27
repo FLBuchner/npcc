@@ -1,0 +1,101 @@
+A1 on corrected PITs (pilot 1's version d adopted): the summary tables, with
+intervals of 10,000 bootstrap replicates, seed 2026.
+
+It supersedes summaries/a1_corrected_2026-12-27/ (tables last changed at
+a08aa1e4624075cc1494925442312bfca13ade1c), whose intervals have 500
+replicates: with so few, the seed decided on which side of zero some intervals
+end. The two folders have the same files, and boot_seeds.csv and
+a1_paired_blocks28.csv are new here. In the tables, only the columns of the
+intervals (low and high, diff_chain_low and diff_chain_high) differ; every
+other column is the same text. Byte-identical copies of the old folder's
+files: a1_station_scores.csv, a1_structures.csv, pit_spread.csv (the job wrote
+them again, equal) and the whole of tau/, which has no interval and whose
+COMMIT describes the run it came from.
+
+The adopted vine is vine-orders (the main text's); vine-onedir rows are the
+supplement's. Every table holds both, beside the chain, chain-noz (log score
+only), the two constant copulas and the two independence copulas.
+
+Tables: npcc 66dc372bc14ed56a2a264e8b02c120c4effd9df6 (#170), whose defaults
+are 10,000 replicates, seed 2026 and blocks of round(n_dates^(1/3)) dates: 7 of
+the 363 test days for the log score, 4 of the 52 scored days for the scores of
+the draws; R=/srv/beegfs/scratch/users/v/vattert/npcc-runs,
+  python -m npcc.experiments.application.corrected collect \
+    --config $R/a1-prepared/application_a1.toml --backend timesfm \
+    --extra-block 28 --out <summary>
+run as collect.sbatch (shared-cpu job array 15444578 of 2026-12-27; the tables
+are task 0's), copied byte for byte from
+/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-corrected-b10000-20261227/b10000-seed2026/
+(the COMMIT of its parent folder is COMMIT.baobab). Only the small tables are
+here; the stacked rows stay on Baobab in that folder: log_scores.csv,
+draw_scores.csv, members.csv, corrected_pits.csv, timing.csv and checks.csv.
+
+Task 3 (b500-seed2026) repeated the 500 replicates with this code and gave
+every table of the superseded folder byte for byte, so that nothing but the
+number of replicates differs. Experiments' own intervals, computed from the
+raw files with 10,000 replicates and the seeds 2026, 1 and 2, agree with these
+to 1.6e-6 (650 intervals of the scores) and 2e-15 (blocks of 28 days).
+
+Cells: $R/a1-corrected-20261227/cells, 262 (131 stations x L = 730 and 365):
+job 15442846 (one test cell, s000_L365, RTX A5000) and array 15442900 (20
+shards; RTX A5000, RTX PRO 4500 Blackwell, RTX 3090), npcc dd6f0b0, from the
+stored TimesFM run $R/a1-timesfm-20261224 (its PITs, quantiles and draws).
+Interpreter npcc-corrected-a1-venv-a763113-timesfm: S3's venv
+(torch 2.11.0+cu130, tabpfn 9.2.0, pyvinecopulib 1.0.0) plus timesfm 3.0.2;
+see $R/a1-corrected-20261227/COMMIT (the first array, 15442412, failed on its
+interpreter before any cell). check.json clean in all 262: folds nested
+(correction 5, h-functions 10), no duplicates, 0 nonfinite, round trip below
+1e-6. Single-station check: job 15443028 refitted s000_L730 alone on an RTX
+A5000, bit-identical to the array's cell ($R/a1-corrected-single-20261227).
+4.64 GPU-h, 89.5 billing units.
+
+Conventions:
+  - Correction: TabPFN-3's recalibration of TimesFM's stored PITs given Z,
+    out of fold (5 random folds) on the training days; every copula is fitted
+    on its values V. Draws: V from the copula, U by the correction's inverse
+    given Z, Y by TimesFM's quantile function rebuilt from the stored knots.
+  - Log score per test day (joint_nll): margins, correction and copula at V.
+    In log_scores.csv copula_logpdf includes the correction's log density (for
+    corrected independence it is the correction alone); in members.csv it is
+    the copula's alone.
+  - Pairs ("primary - reference"): primary minus reference within a station
+    and day; positive is worse than the reference; 95% date-block intervals.
+  - boot_seeds.csv: the comparisons whose interval lies above zero, below zero
+    or around it depending on the seed, with their intervals under the seeds
+    2026, 1 and 2 (tasks 0 to 2, 10,000 replicates each). The paper calls them
+    not clear. Of the 974 intervals of the eight tables, 2 do, one of them with
+    blocks of 28 days. Written by
+      python scripts/paper/boot_seeds.py --out boot_seeds.csv --summary \
+        2026=b10000-seed2026 1=b10000-seed1 2=b10000-seed2
+    which found no difference outside the intervals.
+  - a1_paired_blocks28: a1_paired's log-score pairs with the interval and its
+    standard error for blocks of 7 days (_rule, equal to a1_paired's) and of
+    28 days (_28), which do not decide.
+  - a1_paired: every arm less chain and less each vine output, independence
+    less independence-uncorrected (the correction's worth), and chain-noz less
+    each constant copula; table_a1a: levels and differences from the chain.
+  - a1_same_margins: draws ranked onto corrected independence's: every arm
+    less it, each vine output less the chain, and chain and vine-orders less
+    each constant copula.
+  - a1_structures: short_of_k counts the stations whose vine mixture holds
+    fewer than possible = min(k, 3) structures (three variables admit three).
+  - a1_members: each member's log score (corrected independence less the
+    member's copula) and the mixture's less it; chain orders by name.
+  - a1_paired_first: each mixture less its own first member.
+  - pit_spread: the PITs' SD before and after the correction, over stations.
+
+md5:
+d6f09e52b62b558eb8c2ed1012f7eaf7  table_a1a.csv
+50360c2b223e9627c46e265e332896d1  a1_paired.csv
+3cecd0789d01199ee16269487fcd2943  a1_same_margins.csv
+66770221869f714f78a21955a3809a91  a1_paired_rh_lt100.csv
+c733c498f946c8678d3f873f0c7c83ee  a1_crps_margins.csv
+9b3ea9e49ea9fc3b9df0f47b5c990e0f  a1_station_scores.csv
+5172e36bd91066df5ed964e5e9a14251  a1_structures.csv
+a28ab27940c7c39f63f8da1f1f79c50d  a1_members.csv
+4ee4a8751ec4063f7dcc3b826b6ed219  pit_spread.csv
+d76e14509c08cd49056d22ceaaafe7ca  a1_paired_first.csv
+1244b91afbd443037bc1c4ab28b2531a  a1_paired_blocks28.csv
+64270e7a17612c71373d5c84469df422  boot_seeds.csv
+d27f5aad3a0e7ae379a1a43b4a58b8d4  collect.sbatch
+4af53f8417645d1f75d75942df1845ee  COMMIT.baobab

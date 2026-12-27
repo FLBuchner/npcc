@@ -867,12 +867,23 @@ copula estimator on the same corrected margins.
   the 120 cells of job 15442330. `tables.sh` is the script that wrote them,
   and `COMMIT` gives the source, jobs, cards, conventions and every file's
   md5.
-- **A1's tables.** `summaries/a1_corrected_2026-12-27/` holds the summary
-  tables of the 262 cells (`vine-orders` is the main text's vine), with
-  `collect.sbatch`, the job that wrote them, and `COMMIT`. The stacked rows
-  (`log_scores.csv`, `draw_scores.csv`, `members.csv`, `corrected_pits.csv`,
-  `timing.csv`, `checks.csv`) stay on Baobab in
-  `$R/a1-corrected-20261227/summary-5f62a6c/`.
+- **A1's tables.** `summaries/a1_corrected_b10000_2026-12-27/` holds the
+  summary tables of the 262 cells that the paper reads (`vine-orders` is the
+  main text's vine), with `collect.sbatch`, the job that wrote them, and
+  `COMMIT`. The stacked rows (`log_scores.csv`, `draw_scores.csv`,
+  `members.csv`, `corrected_pits.csv`, `timing.csv`, `checks.csv`) stay on
+  Baobab, in the folder that `COMMIT` names.
+  - Its intervals have 10,000 bootstrap replicates, seed 2026.
+    `summaries/a1_corrected_2026-12-27/` is the same summary with 500
+    replicates and is superseded: with so few, the seed decided on which side
+    of zero some intervals end. Everything but the intervals is equal in both.
+  - `boot_seeds.csv` lists the comparisons whose interval lies above zero,
+    below zero or around it depending on the seed (2026, 1 or 2, 10,000
+    replicates each). The paper calls them not clear.
+    `scripts/paper/boot_seeds.py` writes it, from one `collect` per seed
+    (`--seed`).
+  - `a1_paired_blocks28.csv` has the log score's pairs with an interval and a
+    standard error for blocks of 7 days, the rule's length, and of 28.
 
 - **The correction.** TabPFN-3's recalibrated independence copula
   (`tabpfn-quantiles`, S1's controls) corrects the stored PITs given Z, out
@@ -973,6 +984,10 @@ copula estimator on the same corrected margins.
     independence`).
   - `collect` writes `a1_paired.csv` and `table_a1a.csv` in today's
     columns, every arm less `chain` and less each vine output.
+  - `collect --n-boot`, `--seed` and `--block` set the bootstrap of every
+    interval; by default 10,000 replicates, seed 2026 and blocks of
+    `round(n_dates ** (1 / 3))` dates. `--extra-block 28` also writes
+    `a1_paired_blocks28.csv`.
   - `a1_structures.csv` counts, per L, the stations whose vine mixture
     holds fewer structures than `possible`, which is `min(K, 3)`: three
     variables admit only three regular vines.
@@ -1775,7 +1790,7 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   application table whose name the summary's own takes comes through with
   `_application` appended.
 - **Paired intervals**: `a1_paired.csv`, per L and score, `primary` less
-  `reference` with its date-block interval (500 replicates, seed 2026).
+  `reference` with its date-block interval (10,000 replicates, seed 2026).
   The vine mixture less every other arm comes first, with
   `added_after_l365` false, except its `joint_nll` rows read through the
   one-direction pass (L = 730 in the final job), which are true, as in

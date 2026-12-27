@@ -1,0 +1,11 @@
+66dc372bc14ed56a2a264e8b02c120c4effd9df6
+A1 on corrected PITs, the summary with 10,000 bootstrap replicates:
+python -m npcc.experiments.application.corrected collect --extra-block 28,
+from the git archive $R/boot-src-66dc372bc14ed56a2a264e8b02c120c4effd9df6 (#170's truth-covariates),
+--config $R/a1-prepared/application_a1.toml --backend timesfm; job array 15444578, script collect.sbatch.
+b10000-seed2026: the paper's (the defaults); b10000-seed1 and b10000-seed2: --seed 1 and 2;
+b500-seed2026: --n-boot 500, the check against ../a1-corrected-20261227/summary-5f62a6c.
+In each, cells is a symlink to $R/a1-corrected-20261227/cells (262 cells: job 15442846, the test cell, and
+array 15442900, source dd6f0b0; see $R/a1-corrected-20261227/COMMIT).
+boot_seeds.csv: scripts/paper/boot_seeds.py on the three folders of 10,000 replicates.
+R=/srv/beegfs/scratch/users/v/vattert/npcc-runs
