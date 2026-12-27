@@ -130,6 +130,7 @@ __all__ = [
   "A1Cell",
   "a1_cell",
   "main",
+  "station_scores",
   "summarize",
   "write_cell",
 ]
@@ -622,6 +623,62 @@ def _diagnostics(draw_scores: pd.DataFrame) -> dict[str, pd.DataFrame]:
   return out
 
 
+#: The arms of :func:`station_scores`, each mixture whole.
+STATION_ARMS = (
+  REFERENCE,
+  NOZ_CHAIN,
+  *_VINES,
+  CONSTANT_VINE,
+  CONSTANT_GAUSSIAN,
+  INDEPENDENCE,
+  UNCORRECTED,
+)
+#: The keys of a draw score's row; the rest are scores, except the shares
+#: of draws breaking a physical check (``violation_*``).
+_DRAW_KEYS = ("station", "context_length", "issue", "arm", "margins")
+
+
+def station_scores(
+  log_scores: pd.DataFrame, draw_scores: pd.DataFrame
+) -> pd.DataFrame:
+  """Each station's mean score over its days, per arm, score and ``L``.
+
+  Parameters
+  ----------
+  log_scores, draw_scores : pandas.DataFrame
+      The collected cells' rows.
+
+  Returns
+  -------
+  pandas.DataFrame
+      ``score``, ``context_length``, ``station``, ``arm`` and ``value``,
+      the mean over the station's days, for the arms of
+      :data:`STATION_ARMS`: the log score (``joint_nll``) and every draw
+      score on the arm's own margins, not the shares of draws breaking a
+      physical check. An arm without draws, such as ``chain-noz``, has the
+      log score alone.
+  """
+  logs = log_scores[log_scores["arm"].isin(STATION_ARMS)]
+  long = [logs.assign(score="joint_nll", value=logs["joint_nll"])[_LONG]]
+  own = draw_scores[
+    (draw_scores["margins"] == "own") & draw_scores["arm"].isin(STATION_ARMS)
+  ]
+  for score in own.columns:
+    if (
+      score in _DRAW_KEYS
+      or score.startswith("violation_")
+      or not pd.api.types.is_numeric_dtype(own[score])
+    ):
+      continue
+    long.append(own.assign(score=score, value=own[score])[_LONG])
+  frame = pd.concat(long, ignore_index=True)
+  keys = ["score", "context_length", "station", "arm"]
+  return cast(
+    "pd.DataFrame",
+    frame.groupby(keys, as_index=False, sort=True)["value"].mean(),
+  )
+
+
 def summarize(
   log_scores: pd.DataFrame,
   draw_scores: pd.DataFrame,
@@ -659,7 +716,8 @@ def summarize(
       ``humidity``, ``a1_paired_rh_lt100``: the log
       score's rows of ``a1_paired`` again without the days whose published
       humidity is 100 %, with ``n_cases_all``, the cases before they were
-      left out.
+      left out; ``a1_station_scores``, each station's mean over its days
+      (:func:`station_scores`).
   """
   long = [
     log_scores.assign(score="joint_nll", value=log_scores["joint_nll"])[_LONG]
@@ -710,6 +768,7 @@ def summarize(
     "a1_structures": cast("pd.DataFrame", short),
   }
   out.update(_diagnostics(draw_scores))
+  out["a1_station_scores"] = station_scores(log_scores, draw_scores)
   if humidity is not None:
     out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired)
   return out

@@ -911,7 +911,8 @@ copula estimator on the same corrected margins.
 - **S3.** One task per d, learner and L, reps 3-12:
   ```bash
   sbatch --export=ALL,SHA=<sha>,OUT=$R/s3-corrected-<date> scripts/paper/corrected/s3.sbatch
-  python -m npcc.experiments.study.corrected table --out $R/s3-corrected-<date>/d3
+  python -m npcc.experiments.study.corrected table --out $R/s3-corrected-<date>/d3 \
+    --times summaries/s3_2026-12-24/a1_backend.csv
   ```
   - `kl` is read at the fitted PITs: margins, then correction, then the
     copula at `V`.
@@ -921,6 +922,14 @@ copula estimator on the same corrected margins.
     and `table_s3a_constant_pooled` under the arm names above. The
     quantities read `X - chain` and `X - vine-orders`, and `--paper-vine
     onedir` switches the second reference. `ref_*` and `cv_*` stay blank.
+  - `table` also writes the rule for A1's learner on this estimator,
+    `a1_backend_onedir.csv` and `a1_backend_orders.csv`, one per vine, in
+    `a1_backend.csv`'s columns with `vine` and `note`. The rule is
+    unchanged. A unit's joint KL is the mean of the chain and that vine at
+    d = 3, and each learner is paired with the best over the ten series.
+    The time columns are copied from the first version's file given by
+    `--times`. The margins are the same and were not recomputed, and the
+    `note` column says so. Without `--times` the verdict is withheld.
   - Each cell also writes:
     - `factors.csv`, in the pilot's format;
     - `corrected_pits.csv`, the SD of the corrected and uncorrected PITs
@@ -947,6 +956,13 @@ copula estimator on the same corrected margins.
   - `collect` writes `a1_paired.csv` and `table_a1a.csv` in today's
     columns, every arm less `chain` and less each vine output, and
     `a1_structures.csv`, the stations with fewer than K structures.
+  - It also writes `a1_station_scores.csv`, each station's mean over its
+    days (`score`, `context_length`, `station`, `arm`, `value`). It covers
+    the log score and every draw score on the arm's own margins, for
+    chain, chain-noz (log score only), both vine outputs, both constant
+    copulas and both independence copulas. It replaces the first version's
+    `a1_added_after_l365_station_scores.csv` and
+    `a1_added_after_l365_station_nll.csv`.
   - With `--learner timesfm`, the same code refits A1's own copula step on
     TimesFM's PITs, with no correction.
 

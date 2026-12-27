@@ -105,7 +105,14 @@ from npcc.experiments.study.runner import (
   member_seed,
   resolve_cells,
 )
-from npcc.experiments.summary.simulation import describe
+from npcc.experiments.summary.simulation import (
+  A1_RULE_BACKENDS,
+  A1_RULE_D,
+  A1_RULE_DEVICE,
+  A1_RULE_LENGTHS,
+  A1_RULE_REPS,
+  describe,
+)
 
 if TYPE_CHECKING:
   from collections.abc import Sequence
@@ -935,8 +942,160 @@ def _beyond(table: pd.DataFrame) -> pd.DataFrame:
   return table
 
 
+#: The columns :func:`learner_rule` takes from the first version's
+#: ``a1_backend.csv``.
+RULE_TIMES: tuple[str, ...] = (
+  "seconds_per_row",
+  *(
+    f"{name}_{length}"
+    for length in A1_RULE_LENGTHS
+    for name in ("cells", "minutes_per_cell")
+  ),
+  "minutes_per_cell",
+  "device",
+)
+#: Where :func:`learner_rule`'s times come from, and why they still hold.
+TIMES_NOTE = (
+  "times from the first version's a1_backend.csv: the margins are the "
+  "same and were not recomputed"
+)
+#: ``learner_rule``'s columns, the first version's then ``vine`` and ``note``.
+RULE_COLUMNS: tuple[str, ...] = (
+  "backend",
+  "units",
+  "kl_mean",
+  "diff_mean",
+  "diff_se",
+  "seconds_per_row",
+  "within_one_se",
+  *RULE_TIMES[1:-2],
+  "minutes_per_cell",
+  "device",
+  "chosen",
+  "verdict",
+  "vine",
+  "note",
+)
+
+
+def learner_rule(
+  frame: pd.DataFrame, paper_vine: str, times: pd.DataFrame | None = None
+) -> pd.DataFrame:
+  """The rule for A1's learner, on the estimator of corrected PITs.
+
+  The counterpart of
+  :func:`~npcc.experiments.summary.simulation.a1_backend_choice`, with its
+  rule unchanged: among the learners whose joint KL is within one paired
+  standard error of the best, the fastest per whole cell. A unit is one
+  learner, ``L`` and series at d = 3; its joint KL is the mean of the chain
+  and the vine ``vine-<paper_vine>``, each a whole mixture. A series
+  averages its units over both ``L``, and each learner is paired with the
+  best over the series. The times are the first version's, for the margins
+  are the same, and the verdict is given only once every unit is in.
+
+  Parameters
+  ----------
+  frame : pandas.DataFrame
+      The arms' rows, with ``arm``, each at its largest ``k``.
+  paper_vine : {"orders", "onedir"}
+      The vine averaged with the chain.
+  times : pandas.DataFrame, optional
+      The first version's ``a1_backend.csv``; without it the verdict is
+      withheld.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per learner, in :data:`RULE_COLUMNS`: those of
+      ``a1_backend.csv``, then ``vine`` and ``note``
+      (:data:`TIMES_NOTE`). Empty if no unit is in.
+  """
+  vine = f"vine-{paper_vine}"
+  joint = frame[
+    (frame["metric"] == "kl")
+    & frame["arm"].isin([CHAIN, vine])
+    & (frame["d"] == A1_RULE_D)
+    & frame["backend"].isin(A1_RULE_BACKENDS)
+    & frame["context_length"].isin(A1_RULE_LENGTHS)
+    & frame["rep"].isin(A1_RULE_REPS)
+  ]
+  if joint.empty:
+    return pd.DataFrame(columns=list(RULE_COLUMNS))
+  unit = ["backend", "context_length", *SERIES]
+  arms = joint.groupby(unit, as_index=False).agg(
+    value=("value", "mean"), arms=("arm", "nunique")
+  )
+  units = arms[arms["arms"] == 2]
+  expected = len(A1_RULE_BACKENDS) * len(A1_RULE_LENGTHS) * len(A1_RULE_REPS)
+  per_series = cast(
+    "pd.DataFrame",
+    units.groupby(["backend", *SERIES], as_index=False)["value"].mean(),
+  )
+  means = per_series.groupby("backend")["value"].mean()
+  best = str(means.idxmin())
+  wide = per_series.set_index([*SERIES, "backend"])["value"].unstack("backend")
+  rows: list[dict[str, object]] = []
+  for backend, mean in means.items():
+    diff = (wide[backend] - wide[best]).dropna()
+    se = (
+      float(diff.std(ddof=1) / math.sqrt(len(diff)))
+      if len(diff) > 1
+      else math.nan
+    )
+    gap = float(diff.mean()) if len(diff) else math.nan
+    rows.append(
+      {
+        "backend": backend,
+        "units": int(units["backend"].eq(backend).sum()),
+        "kl_mean": float(mean),
+        "diff_mean": gap,
+        "diff_se": se,
+        "within_one_se": backend == best
+        or (bool(np.isfinite(se)) and gap <= se),
+      }
+    )
+  table = pd.DataFrame(rows)
+  if times is not None:
+    kept = [c for c in RULE_TIMES if c in times.columns]
+    table = table.merge(times[["backend", *kept]], on="backend", how="left")
+  for column in RULE_COLUMNS:
+    if column not in table.columns:
+      table[column] = np.nan
+  table["vine"] = vine
+  table["note"] = TIMES_NOTE
+  withheld = (
+    f"{len(units)} of {expected} backend x L x rep units"
+    if len(units) < expected
+    else "no times"
+    if times is None
+    else ""
+  )
+  if withheld:
+    table["chosen"] = None
+    table["verdict"] = f"verdict withheld: {withheld}"
+    return cast("pd.DataFrame", table[list(RULE_COLUMNS)])
+  eligible = table[table["within_one_se"]]
+  timed = bool(eligible["minutes_per_cell"].notna().all())
+  fastest = eligible.sort_values(
+    "minutes_per_cell" if timed else "seconds_per_row",
+    kind="stable",
+    na_position="last",
+  )
+  chosen = str(fastest["backend"].iloc[0])
+  device = table["device"].dropna()
+  card = str(device.iloc[0]) if len(device) else A1_RULE_DEVICE
+  table["chosen"] = table["backend"] == chosen
+  speed = f"per cell on the {card}" if timed else "per row"
+  table["verdict"] = (
+    f"{chosen}: the fastest {speed} within one paired SE of the best, {best}"
+  )
+  return cast("pd.DataFrame", table[list(RULE_COLUMNS)])
+
+
 def tables(
-  scores: pd.DataFrame, paper_vine: str = "orders"
+  scores: pd.DataFrame,
+  paper_vine: str = "orders",
+  times: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame]:
   """S3's tables on corrected PITs, in today's columns.
 
@@ -949,6 +1108,8 @@ def tables(
       The cells' ``scores`` rows.
   paper_vine : {"orders", "onedir"}, default="orders"
       The vine the paired quantities read as the paper's.
+  times : pandas.DataFrame, optional
+      The first version's ``a1_backend.csv``, for :func:`learner_rule`.
 
   Returns
   -------
@@ -961,7 +1122,9 @@ def tables(
       ``chain`` and less the paper's vine, as ``quantity`` (``X - chain``),
       paired within a series, and the correction's worth, ``independence -
       independence-uncorrected``, with ``beyond_2se``;
-      ``table_s3a_constant_pooled``: the same averaged over ``L``.
+      ``table_s3a_constant_pooled``: the same averaged over ``L``; and
+      ``a1_backend_onedir`` and ``a1_backend_orders``, the rule for A1's
+      learner with each vine (:func:`learner_rule`).
 
   Raises
   ------
@@ -1035,6 +1198,8 @@ def tables(
         _pooled(paired, q_by), [b for b in q_by if b != "context_length"]
       )
     )
+  for output in PAPER_VINES:
+    out[f"a1_backend_{output}"] = learner_rule(frame, output, times)
   return out
 
 
@@ -1063,7 +1228,8 @@ def table(args: argparse.Namespace) -> int:
   scores = pd.concat(
     [read_table(p / "scores", args.format) for p in done], ignore_index=True
   )
-  for name, frame in tables(scores, args.paper_vine).items():
+  times = None if args.times is None else pd.read_csv(args.times)
+  for name, frame in tables(scores, args.paper_vine, times).items():
     frame.to_csv(out / f"{name}.csv", index=False)
   logger.info("%d cells tabulated under %s", len(done), out)
   return 0
@@ -1114,6 +1280,11 @@ def main(argv: Sequence[str] | None = None) -> int:
   p.add_argument("--out", type=Path, required=True)
   t = sub.add_parser("table", help="write the S3 tables of the done cells")
   t.add_argument("--paper-vine", default="orders", choices=PAPER_VINES)
+  t.add_argument(
+    "--times",
+    type=Path,
+    help="the first version's a1_backend.csv, for the learner rule's times",
+  )
   t.add_argument("--format", default="csv", choices=["csv", "parquet"])
   t.add_argument("--out", type=Path, required=True)
   args = parser.parse_args(argv)
