@@ -31,6 +31,12 @@ application's scores, with blocks of ``round(n_dates ** (1 / 3))`` dates. They
 reach every interval, those of ``checks.csv`` included; the seed is also that
 of the simulations of the last two checks.
 
+**Days.** By default every day that a cell scores enters. ``--every N`` keeps,
+per station, only the scored days a multiple of ``N`` days after the station's
+first scored day, and drops the others before anything is computed; a cell
+drawn on every day, read with ``--every 7``, gives the days of a cell drawn on
+every seventh.
+
 The output folder gets four tables, by context length, estimator and pair:
 ``fifths.csv`` (per group), ``change.csv`` (last less first group),
 ``spread.csv`` and ``checks.csv``. The third splits the variance of the
@@ -241,10 +247,37 @@ def observations(
   return series.y[[row[t] for t in issue], :d]
 
 
+def every_nth(issue: np.ndarray, every: int | None) -> np.ndarray:
+  """Which days lie a multiple of ``every`` days after the first; all if None.
+
+  Parameters
+  ----------
+  issue : numpy.ndarray of datetime64, shape (n_days,)
+      The days.
+  every : int or None
+      The distance in days between two days kept.
+
+  Returns
+  -------
+  numpy.ndarray of bool, shape (n_days,)
+      Whether each day is kept.
+  """
+  if every is None:
+    return np.ones(len(issue), dtype=bool)
+  if every < 1:
+    raise ValueError(f"every must be a positive number of days; got {every}")
+  after = (issue - issue.min()) // np.timedelta64(1, "D")
+  return after % every == 0
+
+
 def read_station(
-  cell: Path, cfg: ApplicationConfig | None = None
+  cell: Path, cfg: ApplicationConfig | None = None, every: int | None = None
 ) -> tuple[Station, list[str]]:
-  """One station's taus and PITs, and the names of its variables."""
+  """One station's taus and PITs, and the names of its variables.
+
+  ``every`` keeps only the scored days a multiple of that many days after the
+  first (:func:`every_nth`).
+  """
   arms = (*ARMS, *CONSTANT_ARMS)
   with np.load(cell / "draws.npz", allow_pickle=False) as stored:
     names = [str(v) for v in stored["pit_variables"]]
@@ -260,6 +293,9 @@ def read_station(
       f"{cell.name} must hold draws of its {len(issue)} scored days; got "
       f"{sorted(days)}"
     )
+  keep = every_nth(issue, every)
+  issue, reference = issue[keep], reference[keep]
+  draws = {arm: x[keep] for arm, x in draws.items()}
   row = {t: i for i, t in enumerate(test_issue.astype("datetime64[ns]"))}
   pits = v_test[[row[t] for t in issue]]
   halves = {
@@ -567,6 +603,13 @@ def main(argv: list[str] | None = None) -> int:
     default=None,
     help="dates per block of the bootstrap; round(n_dates ** (1 / 3)) if unset",
   )
+  parser.add_argument(
+    "--every",
+    type=positive,
+    default=None,
+    help="keep the scored days a multiple of this many days after a "
+    "station's first; every scored day if unset",
+  )
   args = parser.parse_args(argv)
   boot = Bootstrap(n_boot=args.n_boot, seed=args.seed, block=args.block)
   cfg = None
@@ -574,7 +617,7 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(args.config)
     if args.data_dir is not None:
       cfg = replace(cfg, data_dir=args.data_dir)
-  read = partial(read_station, cfg=cfg)
+  read = partial(read_station, cfg=cfg, every=args.every)
   rows: dict[str, list[pd.DataFrame]] = {"fifths": [], "checks": []}
   changes, spreads = [], []
   for length in args.context_length:

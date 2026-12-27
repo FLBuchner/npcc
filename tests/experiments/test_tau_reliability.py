@@ -7,6 +7,7 @@ The script is no package module, so it is loaded with :mod:`runpy`, as
 from __future__ import annotations
 
 import runpy
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -380,3 +381,82 @@ def test_draws_on_every_test_day(
   spread = _row(got["spread"], "chain", "obs:a-obs:b")
   sd = np.std(2 / np.pi * np.arcsin([-0.8, -0.2]))
   assert spread["sd_within"] == pytest.approx(sd, abs=0.02)
+
+
+def _subset(
+  cell: Path, to: Path, keep: Callable[[pd.DatetimeIndex], Any]
+) -> None:
+  """Write ``cell`` to ``to`` with only the scored days that ``keep`` keeps."""
+  with np.load(cell / "draws.npz") as stored:
+    arrays = dict(stored)
+  scores = pd.read_csv(cell / "draw_scores.csv")
+  days = pd.DatetimeIndex(pd.to_datetime(scores["issue"]).drop_duplicates())
+  kept = days[np.asarray(keep(days), dtype=bool)]
+  for arm in (*ARMS, "independence"):
+    arrays[arm] = arrays[arm][days.isin(kept)]
+  stored_days = pd.DatetimeIndex(arrays["test_issue"])
+  rows = stored_days.isin(kept) | ~stored_days.isin(days)
+  arrays["test_issue"] = arrays["test_issue"][rows]
+  arrays["v_test"] = arrays["v_test"][rows]
+  to.mkdir(parents=True, exist_ok=True)
+  np.savez(to / "draws.npz", allow_pickle=False, **arrays)
+  scores[pd.to_datetime(scores["issue"]).isin(kept)].to_csv(
+    to / "draw_scores.csv", index=False
+  )
+  (to / "DONE").touch()
+
+
+def test_every_seventh_day_of_a_daily_cell(
+  script: dict[str, Any], tmp_path: Path
+) -> None:
+  """A daily cell read with ``--every 7`` must give a weekly cell's tables.
+
+  The 2022 plan reports tau on every seventh day beside every day, and the
+  cells are drawn on every day. A stride counted from another day than the
+  station's first scored day, or applied after the days were grouped, would
+  compare other days than a run drawn on every seventh day scores.
+  """
+  # Five weeks a fifth, so that every group has days in every replicate.
+  days = pd.date_range("2021-01-01", periods=245, freq="D")
+  daily = _cells(
+    tmp_path / "daily", follow=True, stations=8, days=days, early=0
+  )
+  # The stations start on different days, so each has a stride of its own.
+  for s, cell in enumerate(sorted(daily.iterdir())):
+    start = days[0] + pd.Timedelta(days=s % 3)
+    _subset(cell, cell, lambda d, start=start: d >= start)
+  weekly = tmp_path / "weekly"
+  for cell in sorted(daily.iterdir()):
+    _subset(cell, weekly / cell.name, lambda d: (d - d.min()).days % 7 == 0)
+  got = _run(script, daily, tmp_path / "o", ("--every", "7"))
+  expected = _run(script, weekly, tmp_path / "w")
+  for name, frame in expected.items():
+    pd.testing.assert_frame_equal(got[name], frame)
+  every_day = _run(script, daily, tmp_path / "all")
+  kept, all_days = got["change"]["days"], every_day["change"]["days"]
+  assert (kept < all_days / 6).all()
+
+
+def test_every_day_by_default(script: dict[str, Any], tmp_path: Path) -> None:
+  """Without ``--every``, every scored day must enter, as with ``None``.
+
+  A default that thinned the days, or a stride of one that dropped a day,
+  would change every table of a rerun without anything saying so.
+  """
+  cells = _cells(tmp_path / "cells", follow=True, stations=8)
+  got = _run(script, cells, tmp_path / "o")
+  for options in (("--every", "1"), ("--every", "7")):
+    # The stored days are a week apart, so neither stride drops one.
+    again = _run(script, cells, tmp_path / options[1], options)
+    for name, frame in got.items():
+      pd.testing.assert_frame_equal(again[name], frame)
+  assert (got["change"]["days"] == 8 * len(DAYS)).all()
+  first = min(cells.iterdir())
+  station = script["read_station"](first)[0]
+  explicit = script["read_station"](first, every=None)[0]
+  np.testing.assert_array_equal(station.issue, explicit.issue)
+  np.testing.assert_array_equal(station.pits, explicit.pits)
+  for arm, halves in station.halves.items():
+    np.testing.assert_array_equal(halves, explicit.halves[arm])
+  with pytest.raises(ValueError, match="every must be a positive number"):
+    script["every_nth"](station.issue, 0)
