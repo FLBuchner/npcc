@@ -784,10 +784,12 @@ def test_collect_reads_only_the_days_of_its_window(corrected_run: Path) -> None:
   argv += ["--between", "2021-01-01", "2021-01-10", "--out", str(root)]
   assert app_corrected.main(argv) == 0
   paired = pd.read_csv(root / "a1_paired.csv")
-  full = pd.read_csv(root / "log_scores.csv")
+  cell = pd.read_csv(root / "cells" / "s000_L8" / "log_scores.csv")
+  stacked = pd.read_csv(root / "log_scores.csv")
   logs = paired[paired["score"] == "joint_nll"]
   assert logs["n_cases"].max() == 10
-  assert pd.to_datetime(full["issue"]).max() > pd.Timestamp("2021-01-10")
+  assert pd.to_datetime(cell["issue"]).max() > pd.Timestamp("2021-01-10")
+  assert pd.to_datetime(stacked["issue"]).max() == pd.Timestamp("2021-01-10")
   seeds = pd.read_csv(root / "a1_paired_seeds.csv")
   assert {"low_seed2026", "low_seed1", "low_seed2"} <= set(seeds.columns)
   assert seeds["n_cases"].max() == 10
