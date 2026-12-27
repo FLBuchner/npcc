@@ -409,11 +409,12 @@ class CellRead:
     """The true first tree against the heaviest one, and Dissmann's."""
     weights = tau_matrix(self.u_true)
     true, heaviest = first_tree(self.truth.structure), heaviest_tree(weights)
+    first = members.drop(columns=["member", *RATIOS]).to_dict("records")[0]
     row = {
       "tau_sum_true_tree": weight(true, weights),
       "tau_sum_heaviest_tree": weight(heaviest, weights),
       "heaviest_shared": len(true & heaviest),
-      **members.iloc[0].drop(["member", *RATIOS]).to_dict(),
+      **first,
       "members_true": int((members["pairs_shared"] == members["pairs"]).sum()),
     }
     return pd.DataFrame([row])
