@@ -1,0 +1,7 @@
+context_length,arm,violation_td_above_t,violation_rh_outside_0_100,violation_w_negative,violation_p_not_above_e,violation_any
+365,chain-mixture,0.0,0.0,0.0,0.0,0.0
+365,independence,0.0,0.0,0.0,0.0,0.0
+365,vine-mixture,0.0,0.0,0.0,0.0,0.0
+730,chain-mixture,0.0,0.0,0.0,0.0,0.0
+730,independence,0.0,0.0,0.0,0.0,0.0
+730,vine-mixture,0.0,0.0,0.0,0.0,0.0

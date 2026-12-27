@@ -1,0 +1,46 @@
+A1, rolling weather forecasts, both context lengths with the one-direction pass
+(Baobab, 2026-12-27). S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
+Copied byte for byte (md5 checked on both sides) from $R/a1-final-20261227:
+a1/ (the summary's 25 tables and manifest.json), check.txt, and the constant
+stage's tables in constant/. Left out as intermediates: collect/ (the collected
+cells and its summary_* files, which a1/ passes through), stage/ (links only),
+and the constant stage's two per-issue score files, which the summary reads for
+Table A1-a's intervals:
+  constant/constant_log_scores.csv   22,408,592 bytes, md5 e8403b310ee6d015bb5e784070ca5207
+  constant/constant_draw_scores.csv  42,704,260 bytes, md5 6c95a4d88395c921dee757996e33ad2d
+
+Code: npcc 5e742cef3b60f0344a689374eb174ff4ca557ebc (icl-framing after PR #151),
+frozen at $R/a1-final-src-5e742ce (git archive; its 289 files match the commit by
+sha256); venv $S/npcc-prepared-gpu-venv-a763113, PYTHONPATH=<source>/src,
+HF_HUB_OFFLINE=1, CUDA hidden. Slurm job 15440657 (shared-cpu, cpu333, 3919 s),
+<source>/scripts/paper/a1_additions/job.sbatch, submitted by
+$R/a1-final-package/submit-final.sh --go (package README.txt), log
+$R/a1-final-package/logs/a1-additions-15440657.out:
+
+  job.sbatch <source> $R/a1-final-20261227 5e742cef3b60f0344a689374eb174ff4ca557ebc \
+    $R/a1-onedir-8582a78/L730
+
+which runs, with --config $R/a1-prepared/application_a1.toml (md5
+5919fe236a6d41d8539292580451862e) --backend timesfm --format csv
+--run $R/a1-timesfm-20261224 on every npcc-application step:
+  constant --check-only   both L, 131 of 131 cells each pass the read-out checks
+  ready                   262 cells finished, each holding recal
+  collect --require-complete --onedir ONEDIR                 -> collect/
+  constant --require-complete --knots 0.1 ... 0.9            -> constant/
+  npcc-summary a1 --in stage --format csv --onedir ONEDIR   -> a1/
+  scripts/paper/a1_additions/check.py a1                     -> check.txt
+
+Input: $R/a1-timesfm-20261224, 262 cells (131 stations at L = 365 and at
+L = 730), read only; its manifest.json's signature
+30e5115c8268d95bb4c8ae5e0835343147e42221e27aef7f864faad3c2ef07c0 (checked by
+ready and by --onedir). One-direction pass: $R/a1-onedir-8582a78/L730, 131 of
+131 cells DONE.
+
+post-run.sh ($R/a1-final-package/post-run-a1-final-20261227.txt): the run's
+cells unchanged between submission and completion; the L = 365 constant tables
+equal to the test's ($R/a1-constant-L365-test-20261226b): constant_log_scores
+and constant_pairs identical, constant_draw_scores within 1.07e-14, text the
+same.
+
+Check: Experiments' independent check agreed, 2026-12-27 (job 15440985: no
+failure at either L; the 1,732 distinct parametric constant-vine pairs exact).

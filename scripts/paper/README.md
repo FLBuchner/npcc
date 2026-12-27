@@ -1553,6 +1553,14 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   s043 below three, one of them at one), the chain's orders where they
   vary, and each RH < 100 difference beside its value on every test day.
 
+**Committed:** `summaries/a1_2026-12-27/`, the final job above over both L
+with `ONEDIR = $R/a1-onedir-8582a78/L730`, run read-only on Baobab
+(`shared-cpu`, job 15440657) from 5e742ce: its `a1/` tables, `check.txt`
+and the constant stage's tables in `constant/`, without the per-issue
+`constant_log_scores.csv` and `constant_draw_scores.csv`, which stay on
+Baobab. Its `COMMIT` names the source, the run and its signature, the
+one-direction pass and both checks of the result.
+
 ## Figure: Kendall's tau against Z (main text)
 
 The plan's "Figure: Kendall's tau against Z": for the truth, the chain, the
