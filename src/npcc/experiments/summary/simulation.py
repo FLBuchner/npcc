@@ -1149,7 +1149,7 @@ def averaging_gain(
       )
       table = table.join(named)
   table = table.reset_index().assign(paper_vine=vine)
-  return cast("pd.DataFrame", table.sort_values(entry).reset_index(drop=True))
+  return table.sort_values(entry).reset_index(drop=True)
 
 
 def _s1_comparisons(

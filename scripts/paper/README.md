@@ -100,6 +100,65 @@ control-variate-corrected KL beside its raw one (`cv_units`, `cv_mean`,
 | `progress.csv` | finished against configured replicates (with `--config`) |
 | `cell_commits.csv` | per part x backend x d x n, the commits that computed the cells read (`source = cell`) and that added arms to them (`added`), with cell counts and arm labels, from the cells' `arms` tables |
 | `manifest.json` | inputs, configs, cell count, npcc commit of the summary, and `commits`: `cell_commits.csv` per part x backend x d x n |
+| `paper_vine.csv` | the tables that read the paper's vine, with the vine named (`paper_vine`) and the vine read (`vine`); see *The paper's vine* |
+| `table_<study>_vines.csv` | the averaged vine (raw and CV-corrected), both vine densities and the chain side by side, pooled over processes and n, by learner and d |
+| `paper_vine_missing.csv` | cells holding a vine density but not the paper's vine, left out of its tables (written only when some cell is) |
+| `dropped_arms.csv` | the arms of a failed rebuild left out of every table: `part`, `cell`, `arm`, `reason` |
+| `added_arms.csv` | each cell's copy read from an `--added` root, with its `status` (with `--added`) |
+
+### The paper's vine (`--paper-vine`)
+
+Every `npcc-summary` command takes `--paper-vine onedir|orders`, default
+`onedir`. It names the vine the paper reads: the one-direction vine
+(`*-onedir`) or the order mixture (`*-orders`), the mean of the
+one-direction densities over every order, read off the same fit. Every
+table that read the one-direction vine as the paper's reads the named one
+instead, under the same file name: S1-b's one-direction tables, S1-c's
+reference (`reference = orders`), S1-d's role (`versus = orders`) and
+its S2 control, S2's and S3's tables, S4-a to S4-c (where the paper's vine
+is asked for), S4-d, A1-a and the paired A1 tables. The vine's arms must
+be asked for (`--arm vine-folds10-orders`, `--arm vine-orders` in S3). The
+other vines stay arms of their own, so `table_<study>_vines.csv` sets the
+averaged vine, `onedir`, `orders` and the chain side by side; a version
+no cell holds has a row saying so (`note`). The tables keep their columns,
+so a reader of the committed files reads either version: `paper_vine.csv`
+and the manifest's `paper_vine` say which vine each table read, and the
+labels in the tables (`arm`, `versus_arm`, `quantity`) name it per row.
+A cell holding the other density but not the paper's vine (a pass run at
+some n alone) is left out of every table of the paper's vine and listed in
+`paper_vine_missing.csv`; its entries show the units they lost, and the
+other density is never read in its place.
+
+Options shared by the simulation studies (s1, s2, s3, s4, s4d):
+
+- **Failed rebuilds.** A vine rebuilt from its stored fit gives three
+  arms, `-refit`, `-onedir` and `-orders`, and its `arms` row records each
+  one's `rebuild_check`. Where any of them failed, all three leave every
+  table (the mass rows, the per-arm tables and figures, the pointwise
+  reads), listed in `dropped_arms.csv` with the reason; the chain, the
+  stored vine, the references and the constant copulas stay, and the
+  entries show the units they lost. `--accept-refit KEY` (repeatable,
+  never a default) reads the named cell's rebuild all the same.
+- **Replicates by d.** `--reps 3-12` keeps those replicates at every d;
+  `--reps 20=5-9` restricts d = 20 alone, every arm alike (repeat, or
+  comma-separate, `20=5-9,10=0-4`, for several d). A cell is dropped
+  whole, so every row reads the same replicates; `units` says how many.
+- **Added arms.** `--added [LABEL=]DIR` reads a root arms were added into
+  (`npcc-study --add-arm ... --into DIR`): its rows of the added arms are
+  read beside the cell the `--in` folders give, in place of the cell's
+  rows of the same labels, and `added_arms.csv` lists each copy.
+- **Independence references.** `table_s1d.csv`, `table_s2_constant.csv`
+  and `table_s3a_constant.csv` hold, after the constant copulas' rows, the
+  independence copula (and recal where the cells hold it) less the chain
+  and less the paper's vine, at every d (`arm = independence`, `versus`
+  `chain` or the paper's vine; S3's `quantity` `independence - chain` and
+  `independence - vine-onedir`). S4-d's table holds every pair already.
+- **Order of rows.** `check_units.csv` and `s4b_agreement.csv` are sorted
+  by their key columns, so two runs on the same cells write the same file.
+
+The default leaves every table written before the option as it was, apart
+from the rows and files above; `tests/experiments/test_paper_vine.py`
+checks it against the summaries the code wrote before the change.
 
 Baobab paths below: `R=/srv/beegfs/scratch/users/v/vattert/npcc-runs`. Run
 `npcc-summary` with `uv run --no-sync` from a checkout of the commit to
@@ -301,12 +360,13 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   the other corrected tables. In a rebuilt cell both sides come from the
   rebuild: the averaged side is `vine-folds10-refit`, never the stored
   `vine-folds10` (`rebuilt` counts those units). A cell whose refit has
-  `rebuild_check = fail` in the `arms` table is left out of both tables,
-  with a warning, and counted in each as `refit_failed`; its chain -
-  one-direction entry then falls short of ten replicates and shows no mean.
-  `--accept-refit KEY` (repeatable, never a default) reads the named cell's
-  failed refit all the same, in both tables, and `manifest.json` records
-  each accepted key under `accept_refit`. The own-sampler mass
+  `rebuild_check = fail` in the `arms` table loses the rebuild's three
+  arms in every table (see *The paper's vine*), with a warning, and is
+  counted in both tables as `refit_failed`; its chain - one-direction
+  entry then falls short of ten replicates and shows no mean.
+  `--accept-refit KEY` (repeatable, never a default) reads the named
+  cell's rebuild all the same, and `manifest.json` records each accepted
+  key under `accept_refit`. The own-sampler mass
   (`sampler_mass`) enters no table.
 - **Which vine is the estimator** (first S1 read): the one-direction vine
   less the averaged vine CV-corrected, paired within a replicate; positive
@@ -790,12 +850,21 @@ it, once S1 is complete.
   every unit some training lacks, `held` / `missing` / `not run` in each.
   `table_s4a_pit_sd.csv`: the spread of each margin's training transforms
   by pit_folds (uniform: 0.289).
-- **Figure S4-b**: `figure_s4b.csv`, KL against the mixture size `k`: k = 1
-  to 5 from S1's stored members, 6 to 10 from the K = 10 slice, both over
-  the replicates S1 and the slice share, so one curve averages one set.
+- **Figure S4-b**: `figure_s4b.csv`, KL against the mixture size `k`, every
+  k from 1 to 10 from the K = 10 slice, so no step of the curve changes the
+  card a member was fitted on.
   `s4b_agreement.csv` is `npcc.experiments.study.compare.member_agreement`
   of the slice's members 1-5 against S1's, the largest |difference| of the
-  stored log ratios per cell and arm.
+  stored log ratios per cell and arm. Its differences come from the card
+  type: the slice's first five members equal S1's in the cells that ran on
+  S1's card type, and differ elsewhere.
+- **The averaging gain in S1's cells**: `table_s4b_s1.csv`, written by S1's
+  command, per DGP x d x n x backend and arm (the chain and the paper's
+  vine): KL and copula KL of the mixture of the first k stored members,
+  k = 1 to 5 (`kl_k1` to `kl_k5`), as Figure S4-b reads its curve, and
+  k = 1 less k = 5 paired within a replicate (`kl_k1_k5`, its `_se` and
+  `_units`). A one-direction member is its own one-direction density, an
+  order-mixture member its structure's mean over orders.
 - **Table S4-c** (non-simplified - simplified vine): `table_s4c.csv`, S1's
   vine less the simplified vine, paired per replicate, and
   `table_s4c_mass_corrected.csv` and `table_s4c_mass_cv_corrected.csv`
@@ -830,6 +899,46 @@ it, once S1 is complete.
     the replicate's six cells are done; each key is appended to
     `~/recal-vm2.done`). Mixture, d = 5, replicate 0 was refit (move
     -5.5e-18); the others hold their copula data.
+
+**The one-direction and orders pass.** vm2 adds `-refit`, `-onedir` and
+`-orders` to every cell of S4's four parts from 5499f38
+(`~/s4onedir/s4onedir-run.sh`, status in `~/s4onedir/status-<part>.txt`,
+`~/s4onedir/s4-onedir.finished` at the end), into
+`~/rx/npcc/results/s4-onedir-5499f38/<part>`, one root per part
+(`s4-svine`, `s4-pit`, `s4-pit5`, `s4-k`), each holding the added arms'
+rows alone. `scripts/paper/s4_onedir_copy.sh` (run on vm2) copies each
+finished part to `$R/s4-onedir-5499f38/<part>`, checks every file by MD5
+on both sides, and only then deletes that part's two copies on vm2 (the
+pass's output and `~/rx/npcc/results/<part>`, a duplicate of Baobab's
+`$R/<part>`); it never deletes on Baobab. S4's command reads the roots
+with `--added`, S1's part with the recal fill as S1 reads it:
+
+```bash
+npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
+  --in s1=$R/s1-vm2 --in s1=$R/s1-vm2moved-nori-d10 \
+  --in s1=$R/s1-vm2-folds10-rerun --in s1=$R/s1-recal-fill-20261227 \
+  --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+  --supersede $R/s1-folds10-rerun=$R/s1-recal-fill-20261227 \
+  --supersede $R/s1-vm2-folds10-rerun=$R/s1-recal-fill-20261227 \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun --in k=$R/s4-k \
+  --in svine=$R/s4-svine --in pit=$R/s4-pit --in pit5=$R/s4-pit5 \
+  --added k=$R/s4-onedir-5499f38/s4-k \
+  --added svine=$R/s4-onedir-5499f38/s4-svine \
+  --added pit=$R/s4-onedir-5499f38/s4-pit \
+  --added pit5=$R/s4-onedir-5499f38/s4-pit5 \
+  --adopt s1:vine-folds10 --adopt s1:20=vine-folds20 \
+  --adopt k:vine-folds10 --adopt svine:svine-folds10 \
+  --arm vine-folds10-onedir --arm vine-folds10-orders \
+  --arm svine-folds10-onedir --arm svine-folds10-orders \
+  --arm vine-onedir --arm vine-orders --paper-vine onedir \
+  --out summaries/s4
+```
+
+With the vine densities asked for, S4-a reads each training's paper vine
+(S1's `vine-folds10-<vine>`, the in-sample and 5-fold parts'
+`vine-<vine>`), S4-b's curve and S4-c the same, and
+`table_s4_vines.csv` sets the versions side by side per part.
 
 ## S4-d, constant dependence (supplement)
 

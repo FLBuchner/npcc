@@ -702,8 +702,10 @@ def main(argv: list[str] | None = None) -> int:
       )
     elif args.study == "s1":
       tables = s1_tables(collected, s2=s2, paper_vine=args.paper_vine)
-    elif args.study in ("s2", "s3"):
-      tables = BUILDERS[args.study](collected, paper_vine=args.paper_vine)
+    elif args.study == "s2":
+      tables = s2_tables(collected, paper_vine=args.paper_vine)
+    elif args.study == "s3":
+      tables = s3_tables(collected, paper_vine=args.paper_vine)
     else:
       tables = BUILDERS[args.study](collected)
   except ValueError as error:

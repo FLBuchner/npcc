@@ -1648,13 +1648,13 @@ def test_s4_refuses_or_names_the_replicates_s1_lacks(
   assert units.to_dict() == {"nori": 2, TABPFN: 4}
 
 
-def test_figure_s4b_reads_one_set_of_replicates_across_k(
+def test_figure_s4b_reads_every_k_from_the_slice_whatever_s1_lacks(
   tmp_path: Path,
 ) -> None:
-  """Figure S4-b takes k <= 5 from S1's members and k > 5 from the K = 10
-  slice. Where S1 lacks replicates the slice holds, the two halves of one
-  curve would average different replicates; both must read the ones they
-  share."""
+  """Figure S4-b takes every k from the K = 10 slice: S1's members agree
+  with the slice's only where both ran on one card type, so joining them
+  at k = 5 would put a card change in the curve. Where S1 lacks replicates
+  the slice holds, the curve must still read all of the slice's."""
   s1, svine, k10 = _s4_rep_dirs(tmp_path)
   collected = collect([s1, svine, k10], labels=["s1", "svine", "k"])
   with pytest.raises(ValueError, match="S1 lacks 4"):
@@ -1666,7 +1666,7 @@ def test_figure_s4b_reads_one_set_of_replicates_across_k(
     & (curve["metric"] == "kl")
   ].set_index("k")
   assert sorted(nori.index) == [1, 2, 3, 4, 5, 6, 7]
-  assert set(nori["units"]) == {2}
+  assert set(nori["units"]) == {4}
 
 
 def test_s4_recal_pairs_s1s_replicates_on_the_adopted_vine(
@@ -2657,7 +2657,7 @@ def test_an_accepted_refit_enters_both_tables_and_the_manifest(
   """Reading a failed refit must be a decision on one named cell, never a
   default, and on record: accepted, the cell enters both one-direction
   tables and the manifest lists its key; a stray key is no error but must
-  not accept anything else; the option belongs to S1 alone."""
+  not accept anything else; A1, which rebuilds nothing, refuses it."""
   runs = tmp_path / "runs"
   failed = _rebuilt_reps(runs, failing=4)
   out = tmp_path / "summary"
@@ -2694,11 +2694,11 @@ def test_an_accepted_refit_enters_both_tables_and_the_manifest(
   with pytest.raises(SystemExit):
     cli.main(
       [
-        "s2",
+        "a1",
         "--in",
         str(runs),
         "--out",
-        str(tmp_path / "s2"),
+        str(tmp_path / "a1"),
         "--accept-refit",
         failed,
       ]

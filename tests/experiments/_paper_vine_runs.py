@@ -79,7 +79,7 @@ def write_rebuild_checks(root: Path, key: str, check: str = "pass") -> None:
   arms = arms.assign(
     **{k: cell[k] for k in axes},
     status="done",
-    rebuild_check=np.where(rebuilt, check, None),
+    rebuild_check=rebuilt.map({True: check, False: None}),
   )
   arms.to_parquet(folder / "arms.parquet", index=False)
 
@@ -175,21 +175,27 @@ def write_s4(roots: dict[str, Path], seed: int = 5) -> None:
   for backend in (TABPFN, NORI):
     for rep in range(3):
       shift = 0.01 * rep + 0.02 * (backend == NORI)
-      axes = {"d": 3, "n": 500, "backend": backend, "rep": rep}
       key = write_cell(
-        roots["s1"], iid_arms(rng, backend, shift, constants=False), **axes
+        roots["s1"],
+        iid_arms(rng, backend, shift, constants=False),
+        d=3,
+        n=500,
+        backend=backend,
+        rep=rep,
       )
       write_rebuild_checks(roots["s1"], key)
       k10 = iid_arms(rng, backend, shift, constants=False)
       k10[(TRAINING, backend)] = _pair(rng, 0.22 + shift, 0.06, k=10)
-      key = write_cell(roots["k"], k10, **axes)
+      key = write_cell(roots["k"], k10, d=3, n=500, backend=backend, rep=rep)
       write_rebuild_checks(roots["k"], key)
       svine = {
         ("svine-folds10", backend): _pair(rng, 0.24 + shift, 0.07, k=5),
         ("svine-folds10-onedir", backend): _pair(rng, 0.26 + shift, 0.09),
         ("svine-folds10-orders", backend): _pair(rng, 0.25 + shift, 0.08),
       }
-      key = write_cell(roots["svine"], svine, **axes)
+      key = write_cell(
+        roots["svine"], svine, d=3, n=500, backend=backend, rep=rep
+      )
       write_rebuild_checks(roots["svine"], key)
       for part, folds in (("pit", 1), ("pit5", 5)):
         arms = {
@@ -197,7 +203,15 @@ def write_s4(roots: dict[str, Path], seed: int = 5) -> None:
           ("vine", backend): _pair(rng, 0.27 + shift, 0.08),
           ("independence", "none"): _pair(rng, 0.60 + shift, 0.40),
         }
-        write_cell(roots[part], arms, pit_folds=folds, **axes)
+        write_cell(
+          roots[part],
+          arms,
+          pit_folds=folds,
+          d=3,
+          n=500,
+          backend=backend,
+          rep=rep,
+        )
 
 
 def write_runs(root: Path) -> dict[str, list[str]]:

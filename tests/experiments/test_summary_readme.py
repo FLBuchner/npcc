@@ -293,7 +293,9 @@ def test_s1_reads_the_constant_copulas_beside_the_same_card_rebuild(
   vine = kl[kl["arm"] == "vine"]
   assert vine.groupby("d")["units"].max().to_dict() == {10: 6, 20: 2}
   s1d = pd.read_csv(out / "table_s1d.csv")
-  s1d = s1d[s1d["metric"] == "kl"].set_index("versus")
+  # The independence references' rows sit beside the constant copulas'.
+  constants = s1d["arm"].str.startswith("constant")
+  s1d = s1d[(s1d["metric"] == "kl") & constants].set_index("versus")
   assert s1d.loc["onedir", "units"] == 2
   assert s1d.loc["onedir", "mean"] == pytest.approx(0.35 - 0.3)
   assert s1d.loc["chain", "units"] == 5
