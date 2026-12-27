@@ -1333,7 +1333,10 @@ each difference from `pointwise` and stops unless it matches the cell's
 `arms` row. Tables: `python scripts/paper/rebuild_cards/rebuild_table.py
 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-rebuild-samecard --in
 vm2-ws1d-rebuild=<copy of vm2's ~/ws1d-rebuild/out> --out
-summaries/rebuild_cards_<date>`.
+summaries/rebuild_cards_<date>`. The committed tables,
+`summaries/rebuild_cards_2026-12-27/`, read every rebuild S1 holds, the
+same-card ones included; their `COMMIT` names the source, the job and the
+copy of vm2's folder.
 
 ## S5, cost (main text, Section 3)
 
