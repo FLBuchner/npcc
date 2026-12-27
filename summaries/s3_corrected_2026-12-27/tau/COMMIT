@@ -1,4 +1,9 @@
-Panel (b) of the figure of Kendall's tau against Z, on corrected PITs: S3,
+The figure of Kendall's tau against Z (main text): panels (a) and (b) here,
+panel (c) in summaries/a1_corrected_2026-12-27/tau/L730/.
+
+== Panel (b) ==
+
+Panel (b), on corrected PITs: S3,
 d = 3, series 3, TimesFM, L = 730, pair Y1-Y3. S=/srv/beegfs/scratch/users/v/vattert,
 R=$S/npcc-runs.
 
@@ -50,3 +55,58 @@ md5:
 6e0c9cf79c55b0967c21fbe0f48956e9  panel_b.csv
 8e5b7f94f5bb08fb9eacb6fef13167fb  panel_b.json
 289e784fdae5635922f300e7647b5f77  panel_b_pairs.csv
+
+== Panel (a) ==
+
+S1's cell iid__vine-b30df83c.8e98e99c__d5__n1000__tabpfn-quantiles__pf5__r0
+(vine process, d = 5, n = 1000, replicate 0, TabPFN-3), pair Y3-Y4 (the
+pair whose truth varies most along the path, panel_a_pairs.csv), along
+x = (1/2, s, s, 1/2), s = 0.05, ..., 0.95 (19 points), 1000 draws per point
+on the same uniforms; constant copulas once, 20000 draws.
+
+Stored arms ($D/s1, D = ~/rx/npcc/results on text-analytics-vm2, only
+read): chain from npcc 24982f41476facef12f6777a5a32d538cf4e39e5,
+vine-folds10 from ae70f9841647eb469009e3c517d213099e01f4d1, both fitted on
+vm2's GRID A100D-20C (arms.parquet). Both were rebuilt on their stored
+transforms (margins stored) on the same card by npcc
+70f5f3efa96e2b411cecda81d41017a738ffead3 (#170):
+
+  python -m npcc.experiments.tau_figure s1 \
+    --config configs/study_s1_tabpfn_nori.toml --in $D/s1 \
+    --cell iid__vine-b30df83c.8e98e99c__d5__n1000__tabpfn-quantiles__pf5__r0 \
+    --vine vine-folds10 --vine-output orders --max-gap 1e-6 --device cuda \
+    --out $D/tau-figure-s1-orders-70f5f3e
+
+run by ~/truthcov-panel-a/waiter.sh as step 1 of ~/vm2next/vm2next-run.sh,
+after the S1 loop and S4-d, 20:10-21:04 on 2026-12-27 (3259 s, of which
+2139 s of draws: the vine is drawn along all 16 removal orders, each draw's
+order from its own uniform). Rule: no draw unless every test point of both
+rebuilt arms is within 1e-6 of the stored one. Every point is identical:
+rebuild_max_abs_diff 0.0 for the chain and vine-folds10, and both mixtures'
+mean differences 0.0 (checks.json; its rebuild_tolerance is the module's
+0.001 on the means, the 1e-6 rule at every point is --max-gap).
+
+  s     truth   chain   RCBicop vine (vine-orders)
+  0.05  -0.478  -0.679  -0.662
+  0.25  -0.702  -0.668  -0.650
+  0.50  -0.380  -0.411  -0.419
+  0.75  -0.053  -0.109  -0.118
+  0.95  -0.280  -0.067  -0.062
+  over the 19 points: truth -0.702..-0.053 (mean -0.378), chain
+  -0.683..-0.067 (-0.393), vine-orders -0.666..-0.062 (-0.389);
+  constant Gaussian -0.342, constant vine -0.342.
+
+== The figure ==
+
+figure_tau.pdf: python scripts/paper/tau_figure/plot.py --a panel_a.csv
+--b panel_b.csv --c ../../a1_corrected_2026-12-27/tau/L730/panel_c.csv
+--out figure_tau.pdf (vm2, CPU, plot.py at e188a17). The constant copulas'
+lines nearly coincide in (a) (-0.3417, -0.3422) and (b).
+
+Panel (a) files copied byte for byte from $D/tau-figure-s1-orders-70f5f3e/.
+md5:
+65458a983089819a6db274975fd8dbe1  panel_a.csv
+5413bc50c14fba323ed5dcd938897220  panel_a.json
+cec79865749290a569896a19b8d1f5cc  panel_a_pairs.csv
+3d5aee0651471901aa79a3f62bcc9fa5  checks.json
+efb78c1b00430d997e71848400f51e7d  figure_tau.pdf (drawn here, not copied)
