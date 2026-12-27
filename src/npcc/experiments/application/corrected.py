@@ -630,10 +630,10 @@ def summarize(
     .reset_index()
     .assign(k=k)
   )
-  out = {
+  out: dict[str, pd.DataFrame] = {
     "a1_paired": pd.DataFrame(paired),
     "table_a1a": pd.DataFrame(levels),
-    "a1_structures": short,
+    "a1_structures": cast("pd.DataFrame", short),
   }
   if humidity is not None:
     out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired)
