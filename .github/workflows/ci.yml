@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   # Guards `test`, so a formatting error does not cost a full CPU-wheel
-  # install and a model download.
+  # install and a model download. It is one make target, to run before a push.
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -19,8 +19,9 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - run: uv sync --extra cpu --extra experiments --extra backends
-      - run: make check
+          # Named, so that a new runner image cannot change it.
+          python-version: "3.14"
+      - run: make check-ci
 
   test:
     needs: lint
@@ -35,7 +36,7 @@ jobs:
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
-      - run: uv sync --extra cpu --extra experiments --extra backends
+      - run: uv sync --locked --extra cpu --extra experiments --extra backends
       # The suite is hermetic: TabPFN is faked, and the tests that reach a real
       # model skip when their dependency or credentials are absent.
       - run: uv run --no-sync pytest tests/ -q -n auto

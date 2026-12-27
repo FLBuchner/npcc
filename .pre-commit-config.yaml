@@ -1,13 +1,8 @@
-# `ty` is a local hook because it needs the project environment; everything
-# else runs from its own pinned revision.
+# What `make check` runs comes from the project environment, and so from the
+# versions uv.lock pins and CI runs. A revision named here would be a second
+# version of the same tool, and two versions of ruff can each refuse what the
+# other asks for.
 repos:
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.14.5
-    hooks:
-      - id: ruff
-        args: [--fix]
-      - id: ruff-format
-
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
@@ -30,24 +25,21 @@ repos:
       - id: python-check-mock-methods
       - id: python-use-type-annotations
 
-  - repo: https://github.com/numpy/numpydoc
-    rev: v1.9.0
-    hooks:
-      - id: numpydoc-validation
-        files: ^src/npcc/
-
-  - repo: https://github.com/codespell-project/codespell
-    rev: v2.4.1
-    hooks:
-      - id: codespell
-        additional_dependencies: [tomli]
-        exclude: ^\.claude/
-
   - repo: local
     hooks:
-      - id: ty
-        name: ty check
-        entry: uv run --no-sync ty check
+      - id: ruff-check
+        name: ruff check --fix
+        entry: uv run --no-sync ruff check --fix --force-exclude
         language: system
-        types: [python]
+        types_or: [python, pyi, jupyter]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --no-sync ruff format --force-exclude
+        language: system
+        types_or: [python, pyi, jupyter]
+      # numpydoc, codespell, the banned phrases and `ty`, over the whole tree.
+      - id: check
+        name: make check
+        entry: make check
+        language: system
         pass_filenames: false

@@ -18,11 +18,15 @@ here instead:
 A banned phrase is sometimes the right phrase. Wrap the lines in
 ``# codespell:ignore-begin`` / ``-end`` and both halves of the rule skip them,
 which is the one escape hatch rather than two.
+
+`make lint` runs this file as well as `make test`, there without
+``tests/conftest.py``, so no test here may use a fixture from it.
 """
 
 from __future__ import annotations
 
 import ast
+import functools
 import io
 import pathlib
 import re
@@ -110,8 +114,11 @@ def _without_exempt_regions(text: str) -> str:
   return "".join(out)
 
 
+@functools.cache
 def _prose_of(path: pathlib.Path) -> list[tuple[int, str]]:
   """The docstrings and comments in one file, as ``(line, text)``.
+
+  Every phrase is looked for in every file, so each is parsed once and kept.
 
   Parameters
   ----------
