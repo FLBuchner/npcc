@@ -40,6 +40,7 @@ import numpy as np
 import xarray as xr
 
 from npcc.experiments.application import derived
+from npcc.experiments.application.seal import check_dates, check_unsealed
 
 #: Covariates no model sees: the lead is constant within a station's cases,
 #: and so is the hour of day at a fixed initialization and lead.
@@ -285,6 +286,10 @@ class CaseSelection:
       The initialization hour, UTC.
   min_cases : int
       The fewest cases a split may hold.
+  history : tuple of datetime.date, optional
+      Days between the two splits that are loaded as the forecasters' past
+      alone: in no training sample and never scored. ``None`` loads none,
+      so the days between the splits are gaps.
   """
 
   train: tuple[dt.date, dt.date]
@@ -292,6 +297,7 @@ class CaseSelection:
   lead_hours: int = 24
   init_hour: int = 0
   min_cases: int = 20
+  history: tuple[dt.date, dt.date] | None = None
 
   def __post_init__(self) -> None:
     """Refuse empty, inverted or overlapping splits."""
@@ -307,12 +313,27 @@ class CaseSelection:
         f"train to {self.train[1].isoformat()} and test from "
         f"{self.test[0].isoformat()}"
       )
+    if self.history is not None and not (
+      self.train[1] < self.history[0] <= self.history[1] < self.test[0]
+    ):
+      raise ValueError(
+        f"history must lie between train and test, so no case is in two of "
+        f"them; got train to {self.train[1].isoformat()}, history "
+        f"{self.history[0].isoformat()} to {self.history[1].isoformat()} and "
+        f"test from {self.test[0].isoformat()}"
+      )
     if self.lead_hours <= 0:
       raise ValueError(f"lead_hours must be positive; got {self.lead_hours}")
     if not 0 <= self.init_hour < 24:
       raise ValueError(f"init_hour must lie in [0, 24); got {self.init_hour}")
     if self.min_cases < 2:
       raise ValueError(f"min_cases must be at least 2; got {self.min_cases}")
+
+  @property
+  def loaded_test(self) -> tuple[dt.date, dt.date]:
+    """The dates loaded after the training split: history, then test."""
+    first = self.test[0] if self.history is None else self.history[0]
+    return first, self.test[1]
 
 
 @dataclass(frozen=True)
@@ -466,6 +487,7 @@ def load_station(
   selection: CaseSelection,
   *,
   sha256: Mapping[str, str] | None = DATA_SHA256,
+  presence_only: bool = False,
 ) -> StationData:
   """One station's cases, in time order within each split.
 
@@ -480,6 +502,13 @@ def load_station(
   sha256 : mapping of str to str or None, optional
       The digest each file must have; the published ones by default, and
       ``None`` for files of another source, such as synthetic ones.
+  presence_only : bool, default=False
+      Read which values are present and no value: each present covariate
+      and response is ``1.0`` (a humidity the series accepts), a missing one
+      NaN. The cases, their dates and
+      every day's completeness are those of the data, so a series built
+      from them has the data's training and test days. Sealed days may be
+      read this way without the go.
 
   Returns
   -------
@@ -491,10 +520,16 @@ def load_station(
   ------
   ValueError
       If a file is not the expected one, the files disagree, a split has
-      fewer than ``selection.min_cases`` cases or a repeated date, or a value
-      is not finite.
+      fewer than ``selection.min_cases`` cases or a repeated date, a value
+      is not finite, or a case is on a sealed day without the go
+      (:mod:`~npcc.experiments.application.seal`). With
+      ``selection.history``, the second split holds the history and the test
+      days, which :func:`~npcc.experiments.application.series.daily_series`
+      tells apart.
   """
   directory = Path(directory).expanduser()
+  if not presence_only:
+    check_unsealed(selection.train[1], "the training split")
   if sha256 is not None:
     verify_data(directory, sha256)
   with (
@@ -521,12 +556,15 @@ def load_station(
     lead = np.timedelta64(selection.lead_hours, "h")
     arrays: dict[str, np.ndarray] = {}
     for split, (start, end) in zip(
-      _SPLITS, (selection.train, selection.test), strict=True
+      _SPLITS, (selection.train, selection.loaded_test), strict=True
     ):
       first = np.datetime64(start, "D")
       after = np.datetime64(end, "D") + np.timedelta64(1, "D")
       rows = np.flatnonzero(eligible & (ref >= first) & (ref < after))
       rows = rows[np.argsort(ref[rows], kind="stable")]
+      # The dates are known before any value is read.
+      if not presence_only:
+        check_dates(ref[rows], f"station {station}'s {split} split")
       if len(rows) < selection.min_cases:
         raise ValueError(
           f"station {station}'s {split} split must hold at least "
@@ -541,10 +579,10 @@ def load_station(
       xs = x[names].isel(s=rows)
       ys = y[variables].isel(s=rows)
       arrays[f"x_{split}"] = np.column_stack(
-        [np.asarray(xs[n].values, dtype=np.float64) for n in names]
+        [_read(xs[n].values, presence_only) for n in names]
       )
       arrays[f"y_{split}"] = np.column_stack(
-        [np.asarray(ys[n].values, dtype=np.float64) for n in variables]
+        [_read(ys[n].values, presence_only) for n in variables]
       )
       arrays[f"time_{split}"] = ref[rows] + lead
       arrays[f"row_{split}"] = rows.astype(np.int64)
@@ -561,6 +599,12 @@ def load_station(
     variables=tuple(variables),
     **arrays,
   )
+
+
+def _read(values: np.ndarray, presence_only: bool) -> np.ndarray:
+  """A column's values, or with ``presence_only`` 1.0 where present."""
+  out = np.asarray(values, dtype=np.float64)
+  return np.where(np.isfinite(out), 1.0, np.nan) if presence_only else out
 
 
 def _humidity(temperature: np.ndarray, dew_point: np.ndarray) -> np.ndarray:

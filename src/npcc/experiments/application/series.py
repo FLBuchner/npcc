@@ -97,6 +97,9 @@ class DailySeries:
       The clock and window settings.
   context_length : int
       The cell's ``L``.
+  train : numpy.ndarray of bool, optional
+      The rows of the training split, the only ones a training sample may
+      hold; ``None`` allows every row before the test period.
   """
 
   issue: np.ndarray
@@ -107,6 +110,7 @@ class DailySeries:
   station: int
   cfg: ApplicationConfig
   context_length: int
+  train: np.ndarray | None = None
 
   @cached_property
   def observed(self) -> np.ndarray:
@@ -127,16 +131,27 @@ class DailySeries:
     return np.column_stack([self.x, self.y[:, : len(MODELED)]])
 
   def training_rows(self) -> np.ndarray:
-    """The rows verified before the first test issue.
+    """The rows verified before the first issue after training.
 
     Returns
     -------
     numpy.ndarray of bool
-        Observed training rows whose observation is reported by then.
+        Observed training rows whose observation is reported by then. With
+        :attr:`train`, only rows of the training split, reported by the
+        first observed day after it, so history rows never enter a training
+        sample and a later test period keeps the sample of the run tested
+        right after training.
     """
-    first = self.issue[self.test][0]
     lag = np.timedelta64(self.cfg.reporting_lag_hours, "h")
-    return self.observed & ~self.test & (self.valid + lag <= first)
+    if self.train is None:
+      first = self.issue[self.test][0]
+      return self.observed & ~self.test & (self.valid + lag <= first)
+    # The cutoff is the first observed day after the training split, the
+    # first test day unless history comes between: a later test period then
+    # keeps the training sample of the run whose test days follow training.
+    after = np.arange(len(self.issue)) > np.flatnonzero(self.train)[-1]
+    first = self.issue[self.observed & after][0]
+    return self.observed & self.train & (self.valid + lag <= first)
 
   def available(self, values: np.ndarray) -> np.ndarray:
     """The rows a one-step forecaster gives a value at, for these inputs.
@@ -220,6 +235,11 @@ def daily_series(
   x[slot] = np.vstack([data.x_train, data.x_test])
   test = np.zeros(n, dtype=bool)
   test[slot[len(data.time_train) :]] = True
+  train = np.zeros(n, dtype=bool)
+  train[slot[: len(data.time_train)]] = True
+  # History rows are loaded with the test split but are the forecasters'
+  # past alone: neither scored nor in a training sample.
+  test &= first + np.arange(n) >= np.datetime64(cfg.selection.test[0], "D")
   complete = np.isfinite(y[:, : len(MODELED)]).all(1) & np.isfinite(x).all(1)
   y[~complete] = np.nan
   x[~complete] = np.nan
@@ -236,4 +256,5 @@ def daily_series(
     station=data.station,
     cfg=cfg,
     context_length=context_length,
+    train=train,
   )

@@ -292,3 +292,28 @@ def test_tabular_backend_refuses_gaps() -> None:
     NormalQuantileBackend(device="cpu").fit(y)
   assert not NormalQuantileBackend.supports_missing_history
   assert OneStepMargin.supports_missing_history
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+def test_prequential_at_reads_the_fitted_rows_values() -> None:
+  """Some rows' prequential values must be those of the whole series.
+
+  A run that forecasts only its test rows reuses another run's training
+  PITs; if reading a subset gave other values than :meth:`fitted_cdf`, or
+  filled a row that is not ready, the two would not be one margin.
+  """
+  y, x = _series(40)
+  _with_gaps(y, x, [5, 17, 18])
+  margin = _forecaster()
+  margin.fit(y, x=x)
+  rows = torch.tensor([30, 1, 17, 25, 39])
+  cdf, logpdf = margin.prequential_at(rows)
+  torch.testing.assert_close(
+    cdf, margin.fitted_cdf()[rows], equal_nan=True, rtol=1e-12, atol=0.0
+  )
+  torch.testing.assert_close(
+    logpdf, margin.fitted_logpdf()[rows], equal_nan=True, rtol=1e-12, atol=0.0
+  )
+  assert cdf[2].isnan() and cdf[1].isnan()
+  with pytest.raises(ValueError, match="rows must lie between"):
+    margin.prequential_at(torch.tensor([40]))

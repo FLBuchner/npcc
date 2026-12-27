@@ -46,6 +46,14 @@ with the centered variogram score among the columns, and again on the
 margins of the independence copula on the copula's margins (the
 same-margins diagnostic, ``margins = "independence"``).
 
+**Draw groups.** A tabular learner's predictions depend, in their last
+digits, on the rows predicted with them, and an inverse Rosenblatt
+transform carries that on from variable to variable. ``--draw-groups K``
+draws the scored days in ``K`` groups, one after the other, each every
+``K``-th scored day by the calendar. With draws on every day and ``K = 7``,
+the first group makes the prediction calls of a run that draws on every
+seventh day, and so gives its draws.
+
 **Outputs**, under a new ``--out``, per cell: ``log_scores``,
 ``draw_scores``, ``members`` (each member's copula log density per test
 day), ``corrected_pits`` (the corrected and uncorrected PITs' SD per
@@ -62,7 +70,7 @@ import json
 import logging
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -103,6 +111,7 @@ from npcc.experiments.application.scores import (
   paired_difference,
   score_draws,
 )
+from npcc.experiments.application.seal import check_dates, check_unsealed
 from npcc.experiments.application.series import DERIVED, MODELED
 from npcc.experiments.corrected import (
   CHAIN,
@@ -115,6 +124,7 @@ from npcc.experiments.corrected import (
   CorrectedFit,
   CorrectedSettings,
   fit_corrected,
+  pit_spread,
   spread_summary,
   tabular_controls,
   vine_label,
@@ -265,6 +275,9 @@ def a1_cell(
   settings: CorrectedSettings,
   device: torch.device,
   knots: np.ndarray,
+  train_issue: np.ndarray | None = None,
+  no_draws: Sequence[str] = (),
+  draw_groups: int = 1,
 ) -> A1Cell:
   """The corrected copula step of one finished cell, scored as its arms.
 
@@ -284,6 +297,18 @@ def a1_cell(
   knots : numpy.ndarray
       The margins' knot levels (:func:`~npcc.experiments.application.
       constant.knot_levels`).
+  train_issue : numpy.ndarray of datetime64, optional
+      The training days the fits must read, such as a stored corrected
+      cell's ``train_issue``; the cell is refused if its own differ.
+  no_draws : sequence of str, default=()
+      Arms, by their table names, that are not drawn from; their log
+      scores stay.
+  draw_groups : int, default=1
+      The groups the scored days are drawn in, one after the other: every
+      arm and its correction's inverse at the days of the first, then at
+      those of the second (:func:`_grouped_days`). The first group's
+      prediction calls are those of a run whose ``draw_stride`` is
+      ``draw_groups`` times this one's.
 
   Returns
   -------
@@ -294,8 +319,12 @@ def a1_cell(
   ------
   ValueError
       If the stored arrays do not match the station's series, a read-out
-      check fails, or the correction does not give a draw back.
+      check fails, the training days are not ``train_issue``, the
+      correction does not give a draw back, or ``draw_groups`` is not
+      positive.
   """
+  if draw_groups < 1:
+    raise ValueError(f"draw_groups must be at least 1; got {draw_groups}")
   start = time.perf_counter()
   read = _readout(cfg, cell, cell_dir, knots)
   _refuse(cell, read.gaps)
@@ -310,6 +339,13 @@ def a1_cell(
   data = CopulaData(
     u=u, x=series.features(), train=series.training_rows(), test=tests
   )
+  if train_issue is not None and not np.array_equal(
+    series.issue[data.fitted_rows], np.asarray(train_issue, series.issue.dtype)
+  ):
+    raise ValueError(
+      f"cell {cell.key} must fit on the given training days; got "
+      f"{int(data.fitted_rows.sum())} days against {len(train_issue)}"
+    )
   orders = draw_orders(d, [cfg.base_seed + j for j in range(cfg.k)])
   cell_settings = CorrectedSettings(
     controls=settings.controls,
@@ -386,37 +422,39 @@ def a1_cell(
 
   choices, levels = read.choices, read.levels
   n, m, _ = levels.shape
-  at = np.repeat(scored, m)
-  flat = levels.reshape(-1, d)
-  pick = choices.reshape(-1)
   orders_of = order_choices(series, scored)
   vine = vine_label(settings.hfunc_folds)
   sampled: dict[str, tuple[str, int]] = {INDEPENDENCE: (INDEPENDENCE, 1)}
   for label in fit.arms:
-    if label == vine or label == NOZ_CHAIN:
+    if label == vine or label == NOZ_CHAIN or names[label] in no_draws:
       continue
     size = fit.arms[label].fitted.shape[0]
     sampled[names[label]] = (label, size)
-  copula_draws: dict[str, np.ndarray] = {}
-  pit_draws: dict[str, np.ndarray] = {}
-  draws: dict[str, np.ndarray] = {}
-  round_trip: dict[str, dict[str, float]] = {}
-  for name, (label, size) in sampled.items():
-    with timer.step("sample", decomposition=name):
-      v = fit.sample(
-        label,
-        member_index(pick, size),
-        flat,
-        at,
-        orders_of.reshape(-1) if label.endswith("-orders") else None,
-      )
-    if not ((v >= 0.0) & (v <= 1.0)).all():
-      raise ValueError(f"The {name} arm must draw in the unit cube")
-    pits, check = fit.invert_correction(v, at)
-    round_trip[name] = check
-    copula_draws[name] = v.reshape(n, m, d)
-    pit_draws[name] = pits.reshape(n, m, d)
-    draws[name] = read.margins.icdf(pit_draws[name])
+  copula_draws = {name: np.empty((n, m, d)) for name in sampled}
+  pit_draws = {name: np.empty((n, m, d)) for name in sampled}
+  trips: dict[str, list[dict[str, float]]] = {name: [] for name in sampled}
+  for days in _grouped_days(series, scored, draw_groups):
+    at = np.repeat(scored[days], m)
+    flat = levels[days].reshape(-1, d)
+    pick = choices[days].reshape(-1)
+    along = orders_of[days].reshape(-1)
+    for name, (label, size) in sampled.items():
+      with timer.step("sample", decomposition=name):
+        v = fit.sample(
+          label,
+          member_index(pick, size),
+          flat,
+          at,
+          along if label.endswith("-orders") else None,
+        )
+      if not ((v >= 0.0) & (v <= 1.0)).all():
+        raise ValueError(f"The {name} arm must draw in the unit cube")
+      pits, check = fit.invert_correction(v, at)
+      trips[name].append(check)
+      copula_draws[name][days] = v.reshape(-1, m, d)
+      pit_draws[name][days] = pits.reshape(-1, m, d)
+  round_trip = {name: _round_trip(checks) for name, checks in trips.items()}
+  draws = {name: read.margins.icdf(pit_draws[name]) for name in sampled}
   if corrected:
     copula_draws[UNCORRECTED] = levels
     pit_draws[UNCORRECTED] = levels
@@ -443,6 +481,7 @@ def a1_cell(
     "corrected": corrected,
     "test_days": len(tests),
     "scored_days": n,
+    "draw_groups": draw_groups,
     "training_days_with_pseudo_obs": fit.info["train_rows"],
     "structures": fit.info["structures"],
     "folds": fit.info.get("folds"),
@@ -468,6 +507,32 @@ def a1_cell(
     fit=fit,
     issue=series.issue,
   )
+
+
+def _grouped_days(
+  series: DailySeries, scored: np.ndarray, groups: int
+) -> list[np.ndarray]:
+  """The scored days' positions in each group that holds any, in order.
+
+  Group ``g`` holds the ``g``-th scored day and every ``groups``-th after it,
+  by the calendar as :func:`~npcc.experiments.application.forecast.
+  scored_issues` counts them, so a missing day moves no other day to
+  another group.
+  """
+  day = series.issue[scored].astype("datetime64[D]").astype(np.int64)
+  group = (day - day[0]) // series.cfg.draw_stride % groups
+  return [np.flatnonzero(group == g) for g in np.unique(group)]
+
+
+def _round_trip(checks: Sequence[dict[str, float]]) -> dict[str, float]:
+  """An arm's round trip over its groups: the largest gap, points summed."""
+  gap = "round_trip_max_abs_diff"
+  return {
+    key: max(c[key] for c in checks)
+    if key == gap
+    else sum(c[key] for c in checks)
+    for key in checks[0]
+  }
 
 
 def _log_mean_exp(member_logs: np.ndarray) -> np.ndarray:
@@ -706,6 +771,9 @@ def summarize(
   members: pd.DataFrame | None = None,
   spread: pd.DataFrame | None = None,
   boot: Bootstrap | None = None,
+  every: int | None = None,
+  extra_block: int | None = None,
+  first_days: pd.Series | None = None,
 ) -> dict[str, pd.DataFrame]:
   """The thin tables: levels, differences from the chain, and counts.
 
@@ -726,6 +794,17 @@ def summarize(
       The cells' ``corrected_pits`` rows, for ``pit_spread``.
   boot : Bootstrap, optional
       Every interval's replicates, seed and block.
+  every : int, optional
+      Also the draw scores' tables on every ``every``-th test day of a
+      station, counted from its first, with the suffix ``_every<every>``:
+      the days a run drawing at that stride scores.
+  extra_block : int, optional
+      With ``every``, also the every-``every``-th-day pairs with blocks of
+      ``extra_block`` days beside the rule's (not deciding).
+  first_days : pandas.Series, optional
+      With ``every``, each station's first test day, by station and ``L``,
+      where ``log_scores`` holds a window that may begin after it; the
+      first of ``log_scores`` by default.
 
   Returns
   -------
@@ -815,7 +894,96 @@ def summarize(
   out["a1_station_scores"] = station_scores(log_scores, draw_scores)
   if humidity is not None:
     out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired, boot)
+  if every is not None:
+    if first_days is None:
+      first_days = _first_days(log_scores)
+    out.update(_every_tables(draw_scores, first_days, every, boot, extra_block))
   return out
+
+
+def variants_table(
+  long: pd.DataFrame,
+  variants: Sequence[tuple[str, Bootstrap]],
+  pairs: Sequence[tuple[str, str]] | None = None,
+) -> pd.DataFrame:
+  """Paired differences with their intervals under several bootstraps.
+
+  Each pair is ``a1_paired``'s: the same cases and estimate. Every variant
+  draws its own replicates from its own seed, restarted for each pair, so
+  one variant's intervals do not depend on which others are computed.
+
+  Parameters
+  ----------
+  long : pandas.DataFrame
+      One row per station, ``L``, issue, arm and score, with ``value``.
+  variants : sequence of (str, Bootstrap)
+      Each variant's label and settings.
+  pairs : sequence of (str, str), optional
+      The pairs; ``a1_paired``'s by default.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per ``L``, score and pair: ``primary_minus_reference``,
+      ``n_cases``, ``n_dates``, and per variant ``low_<label>``,
+      ``high_<label>``, ``se_<label>`` and ``block_<label>``, the block
+      length in dates.
+  """
+  rows: list[dict[str, object]] = []
+  for key, group in long.groupby(["context_length", "score"]):
+    length, score = cast("tuple[int, str]", key)
+    wide = group.pivot_table(
+      index=["station", "issue"], columns="arm", values="value"
+    )
+    arms = list(wide.columns)
+    wanted = pairs
+    if wanted is None:
+      wanted = _pairs(arms, (REFERENCE, *_VINES), (CORRECTION_PAIR, *NOZ_PAIRS))
+    for arm, reference in wanted:
+      if arm not in wide.columns or reference not in wide.columns:
+        continue
+      both = wide[[arm, reference]].dropna()
+      if both.empty:
+        continue
+      stations = both.index.get_level_values("station").to_numpy()
+      issues = both.index.get_level_values("issue").to_numpy()
+      diff = (both[arm] - both[reference]).to_numpy(dtype=np.float64)
+      n_dates = len(np.unique(issues))
+      row: dict[str, object] = {
+        "context_length": int(length),
+        "score": score,
+        "primary": arm,
+        "reference": reference,
+        "n_cases": len(diff),
+        "n_dates": n_dates,
+      }
+      for label, boot in variants:
+        mean, low, high, se = date_block_summary(
+          stations,
+          issues,
+          diff,
+          seed=boot.seed,
+          n_boot=boot.n_boot,
+          block=boot.block,
+        )
+        row["primary_minus_reference"] = mean
+        row[f"block_{label}"] = boot.block or max(
+          1, round(n_dates ** (1.0 / 3.0))
+        )
+        row.update({f"low_{label}": low, f"high_{label}": high})
+        row[f"se_{label}"] = se
+      rows.append(row)
+  return pd.DataFrame(rows)
+
+
+def _logs_long(log_scores: pd.DataFrame) -> pd.DataFrame:
+  """The log scores as ``variants_table`` reads them."""
+  long = log_scores.assign(
+    issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]"),
+    score="joint_nll",
+    value=log_scores["joint_nll"],
+  )
+  return cast("pd.DataFrame", long[_LONG])
 
 
 def blocks_table(
@@ -846,49 +1014,97 @@ def blocks_table(
       ``se_<block>`` and ``note``.
   """
   boot = boot or Bootstrap()
-  logs = log_scores.assign(
-    issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]"),
-    value=log_scores["joint_nll"],
+  table = variants_table(
+    _logs_long(log_scores),
+    [("rule", boot), (str(block), replace(boot, block=block))],
   )
-  rows: list[dict[str, object]] = []
-  for length, group in logs.groupby("context_length"):
-    wide = group.pivot_table(
-      index=["station", "issue"], columns="arm", values="value"
+  table = table.rename(columns={"block_rule": "rule_block"}).drop(
+    columns=[f"block_{block}", "n_dates"]
+  )
+  table["note"] = f"blocks of {block} days do not decide"
+  return table
+
+
+def seeds_table(
+  log_scores: pd.DataFrame, seeds: Sequence[int], boot: Bootstrap | None = None
+) -> pd.DataFrame:
+  """``a1_paired``'s log-score pairs with their intervals under other seeds.
+
+  Parameters
+  ----------
+  log_scores : pandas.DataFrame
+      The collected cells' rows.
+  seeds : sequence of int
+      The seeds, ``boot``'s first.
+  boot : Bootstrap, optional
+      The replicates and block length.
+
+  Returns
+  -------
+  pandas.DataFrame
+      :func:`variants_table`'s columns, one variant per seed, labeled
+      ``seed<seed>``.
+  """
+  boot = boot or Bootstrap()
+  return variants_table(
+    _logs_long(log_scores),
+    [(f"seed{seed}", replace(boot, seed=seed)) for seed in seeds],
+  )
+
+
+def _first_days(log_scores: pd.DataFrame) -> pd.Series:
+  """Each station's first test day, by station and ``L``."""
+  issue = pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]")
+  keys = [log_scores["station"], log_scores["context_length"]]
+  return cast("pd.Series", issue.groupby(keys).min().rename("first"))
+
+
+def _every_tables(
+  draw_scores: pd.DataFrame,
+  first_days: pd.Series,
+  every: int,
+  boot: Bootstrap | None,
+  extra_block: int | None = None,
+) -> dict[str, pd.DataFrame]:
+  """The draw scores' tables on every ``every``-th test day of a station.
+
+  With ``extra_block`` (in days), also their pairs with blocks of
+  ``extra_block // every`` dates beside the rule's, which do not decide.
+  """
+  draws = draw_scores.assign(
+    issue=pd.to_datetime(draw_scores["issue"]).astype("datetime64[ns]")
+  ).join(first_days, on=["station", "context_length"])
+  days = (draws["issue"] - draws["first"]).dt.days
+  kept = cast("pd.DataFrame", draws[days % every == 0].drop(columns="first"))
+  own = kept[kept["margins"] == "own"]
+  paired: list[dict[str, object]] = []
+  for score in (c for c in DRAW_SCORES if c in own.columns):
+    long = own.assign(score=score, value=own[score])[_LONG]
+    for length, group in long.groupby("context_length"):
+      paired.extend(_paired_rows(group, int(length), score, boot=boot))
+  suffix = f"_every{every}"
+  out = {f"a1_paired{suffix}": pd.DataFrame(paired)}
+  for name, table in _diagnostics(kept, boot).items():
+    out[name + suffix] = table
+  if extra_block is not None:
+    base = boot or Bootstrap()
+    dates = max(1, extra_block // every)
+    long = pd.concat(
+      [
+        own.assign(score=score, value=own[score])[_LONG]
+        for score in DRAW_SCORES
+        if score in own.columns
+      ],
+      ignore_index=True,
     )
-    arms = list(wide.columns)
-    pairs = _pairs(arms, (REFERENCE, *_VINES), (CORRECTION_PAIR, *NOZ_PAIRS))
-    for arm, reference in pairs:
-      both = wide[[arm, reference]].dropna()
-      if both.empty:
-        continue
-      stations = both.index.get_level_values("station").to_numpy()
-      issues = both.index.get_level_values("issue").to_numpy()
-      diff = (both[arm] - both[reference]).to_numpy(dtype=np.float64)
-      n_dates = len(np.unique(issues))
-      rule = boot.block or max(1, round(n_dates ** (1.0 / 3.0)))
-      row: dict[str, object] = {
-        "context_length": int(cast("int", length)),
-        "score": "joint_nll",
-        "primary": arm,
-        "reference": reference,
-        "n_cases": len(diff),
-        "rule_block": rule,
-      }
-      for label, size in (("rule", boot.block), (str(block), block)):
-        mean, low, high, se = date_block_summary(
-          stations,
-          issues,
-          diff,
-          seed=boot.seed,
-          n_boot=boot.n_boot,
-          block=size,
-        )
-        row["primary_minus_reference"] = mean
-        row.update({f"low_{label}": low, f"high_{label}": high})
-        row[f"se_{label}"] = se
-      row["note"] = f"blocks of {block} days do not decide"
-      rows.append(row)
-  return pd.DataFrame(rows)
+    table = variants_table(
+      long, [("rule", base), (str(extra_block), replace(base, block=dates))]
+    )
+    table["note"] = (
+      f"blocks of {extra_block} days ({dates} dates) do not decide"
+    )
+    out[f"a1_paired{suffix}_blocks{extra_block}"] = table
+  return out
 
 
 #: The mixtures whose members :func:`members_table` reads.
@@ -1037,6 +1253,7 @@ def run(args: argparse.Namespace) -> int:
   cfg = load_config(args.config)
   if args.backend is not None:
     cfg = cfg.with_backend(args.backend)
+  check_unsealed(cfg.selection.test[1], "the corrected stage")
   device = torch.device(args.device)
   stations = None if args.stations is None else tuple(args.stations)
   cells = application_cells(cfg, stations)
@@ -1063,6 +1280,7 @@ def run(args: argparse.Namespace) -> int:
         "corrected": not chronological,
         "correction_folds": args.correction_folds,
         "hfunc_folds": args.hfunc_folds,
+        "draw_groups": args.draw_groups,
         "arms": arms,
         "commit": code_provenance()["npcc_commit"],
       },
@@ -1083,6 +1301,11 @@ def run(args: argparse.Namespace) -> int:
       hfunc_folds=args.hfunc_folds,
       arms=tuple(arms),
     )
+    train_issue = None
+    if args.training_from is not None:
+      stored = cast("Path", args.training_from) / "cells" / cell.key
+      with np.load(stored / "draws.npz") as arrays:
+        train_issue = arrays["train_issue"]
     result = a1_cell(
       cfg,
       cell,
@@ -1090,6 +1313,9 @@ def run(args: argparse.Namespace) -> int:
       settings=settings,
       device=device,
       knots=knot_levels(cfg, cell.context_length),
+      train_issue=train_issue,
+      no_draws=tuple(args.no_draws),
+      draw_groups=args.draw_groups,
     )
     write_cell(dest, result, args.format)
     logger.info(
@@ -1176,8 +1402,49 @@ def _plan(cells: Sequence[Cell], run_dir: Path, out: Path) -> int:
   return 1 if missing else 0
 
 
+def _window_spread(
+  spread: pd.DataFrame,
+  cells: Sequence[Path],
+  run_dir: Path,
+  window: tuple[np.datetime64, np.datetime64],
+) -> pd.DataFrame:
+  """The cells' PIT spread with its test rows over a window's days alone.
+
+  A cell stores the spread over all its test days. The corrected PITs of
+  each are in its ``draws.npz``, the margins' own in the margins' run.
+  """
+  frames = [spread[spread["split"] != "test"]]
+  for path in cells:
+    case = json.loads((path / "check.json").read_text())
+    with np.load(path / "draws.npz") as arrays:
+      corrected, issue = arrays["v_test"], arrays["test_issue"]
+    with np.load(run_dir / "cells" / path.name / "predictions.npz") as arrays:
+      test = arrays["test"]
+      own, own_issue = copula_data(arrays["pits"])[test], arrays["issue"][test]
+    if not np.array_equal(issue, own_issue):
+      raise ValueError(
+        f"--run must hold the margins cell {path.name} was computed on; got "
+        f"{len(own_issue)} test days against {len(issue)}"
+      )
+    day = issue.astype("datetime64[D]")
+    kept = (day >= window[0]) & (day <= window[1])
+    for source, values in (("corrected", corrected), ("uncorrected", own)):
+      rows = pd.DataFrame(pit_spread(values[kept])).assign(
+        station=case["station"],
+        context_length=case["context_length"],
+        source=source,
+        split="test",
+      )
+      frames.append(cast("pd.DataFrame", rows[spread.columns]))
+  return cast("pd.DataFrame", pd.concat(frames, ignore_index=True))
+
+
 def collect(args: argparse.Namespace) -> int:
   """Stack the finished cells' tables at ``--out`` and write the summary.
+
+  With ``--between``, every table of test days holds the window's days
+  alone; ``timing`` and ``checks`` stay each cell's own record, of all its
+  days, and ``--every`` still counts from a station's first test day.
 
   Parameters
   ----------
@@ -1188,6 +1455,12 @@ def collect(args: argparse.Namespace) -> int:
   -------
   int
       The exit status.
+
+  Raises
+  ------
+  ValueError
+      If ``--out`` holds no finished cell, or ``--between`` comes without
+      ``--run``.
   """
   out = cast("Path", args.out)
   done = sorted(p.parent for p in (out / "cells").glob("*/DONE"))
@@ -1199,6 +1472,21 @@ def collect(args: argparse.Namespace) -> int:
     frames[name] = pd.concat(
       [read(p / f"{name}.{args.format}") for p in done], ignore_index=True
     )
+  check_dates(frames["log_scores"]["issue"], "collect")
+  first_days = _first_days(frames["log_scores"])
+  if args.between is not None:
+    if args.run is None:
+      raise ValueError(
+        "--run must name the margins' run when --between is given: the "
+        "window's spread of the margins' own PITs is read from it; got none"
+      )
+    first, last = (np.datetime64(d, "D") for d in args.between)
+    frames["corrected_pits"] = _window_spread(
+      frames["corrected_pits"], done, args.run, (first, last)
+    )
+    for name in ("log_scores", "draw_scores", "members"):
+      day = pd.to_datetime(frames[name]["issue"]).to_numpy("datetime64[D]")
+      frames[name] = frames[name][(day >= first) & (day <= last)]
   checks = pd.json_normalize(
     [json.loads((p / "check.json").read_text()) for p in done]
   )
@@ -1226,7 +1514,16 @@ def collect(args: argparse.Namespace) -> int:
     members=frames["members"],
     spread=frames["corrected_pits"],
     boot=Bootstrap(n_boot=args.n_boot, seed=args.seed, block=args.block),
+    every=args.every,
+    extra_block=args.extra_block,
+    first_days=first_days,
   )
+  if args.extra_seeds:
+    tables["a1_paired_seeds"] = seeds_table(
+      frames["log_scores"],
+      [args.seed, *args.extra_seeds],
+      Bootstrap(n_boot=args.n_boot, seed=args.seed, block=args.block),
+    )
   if args.extra_block is not None:
     tables[f"a1_paired_blocks{args.extra_block}"] = blocks_table(
       frames["log_scores"],
@@ -1268,6 +1565,23 @@ def main(argv: Sequence[str] | None = None) -> int:
   p.add_argument("--correction-folds", type=int, default=5)
   p.add_argument("--hfunc-folds", type=int, default=10)
   p.add_argument("--noz", action="store_true")
+  p.add_argument(
+    "--training-from",
+    type=Path,
+    help="a corrected run whose cells' training days every fit must read",
+  )
+  p.add_argument(
+    "--no-draws",
+    nargs="*",
+    default=[],
+    help="arms not drawn from, by their table names; their log scores stay",
+  )
+  p.add_argument(
+    "--draw-groups",
+    type=int,
+    default=1,
+    help="draw the scored days in this many groups, each every n-th day",
+  )
   p.add_argument("--stations", type=int, nargs="+")
   p.add_argument("--context-lengths", type=int, nargs="+")
   p.add_argument("--shard")
@@ -1284,6 +1598,26 @@ def main(argv: Sequence[str] | None = None) -> int:
   c.add_argument("--seed", type=int, default=2026)
   c.add_argument(
     "--block", type=int, help="block length; n_dates ** (1 / 3) by default"
+  )
+  c.add_argument(
+    "--every", type=int, help="also the draw scores on every n-th test day"
+  )
+  c.add_argument(
+    "--extra-seeds",
+    type=int,
+    nargs="*",
+    default=[],
+    help="also the log-score pairs' intervals with these seeds",
+  )
+  c.add_argument(
+    "--between",
+    nargs=2,
+    help="only the test days from the first date to the second, inclusive",
+  )
+  c.add_argument(
+    "--run",
+    type=Path,
+    help="the margins' run of the cells, which --between reads",
   )
   c.add_argument(
     "--extra-block",
