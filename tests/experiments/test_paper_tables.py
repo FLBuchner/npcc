@@ -184,6 +184,60 @@ def test_an_absent_or_unfinished_entry_stops_the_script(
     _run(main, "learners", folder, tmp_path, "-d", "10", "-n", "1000", "-a")
 
 
+def test_a_dimension_may_have_its_own_number_of_repetitions(
+  main: Main, tmp_path: Path
+) -> None:
+  """An entry over more repetitions than the paper states stops it too.
+
+  Its row would otherwise mix estimators read over other samples.
+  """
+  tables = {
+    name: table.replace({"units": 10, "gain_units": 10}, 5)
+    for name, table in _iid().items()
+  }
+  folder = _write(tmp_path / "five", tables)
+  text = _run(main, "iid", folder, tmp_path, "-d", "10", "-u", "10", "10=5")
+  assert "% Command: python scripts/paper/tables.py iid" in text
+  assert "-u 10 10=5" in text
+
+  levels = tables["figure_s1a"]
+  more = levels["units"].mask(levels["arm"] == "chain", 10)
+  tables["figure_s1a"] = levels.assign(units=more)
+  folder = _write(tmp_path / "mixed", tables)
+  with pytest.raises(SystemExit, match="10 repetitions instead of 5"):
+    _run(main, "iid", folder, tmp_path, "-d", "10", "-u", "10", "10=5")
+
+
+def test_a_vine_left_out_by_design_is_a_dash(
+  main: Main, tmp_path: Path
+) -> None:
+  """It must be named and absent, so that a dash hides no result or gap."""
+  gone = ("-x", "nori:10")
+  tables = _iid()
+  folder = _write(tmp_path / "held", tables)
+  options = ("-d", "10", "-n", "1000")
+  for command in ("iid-all", "learners"):
+    with pytest.raises(SystemExit, match="holds what --left-out names"):
+      _run(main, command, folder, tmp_path, *options, "-a", *gone)
+
+  lacking = {
+    name: table[~((table["backend"] == "nori") & (table["arm"] == ONEDIR))]
+    for name, table in tables.items()
+  }
+  folder = _write(tmp_path / "lacking", lacking)
+  with pytest.raises(SystemExit, match=r"no row with .*backend = nori"):
+    _run(main, "iid-all", folder, tmp_path, *options)
+  text = _run(main, "iid-all", folder, tmp_path, *options, *gone)
+  dash = r"$0.250$ & \textendash{} & $0.300$ \se{0.010}"
+  assert text.count(dash) == len(PROCESSES)
+  text = _run(main, "learners", folder, tmp_path, *options, "-a", *gone)
+  known = r"$0.050$ \se{0.004}"
+  assert rf"One-direction vine & $0.300$ & {known} & \textendash{{}} \\" in text
+
+  with pytest.raises(SystemExit):
+    _run(main, "learners", folder, tmp_path, *options, "-x", "nori:20")
+
+
 def test_a_folder_that_differs_from_its_commit_is_refused(
   main: Main, tmp_path: Path
 ) -> None:

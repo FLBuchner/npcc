@@ -1577,8 +1577,11 @@ fits nothing and computes no standard error. Every difference is an
 estimator's score less the chain rule's, so that a positive one favors the
 chain rule (between learners, it is a learner's less TabPFN-3's), and is
 checked against the two levels it comes from. A row that the summary lacks, an
-entry over fewer than ten repetitions (`--units`) and a folder that differs
-from its last commit stop the script. Each file starts with its folder, that
+entry over other than ten repetitions (`--units 10 20=5` for five at d = 20) and
+a folder that differs from its last commit stop the script. A vine that was not
+fitted by design is a dash in `iid-all` and `learners` where `--left-out` names
+it (`nori:10`, or `nori:10:500` for one n), and only if the summary lacks it.
+Each file starts with its folder, that
 commit and the command, and the application's with its number of stations,
 which nothing checks. All take `--summary <folder> --out <dir>`:
 

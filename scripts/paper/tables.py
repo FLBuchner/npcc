@@ -21,8 +21,10 @@ the chain rule; between learners, it is a learner's less TabPFN-3's. The
 summary takes some of them the other way around, so each is checked against
 the two levels it is the difference of. What a table lacks stops the script,
 with the name of the table and of the row, and so does a level or a difference
-over fewer than ``--units`` repetitions: rows of an unfinished run do not
-reach the paper. ``application`` writes the number of stations in its file.
+over other than ``--units`` repetitions: rows of an unfinished run do not
+reach the paper. A vine that was never fitted by design is a dash, but only
+where ``--left-out`` names it and the summary lacks it. ``application`` writes
+the number of stations in its file.
 
 A file starts with its source, the last commit that changed the source, and
 the command. The command is written with the short options, because the
@@ -33,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import re
 import shlex
 import subprocess
 from collections.abc import Callable, Sequence
@@ -67,6 +70,7 @@ SHORT: dict[str, str] = {
   "vine_table": "-t",
   "references": "-r",
   "units": "-u",
+  "left_out": "-x",
   "allow_missing": "-a",
 }
 
@@ -228,13 +232,42 @@ def body(rows: Sequence[Sequence[str]], labels: int, space: str) -> list[str]:
   return lines
 
 
-def enough(args: argparse.Namespace, units: float, where: str) -> None:
-  """Stop at an entry over fewer repetitions than ``--units``."""
-  if units < args.units:
+def needed(args: argparse.Namespace, d: object) -> int:
+  """The repetitions of every entry at the dimension ``d`` (``--units``)."""
+  counts = dict(
+    text.split("=") if "=" in text else ("", text) for text in args.units
+  )
+  return int(counts.get(str(d), counts.get("", "10")))
+
+
+def enough(
+  args: argparse.Namespace,
+  units: float,
+  key: dict[str, object],
+  what: str = "",
+) -> None:
+  """Stop at an entry over other than the repetitions it needs."""
+  if units != needed(args, key["d"]):
     raise SystemExit(
-      f"{units:g} repetitions instead of {args.units} with {where} "
-      "(option --units)"
+      f"{units:g} repetitions instead of {needed(args, key['d'])} with "
+      f"{what}{spell(key)} (option --units)"
     )
+
+
+def omitted(args: argparse.Namespace, key: dict[str, object]) -> bool:
+  """Whether ``--left-out`` names the vine at ``key``.
+
+  Stops if the summary holds this vine after all, so that no result is
+  hidden behind a dash.
+  """
+  at = f"{key['backend']}:{key['d']}"
+  if not {at, f"{at}:{key['n']}"} & set(args.left_out):
+    return False
+  levels = load(args.summary, "figure_s1a.csv")
+  own = {**key, "arm": args.vine_arm}
+  if levels.has(**own) and levels.entry(**own)["units"] > 0:
+    raise SystemExit(f"the summary holds what --left-out names: {spell(own)}")
+  return True
 
 
 def level(
@@ -242,23 +275,26 @@ def level(
 ) -> float:
   """The number in ``column`` of the one row at ``key``, if it is finished."""
   value, units = table.read(column, "units", **key)
-  enough(args, units, spell(key))
+  enough(args, units, key)
   return value
 
 
 def cell(
-  args: argparse.Namespace, found: Difference, gap: float | None, where: str
+  args: argparse.Namespace,
+  found: Difference,
+  gap: float | None,
+  key: dict[str, object],
 ) -> str:
   """The cell of one difference, unless it is not that of the levels.
 
   ``gap`` is the difference of the two levels, or None if they are over
   other repetitions than ``found``, which only an unfinished run has.
   """
-  enough(args, found.units, f"the difference of {where}")
+  enough(args, found.units, key, "the difference of ")
   if gap is not None and abs(gap - found.mean) > 1e-6:
     raise SystemExit(
-      f"the summary's difference is {found.mean:g} with {where}, and that of "
-      f"its levels {gap:g}"
+      f"the summary's difference is {found.mean:g} with {spell(key)}, and "
+      f"that of its levels {gap:g}"
     )
   se = TODO if found.se is None else f"{found.se:.3f}"
   return rf"{number(found.mean)} \se{{{se}}}"
@@ -277,7 +313,7 @@ def differences(
     own, units = levels.read("mean", "units", **key, arm=one.arm)
     same = units == chain_units == one.units
     gap = own - chain if same else None
-    cells.append(cell(args, one, gap, spell({**key, "arm": one.arm})))
+    cells.append(cell(args, one, gap, {**key, "arm": one.arm}))
   return cells
 
 
@@ -302,18 +338,23 @@ def independence(
 def iid_cells(args: argparse.Namespace, key: dict[str, object]) -> list[str]:
   """The chain rule's divergence, then the differences from it."""
   levels = load(args.summary, "figure_s1a.csv")
-  # The summary takes the chain rule less the vine.
-  mean, se, units = load(args.summary, args.vine_table).read(
-    "mean", "se", "units", **key, arm=args.vine_arm
-  )
-  found = [Difference(args.vine_arm, -mean, se, units)]
+  if omitted(args, key):
+    vine = [DASH]
+  else:
+    # The summary takes the chain rule less the vine.
+    mean, se, units = load(args.summary, args.vine_table).read(
+      "mean", "se", "units", **key, arm=args.vine_arm
+    )
+    own = Difference(args.vine_arm, -mean, se, units)
+    vine = differences(args, levels, key, [own])
+  found = []
   constant = load(args.summary, "table_s1d.csv")
   for arm in ("constant-vine", "constant-gaussian"):
     at = {**key, "arm": arm, "versus": "chain"}
     found.append(Difference(arm, *constant.read("mean", "se", "units", **at)))
   found.append(independence(args, levels, key))
   chain = level(args, levels, "mean", **key, arm="chain")
-  return [number(chain), *differences(args, levels, key, found)]
+  return [number(chain), *vine, *differences(args, levels, key, found)]
 
 
 def iid_header(args: argparse.Namespace, labels: Sequence[str]) -> list[str]:
@@ -447,14 +488,12 @@ def pooled(
     for process in PROCESSES
     for n in args.n
   ]
-  units = {count for _, count in read}
-  enough(args, min(units), spell({"backend": learner, "d": d, "arm": arm}))
-  if len(units) != 1:
-    raise SystemExit(
-      f"{LEARNERS[learner]} has {sorted(units)} repetitions at d = {d}: the "
-      "mean of its means is not the mean of its cells"
-    )
-  return sum(mean for mean, _ in read) / len(read), len(read) * units.pop()
+  for _, units in read:
+    enough(args, units, {"backend": learner, "d": d, "arm": arm})
+  return (
+    sum(mean for mean, _ in read) / len(read),
+    len(read) * needed(args, d),
+  )
 
 
 def learners(args: argparse.Namespace) -> Tabular:
@@ -478,6 +517,21 @@ def learners(args: argparse.Namespace) -> Tabular:
       for learner in LEARNERS:
         if learner == FIRST_LEARNER:
           continue
+        if arm != ["chain"]:
+          at = {"d": d, "backend": learner, "metric": args.metric}
+          gone = {
+            omitted(args, {"dgp": process, "n": n, **at})
+            for process in PROCESSES
+            for n in args.n
+          }
+          if gone == {True}:
+            shown.append(DASH)
+            continue
+          if len(gone) > 1:
+            raise SystemExit(
+              f"--left-out names a part of the sample sizes of "
+              f"{LEARNERS[learner]} at d = {d}, over which this table is a mean"
+            )
         own, own_cells = pooled(args, d, learner, arm)
         key = {
           "dgp": "all",
@@ -487,7 +541,7 @@ def learners(args: argparse.Namespace) -> Tabular:
           "arm": arm,
         }
         if table is None:
-          found = Difference(arm, own - level, None, args.units)
+          found = Difference(arm, own - level, None, needed(args, d))
           same = True
         else:
           mean, se, units, count = table.read(
@@ -496,7 +550,7 @@ def learners(args: argparse.Namespace) -> Tabular:
           found = Difference(arm, mean, se, units)
           same = count == cells == own_cells
         gap = own - level if same else None
-        shown.append(cell(args, found, gap, spell(key)))
+        shown.append(cell(args, found, gap, key))
       rows.append(shown)
   others = [name for key, name in LEARNERS.items() if key != FIRST_LEARNER]
   first = LEARNERS[FIRST_LEARNER]
@@ -710,7 +764,7 @@ def spelled(args: argparse.Namespace, folder: str) -> str:
   given = {**vars(args), "summary": folder, "out": "TABLES"}
   for name, short in SHORT.items():
     value = given.get(name)
-    if value is None or value is False:
+    if value is None or value is False or value == []:
       continue
     values = value if isinstance(value, list) else [value]
     words += [short, *([] if value is True else map(str, values))]
@@ -739,6 +793,25 @@ def write(args: argparse.Namespace) -> Path:
 def flags(name: str) -> tuple[str, str]:
   """The two spellings of the option ``name``."""
   return SHORT[name], "--" + name.replace("_", "-")
+
+
+def units(text: str) -> str:
+  """A value of ``--units``: ``10``, or ``20=5`` for d = 20 alone."""
+  if not re.fullmatch(r"(\d+=)?\d+", text):
+    raise argparse.ArgumentTypeError(f"{text!r} is neither N nor D=N")
+  return text
+
+
+def setting(text: str) -> str:
+  """A value of ``--left-out``: ``nori:10``, or ``nori:10:500`` for one n."""
+  learner, *sizes = text.split(":")
+  if learner not in LEARNERS or not re.fullmatch(
+    r"\d+(:\d+)?", ":".join(sizes)
+  ):
+    raise argparse.ArgumentTypeError(
+      f"{text!r} is neither LEARNER:D nor LEARNER:D:N"
+    )
+  return text
 
 
 def parse(argv: list[str] | None) -> argparse.Namespace:
@@ -808,6 +881,15 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     default=["table_s1c.csv"],
     help="the tables of the differences from TabPFN-3",
   )
+  for command in (some, learner):
+    command.add_argument(
+      *flags("left_out"),
+      type=setting,
+      nargs="+",
+      default=[],
+      help="where no vine was fitted by design: LEARNER:D or LEARNER:D:N",
+    )
+  single.set_defaults(left_out=[])
   for command in iid_ones:
     command.add_argument(*flags("d"), type=int, nargs="+", default=[5, 10])
     command.add_argument(
@@ -835,9 +917,10 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     )
     command.add_argument(
       *flags("units"),
-      type=int,
-      default=10,
-      help="the repetitions that every entry needs",
+      type=units,
+      nargs="+",
+      default=["10"],
+      help="the repetitions of every entry, with D=N for another number at d",
     )
   weather.add_argument(*flags("context_length"), type=int, default=730)
   weather.add_argument(*flags("vine_arm"), default="vine-mixture")
@@ -846,7 +929,17 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     default="vine",
     help="the label of the vine on a single structure",
   )
-  return parser.parse_args(argv)
+  args = parser.parse_args(argv)
+  for text in getattr(args, "left_out", []):
+    learner_name, d, *n = text.split(":")
+    shown = getattr(args, "learner", list(LEARNERS))
+    if (
+      learner_name not in shown
+      or int(d) not in args.d
+      or not {int(size) for size in n} <= set(args.n)
+    ):
+      parser.error(f"--left-out names no entry of the table: {text}")
+  return args
 
 
 def main(argv: list[str] | None = None) -> int:
