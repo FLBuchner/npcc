@@ -788,6 +788,13 @@ training day, on S3's stored PITs. It fits no margin and no forecaster.
   vine structures, as matrices and edge lists, at the table's folder and
   per cell. The d = 3 table is recomputed into a new folder with
   `--table-out`, beside the first one.
+- **d = 5 run**: job 15442003, from 4705097, 60 cells, 84 GPU-minutes;
+  both decision lines hold.
+- **Committed**: `summaries/pilot_s3_tabular_2026-12-27/`, the d = 3
+  table and decision line of job 15441465 (`d3/`) and the d = 5 table,
+  decision lines and structures of job 15442003 (`d5/`), copied byte for
+  byte from the run folders; `COMMIT` gives each one's source, job,
+  inputs, conventions and md5.
 
 ## S4, ablations (supplement)
 

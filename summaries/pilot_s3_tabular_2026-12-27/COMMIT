@@ -1,0 +1,39 @@
+S3's copula step with a tabular learner: the pilot (supplement), Baobab,
+2026-12-27. S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs. Script
+scripts/paper/pilot_s3_tabular/pilot.py, run from a git archive of the named
+commit at $R/pilot-s3-tabular-src-<sha>, venv $S/npcc-prepared-gpu-venv-a763113,
+PYTHONPATH=<archive>/src, HF_HUB_OFFLINE=1. Files copied byte for byte from
+the run folders; md5 below matches Baobab's.
+
+d3/  table.csv, decision.txt: d = 3, seven versions (a, b, c, d-stored,
+     d-tabpfn, e-stored, e-tabpfn), 936 rows; decision.txt is the rule fixed
+     before that run (version a).
+     source  70029a3c33bcda62ddde282ec184015c981770a6 (cells and table)
+     run     $R/pilot-s3-tabular-20261227, job 15441465 (array 0-5), 60 cells
+     inputs  $R/s3-d3-onedir-1b69cf6, $R/s3-d3-onedir-overlay-20261227,
+             $R/constant-s3-d3-20261227/s3, config $R/s3-d3-20261223-probit.toml
+     The d - e rows and the raw versions come with the d = 3 raw run
+     ($R/pilot-s3-tabular-d3-raw-20261227), added later in d3_raw/.
+
+d5/  table.csv, decision.txt, structures.csv: d = 5, nine versions (the seven
+     plus d-tabpfn-raw and e-tabpfn-raw), 1242 rows; decision.txt holds the
+     two lines fixed before the run (decides, varying dependence).
+     source  4705097c9574a5b954692761c3e5f1da0ad2d5a9 (cells and table)
+     run     $R/pilot-s3-tabular-d5-20261227, job 15442003 (array 0-5), 60
+             cells; covariate check in check-4705097c9574a5b954692761c3e5f1da0ad2d5a9/
+             (the folder's top-level check.csv and COMMIT are from job
+             15441922 at 70029a3, cancelled before any cell)
+     inputs  $R/s3-d5-20261224-probit (PITs, stored arms and orders),
+             $R/constant-s3-d5-20261227/s3, config $R/s3-d5-20261224-probit.toml
+
+Conventions, as table_s3a_constant_pooled.csv: "A - B" is the mean over the
+ten series (reps 3-12) of the series' KL of A less that of B, so negative
+means A is better; se is sd / sqrt(10) over series; "pooled" averages each
+series' two L (365, 730) first; beyond_2se is |mean| > 2 se.
+
+md5
+3dca861249c0b28c23c3e306da85e0cd  d3/table.csv
+6d097bad1c26f7993b9833e145250eb5  d3/decision.txt
+273032d9fa90bf5445d4073a7c36ba16  d5/table.csv
+320910ba7359146e23a27fc314bcdefb  d5/decision.txt
+75444ddd75eb1229bb5720304ec2da94  d5/structures.csv
