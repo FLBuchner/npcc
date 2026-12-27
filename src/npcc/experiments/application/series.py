@@ -131,19 +131,27 @@ class DailySeries:
     return np.column_stack([self.x, self.y[:, : len(MODELED)]])
 
   def training_rows(self) -> np.ndarray:
-    """The rows verified before the first test issue.
+    """The rows verified before the first issue after training.
 
     Returns
     -------
     numpy.ndarray of bool
-        Observed training rows whose observation is reported by then; with
-        :attr:`train`, only rows of the training split, so history rows
-        between the splits never enter a training sample.
+        Observed training rows whose observation is reported by then. With
+        :attr:`train`, only rows of the training split, reported by the
+        first observed day after it, so history rows never enter a training
+        sample and a later test period keeps the sample of the run tested
+        right after training.
     """
-    first = self.issue[self.test][0]
     lag = np.timedelta64(self.cfg.reporting_lag_hours, "h")
-    rows = self.observed & ~self.test & (self.valid + lag <= first)
-    return rows if self.train is None else rows & self.train
+    if self.train is None:
+      first = self.issue[self.test][0]
+      return self.observed & ~self.test & (self.valid + lag <= first)
+    # The cutoff is the first observed day after the training split, the
+    # first test day unless history comes between: a later test period then
+    # keeps the training sample of the run whose test days follow training.
+    after = np.arange(len(self.issue)) > np.flatnonzero(self.train)[-1]
+    first = self.issue[self.observed & after][0]
+    return self.observed & self.train & (self.valid + lag <= first)
 
   def available(self, values: np.ndarray) -> np.ndarray:
     """The rows a one-step forecaster gives a value at, for these inputs.

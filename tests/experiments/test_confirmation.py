@@ -175,25 +175,24 @@ def test_history_rows_never_enter_a_training_sample(stored: Path) -> None:
 def test_a_test_days_window_holds_the_history(stored: Path) -> None:
   """A test day's margin must read the history days in its window.
 
-  Without the history loaded, the days between the periods are gaps, and
-  each test day's forecast reads fewer observations than the stored run's
-  did at the same day, so the confirmation margins would not be the stored
-  run's margins at the same day.
+  Without the history loaded, the days between the periods are gaps: the
+  first test days' windows hold no observation and are refused, and the
+  others read fewer observations than the stored run did at the same day.
+  With it, each test day's margin is the stored run's at that day.
   """
   _, full = _series(stored, "stored", _STORED)
   _, conf = _series(stored, "confirm", _CONFIRM)
-  _, bare = _series(stored, "bare", _NO_HISTORY)
   timer = StepTimer(CPU, {})
   ref = fit_margins(full, "cpu", timer)
   got = fit_margins(conf, "cpu", timer, test_only=True)
-  gap = fit_margins(bare, "cpu", timer, test_only=True)
   rows = np.flatnonzero(conf.test)
   stored_rows = np.searchsorted(full.issue, conf.issue[rows])
   np.testing.assert_allclose(got.pits[rows], ref.pits[stored_rows], rtol=1e-12)
   np.testing.assert_allclose(
     got.logpdf[rows], ref.logpdf[stored_rows], rtol=1e-12
   )
-  assert not np.allclose(gap.pits[rows], ref.pits[stored_rows])
+  with pytest.raises(ValueError, match="verified marginal PITs"):
+    _series(stored, "bare", _NO_HISTORY)
 
 
 def test_test_only_margins_read_the_test_rows_alone(stored: Path) -> None:
