@@ -1593,7 +1593,9 @@ python scripts/paper/tau_reliability.py --cells <A1 run>/cells --out <TAU>
 which reads the draws and the corrected PITs that the corrected application
 stored (`$R/a1-corrected-20261227` on Baobab) and fits nothing; it takes
 seconds on a few CPUs (`--workers`). The script's docstring defines the
-comparison. It was added on 2026-12-27, after panel (c) of the figure of
+comparison. `--n-boot`, `--seed` and `--block` set the bootstrap of every
+interval; by default 500 replicates, seed 2026 and blocks of
+`round(n_dates ** (1 / 3))` dates, those of the application's scores. It was added on 2026-12-27, after panel (c) of the figure of
 Kendall's tau had shown that the monthly means of the predicted tau vary
 little: it asks the same question for single days.
 

@@ -7,6 +7,7 @@ The script is no package module, so it is loaded with :mod:`runpy`, as
 from __future__ import annotations
 
 import runpy
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,10 +17,14 @@ import pandas as pd
 import pytest
 from scipy.stats import kendalltau, norm
 
+from npcc.experiments.application.scores import date_block_counts
+
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/paper"
 VARIABLES = ("obs:a", "obs:b", "obs:c")
 ARMS = ("chain", "vine-orders", "constant-vine", "constant-gaussian")
 DAYS = pd.date_range("2021-01-01", periods=52, freq="7D")
+#: Draws on every day, as the corrected application stores them.
+DAILY = pd.date_range("2021-01-01", periods=120, freq="D")
 
 
 @pytest.fixture(scope="module")
@@ -33,39 +38,48 @@ def _pair(rho: np.ndarray, rng: np.random.Generator) -> np.ndarray:
   return norm.cdf(np.stack([e[0], rho * e[0] + np.sqrt(1 - rho**2) * e[1]]))
 
 
-def _cells(root: Path, *, follow: bool, stations: int = 30) -> Path:
+def _cells(
+  root: Path,
+  *,
+  follow: bool,
+  stations: int = 30,
+  days: pd.DatetimeIndex = DAYS,
+  early: int = 3,
+) -> Path:
   """Cells whose first pair has a tau that changes from day to day.
 
   The predicted correlation of the first two variables is one of two values,
   drawn anew every day; that of the observations is the same (``follow``) or
-  their mean on every day. The third variable is independent of both.
+  their mean on every day. The third variable is independent of both. The
+  stored test days are the scored ``days``, after ``early`` days without
+  draws.
   """
   rng = np.random.default_rng(5)
+  n = len(days)
   for s in range(stations):
     cell = root / f"s{s:03d}_L730"
     cell.mkdir(parents=True)
-    rho = rng.choice([-0.8, -0.2], size=len(DAYS))
-    truth = rho if follow else np.full(len(DAYS), -0.5)
+    rho = rng.choice([-0.8, -0.2], size=n)
+    truth = rho if follow else np.full(n, -0.5)
     arrays: dict[str, np.ndarray] = {}
     for arm in ARMS:
-      level = rho if arm in ("chain", "vine-orders") else np.full(52, -0.5)
+      level = rho if arm in ("chain", "vine-orders") else np.full(n, -0.5)
       x = _pair(np.repeat(level[:, None], 100, axis=1), rng)
       third = rng.uniform(size=x.shape[1:])
       arrays[arm] = np.stack([x[0], x[1], third], axis=-1).astype("float32")
     # Uniform margins: the draws are already on the scale of the PITs.
-    arrays["independence"] = np.random.default_rng(s).uniform(size=(52, 100, 3))
-    v = np.concatenate([_pair(truth, rng), rng.uniform(size=(1, 52))]).T
-    # The stored test days include some without draws, before the scored ones.
-    early = pd.date_range("2020-12-01", periods=3)
+    arrays["independence"] = np.random.default_rng(s).uniform(size=(n, 100, 3))
+    v = np.concatenate([_pair(truth, rng), rng.uniform(size=(1, n))]).T
+    before = pd.date_range(days[0] - pd.Timedelta(days=31), periods=early)
     np.savez(
       cell / "draws.npz",
       allow_pickle=False,
-      v_test=np.concatenate([rng.uniform(size=(3, 3)), v]),
-      test_issue=early.append(DAYS).to_numpy(),
+      v_test=np.concatenate([rng.uniform(size=(early, 3)), v]),
+      test_issue=before.append(days).to_numpy(),
       pit_variables=np.array(VARIABLES),
       **arrays,
     )
-    scores = pd.DataFrame({"issue": DAYS.strftime("%Y-%m-%d")})
+    scores = pd.DataFrame({"issue": days.strftime("%Y-%m-%d")})
     pd.concat([scores, scores]).sort_values("issue").to_csv(
       cell / "draw_scores.csv", index=False
     )
@@ -74,16 +88,24 @@ def _cells(root: Path, *, follow: bool, stations: int = 30) -> Path:
 
 
 def _run(
-  script: dict[str, Any], cells: Path, out: Path
+  script: dict[str, Any],
+  cells: Path,
+  out: Path,
+  options: tuple[str, ...] = (),
 ) -> dict[str, pd.DataFrame]:
-  options = ["--cells", str(cells), "--out", str(out)]
-  assert script["main"]([*options, "--context-length", "730"]) == 0
+  where = ["--cells", str(cells), "--out", str(out)]
+  assert script["main"]([*where, "--context-length", "730", *options]) == 0
   names = ("fifths", "change", "spread", "checks")
   return {n: pd.read_csv(out / f"{n}.csv") for n in names}
 
 
-def _check(table: pd.DataFrame, check: str) -> pd.Series:
-  return _row(table[table["check"] == check], "chain", "obs:a-obs:b")
+def _check(
+  table: pd.DataFrame,
+  check: str,
+  arm: str = "chain",
+  pair: str = "obs:a-obs:b",
+) -> pd.Series:
+  return _row(table[table["check"] == check], arm, pair)
 
 
 def _row(table: pd.DataFrame, arm: str, pair: str) -> pd.Series:
@@ -205,3 +227,150 @@ def test_own_margins(
   # Equal up to the 100 draws that the PITs are read off.
   assert own["observed"] == pytest.approx(change["observed"], abs=0.04)
   assert own["low"] > 0
+
+
+def test_own_margins_take_the_bootstrap(
+  script: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """The interval of the own margins must come from the bootstrap asked for.
+
+  ``checks`` builds the stations of the own margins itself; a call that left
+  out the bootstrap would give that row the default interval whatever
+  ``--n-boot``, ``--seed`` or ``--block`` said.
+  """
+  cells = _cells(tmp_path / "cells", follow=True, stations=8)
+
+  def series(cfg: object, cell: Any) -> SimpleNamespace:
+    with np.load(cells / cell.key / "draws.npz") as stored:
+      return SimpleNamespace(issue=stored["test_issue"], y=stored["v_test"])
+
+  monkeypatch.setitem(script["observations"].__globals__, "load_series", series)
+  read = [script["read_station"](c, object())[0] for c in cells.iterdir()]
+  boot = script["Bootstrap"](n_boot=120, seed=3, block=2)
+  got = script["checks"](read, "chain", 0, boot=boot).set_index("check")
+  default = script["checks"](read, "chain", 0).set_index("check")
+  own = [replace(s, pits=s.own["chain"]) for s in read]
+  _, expected = script["reliability"](own, "chain", 0, boot=boot)
+  assert got.loc["own margins", "low"] == expected["low"]
+  assert got.loc["own margins", "high"] == expected["high"]
+  assert got.loc["own margins", "low"] != default.loc["own margins", "low"]
+
+
+def test_block_rule_matches_the_library(script: dict[str, Any]) -> None:
+  """The script's own block length must draw the library's dates.
+
+  Without a ``--block``, the counts come from ``date_block_counts``; with one,
+  from the script's copy of it. A copy that drifted from the library would
+  give other intervals for the very block length the rule picks.
+  """
+  bootstrap = script["Bootstrap"]
+  for n_dates in (52, 120, 365):
+    rule = round(n_dates ** (1 / 3))
+    library = date_block_counts(
+      n_dates, n_boot=50, rng=np.random.default_rng(9)
+    )
+    for block in (None, rule):
+      got = bootstrap(n_boot=50, block=block).counts(
+        n_dates, np.random.default_rng(9)
+      )
+      np.testing.assert_array_equal(got, library)
+  with pytest.raises(ValueError, match="block and n_boot must be positive"):
+    bootstrap(block=0).counts(52, np.random.default_rng(9))
+
+
+def test_defaults_are_the_bootstrap_of_before(
+  script: dict[str, Any], tmp_path: Path
+) -> None:
+  """Without the new options, the intervals must be those of 500, 2026, None.
+
+  The committed tables were made with 500 replicates, seed 2026 and blocks of
+  ``round(n_dates ** (1 / 3))`` dates; a default that moved would change
+  every interval of a rerun without anything saying so.
+  """
+  cells = _cells(tmp_path / "cells", follow=True, stations=8)
+  # Up to the 16 digits that a CSV file keeps.
+  got = _run(script, cells, tmp_path / "o")
+  stations = [script["read_station"](c)[0] for c in sorted(cells.iterdir())]
+  explicit = script["Bootstrap"](n_boot=500, seed=2026, block=None)
+  for p, pair in enumerate(("obs:a-obs:b", "obs:a-obs:c", "obs:b-obs:c")):
+    for arm in ("chain", "vine-orders"):
+      table, change = script["reliability"](stations, arm, p, boot=explicit)
+      rows = got["fifths"]
+      rows = rows[(rows["estimator"] == arm) & (rows["pair"] == pair)]
+      for column in ("predicted", "observed", "low", "high"):
+        np.testing.assert_allclose(
+          rows[column].to_numpy(), table[column].to_numpy(), atol=1e-14
+        )
+      row = _row(got["change"], arm, pair)
+      for column in ("low", "high"):
+        assert row[column] == pytest.approx(change[column], abs=1e-14)
+      checked = script["checks"](stations, arm, p, boot=explicit)
+      within = checked[checked["check"] == "within months"].iloc[0]
+      row = _check(got["checks"], "within months", arm, pair)
+      for column in ("low", "high"):
+        assert row[column] == pytest.approx(within[column], abs=1e-14)
+
+
+@pytest.mark.parametrize(
+  "options",
+  [("--n-boot", "200"), ("--seed", "7"), ("--block", "2")],
+  ids=["n-boot", "seed", "block"],
+)
+def test_options_reach_every_interval(
+  script: dict[str, Any], tmp_path: Path, options: tuple[str, ...]
+) -> None:
+  """Each bootstrap option must change every interval, and nothing else.
+
+  An option read but not passed on to one of the comparisons would leave its
+  interval at the default, so the tables would mix two bootstraps.
+  """
+  cells = _cells(tmp_path / "cells", follow=True, stations=8)
+  default = _run(script, cells, tmp_path / "default")
+  got = _run(script, cells, tmp_path / "other", options)
+  for name in ("fifths", "change", "checks"):
+    before, after = default[name], got[name]
+    for column in ("predicted", "observed"):
+      np.testing.assert_array_equal(after[column], before[column])
+    bootstrapped = before["low"].notna()
+    for column in ("low", "high"):
+      assert (after[column] != before[column])[bootstrapped].all()
+  pd.testing.assert_frame_equal(got["spread"], default["spread"])
+  simulated = got["checks"]["se"].notna()
+  pd.testing.assert_frame_equal(
+    got["checks"][simulated], default["checks"][simulated]
+  )
+  assert set(got["checks"]["check"][~simulated]) == {"within months"}
+
+
+def test_draws_on_every_test_day(
+  script: dict[str, Any], tmp_path: Path
+) -> None:
+  """Cells with draws on every test day must be read one day to one row.
+
+  The corrected application draws on every test day, so ``draws.npz`` holds
+  a row per day of ``test_issue`` and ``draw_scores.csv`` lists every day.
+  A reading that relied on the weekly days, or on stored days without draws,
+  would pair a day's draws with another day's PITs.
+  """
+  cells = _cells(
+    tmp_path / "cells", follow=True, stations=10, days=DAILY, early=0
+  )
+  first = min(cells.iterdir())
+  station, names = script["read_station"](first)
+  assert names == list(VARIABLES)
+  np.testing.assert_array_equal(station.issue, DAILY.to_numpy())
+  with np.load(first / "draws.npz") as stored:
+    assert len(stored["chain"]) == len(stored["test_issue"]) == len(DAILY)
+    np.testing.assert_array_equal(station.pits, stored["v_test"])
+  got = _run(script, cells, tmp_path / "o")
+  change = _row(got["change"], "chain", "obs:a-obs:b")
+  assert change["days"] == 10 * len(DAILY)
+  expected = 2 / np.pi * (np.arcsin(-0.2) - np.arcsin(-0.8))
+  assert change["predicted"] == pytest.approx(expected, abs=0.03)
+  assert change["observed"] == pytest.approx(expected, abs=0.08)
+  assert 0 < change["low"] < change["observed"] < change["high"]
+  within = _check(got["checks"], "within months")
+  assert within["low"] > 0
+  spread = _row(got["spread"], "chain", "obs:a-obs:b")
+  sd = np.std(2 / np.pi * np.arcsin([-0.8, -0.2]))
+  assert spread["sd_within"] == pytest.approx(sd, abs=0.02)

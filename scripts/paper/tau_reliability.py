@@ -25,7 +25,10 @@ predicted tau; both ways round are averaged.
 (:func:`npcc.experiments.application.scores.date_block_interval`): the dates
 are resampled in blocks, for all stations at once, and then the stations. The
 groups are those of the original sample. A date drawn twice does not make a
-pair with itself.
+pair with itself. ``--n-boot``, ``--seed`` and ``--block`` set the replicates,
+the seed and the length of a block in dates; by default those of the
+application's scores, with blocks of ``round(n_dates ** (1 / 3))`` dates. They
+reach every interval, those of ``checks.csv`` included.
 
 The output folder gets four tables, by context length, estimator and pair:
 ``fifths.csv`` (per group), ``change.csv`` (last less first group),
@@ -94,6 +97,60 @@ N_BOOT, SEED = 500, 2026
 
 #: Simulations behind each of the last two checks.
 N_SIM = 200
+
+
+@dataclass(frozen=True)
+class Bootstrap:
+  """The settings of the bootstrap behind every interval.
+
+  Attributes
+  ----------
+  n_boot : int
+      Replicates.
+  seed : int
+      Seed of the replicates.
+  block : int or None
+      Dates per block; ``None`` for the rule of the application's scores,
+      ``round(n_dates ** (1 / 3))``.
+  """
+
+  n_boot: int = N_BOOT
+  seed: int = SEED
+  block: int | None = None
+
+  def counts(self, n_dates: int, rng: np.random.Generator) -> np.ndarray:
+    """How often each date is drawn, per replicate.
+
+    Parameters
+    ----------
+    n_dates : int
+        The number of distinct dates.
+    rng : numpy.random.Generator
+        The source of the block starts.
+
+    Returns
+    -------
+    numpy.ndarray, shape (n_boot, n_dates)
+        Each replicate's count of each date.
+    """
+    if self.block is None:
+      return date_block_counts(n_dates, n_boot=self.n_boot, rng=rng)
+    # The circular block bootstrap of date_block_counts, with a given length.
+    if self.block < 1 or self.n_boot < 1:
+      raise ValueError(
+        f"block and n_boot must be positive; got {self.block} and {self.n_boot}"
+      )
+    n_blocks = -(-n_dates // self.block)
+    starts = rng.integers(n_dates, size=(self.n_boot, n_blocks))
+    drawn = (starts[..., None] + np.arange(self.block)) % n_dates
+    drawn = drawn.reshape(self.n_boot, -1)[:, :n_dates]
+    counts = np.zeros((self.n_boot, n_dates))
+    np.add.at(counts, (np.arange(self.n_boot)[:, None], drawn), 1.0)
+    return counts
+
+
+#: The bootstrap of the application's scores.
+BOOTSTRAP = Bootstrap()
 
 
 @dataclass(frozen=True)
@@ -250,8 +307,7 @@ def reliability(
   *,
   within_months: bool = False,
   groups: int = GROUPS,
-  n_boot: int = N_BOOT,
-  seed: int = SEED,
+  boot: Bootstrap = BOOTSTRAP,
 ) -> tuple[pd.DataFrame, dict[str, float]]:
   """Predicted and observed tau per group of days, and their change.
 
@@ -268,8 +324,8 @@ def reliability(
       their month, rather than by the predicted tau.
   groups : int, default=5
       Groups of days per station.
-  n_boot, seed : int
-      The bootstrap's replicates and seed.
+  boot : Bootstrap, default=BOOTSTRAP
+      The bootstrap of the intervals.
 
   Returns
   -------
@@ -282,8 +338,9 @@ def reliability(
   """
   i, j = variable_pairs(3)[pair]
   dates = np.unique(np.concatenate([s.issue for s in stations]))
-  rng = np.random.default_rng(seed)
-  counts = date_block_counts(len(dates), n_boot=n_boot, rng=rng)
+  n_boot = boot.n_boot
+  rng = np.random.default_rng(boot.seed)
+  counts = boot.counts(len(dates), rng)
   picks = rng.integers(len(stations), size=(n_boot, len(stations)))
   drawn = np.zeros((n_boot, len(stations)))
   np.add.at(drawn, (np.arange(n_boot)[:, None], picks), 1.0)
@@ -389,15 +446,39 @@ def simulated_change(
   }
 
 
-def checks(stations: Sequence[Station], arm: str, pair: int) -> pd.DataFrame:
-  """The change between the last and the first group under each check."""
+def checks(
+  stations: Sequence[Station],
+  arm: str,
+  pair: int,
+  *,
+  boot: Bootstrap = BOOTSTRAP,
+) -> pd.DataFrame:
+  """The change between the last and the first group under each check.
+
+  Parameters
+  ----------
+  stations : sequence of Station
+      The stations.
+  arm : str
+      The estimator.
+  pair : int
+      The pair's index in :func:`variable_pairs`.
+  boot : Bootstrap, default=BOOTSTRAP
+      The bootstrap of the intervals; the simulations have their own seed.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per check: ``check``, ``predicted``, ``observed``, ``low``,
+      ``high`` and ``se``.
+  """
   rows: dict[str, dict[str, float]] = {}
   _, rows["within months"] = reliability(
-    stations, arm, pair, within_months=True
+    stations, arm, pair, within_months=True, boot=boot
   )
   if all(s.own for s in stations):
     own = [replace(s, pits=s.own[arm]) for s in stations]
-    _, rows["own margins"] = reliability(own, arm, pair)
+    _, rows["own margins"] = reliability(own, arm, pair, boot=boot)
   for source in ("constant copula", "own copula"):
     rows[source] = simulated_change(stations, arm, pair, source)
   table = pd.DataFrame.from_dict(rows, orient="index")
@@ -446,6 +527,16 @@ def spread(
   }
 
 
+def positive(text: str) -> int:
+  """A command-line value that must be a positive integer."""
+  value = int(text)
+  if value < 1:
+    raise argparse.ArgumentTypeError(
+      f"the value must be a positive integer; got {text}"
+    )
+  return value
+
+
 def main(argv: list[str] | None = None) -> int:
   """Read a run's cells and write the four tables."""
   parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -457,7 +548,26 @@ def main(argv: list[str] | None = None) -> int:
   parser.add_argument("--workers", type=int, default=1)
   parser.add_argument("--config", type=Path)
   parser.add_argument("--data-dir", type=Path)
+  parser.add_argument(
+    "--n-boot",
+    type=positive,
+    default=N_BOOT,
+    help="replicates of the bootstrap of every interval",
+  )
+  parser.add_argument(
+    "--seed",
+    type=int,
+    default=SEED,
+    help="seed of the bootstrap (not of the simulations of checks.csv)",
+  )
+  parser.add_argument(
+    "--block",
+    type=positive,
+    default=None,
+    help="dates per block of the bootstrap; round(n_dates ** (1 / 3)) if unset",
+  )
   args = parser.parse_args(argv)
+  boot = Bootstrap(n_boot=args.n_boot, seed=args.seed, block=args.block)
   cfg = None
   if args.config is not None:
     cfg = load_config(args.config)
@@ -499,8 +609,11 @@ def main(argv: list[str] | None = None) -> int:
           varies = {"tau": varies["tau"]}
         spreads.append({**key, **varies, **sizes})
         if arm in ARMS:
-          table, change = reliability(stations, arm, p)
-          tables = {"fifths": table, "checks": checks(stations, arm, p)}
+          table, change = reliability(stations, arm, p, boot=boot)
+          tables = {
+            "fifths": table,
+            "checks": checks(stations, arm, p, boot=boot),
+          }
           for kind, frame in tables.items():
             for at, (name, value) in enumerate(key.items()):
               frame.insert(at, name, value)
