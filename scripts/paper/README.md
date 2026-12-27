@@ -1421,6 +1421,11 @@ signature, and the card and node of every cell.
   card type, each on another node than its first run. The table gives each
   cell's and arm's seconds in both runs, by phase (`fit`, `eval` as in
   Figure S5, and `total`), and their relative difference.
+- **The vine along its orders**: S5's evaluation times hold for the vine
+  averaged over its orders, the version the main text reports, since its
+  extra work over the averaged vine is 0.0028%, 0.0026% and 0.0027% of S5's
+  evaluation at d = 5, 10 and 20 (`summaries/s5_orders_timing/`, from
+  `scripts/paper/orders_timing/` at 93791bc on #170, on an RTX 3090).
 
 ## A1, rolling weather forecasts (main text, Section 4)
 

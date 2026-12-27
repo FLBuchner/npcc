@@ -1,0 +1,37 @@
+S5: what evaluating the vine along all its orders adds to S5's averaged vine
+(Baobab, 2026-12-27). S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
+
+Script: scripts/paper/orders_timing/time_orders.py and job.sbatch, npcc
+93791bcdebcc214427e585423fe6707455dd1aee (branch truth-covariates, PR #170),
+from $R/truthcov-src-93791bcdebcc214427e585423fe6707455dd1aee (git archive);
+venv $S/npcc-prepared-gpu-venv-a763113, HF_HUB_OFFLINE=1. Slurm job
+15443677 (shared-gpu, gpu021, NVIDIA GeForce RTX 3090, the card S5 used,
+44 s), read-only on $R/s5-6e1ffd2:
+
+  sbatch scripts/paper/orders_timing/job.sbatch \
+    $R/truthcov-src-93791bcdebcc214427e585423fe6707455dd1aee \
+    $R/orders-timing-20261227/orders_timing.csv \
+    93791bcdebcc214427e585423fe6707455dd1aee
+
+What is timed: one evaluation of a fitted vine gives its averaged density
+and every edge's two directional densities (one cascade, one backend pass);
+the density averaged over the removal orders is mix_orders of the two
+directions, tensor arithmetic that reads no regression. The extra work is
+that arithmetic with the stacking and logarithm of the directions, timed
+50 times on each cell's own vine structures at its test size (8192 points);
+the median per member times the mixture's 5 members, against the seconds
+S5 timed for evaluating the averaged mixture (copula_eval of the vine arm,
+the adopted training: vine-folds10 at d = 5, 10, vine-folds20 at d = 20).
+
+Cells: TabPFN-3, n = 1000, replicate 0, one per d.
+
+  d   members  extra s   S5 eval s  ratio
+  5   5        0.0057    203.4      2.8e-05  (0.0028%)
+  10  5        0.0273    1060.0     2.6e-05  (0.0026%)
+  20  5        0.1410    5168.9     2.7e-05  (0.0027%)
+
+orders_timing.csv (byte for byte from $R/orders-timing-20261227/): cell, d,
+arm, members, n_test, averaged_eval_seconds (S5's), stored_on (S5's card),
+orders_extra_seconds, share (the ratio), timed_on, reps.
+md5:
+daca760e59c326578b98d149f2025edb  orders_timing.csv
