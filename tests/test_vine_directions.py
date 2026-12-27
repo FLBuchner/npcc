@@ -12,18 +12,23 @@ from __future__ import annotations
 
 import itertools
 import math
-from typing import cast
+from collections.abc import Iterator
+from typing import ClassVar, cast
 
 import pytest
 import pyvinecopulib as pv
 import torch
 from pyvinecopulib import RVineStructure
+from pyvinecopulib.core import SimplifiedContext
 
 from npcc import (
   FitControlsRosenblattVinecop,
   RosenblattVinecop,
   select_structure,
 )
+from npcc.core import registry
+from npcc.core.margin import MarginOptions
+from tests.conftest import SkewedShiftBackend
 
 
 def gaussian_copula_sample(
@@ -347,3 +352,227 @@ def test_order_mixture_refuses_a_truncated_vine_and_misshaped_directions(
   truncated = fit(u, RVineStructure.from_order([1, 2, 3, 4], trunc_lvl=2))
   with pytest.raises(ValueError, match="untruncated"):
     truncated.order_mixture_logpdf(u[:8])
+
+
+class ContextShiftBackend(SkewedShiftBackend):
+  """:class:`SkewedShiftBackend`, shifted by the mean of its other features.
+
+  ``Normal(1.2 w + 0.9 m, 0.7^2)`` on the probit scale, ``w`` the
+  conditioning copula score and ``m`` the mean of every feature after it,
+  zero where there is none. Under a simplified context those are the
+  covariates alone; under the default one, the conditioning-set scores
+  too. So the directions of every pair disagree, move with the covariates,
+  and tell a simplified vine from a non-simplified one. The intercept is
+  zero: added to the covariate's shift, ``SkewedShiftBackend``'s moves a
+  first-tree law so far into the tail that the ``eps`` clamp on the pair's
+  argument caps its h-function short of one, and the mass a higher tree's
+  density puts above that cap, about one percent of an order's, is lost.
+  """
+
+  intercept: ClassVar[float] = 0.0
+  shift: ClassVar[float] = 0.9
+
+  def _predict_quantiles(
+    self, x: torch.Tensor, alphas: torch.Tensor
+  ) -> torch.Tensor:
+    quantiles = super()._predict_quantiles(x, alphas)
+    if x.shape[1] < 2:
+      return quantiles
+    return quantiles + self.shift * x[:, 1:].mean(dim=1, keepdim=True)
+
+
+@pytest.fixture
+def register_context_shift_backend() -> Iterator[None]:
+  """Register :class:`ContextShiftBackend` as ``"context-shift"``."""
+
+  def factory(**kwargs: object) -> ContextShiftBackend:
+    margin = {
+      k: v for k, v in kwargs.items() if k in MarginOptions.__annotations__
+    }
+    return ContextShiftBackend(**cast("MarginOptions", margin))
+
+  registry.register_backend("context-shift", factory)
+  try:
+    yield
+  finally:
+    registry._REGISTRY.pop("context-shift", None)
+
+
+def fit_context_shift(
+  u: torch.Tensor,
+  structure: RVineStructure,
+  x: torch.Tensor | None = None,
+  *,
+  simplified: bool = True,
+) -> RosenblattVinecop:
+  """A vine of :class:`ContextShiftBackend` pairs, simplified by default."""
+  controls = FitControlsRosenblattVinecop(
+    backend="context-shift", transform="probit", device="cpu", pit_folds=1
+  )
+  context = SimplifiedContext() if simplified else None
+  vine = RosenblattVinecop(None, structure, device="cpu", context=context)
+  return vine.fit(u, controls, x=x)
+
+
+def structure_edges(
+  vine: RosenblattVinecop,
+) -> list[tuple[int, int, frozenset[int]]]:
+  """Each edge's two arguments and conditioning set, read off the structure.
+
+  In the rows of :meth:`~npcc.RosenblattVinecop.logpdf_by_direction`: tree
+  by tree, the first argument ``order[edge]`` and the second
+  ``struct_array(tree, edge)``, conditioned on the second arguments of the
+  trees below.
+  """
+  s, order = vine.structure, [int(v) for v in vine.order]
+  return [
+    (
+      order[edge],
+      int(s.struct_array(tree, edge)),
+      frozenset(int(s.struct_array(t, edge)) for t in range(tree)),
+    )
+    for tree in range(vine.d - 1)
+    for edge in range(vine.d - tree - 1)
+  ]
+
+
+def orders_by_enumeration(
+  vine: RosenblattVinecop, u: torch.Tensor, x: torch.Tensor | None = None
+) -> tuple[torch.Tensor, list[tuple[int, ...]]]:
+  """The mean over the valid removal orders of their products, and the orders.
+
+  Written from the vine's structure alone, apart from
+  :meth:`~npcc.RosenblattVinecop.peeling_directions` and
+  :meth:`~npcc.RosenblattVinecop.mix_orders`. Of the ``d!`` permutations, an
+  order is valid when every edge loses one of its two arguments before any
+  variable it is conditioned on: a conditional density is then integrated
+  out at each removal. The edge contributes the density of whichever of its
+  arguments goes first, given the other, and each order its product, with
+  equal weight.
+  """
+  _, v_given_u, u_given_v = vine.logpdf_by_direction(u, x=x)
+  edges = structure_edges(vine)
+  orders: list[tuple[int, ...]] = []
+  logs: list[torch.Tensor] = []
+  for removal in itertools.permutations(sorted(int(v) for v in vine.order)):
+    rank = {v: k for k, v in enumerate(removal)}
+    if any(
+      min(rank[a], rank[b]) > min(rank[v] for v in given)
+      for a, b, given in edges
+      if given
+    ):
+      continue
+    first_goes = torch.tensor([rank[a] < rank[b] for a, b, _ in edges])
+    orders.append(removal)
+    logs.append(torch.where(first_goes[:, None], u_given_v, v_given_u).sum(0))
+  mean = torch.logsumexp(torch.stack(logs), dim=0) - math.log(len(logs))
+  return mean, orders
+
+
+def normal_grid(
+  d: int, m: int = 40, limit: float = 6.0
+) -> tuple[torch.Tensor, torch.Tensor]:
+  """Midpoint-rule nodes on the normal scores, as ``u``, and their log weights.
+
+  :func:`grid_mass`'s rule: a density on ``(0, 1)^d`` times the standard
+  normal densities is smooth in ``z = Phi^{-1}(u)`` and decays like a
+  Gaussian, so the sum of ``exp(log density + log weight)`` is its mass to
+  far below the tests' tolerance.
+  """
+  step = 2.0 * limit / m
+  axis = -limit + step * (torch.arange(m, dtype=torch.float64) + 0.5)
+  z = torch.cartesian_prod(*([axis] * d))
+  log_weight = (
+    -0.5 * (z * z).sum(dim=1)
+    - 0.5 * d * math.log(2.0 * math.pi)
+    + d * math.log(step)
+  )
+  return cast("torch.Tensor", torch.special.ndtr(z)), log_weight
+
+
+@pytest.mark.parametrize(
+  ("d", "structure"),
+  [(3, "dvine"), (4, "cvine"), (4, "dvine"), (5, "selected")],
+)
+def test_simplified_order_mixture_with_covariates_is_the_mean_over_orders(
+  d: int, structure: str, register_context_shift_backend: None
+) -> None:
+  """A simplified vine's mixture must be the mean over its valid orders.
+
+  S4 reads the mixture off a simplified vine with covariates, whose pairs
+  beyond the first tree condition on the covariates alone. The recursion
+  must still average, with equal weight, the products of exactly the
+  ``2^(d-1)`` orders that can be drawn, not all ``d!`` permutations, read at
+  each point's own covariates. Pairing a removed variable with the wrong
+  sub-vine, weighting a branch other than by one half, or reading the
+  covariates of another row or the conditioning values the simplified
+  pairs ignore would give another density.
+  """
+  generator = torch.Generator().manual_seed(60 + d)
+  u = gaussian_copula_sample(300, d, 0.5, seed=60 + d)
+  x = torch.rand(300, 1, generator=generator, dtype=torch.float64)
+  order = list(range(1, d + 1))
+  match structure:
+    case "dvine":
+      drawn = RVineStructure.from_order(order)
+    case "cvine":
+      drawn = pv.CVineStructure(order)
+    case _:
+      drawn = select_structure(u)
+  vine = fit_context_shift(u, drawn, x)
+  points = gaussian_copula_sample(64, d, 0.2, seed=70 + d)
+  x_test = torch.rand(64, 1, generator=generator, dtype=torch.float64)
+
+  expected, orders = orders_by_enumeration(vine, points, x_test)
+  assert len(orders) == 2 ** (d - 1) < math.factorial(d)
+  # The enumeration's orders are the ones the sampler's peeling accepts.
+  for removal in orders:
+    vine.peeling_directions(removal)
+  mixture = vine.order_mixture_logpdf(points, x=x_test)
+  assert mixture.dtype == torch.float64
+  assert mixture.shape == (64,)
+  torch.testing.assert_close(mixture, expected, atol=1e-10, rtol=1e-10)
+
+  # The directions disagree, so the orders' products differ.
+  _, v_given_u, u_given_v = vine.logpdf_by_direction(points, x=x_test)
+  assert (v_given_u - u_given_v).abs().max() > 0.1
+  # The mixture moves with the covariates, and the simplified pairs ignore
+  # the conditioning values the non-simplified ones read.
+  moved = vine.order_mixture_logpdf(points, x=1.0 - x_test)
+  assert (mixture - moved).abs().max() > 1e-3
+  full = fit_context_shift(u, drawn, x, simplified=False)
+  unsimplified = full.order_mixture_logpdf(points, x=x_test)
+  assert (mixture - unsimplified).abs().max() > 1e-3
+
+
+@pytest.mark.parametrize("covariate", [None, 0.2, 0.8])
+def test_simplified_order_mixture_has_mass_one_at_d3(
+  covariate: float | None, register_context_shift_backend: None
+) -> None:
+  """The simplified vine's mixture must integrate to one at each covariate.
+
+  The orders arm is scored as a density over the copula alone at each
+  test point's covariates. A mixture that did not integrate to one, with
+  or without covariates, would shift every log score of the arm by its
+  log mass, where the averaged density, whose directions disagree, does
+  not integrate to one.
+  """
+  u = gaussian_copula_sample(400, 3, 0.6, seed=80)
+  generator = torch.Generator().manual_seed(81)
+  x = (
+    None
+    if covariate is None
+    else torch.rand(400, 1, generator=generator, dtype=torch.float64)
+  )
+  vine = fit_context_shift(u, RVineStructure.from_order([1, 2, 3]), x)
+  grid, log_weight = normal_grid(3)
+  x_grid = (
+    None
+    if covariate is None
+    else torch.full((grid.shape[0], 1), covariate, dtype=torch.float64)
+  )
+  averaged, v_given_u, u_given_v = vine.logpdf_by_direction(grid, x=x_grid)
+  mixture = vine.mix_orders(v_given_u, u_given_v)
+  mass = torch.exp(mixture + log_weight).sum().item()
+  assert mass == pytest.approx(1.0, abs=1e-3)
+  assert abs(torch.exp(averaged + log_weight).sum().item() - 1.0) > 0.05
