@@ -1,0 +1,5 @@
+HEAD d9dc80e03d5bf8a8ed16f6be82fe21aa424cee86
+script scripts/paper/e10/check_table_reuse.py at that commit (the same file as at 444ea50), run as `check_table_reuse.py --out results/e10_table_reuse_e3d_2026-11-11 --device cuda --skip-e2 --e3d-folder results/e3d_unknown_structure` from a clean worktree at d9dc80e on text-analytics-vm2 (GPU: GRID A100D-20C) with ~/npcc/.venv's interpreter and PYTHONPATH on the worktree's src, 2026-11-12 10:56 (provenance.txt and check.log in ~/npcc/results/e10_table_reuse_e3d_2026-11-11.logs)
+inputs E3d's sample decay_d5_s101 (train, test and random structure) from text-analytics-vm2:~/npcc/results/e3d_unknown_structure/samples.npz, all 20,000 test points
+source text-analytics-vm2:~/npcc/results/e10_table_reuse_e3d_2026-11-11/check.json, copied unchanged on 2026-12-27
+check 2026-12-27: not rerun (it needs a GPU and the November package); the keys are those the script writes, and the file equals the copy in ~/npcc-results-backup/cited_2026-11-12

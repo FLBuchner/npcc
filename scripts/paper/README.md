@@ -1694,6 +1694,47 @@ QT_AB_RESULTS=results/nori_probe_probit_2026-11-11 PYTHONPATH=src \
   uv run --no-sync python scripts/qt_ab/nori_probe.py
 ```
 
+### Reusing quantile tables (supplement A, "Reusing quantile tables")
+
+`scripts/paper/e10/check_table_reuse.py` (at 444ea50) fits a TabPFN vine
+once and evaluates it three times, with the reuse of quantile tables off,
+on and off, each pass starting with no table kept; `check.json` gives the
+seconds of each pass, the speed-up (the mean of the two passes without
+reuse over the pass with it) and, per density, whether the passes are
+bitwise equal. It imports `scripts/paper/e3/e3_common.py` and `e3_npcc.py`
+at its commit. The supplement cites three folders:
+
+- `summaries/e10_table_reuse_2026-11-11/check.json`: E2's cell d = 5,
+  n = 1000, rep 0, random arm, 5,000 points, joint and copula densities;
+  52.8, 31.7 and 52.7 s, 1.67x. Run at a49337f on text-analytics-vm2 on
+  2026-11-11, one commit before 444ea50, whose script did not yet empty the
+  kept tables between passes. Its `e3d_decay_d5_s101_random_ns` entry is void
+  for that reason (the pass with reuse found every table kept, 0.03 s); the
+  next folder replaces it.
+- `summaries/e10_table_reuse_e3d_2026-11-11/check.json`: E3d's `decay`,
+  d = 5, seed 101, random non-simplified vine, 20,000 points; 93.2, 61.0
+  and 95.0 s, 1.54x. Run at d9dc80e (the same script as 444ea50) on
+  text-analytics-vm2 on 2026-11-12.
+- `summaries/e10_table_reuse_gpu053_2026-11-11/check.json`: the same at
+  d = 10, 2,000 points, on Baobab's gpu053; 37.3, 23.5 and 37.2 s, 1.58x.
+  Run at d9dc80e on 2026-11-11.
+
+Every density is bitwise equal with and without reuse. None was rerun: each
+needs a GPU. The commands, from the repository root at the commit named in
+each `COMMIT`:
+
+```bash
+uv run --no-sync python scripts/paper/e10/check_table_reuse.py \
+  --out results/e10_table_reuse_2026-11-11 --device cuda
+uv run --no-sync python scripts/paper/e10/check_table_reuse.py \
+  --out results/e10_table_reuse_e3d_2026-11-11 --device cuda --skip-e2 \
+  --e3d-folder results/e3d_unknown_structure
+uv run --no-sync python scripts/paper/e10/check_table_reuse.py \
+  --out results/e10_table_reuse_gpu053_2026-11-11 --device cuda --skip-e2 \
+  --e3d-folder results/e3d_unknown_structure --e3d-key decay_d10_s101 \
+  --n-test 2000
+```
+
 ## Earlier results kept here
 
 - `summaries/qnorm_screen_2026-11-11/` (`pairs.csv`, `groups.csv`,

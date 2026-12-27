@@ -1,0 +1,37 @@
+{
+  "e2_d5_n1000_rep0_random": {
+    "seconds_off_on_off": [
+      52.776751487050205,
+      31.674531422089785,
+      52.71123937191442
+    ],
+    "speedup": 1.6651862888395788,
+    "joint_pdf": {
+      "off_off_bitwise": true,
+      "on_off_bitwise": true,
+      "max_abs_on_off": 0.0,
+      "n": 5000
+    },
+    "copula_pdf": {
+      "off_off_bitwise": true,
+      "on_off_bitwise": true,
+      "max_abs_on_off": 0.0,
+      "n": 5000
+    }
+  },
+  "e3d_decay_d5_s101_random_ns": {
+    "n_test": null,
+    "seconds_off_on_off": [
+      94.30106278485619,
+      0.02630448411218822,
+      94.61003865906969
+    ],
+    "speedup": 3590.853571547401,
+    "logpdf": {
+      "off_off_bitwise": true,
+      "on_off_bitwise": true,
+      "max_abs_on_off": 0.0,
+      "n": 20000
+    }
+  }
+}
