@@ -27,12 +27,34 @@ are resampled in blocks, for all stations at once, and then the stations. The
 groups are those of the original sample. A date drawn twice does not make a
 pair with itself.
 
-The output folder gets three tables, one row per context length, estimator
-and pair: ``fifths.csv`` (per group), ``change.csv`` (last less first group)
-and ``spread.csv``. The latter splits the variance of the predicted tau within
-a station into that of its months and that of the days of a month, both freed
-of the noise of the draws by the covariance of the two halves' taus; a
-constant copula has its mean tau alone.
+The output folder gets four tables, by context length, estimator and pair:
+``fifths.csv`` (per group), ``change.csv`` (last less first group),
+``spread.csv`` and ``checks.csv``. The third splits the variance of the
+predicted tau within a station into that of its months and that of the days
+of a month, both freed of the noise of the draws by the covariance of the two
+halves' taus; a constant copula has its mean tau alone.
+
+**Checks.** ``checks.csv`` holds the change between the last and the first
+fifth under variations of the comparison:
+
+- ``within months``: the days are ordered by the deviation of their predicted
+  tau from the mean of the station's days of that month, so that the season
+  does not enter.
+- ``own margins``: the PITs of the observations are those under the
+  estimator's own margins, which it has corrected given the covariates, i.e.
+  the share of its draws below the observation. This needs the observations,
+  hence the application's settings (``--config``) and data (``--data-dir``).
+- ``constant copula``: the observations are replaced by draws from the
+  estimator's margins of the day with the constant vine's copula. The change
+  should be zero.
+- ``own copula``: they are replaced by draws from the estimator. The change
+  should be the predicted one.
+
+The last two are means over simulations, with their Monte Carlo standard
+error. A simulated observation comes from the half of the draws that did not
+order the days, on the scale of the corrected PITs: the share of the day's
+draws under independence below it. That share is itself an estimate, from 100
+draws, which pulls the tau of the simulated days slightly towards zero.
 """
 
 from __future__ import annotations
@@ -41,13 +63,18 @@ import argparse
 import re
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from npcc.experiments.application.config import (
+  ApplicationConfig,
+  load_config,
+)
+from npcc.experiments.application.runner import Cell, load_series
 from npcc.experiments.application.scores import date_block_counts
 
 #: The estimators whose copula changes with the day, by their stored names.
@@ -56,11 +83,17 @@ ARMS = ("chain", "vine-orders")
 #: The copulas that are the same on all days.
 CONSTANT_ARMS = ("constant-vine", "constant-gaussian")
 
+#: The draws whose margins are the corrected ones of every day.
+REFERENCE = "independence"
+
 #: Groups of days per station.
 GROUPS = 5
 
 #: Replicates and seed of the bootstrap, those of the application's scores.
 N_BOOT, SEED = 500, 2026
+
+#: Simulations behind each of the last two checks.
+N_SIM = 200
 
 
 @dataclass(frozen=True)
@@ -78,12 +111,21 @@ class Station:
       and from those with an odd index.
   pits : numpy.ndarray, shape (n_days, n_variables)
       The observations' corrected PITs on these days.
+  simulated : dict of str to dict of str to numpy.ndarray
+      For the ``constant copula`` and the ``own copula``, each estimator's
+      draws on the scale of ``pits``, of shape (n_days, n_draws,
+      n_variables).
+  own : dict of str to numpy.ndarray, shape (n_days, n_variables)
+      The observations' PITs under each estimator's own margins; empty
+      without the observations.
   """
 
   name: str
   issue: np.ndarray
   halves: dict[str, np.ndarray]
   pits: np.ndarray
+  simulated: dict[str, dict[str, np.ndarray]] = field(default_factory=dict)
+  own: dict[str, np.ndarray] = field(default_factory=dict)
 
 
 def concordance(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -104,11 +146,52 @@ def variable_pairs(d: int) -> list[tuple[int, int]]:
   return [(i, j) for i in range(d) for j in range(i + 1, d)]
 
 
-def read_station(cell: Path, arms: Sequence[str]) -> tuple[Station, list[str]]:
+def share_below(draws: np.ndarray, values: np.ndarray) -> np.ndarray:
+  """Share of a day's draws below each value, half of the ties counted.
+
+  Parameters
+  ----------
+  draws : numpy.ndarray, shape (n_days, n_draws, n_variables)
+      The draws.
+  values : numpy.ndarray, shape (n_days, n_values, n_variables)
+      The values.
+
+  Returns
+  -------
+  numpy.ndarray, shape (n_days, n_values, n_variables)
+      The shares.
+  """
+  at, below = values[:, :, None], draws[:, None]
+  return ((below < at) + 0.5 * (below == at)).mean(axis=2)
+
+
+def with_ranks_of(values: np.ndarray, ranked: np.ndarray) -> np.ndarray:
+  """The draws ``values`` of every day, put in the order of ``ranked``'s."""
+  rank = np.argsort(np.argsort(ranked, axis=1, kind="stable"), axis=1)
+  return np.take_along_axis(np.sort(values, axis=1), rank, axis=1)
+
+
+def observations(
+  cfg: ApplicationConfig, cell: str, issue: np.ndarray, d: int
+) -> np.ndarray:
+  """The first ``d`` responses of a cell's station on the days ``issue``."""
+  match = re.fullmatch(r"s(\d+)_L(\d+)", cell)
+  if match is None:
+    raise ValueError(f"a cell must be named like s000_L730; got {cell}")
+  series = load_series(cfg, Cell(int(match[1]), int(match[2])))
+  row = {t: i for i, t in enumerate(series.issue.astype("datetime64[ns]"))}
+  return series.y[[row[t] for t in issue], :d]
+
+
+def read_station(
+  cell: Path, cfg: ApplicationConfig | None = None
+) -> tuple[Station, list[str]]:
   """One station's taus and PITs, and the names of its variables."""
+  arms = (*ARMS, *CONSTANT_ARMS)
   with np.load(cell / "draws.npz", allow_pickle=False) as stored:
     names = [str(v) for v in stored["pit_variables"]]
     draws = {arm: np.asarray(stored[arm], dtype=float) for arm in arms}
+    reference = np.asarray(stored[REFERENCE], dtype=float)
     v_test, test_issue = stored["v_test"], stored["test_issue"]
   scored = pd.read_csv(cell / "draw_scores.csv", usecols=["issue"])
   issue = pd.to_datetime(scored["issue"].drop_duplicates()).to_numpy()
@@ -132,7 +215,19 @@ def read_station(cell: Path, arms: Sequence[str]) -> tuple[Station, list[str]]:
     )
     for arm, x in draws.items()
   }
-  return Station(cell.name, issue, halves, pits), names
+  constant = draws[CONSTANT_ARMS[0]]
+  simulated = {
+    "constant copula": {
+      arm: share_below(reference, with_ranks_of(draws[arm], constant))
+      for arm in ARMS
+    },
+    "own copula": {arm: share_below(reference, draws[arm]) for arm in ARMS},
+  }
+  own: dict[str, np.ndarray] = {}
+  if cfg is not None:
+    y = observations(cfg, cell.name, issue, len(names))
+    own = {arm: share_below(draws[arm], y[:, None])[:, 0] for arm in ARMS}
+  return Station(cell.name, issue, halves, pits, simulated, own), names
 
 
 def groups_by_rank(values: np.ndarray, groups: int = GROUPS) -> np.ndarray:
@@ -142,11 +237,18 @@ def groups_by_rank(values: np.ndarray, groups: int = GROUPS) -> np.ndarray:
   return rank * groups // len(values)
 
 
+def less_month(values: np.ndarray, issue: np.ndarray) -> np.ndarray:
+  """Each day's value less the mean of the days of its month."""
+  month = np.unique(issue.astype("datetime64[M]"), return_inverse=True)[1]
+  return values - (np.bincount(month, values) / np.bincount(month))[month]
+
+
 def reliability(
   stations: Sequence[Station],
   arm: str,
   pair: int,
   *,
+  within_months: bool = False,
   groups: int = GROUPS,
   n_boot: int = N_BOOT,
   seed: int = SEED,
@@ -161,6 +263,9 @@ def reliability(
       The estimator.
   pair : int
       The pair's index in :func:`variable_pairs`.
+  within_months : bool, default=False
+      Order the days by the deviation of their predicted tau from the mean of
+      their month, rather than by the predicted tau.
   groups : int, default=5
       Groups of days per station.
   n_boot, seed : int
@@ -191,7 +296,10 @@ def reliability(
     weight = counts[:, np.searchsorted(dates, station.issue)]
     halves = station.halves[arm][:, pair]
     for h in (0, 1):
-      group = groups_by_rank(halves[h], groups)
+      order = halves[h]
+      if within_months:
+        order = less_month(order, station.issue)
+      group = groups_by_rank(order, groups)
       for g in range(groups):
         days = np.flatnonzero(group == g)
         within, w = signs[np.ix_(days, days)], weight[:, days]
@@ -227,6 +335,74 @@ def reliability(
     "high": float(ends[1]),
   }
   return table, change
+
+
+def simulated_change(
+  stations: Sequence[Station],
+  arm: str,
+  pair: int,
+  source: str,
+  *,
+  n_sim: int = N_SIM,
+  seed: int = SEED,
+) -> dict[str, float]:
+  """The change of tau when the observations are draws of a known copula.
+
+  Parameters
+  ----------
+  stations : sequence of Station
+      The stations.
+  arm : str
+      The estimator, whose predicted taus order the days.
+  pair : int
+      The pair's index in :func:`variable_pairs`.
+  source : {"constant copula", "own copula"}
+      What the observations are drawn from.
+  n_sim, seed : int
+      The number of simulations and their seed.
+
+  Returns
+  -------
+  dict of str to float
+      The mean over the simulations of the last less the first group's tau
+      (``observed``), and its Monte Carlo standard error (``se``).
+  """
+  i, j = variable_pairs(3)[pair]
+  rng = np.random.default_rng(seed)
+  change = np.zeros(n_sim)
+  for station in stations:
+    draws = station.simulated[source][arm]
+    n_days, n_draws = draws.shape[:2]
+    day = np.arange(n_days)
+    for h in (0, 1):
+      # The other half of the draws has no part in the order of the days.
+      pick = 2 * rng.integers(n_draws // 2, size=(n_sim, n_days)) + 1 - h
+      seen = draws[day, pick]
+      group = groups_by_rank(station.halves[arm][h, pair])
+      for g, sign in ((GROUPS - 1, 1), (0, -1)):
+        days = group == g
+        change += sign * tau(seen[:, days, i], seen[:, days, j])
+  change /= 2 * len(stations)
+  return {
+    "observed": float(change.mean()),
+    "se": float(change.std(ddof=1) / np.sqrt(n_sim)),
+  }
+
+
+def checks(stations: Sequence[Station], arm: str, pair: int) -> pd.DataFrame:
+  """The change between the last and the first group under each check."""
+  rows: dict[str, dict[str, float]] = {}
+  _, rows["within months"] = reliability(
+    stations, arm, pair, within_months=True
+  )
+  if all(s.own for s in stations):
+    own = [replace(s, pits=s.own[arm]) for s in stations]
+    _, rows["own margins"] = reliability(own, arm, pair)
+  for source in ("constant copula", "own copula"):
+    rows[source] = simulated_change(stations, arm, pair, source)
+  table = pd.DataFrame.from_dict(rows, orient="index")
+  columns = ["predicted", "observed", "low", "high", "se"]
+  return table[columns].rename_axis("check").reset_index()
 
 
 def spread(
@@ -271,7 +447,7 @@ def spread(
 
 
 def main(argv: list[str] | None = None) -> int:
-  """Read a run's cells and write the three tables."""
+  """Read a run's cells and write the four tables."""
   parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
   parser.add_argument("--cells", type=Path, required=True)
   parser.add_argument("--out", type=Path, required=True)
@@ -279,9 +455,16 @@ def main(argv: list[str] | None = None) -> int:
     "--context-length", type=int, nargs="+", default=[730, 365]
   )
   parser.add_argument("--workers", type=int, default=1)
+  parser.add_argument("--config", type=Path)
+  parser.add_argument("--data-dir", type=Path)
   args = parser.parse_args(argv)
-  read = partial(read_station, arms=(*ARMS, *CONSTANT_ARMS))
-  rows: dict[str, list[pd.DataFrame]] = {"fifths": []}
+  cfg = None
+  if args.config is not None:
+    cfg = load_config(args.config)
+    if args.data_dir is not None:
+      cfg = replace(cfg, data_dir=args.data_dir)
+  read = partial(read_station, cfg=cfg)
+  rows: dict[str, list[pd.DataFrame]] = {"fifths": [], "checks": []}
   changes, spreads = [], []
   for length in args.context_length:
     cells = [
@@ -317,15 +500,18 @@ def main(argv: list[str] | None = None) -> int:
         spreads.append({**key, **varies, **sizes})
         if arm in ARMS:
           table, change = reliability(stations, arm, p)
-          for at, (name, value) in enumerate(key.items()):
-            table.insert(at, name, value)
-          rows["fifths"].append(table)
+          tables = {"fifths": table, "checks": checks(stations, arm, p)}
+          for kind, frame in tables.items():
+            for at, (name, value) in enumerate(key.items()):
+              frame.insert(at, name, value)
+            rows[kind].append(frame)
           changes.append({**key, **change, **sizes})
   args.out.mkdir(parents=True, exist_ok=True)
   for name, frame in (
     ("fifths", pd.concat(rows["fifths"], ignore_index=True)),
     ("change", pd.DataFrame(changes)),
     ("spread", pd.DataFrame(spreads)),
+    ("checks", pd.concat(rows["checks"], ignore_index=True)),
   ):
     frame.to_csv(args.out / f"{name}.csv", index=False)
     print(f"{name}\n{frame.round(4).to_string(index=False)}\n")
