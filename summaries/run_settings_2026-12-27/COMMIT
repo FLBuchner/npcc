@@ -1,0 +1,45 @@
+CPUs, launcher and offline flag of the runs, and a test of the CPU count
+(2026-12-27). S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
+
+settings.csv: one row per run part and setting, for the jobs submitted up to
+2026-12-27 20:43. Written by hand from sacct (allocated CPUs, cards, tasks), the
+job and driver scripts (launcher, thread variables, HF_HUB_OFFLINE), the runs'
+logs and provenance.jsonl (source); counts and cards checked against sacct by
+job id. Slurm stored no batch scripts. "unset" and "none" are what the script
+sets: a variable in the submitting shell is not excluded, and only the Nori
+cells' hub requests show a run online. A setting that could not be established
+is "unknown".
+
+cpu_test.csv: $R/orch-samecard-diag-20261227/compare2.csv, byte for byte. The
+averaged vine-folds10 of one S1 cell,
+  iid__nsvine-37f2eb8c.407622f1__d5__n500__tabpfn-quantiles__pf5__r9,
+stored in $R/s1 by ae70f98 with 2 CPUs on an RTX 3090, and seven refits on an
+RTX 3090 (gpu017), venv $S/npcc-prepared-gpu-venv-a763113; each row sets two of
+them against each other on the log ratios of 40,960 member rows (mean = second
+less first).
+  job 15443805 (3 CPUs allocated):
+    new2     5499f38, 2 CPUs by taskset, uv run npcc-study
+    ws       5499f38, 3 CPUs, python -m, HF_HUB_OFFLINE=1
+  job 15443916 (4 CPUs allocated), all 5499f38:
+    offline  2 CPUs, uv run npcc-study, HF_HUB_OFFLINE=1
+    cpu3     3 CPUs, uv run npcc-study
+    pym      2 CPUs, python -m
+    cpu4     4 CPUs, uv run npcc-study
+    cpu1     1 CPU, uv run npcc-study
+
+TabICL's pair, cited in scripts/paper/README.md: cell
+iid__vine-b30df83c.e91cc737__d5__n2000__tabicl__pf5__r1, stored by 15415193_59
+with 3 CPUs on an A100-PCIE-40GB; refits at 5499f38 on gpu022, 15443995 (2 CPUs,
+check 15444090) and 15444138 (3 CPUs, check 15444140), in $R/orders-wave1.
+
+The seven S1 vines fitted with 8 CPUs and rebuilt with 2 on the same card type
+(max difference 0): 15414742_0, _1, _2, _3, _4, _5 and 15414752_3, rebuilt by
+15415244_2, 15415244_3, 15423643_0, 15424454_0, 15415244_4, 15415244_5 and
+15415245_3.
+
+md5:
+  a9eca26728be6df5b607bfd3041d3689  settings.csv
+  7db449500f8494b8dd0678d1a1f8c695  cpu_test.csv (= compare2.csv)
+  127a370edb16d13fb7f1cf562475f1a1  compare2.py (as run)
+  de5d053516c62f21a3261db190b2c7a9  job.sbatch (15443805)
+  a4691ab04a74ac0c5265e05c5930d4ea  diag2.sbatch (15443916)

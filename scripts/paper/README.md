@@ -1367,6 +1367,87 @@ free GPU memory. Table: `python scripts/paper/tabicl_repro/table.py --root
 <run folders> --runs summaries/tabicl_repro_2026-12-24/runs.tsv --summary
 summaries/tabicl_repro_2026-12-24`.
 
+## CPUs per run, and exact refits
+
+`summaries/run_settings_2026-12-27/`: `settings.csv`, for every run its jobs,
+cards, source, venv, launcher, CPUs, thread variables, `HF_HUB_OFFLINE`,
+learners and evidence; `cpu_test.csv`, one S1 cell refitted under other
+settings; `COMMIT`, their sources. Baobab's CPUs are those Slurm allocated;
+on vm2 (16 shared cores) the drivers cap the threads instead.
+
+| run | CPUs |
+|---|---|
+| S1, S2, S4: margins and chain | 8 (vm2: 8 threads) |
+| S1, S2, S4: vines at d <= 10, TabPFN and Nori | 2; 8 in the first tasks of S1 and S4's K = 10 slice; 3 for the simplified vine and one Nori cell; vm2: 8 threads, 4 from December 25, 14:35 |
+| S1, S2, S4: vines at d <= 10, TabICL | 3; 8 in the first tasks of S1 and S4's in-sample part |
+| S1: vines at d = 20 | 2; 3 for the rest of replicates 5-9 |
+| S4-d | 4 threads (vm2) |
+| chain-noz (S1, S4-d) | 3 |
+| all-orders test (30 cells) | 3 threads |
+| S3, d = 3 | 4; 8 for the first recalibration; 2 for the one-direction pass and its recalibration |
+| S3, d = 5 | 2 |
+| S3 and A1 on corrected PITs, S3's tabular pilots | 4 |
+| A1 | L = 365: 4 or 2; L = 730: 2; 2 threads for L = 730's recalibration and one-direction pass |
+| S5 | 2 |
+
+**The test.** The averaged vine of one S1 cell (non-simplified vine process,
+d = 5, n = 500, replicate 9, TabPFN), stored with 2 CPUs on an RTX 3090 and
+refitted on that card type (jobs 15443805 and 15443916), on its 40,960 rows:
+
+| refitted with | identical rows | median abs. difference | largest | mean shift |
+|---|---|---|---|---|
+| 2 CPUs | all | 0 | 0 | 0 |
+| 1 CPU | all | 0 | 0 | 0 |
+| 3 CPUs | none | 0.0123 | 1.052 | +0.0007 |
+| 4 CPUs | none | 0.0130 | 0.798 | +0.0005 |
+
+At 2 CPUs, `uv run npcc-study` or `python -m`, and `HF_HUB_OFFLINE` set or
+not, give the same rows. For TabICL (vine process, d = 5, n = 2000,
+replicate 1, stored with 3 CPUs on an A100 40 GB), 3 CPUs give the stored
+rows back (job 15444138); 2 CPUs do not (15443995): the mean absolute
+difference is 4.1e-4 for the averaged vine and 5.4e-4 for the one-direction
+vine, the largest 0.112.
+
+**Refitting.** On the same card type, the stored CPU count has given an exact
+match in every pair tested, but for TabICL runs that started with different
+free GPU memory (see "TabICL's reproducibility on one card"). Other counts
+may match (1 and 2 above; 8 and 2 in seven S1 vines, `COMMIT`) or may not (3
+and 4 above; 2 against 3 for TabICL). An exact refit therefore needs the
+stored CPU count, the card type and, for TabICL, similar free GPU memory.
+
+**Comparisons that mix CPU counts**, each with its smallest standard error in
+the committed tables:
+
+| comparison | CPUs | smallest SE |
+|---|---|---|
+| S4-a, `folds10-folds5` of the vine | 2 to 8 and vm2's 4 or 8 threads against 2 or 3 | 0.00052 |
+| chain-noz less chain, S4-d (#164) | 3 against 4 threads | 0.00074 |
+| S2, chain less vine | 8 against 2 or 3 | 0.00092 |
+| S1, chain less vine (averaged, one-direction) | 8 against 2, 3, 8 or vm2's 4 threads | 0.0015 |
+| S4-a, in-sample less `folds10` of the vine | 2, 3 or 8 against S1's | 0.0018 |
+| all-orders test, all orders less chain (#162) | 3 threads against 8 | 0.0028 |
+| S4-a, in-sample less `folds5` of the vine, TabICL | 8 or 3 against 3 | 0.0046 |
+| S3 at d = 3, chain less one-direction vine | 4 against 2 | 0.0051 |
+| S3's tabular pilots less stored recalibration (d = 3) or arms (d = 5) (#163) | 4 against 2 | 0.0054 |
+| S4-c, non-simplified less simplified vine | S1's against 3 | 0.0062 |
+| S3 at d = 3, chain or averaged vine less recalibration | 4 against 2 | 0.0082 |
+| chain-noz less chain, S1 (#164) | 3 against 8 | 0.0095 |
+
+A1 reports intervals, not standard errors; its L = 365 cells ran with 4 or 2
+CPUs and their recalibration with 2. S1's d = 20 vines, not in the tables
+yet, mix 2 and 3.
+
+The mean shift in the test, 0.0005 to 0.0007 on one cell, is thus as large as
+the smallest of these standard errors, 0.00052: Nori's `folds10-folds5` on the
+vine process at d = 5, n = 2000 (`copula_kl`, mean 0.00049), where replicate 0
+sets 8 threads against 2 CPUs, replicates 1-4 set 4 threads against 2, and
+replicates 5-9 have 2 on both sides. The test is on TabPFN, whose smallest is
+0.00068, in the same table; Nori was compared at 8 and 2 CPUs alone, which
+match. An entry averages ten replicates, and
+what such shifts leave in that average has been measured for chain-noz on
+S4-d alone: with the chain refitted in the same job, its differences move by
+at most 4.4e-5 (`summaries/s4d_chain_noz`, #164).
+
 ## S5, cost (main text, Section 3)
 
 ```bash
