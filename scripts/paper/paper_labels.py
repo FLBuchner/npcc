@@ -14,6 +14,9 @@ PROCESSES: dict[str, str] = {
   "nsvine": "Non-simplified vine",
 }
 
+#: The process of the design whose copula does not vary with the covariates.
+CONSTANT_PROCESS: dict[str, str] = {"cvine": "Constant dependence"}
+
 #: The tabular learners.
 LEARNERS: dict[str, str] = {
   "tabpfn-quantiles": "TabPFN-3",
@@ -32,9 +35,12 @@ SERIES_LEARNERS: dict[str, str] = {
 ESTIMATORS: dict[str, str] = {
   "chain": "chain rule",
   "onedir": "one-direction vine",
+  "orders": "RCBicop vine",
   "averaged": "RCBicop vine",
   "constant-vine": "constant vine",
   "constant-gaussian": "constant Gaussian",
   "recal": "recalibrated independence",
   "independence": "independence",
+  "chain-noz": "chain rule without covariates",
+  "independence-uncorrected": "independence, uncorrected margins",
 }

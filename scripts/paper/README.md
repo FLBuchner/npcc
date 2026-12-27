@@ -1575,15 +1575,17 @@ LaTeX `tabular` per file, for the paper to `\input` inside a `table` that has
 the caption (LaTeX refuses booktabs' rules around a file of rows alone). It
 fits nothing and computes no standard error. Every difference is an
 estimator's score less the chain rule's, so that a positive one favors the
-chain rule (between learners, it is a learner's less TabPFN-3's), and is
-checked against the two levels it comes from. A row that the summary lacks, an
-entry over other than ten repetitions (`--units 10 20=5` for five at d = 20) and
-a folder that differs from its last commit stop the script. A vine that was not
-fitted by design is a dash in `iid-all` and `learners` where `--left-out` names
-it (`nori:10`, or `nori:10:500` for one n), and only if the summary lacks it.
-Each file starts with its folder, that
-commit and the command, and the application's with its number of stations,
-which nothing checks. All take `--summary <folder> --out <dir>`:
+chain rule (between learners, it is a learner's less TabPFN-3's; between
+versions, a version's less the first chain rule's), and is checked against the
+two levels it comes from where the summary holds them. A row that the summary
+lacks, an entry over other than ten repetitions (`--units 10 20=5` for five at
+d = 20) and a folder that differs from its last commit stop the script. A vine
+that was not fitted by design is a dash in `iid-all` and `learners` where
+`--left-out` names it (`nori:10`, or `nori:10:500` for one n), and only if the
+summary lacks it. Each file starts with its folders, their commits and the
+command, and the application's with its number of stations, which nothing
+checks. All take `--summary <folder> --out <dir>`; `covariates`, `corrected`
+and `versions` take several folders:
 
 - **I.i.d.** (main text): `tables.py iid`, for TabPFN-3 at n = 1000
   (`--learner`, `--n`), process by dimension: the chain rule's divergence and
@@ -1596,19 +1598,50 @@ which nothing checks. All take `--summary <folder> --out <dir>`:
 - **Learners** (main text): `tables.py learners`, Table S1-c pooled over the
   processes and n: TabPFN-3's level, and TabICLv2 and Nori less TabPFN-3 with
   the same decomposition. `--n 1000` reads one n from `table_s1c_n.csv`.
-- **Forecasting** (main text): `tables.py forecasting --d 3`, on S3's summary,
-  learner by context length.
+- **Worth of the covariates** (supplement): `tables.py covariates --summary
+  summaries/s1_chain_noz`, from `chain_noz.csv`: the chain rule without
+  covariates less the one with them, process by dimension, by n, for both
+  divergences. S4-d's folder beside it adds the rows of the design with
+  constant dependence, which has n = 1000 only.
+- **Forecasting** (main text): `tables.py corrected --summary <S3>/d3
+  <S3>/d5`, on the tables of the run on corrected PITs: the chain rule's
+  divergence and every other estimator's difference from it, by dimension and
+  learner of the margins, first the joint divergence, then the copula's at the
+  true PITs. It takes each series' mean over its context lengths. For the
+  supplement, `--context-length 365` or `730` takes one of them, and `--noz`
+  adds the chain rule without covariates.
 - **Application** (main text): `tables.py application --context-length 730`,
-  on the folder `a1` of A1's summary, estimator by score, with 95% intervals.
+  on the folder of A1's run on corrected PITs, estimator by score, with 95%
+  intervals. For the supplement, `--members` adds a single order, a single
+  structure and the chain rule without covariates.
+- **Versions of the copula step** (supplement): `tables.py versions --summary
+  <pilot>/d3 <pilot>/d5`, on the tables of the pilot of S3's copula step. A
+  version that was not run at a dimension is a dash where `--left-out` names
+  it: `--left-out d-tabpfn-raw:3 e-tabpfn-raw:3`.
+- **First version of the forecasting estimator** (supplement): `tables.py
+  forecasting --d 3` and `--d 5`, on S3's summary of 2026-12-27, learner by
+  context length, and `tables.py application` on the folder `a1` of A1's. The
+  file names of `application` are those of the run on corrected PITs, so the two
+  need folders of their own.
+
+`covariates`, `corrected` and `versions` have six columns of differences, and
+their standard errors are below them, because `corrected` and `versions` are
+wider than the paper's text with both on one line, even at `\footnotesize`. All
+tables fit the width of the text at `\small` with a `\tabcolsep` of 4 pt, except
+`forecasting --metric kl`, which needs `\footnotesize` and 3 pt.
+
+The vine is the one-direction vine in the i.i.d. tables and the first version,
+and the vine averaged over its orders (`vine-orders`) on corrected PITs.
+`--vine-arm` takes another one, and its name in the paper follows from the
+label; a label without a name needs `--vine-name`. If the vine is not in
+`table_s1b_onedir.csv`, `--vine-table` names the table of the chain rule less
+this vine.
 
 The summary of 2026-12-27 lacks two sets of standard errors: of independence
 less the chain rule (`table_s1d.csv` has the constant copulas only), and of the
 learners' differences with the chain rule (the one reference of
 `table_s1c.csv` is the vine). Until a summary holds them, `--allow-missing`
-takes the difference of the levels and writes `\se{TODO}`. For another vine,
-give its label (`--vine-arm`), its name in the paper (`--vine-name`) and, if
-it is not in `table_s1b_onedir.csv`, the table of the chain rule less this
-vine (`--vine-table`).
+takes the difference of the levels and writes `\se{TODO}`.
 
 ## Figure: Kendall's tau against Z (main text)
 

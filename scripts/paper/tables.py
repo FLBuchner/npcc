@@ -1,32 +1,44 @@
 r"""Write the paper's tables from the committed summary tables.
 
-Each command reads one committed folder of tables that ``npcc-summary``
-wrote, and writes one LaTeX ``tabular`` into the folder ``--out``, for the
+Each command reads the committed tables of one summary, from one folder or
+several, and writes one LaTeX ``tabular`` into the folder ``--out``, for the
 paper to ``\input`` inside a ``table`` that has the caption::
 
     python scripts/paper/tables.py iid --summary S1 --out TABLES
     python scripts/paper/tables.py iid-all --summary S1 --out TABLES
     python scripts/paper/tables.py learners --summary S1 --out TABLES
+    python scripts/paper/tables.py covariates --summary NOZ --out TABLES
+    python scripts/paper/tables.py corrected --summary S3/d3 S3/d5 --out TABLES
+    python scripts/paper/tables.py versions --summary P/d3 P/d5 --out TABLES
     python scripts/paper/tables.py forecasting --summary S3 --out TABLES
     python scripts/paper/tables.py application --summary A1 --out TABLES
 
 ``iid`` compares the estimators of the i.i.d. simulations for one learner
 and one ``n``, ``iid-all`` for all of them; ``learners`` compares the
-learners; ``forecasting`` is the table of the simulated series and
-``application`` that of the weather stations.
+learners, and ``covariates`` the chain rule without covariates with the one
+that has them. ``corrected`` is the table of the simulated series, and
+``application`` that of the weather stations. In both, TabPFN-3 corrects the
+margins of a time series learner and fits the copulas. In the first version of
+that estimator, the margins' own learner fitted the copulas: ``forecasting`` is
+its table of the simulated series, ``application`` gives that of the stations
+from the first version's folder, and ``versions`` compares the copula steps
+between the two.
 
 No number is typed here and no standard error is computed. Every difference
 is an estimator's score less the chain rule's, so that a positive one favors
-the chain rule; between learners, it is a learner's less TabPFN-3's. The
+the chain rule; between learners, it is a learner's less TabPFN-3's, and
+between versions, a version's less that of the first one's chain rule. The
 summary takes some of them the other way around, so each is checked against
-the two levels it is the difference of. What a table lacks stops the script,
-with the name of the table and of the row, and so does a level or a difference
-over other than ``--units`` repetitions: rows of an unfinished run do not
-reach the paper. A vine that was never fitted by design is a dash, but only
-where ``--left-out`` names it and the summary lacks it. ``application`` writes
-the number of stations in its file.
+the two levels it is the difference of. The inputs of ``versions`` and of
+``covariates`` hold no levels: the versions are checked through a third
+estimator, and the worth of the covariates is taken as it is. What a table
+lacks stops the script, with the name of the table and of the row, and so does
+a level or a difference over other than ``--units`` repetitions: rows of an
+unfinished run do not reach the paper. A vine or a version that was never
+fitted by design is a dash, but only where ``--left-out`` names it and the
+summary lacks it. ``application`` writes the number of stations in its file.
 
-A file starts with its source, the last commit that changed the source, and
+A file starts with its sources, the last commit that changed each, and
 the command. The command is written with the short options, because the
 paper's prose check refuses two hyphens in a row.
 """
@@ -44,10 +56,56 @@ from functools import cache
 from pathlib import Path
 
 import pandas as pd
-from paper_labels import ESTIMATORS, LEARNERS, PROCESSES, SERIES_LEARNERS
+from paper_labels import (
+  CONSTANT_PROCESS,
+  ESTIMATORS,
+  LEARNERS,
+  PROCESSES,
+  SERIES_LEARNERS,
+)
 
 #: The learner that the others are compared with.
 FIRST_LEARNER = "tabpfn-quantiles"
+
+#: The independence copula on margins that TabPFN-3 has not corrected.
+UNCORRECTED = "independence-uncorrected"
+
+#: The constant vine on the margins that TabPFN-3 corrects, in the pilot.
+CORRECTED_VINE = "constant-recal-vine-tabpfn"
+
+#: The copula steps that the pilot compares, all but the constant vine a chain
+#: rule fitted by TabPFN-3: by what they do to the margins, then by the label
+#: in the pilot's tables, the letter that the paper gives them and what their
+#: regressions read beside copula variables.
+VERSIONS: dict[str, dict[str, str]] = {
+  "Margins as they are forecast": {
+    "pilot-a": "(a) Covariates",
+    "pilot-b": "(b) Covariates, last seven days",
+    "pilot-c": "(c) No covariates",
+  },
+  "Margins corrected by their own learner": {
+    "pilot-d-stored": "(d) Covariates",
+    "pilot-e-stored": "(e) No covariates",
+  },
+  "Margins corrected by TabPFN-3": {
+    "pilot-d-tabpfn": "(d) Covariates",
+    "pilot-e-tabpfn": "(e) No covariates",
+    CORRECTED_VINE: "Constant vine",
+  },
+  "Margins corrected by TabPFN-3, copula features untransformed": {
+    "pilot-d-tabpfn-raw": "(d) Covariates",
+    "pilot-e-tabpfn-raw": "(e) No covariates",
+  },
+}
+
+#: The paper's names of the vines, by the end of their labels.
+VINES = {end: ESTIMATORS[end] for end in ("orders", "onedir")}
+
+#: The first version's table of the application, which no other run writes.
+FIRST_APPLICATION = "table_a1a_supplement.csv"
+
+#: The sizes (d, n) of the design with constant dependence.
+CONSTANT_SIZES = ((5, 1000), (10, 1000))
 
 #: What stands for a number that no committed table holds yet.
 TODO = "TODO"
@@ -71,6 +129,8 @@ SHORT: dict[str, str] = {
   "references": "-r",
   "units": "-u",
   "left_out": "-x",
+  "noz": "-z",
+  "members": "-k",
   "allow_missing": "-a",
 }
 
@@ -182,6 +242,12 @@ def load(folder: Path, name: str) -> Table:
   return Table(name, pd.read_csv(path))
 
 
+def gather(args: argparse.Namespace, name: str) -> Table:
+  """The table ``name`` of every folder of ``--summary``, put together."""
+  parts = [load(folder, name).rows for folder in args.summary]
+  return Table(name, pd.concat(parts, ignore_index=True))
+
+
 def number(value: float) -> str:
   """``value`` at three decimals in math mode, without a negative zero."""
   text = f"{value:.3f}"
@@ -240,6 +306,61 @@ def needed(args: argparse.Namespace, d: object) -> int:
   return int(counts.get(str(d), counts.get("", "10")))
 
 
+def grouped(
+  labels: Sequence[str], groups: Sequence[str], names: Sequence[str]
+) -> list[str]:
+  """A header of the columns ``names`` under each of ``groups``.
+
+  ``labels`` are the headers of the columns before them.
+  """
+  size = len(names)
+  over, rules = [""] * len(labels), []
+  for i, group in enumerate(groups):
+    over.append(rf"\multicolumn{{{size}}}{{c}}{{{group}}}")
+    trim = "lr" if i + 1 < len(groups) else "l"
+    first = len(labels) + 1 + i * size
+    rules.append(rf"\cmidrule({trim}){{{first}-{first + size - 1}}}")
+  under = [*labels, *(name for _ in groups for name in names)]
+  return [row(over), " ".join(rules), row(under)]
+
+
+def by_learner(dims: Sequence[int]) -> list[str]:
+  """The header of one column per learner of the margins under each ``d``."""
+  groups = [f"$d = {d}$" for d in dims]
+  return grouped([""], groups, list(SERIES_LEARNERS.values()))
+
+
+def broken(label: str) -> tuple[str, str]:
+  """``label`` over the two lines of a row, the second empty if it is short.
+
+  It breaks after its comma or before "without".
+  """
+  if found := re.search(r"(?<=,) | (?=without )", label):
+    return label[: found.start()], label[found.end() :]
+  return label, ""
+
+
+def apart(cells: Sequence[str]) -> tuple[list[str], list[str]]:
+  """The numbers of ``cells`` and their standard errors, for the line below.
+
+  Six columns with both on one line are wider than the paper's text.
+  """
+  parts = [cell.partition(" ") for cell in cells]
+  return [part[0] for part in parts], [part[2] for part in parts]
+
+
+def two_lines(label: str, cells: Sequence[str]) -> list[str]:
+  """A row with each standard error below its number."""
+  first, second = broken(label)
+  numbers, errors = apart(cells)
+  return [row([first, *numbers]), row([second, *errors])]
+
+
+def block(title: str, columns: int) -> str:
+  """A line over all ``columns`` that names the rows below it."""
+  return rf"\multicolumn{{{columns}}}{{@{{}}l}}{{\emph{{{title}}}}} \\"
+
+
 def enough(
   args: argparse.Namespace,
   units: float,
@@ -270,6 +391,20 @@ def omitted(args: argparse.Namespace, key: dict[str, object]) -> bool:
   return True
 
 
+def agree(
+  mean: float,
+  other: float,
+  key: dict[str, object],
+  origin: str = "that of its levels",
+) -> None:
+  """Stop at a difference that other numbers of the summary contradict."""
+  if abs(other - mean) > 1e-6:
+    raise SystemExit(
+      f"the summary's difference is {mean:g} with {spell(key)}, and "
+      f"{origin} {other:g}"
+    )
+
+
 def level(
   args: argparse.Namespace, table: Table, column: str, **key: object
 ) -> float:
@@ -291,11 +426,8 @@ def cell(
   other repetitions than ``found``, which only an unfinished run has.
   """
   enough(args, found.units, key, "the difference of ")
-  if gap is not None and abs(gap - found.mean) > 1e-6:
-    raise SystemExit(
-      f"the summary's difference is {found.mean:g} with {spell(key)}, and "
-      f"that of its levels {gap:g}"
-    )
+  if gap is not None:
+    agree(found.mean, gap, key)
   se = TODO if found.se is None else f"{found.se:.3f}"
   return rf"{number(found.mean)} \se{{{se}}}"
 
@@ -422,7 +554,7 @@ def iid_all(args: argparse.Namespace) -> Tabular:
           rows.append([name, f"${d}$", f"${n}$", *iid_cells(args, key)])
     lines += [
       r"\midrule",
-      rf"\multicolumn{{8}}{{@{{}}l}}{{\emph{{{LEARNERS[learner]}}}}} \\",
+      block(LEARNERS[learner], 8),
       *body(rows, 2, r"\addlinespace[2pt]"),
     ]
   some = [] if args.learner == list(LEARNERS) else args.learner
@@ -572,8 +704,206 @@ def learners(args: argparse.Namespace) -> Tabular:
   )
 
 
+def covariates(args: argparse.Namespace) -> Tabular:
+  """The chain rule without covariates less the one with them.
+
+  Process by dimension, and ``n`` under each divergence. The design with
+  constant dependence has a row once an input holds it, whose cells are empty
+  at the ``n`` that it does not have. The inputs hold no levels to check the
+  differences against, but name the two arms.
+  """
+  table = gather(args, "chain_noz.csv")
+  # The others are pooled over the processes or n.
+  rows = table.rows[(table.rows["dgp"] != "all") & (table.rows["n"] != "all")]
+  table = Table(table.name, rows.astype({"d": int, "n": int}))
+  names = {**PROCESSES, **CONSTANT_PROCESS}
+  if unknown := set(table.rows["dgp"]) - set(names):
+    raise SystemExit(f"{table.name} has processes without a name: {unknown}")
+  lines: list[str] = []
+  for process, name in names.items():
+    if process in CONSTANT_PROCESS and not table.has(dgp=process):
+      continue
+    shown = name
+    for d in args.d:
+      cells = []
+      for metric in METRICS:
+        for n in args.n:
+          key = {
+            "dgp": process,
+            "d": d,
+            "n": n,
+            "backend": FIRST_LEARNER,
+            "metric": metric,
+            "arm": "chain-noz",
+            "versus": "chain",
+          }
+          designed = process in PROCESSES or (d, n) in CONSTANT_SIZES
+          if not designed and not table.has(**key):
+            cells.append("")
+            continue
+          mean, se, units = table.read("mean", "se", "units", **key)
+          found = Difference("chain-noz", mean, se, units)
+          cells.append(cell(args, found, None, key))
+      if any(cells):
+        numbers, errors = apart(cells)
+        if lines:
+          lines.append(r"\addlinespace" if shown else r"\addlinespace[2pt]")
+        lines += [row([shown, f"${d}$", *numbers]), row(["", "", *errors])]
+        shown = ""
+  return Tabular(
+    "covariates",
+    "@{}lr" + "r" * (len(METRICS) * len(args.n)) + "@{}",
+    [
+      *grouped(
+        ["Process", "$d$"],
+        ["Joint divergence", "Copula at the true PITs"],
+        [f"$n = {n}$" for n in args.n],
+      ),
+      r"\midrule",
+      *lines,
+    ],
+    f"Divergence of the {ESTIMATORS['chain-noz']} less that of the "
+    f"{ESTIMATORS['chain']}, with {LEARNERS[FIRST_LEARNER]}, paired, with its "
+    "standard error.",
+  )
+
+
+def corrected(args: argparse.Namespace) -> Tabular:
+  """Estimator by dimension and learner of the margins, on corrected margins.
+
+  The joint divergence comes first, then that of the copula at the true PITs.
+  The correction belongs to the margins, so that the independence copula is
+  the same there with and without it, and has one row.
+  """
+  length = args.context_length
+  end = "_pooled.csv" if length is None else ".csv"
+  levels = gather(args, f"table_s3a{end}")
+  paired = gather(args, f"table_s3a_constant{end}")
+  arms = {args.vine_arm: args.vine_name}
+  others = ["constant-vine", "constant-gaussian", "independence", UNCORRECTED]
+  if args.noz:
+    others.insert(0, "chain-noz")
+  arms.update({arm: ESTIMATORS[arm] for arm in others})
+  width = 1 + len(args.d) * len(SERIES_LEARNERS)
+  lines = by_learner(args.d)
+  for metric, title in METRICS.items():
+    columns = []
+    for d in args.d:
+      for learner in SERIES_LEARNERS:
+        key: dict[str, object] = {
+          "d": d,
+          "native_levels": "native",
+          "backend": learner,
+          "metric": metric,
+        }
+        if length is not None:
+          key["context_length"] = length
+        found = []
+        for arm in arms:
+          at = {**key, "quantity": f"{arm} - chain"}
+          found.append(
+            Difference(arm, *paired.read("mean", "se", "units", **at))
+          )
+        chain = level(args, levels, "mean", **key, arm="chain")
+        columns.append([number(chain), *differences(args, levels, key, found)])
+        if metric == "copula_kl":
+          same_independence(args, levels, key)
+    first, *others = zip(*columns, strict=True)
+    lines += [
+      r"\midrule",
+      block(title, width),
+      row([upper(ESTIMATORS["chain"]), *first]),
+    ]
+    for (arm, name), cells in zip(arms.items(), others, strict=True):
+      if metric == "kl" or arm != UNCORRECTED:
+        lines += [r"\addlinespace[2pt]", *two_lines(upper(name), cells)]
+  over = (
+    "each series' mean over its context lengths"
+    if length is None
+    else f"L = {length}"
+  )
+  suffix = [] if length is None else [f"L{length}"]
+  if args.noz:
+    suffix.append("noz")
+  return Tabular(
+    "_".join(["corrected", *suffix]),
+    "@{}l" + "r" * (width - 1) + "@{}",
+    lines,
+    "The chain rule's divergence, then every other estimator's less the chain "
+    f"rule's, paired, with its standard error; {over}.",
+  )
+
+
+def same_independence(
+  args: argparse.Namespace, levels: Table, key: dict[str, object]
+) -> None:
+  """Stop if the correction moves the independence copula at the true PITs."""
+  after, before = (
+    level(args, levels, "mean", **key, arm=arm)
+    for arm in ("independence", UNCORRECTED)
+  )
+  if abs(after - before) > 1e-6:
+    raise SystemExit(
+      f"the correction moves the independence copula from {before:g} to "
+      f"{after:g} at the true PITs, with {spell(key)}"
+    )
+
+
+def versions(args: argparse.Namespace) -> Tabular:
+  """The pilot's copula steps by dimension and learner of the margins.
+
+  The pilot's tables hold differences only. Each version's is checked against
+  the two that lead from it to the first chain rule by way of the constant
+  vine.
+  """
+  table = gather(args, "table.csv")
+  width = 1 + len(args.d) * len(SERIES_LEARNERS)
+  lines = by_learner(args.d)
+  for i, (title, steps) in enumerate(VERSIONS.items()):
+    lines += [r"\addlinespace" if i else r"\midrule", block(title, width)]
+    for step, (label, name) in enumerate(steps.items()):
+      cells = []
+      for d in args.d:
+        for learner in SERIES_LEARNERS:
+          key: dict[str, object] = {
+            "d": d,
+            "context_length": "pooled",
+            "native_levels": "native",
+            "backend": learner,
+            "metric": "kl",
+          }
+          at = {**key, "quantity": f"{label} - chain"}
+          if f"{label.removeprefix('pilot-')}:{d}" in args.left_out:
+            if table.has(**at):
+              raise SystemExit(
+                f"the summary holds what --left-out names: {spell(at)}"
+              )
+            cells.append(DASH)
+            continue
+          found = Difference(label, *table.read("mean", "se", "units", **at))
+          if label != CORRECTED_VINE:
+            legs = (f"{label} - {CORRECTED_VINE}", f"{CORRECTED_VINE} - chain")
+            (first,), (second,) = (
+              table.read("mean", **key, quantity=leg) for leg in legs
+            )
+            agree(found.mean, first + second, at, "by the constant vine")
+          cells.append(cell(args, found, None, at))
+      if step:
+        lines.append(r"\addlinespace[2pt]")
+      lines += two_lines(name, cells)
+  dash = " A dash is a version that was added after the run at this d."
+  return Tabular(
+    "versions",
+    "@{}l" + "r" * (width - 1) + "@{}",
+    lines,
+    "Joint divergence of each version less that of the first version's chain "
+    "rule, paired, with its standard error; each series' mean over its context "
+    f"lengths.{dash if args.left_out else ''}",
+  )
+
+
 def forecasting(args: argparse.Namespace) -> Tabular:
-  """Learner by context length, for one dimension.
+  """The first version: learner by context length, for one dimension.
 
   The divergence of the margins is a part of the joint one only, so that the
   table at the true PITs has no such column.
@@ -600,7 +930,7 @@ def forecasting(args: argparse.Namespace) -> Tabular:
         "Learner",
         *(["Margins"] if margins else []),
         "plain",
-        "recal.",
+        "recalib.",
         "rule",
         under,
         "vine",
@@ -610,10 +940,7 @@ def forecasting(args: argparse.Namespace) -> Tabular:
     ),
   ]
   for length in args.context_length:
-    lines += [
-      r"\midrule",
-      rf"\multicolumn{{{left + 7}}}{{@{{}}l}}{{\emph{{$L = {length}$}}}} \\",
-    ]
+    lines += [r"\midrule", block(f"$L = {length}$", left + 7)]
     for learner, name in SERIES_LEARNERS.items():
       cells = {
         "d": args.d,
@@ -656,33 +983,51 @@ def forecasting(args: argparse.Namespace) -> Tabular:
 
 
 def application(args: argparse.Namespace) -> Tabular:
-  """Estimator by score, for one context length."""
-  table = load(args.summary, "table_a1a_supplement.csv")
+  """Estimator by score, for one context length.
+
+  The run on corrected margins and the first version name their arms
+  differently, and the table of the first version has its members in any case.
+  A log score is the only score of the arms in ``undrawn``.
+  """
+  members = {
+    "chain" if args.first_version else "chain-first": "single order",
+    args.structure_arm: "single structure",
+  }
+  constant = ["constant-vine", "constant-gaussian"]
+  if args.first_version:
+    table = load(args.summary, FIRST_APPLICATION)
+    first = "chain-mixture"
+    undrawn = {*members, "recal"}
+    others = [*constant, "recal", "independence"]
+  else:
+    table = load(args.summary, "table_a1a.csv")
+    first = "chain"
+    members = (
+      {**members, "chain-noz": ESTIMATORS["chain-noz"]} if args.members else {}
+    )
+    undrawn = set(members)
+    others = [*constant, "independence", UNCORRECTED]
   arms = {
     args.vine_arm: args.vine_name,
-    "chain": "single order",
-    args.structure_arm: "single structure",
-    "constant-vine": ESTIMATORS["constant-vine"],
-    "constant-gaussian": ESTIMATORS["constant-gaussian"],
-    "recal": ESTIMATORS["recal"],
-    "independence": ESTIMATORS["independence"],
+    **members,
+    **{arm: ESTIMATORS[arm] for arm in others},
   }
-  # Nothing is drawn from these, so that they have a log score only.
-  undrawn = {"chain", args.structure_arm, "recal"}
   key = {"context_length": args.context_length}
   chain = {
-    score: table.read("mean", "units", **key, score=score, arm="chain-mixture")
+    score: table.read("mean", "units", **key, score=score, arm=first)
     for score in SCORES
   }
+  pairs: dict[str, float] = {}
   lines = [
     *stacked(["", *SCORES.values()]),
     r"\midrule",
     row([upper(ESTIMATORS["chain"]), *(number(m) for m, _ in chain.values())]),
     r"\addlinespace",
-    r"\multicolumn{6}{@{}l}{\emph{Difference from the chain rule}} \\",
+    block("Difference from the chain rule", 1 + len(SCORES)),
   ]
   for i, (arm, name) in enumerate(arms.items()):
-    means, intervals = [upper(name)], [""]
+    first, second = broken(upper(name))
+    means, intervals = [first], [second]
     for score, (level, stations) in chain.items():
       at = {**key, "score": score, "arm": arm}
       absent = score != "joint_nll" and arm in undrawn
@@ -690,8 +1035,9 @@ def application(args: argparse.Namespace) -> Tabular:
         means.append(DASH)
         intervals.append("")
         continue
-      own, units, mean, low, high = table.read(
+      own, units, count, mean, low, high = table.read(
         "mean",
+        "units",
         "chain_pairs",
         "diff_chain_mean",
         "diff_chain_low",
@@ -700,11 +1046,12 @@ def application(args: argparse.Namespace) -> Tabular:
       )
       if units != stations:
         raise SystemExit(f"{units:g} of {stations:g} stations with {spell(at)}")
-      if abs(own - level - mean) > 1e-6:
+      # Stations in the first version, days of all stations in the other.
+      if count != pairs.setdefault(score, count):
         raise SystemExit(
-          f"the summary's difference is {mean:g} with {spell(at)}, and that "
-          f"of its levels {own - level:g}"
+          f"{count:g} pairs instead of {pairs[score]:g} with {spell(at)}"
         )
+      agree(mean, own - level, at)
       means.append(number(mean))
       # A bound keeps the sign of a zero, which says on which side it is.
       intervals.append(rf"{{\scriptsize$[{low:.3f}, {high:.3f}]$}}")
@@ -715,8 +1062,8 @@ def application(args: argparse.Namespace) -> Tabular:
       lines.append(row(intervals))
   counts = " or ".join(f"{n:g}" for n in sorted({n for _, n in chain.values()}))
   return Tabular(
-    f"application_L{args.context_length}",
-    "@{}lccccc@{}",
+    f"application_L{args.context_length}{'_members' if args.members else ''}",
+    "@{}l" + "c" * len(SCORES) + "@{}",
     lines,
     f"Mean score of the chain rule over {counts} stations, then every other "
     "estimator's less the chain rule's, with its 95% interval; negatively "
@@ -728,6 +1075,9 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], Tabular]] = {
   "iid": iid,
   "iid-all": iid_all,
   "learners": learners,
+  "covariates": covariates,
+  "corrected": corrected,
+  "versions": versions,
   "forecasting": forecasting,
   "application": application,
 }
@@ -761,10 +1111,10 @@ def source(folder: Path) -> tuple[str, str]:
   return git("rev-parse", "--show-prefix").rstrip("/"), commit
 
 
-def spelled(args: argparse.Namespace, folder: str) -> str:
+def spelled(args: argparse.Namespace, folders: list[str]) -> str:
   """The command, with every option, run from the root of the repository."""
   words = ["python", "scripts/paper/tables.py", args.command]
-  given = {**vars(args), "summary": folder, "out": "TABLES"}
+  given = {**vars(args), "summary": folders, "out": "TABLES"}
   for name, short in SHORT.items():
     value = given.get(name)
     if value is None or value is False or value == []:
@@ -776,11 +1126,13 @@ def spelled(args: argparse.Namespace, folder: str) -> str:
 
 def write(args: argparse.Namespace) -> Path:
   """Write the table of ``args`` and return its file."""
-  folder, commit = source(args.summary)
+  several = isinstance(args.summary, list)
+  sources = [source(f) for f in (args.summary if several else [args.summary])]
   table = COMMANDS[args.command](args)
+  read = ", ".join(f"{folder} (commit {commit})" for folder, commit in sources)
   lines = [
-    f"% Source: npcc {folder} (commit {commit}).",
-    f"% Command: {spelled(args, folder)}",
+    f"% Source: npcc {read}.",
+    f"% Command: {spelled(args, [folder for folder, _ in sources])}",
     f"% {table.note}",
     rf"\begin{{tabular}}{{{table.columns}}}",
     *(f"  {line}".rstrip() for line in (r"\toprule", *table.lines)),
@@ -817,6 +1169,35 @@ def setting(text: str) -> str:
   return text
 
 
+def version(text: str) -> str:
+  """A value of ``--left-out`` for ``versions``: ``d-tabpfn-raw:3``."""
+  name, _, d = text.partition(":")
+  known = {
+    label.removeprefix("pilot-")
+    for steps in VERSIONS.values()
+    for label in steps
+  }
+  if name not in known or not d.isdigit():
+    raise argparse.ArgumentTypeError(f"{text!r} is not VERSION:D")
+  return text
+
+
+def vine_name(args: argparse.Namespace) -> str | None:
+  """The paper's name of the vine that ``--vine-arm`` labels, if it has one.
+
+  The first version's application labels as ``vine-mixture`` the vine that its
+  summary reads as the paper's: the one that ``paper_vine.csv`` names, or the
+  one-direction vine in summaries made before that file.
+  """
+  arms = args.vine_arm if isinstance(args.vine_arm, list) else [args.vine_arm]
+  ends = {arm.rpartition("-")[2] for arm in arms}
+  if ends == {"mixture"}:
+    path = args.summary / "paper_vine.csv"
+    ends = set(pd.read_csv(path)["vine"]) if path.exists() else {"onedir"}
+  names = {VINES.get(end) for end in ends}
+  return names.pop() if len(names) == 1 else None
+
+
 def parse(argv: list[str] | None) -> argparse.Namespace:
   """The command and its options."""
   parser = argparse.ArgumentParser(
@@ -828,7 +1209,10 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     "iid": "i.i.d. simulations, one learner and one n",
     "iid-all": "i.i.d. simulations, every learner and n",
     "learners": "the learners of the i.i.d. simulations",
-    "forecasting": "forecasting simulations, one dimension",
+    "covariates": "the chain rule without covariates, i.i.d. simulations",
+    "corrected": "forecasting simulations, on corrected margins",
+    "versions": "the versions of the copula step in forecasting",
+    "forecasting": "forecasting simulations, first version, one dimension",
     "application": "weather stations, one context length",
   }
   made = {
@@ -837,15 +1221,19 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
   }
   some, single = made["iid-all"], made["iid"]
   learner, series = made["learners"], made["forecasting"]
-  weather = made["application"]
+  weather, second = made["application"], made["corrected"]
+  pilot, without = made["versions"], made["covariates"]
   iid_ones = (single, some, learner)
 
   for command in made.values():
+    several = command in (second, pilot, without)
     command.add_argument(
       *flags("summary"),
       type=Path,
+      nargs="+" if several else None,
       required=True,
-      help="the committed folder of summary tables",
+      help="the committed folder of summary tables"
+      + (", or several, one per d or per design" if several else ""),
     )
     command.add_argument(
       *flags("out"),
@@ -853,11 +1241,11 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
       required=True,
       help="the folder to write the table into",
     )
-    command.add_argument(
-      *flags("vine_name"),
-      default=ESTIMATORS["onedir"],
-      help="the paper's name of the vine",
-    )
+    if command not in (pilot, without):
+      command.add_argument(
+        *flags("vine_name"),
+        help="the paper's name of the vine (default: by its label)",
+      )
   single.add_argument(
     *flags("learner"), choices=list(LEARNERS), default=FIRST_LEARNER
   )
@@ -868,7 +1256,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     default=list(LEARNERS),
   )
   single.add_argument(*flags("n"), type=int, default=1000)
-  for command in (some, learner):
+  for command in (some, learner, without):
     command.add_argument(
       *flags("n"), type=int, nargs="+", default=[500, 1000, 2000]
     )
@@ -894,8 +1282,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
       help="where no vine was fitted by design: LEARNER:D or LEARNER:D:N",
     )
   single.set_defaults(left_out=[])
-  for command in iid_ones:
+  for command in (*iid_ones, without):
     command.add_argument(*flags("d"), type=int, nargs="+", default=[5, 10])
+  for command in iid_ones:
     command.add_argument(
       *flags("vine_arm"),
       nargs="+",
@@ -912,6 +1301,26 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     *flags("context_length"), type=int, nargs="+", default=[365, 730]
   )
   series.add_argument(*flags("vine_arm"), default="vine-onedir")
+  second.add_argument(*flags("vine_arm"), default="vine-orders")
+  for command in (second, pilot):
+    command.add_argument(*flags("d"), type=int, nargs="+", default=[3, 5])
+  second.add_argument(
+    *flags("context_length"),
+    type=int,
+    help="one context length (default: each series' mean over all of them)",
+  )
+  second.add_argument(
+    *flags("noz"),
+    action="store_true",
+    help="add the chain rule without covariates",
+  )
+  pilot.add_argument(
+    *flags("left_out"),
+    type=version,
+    nargs="+",
+    default=[],
+    help="the versions that were not run at a d by design: VERSION:D",
+  )
   for command in (*iid_ones, series):
     command.add_argument(
       *flags("metric"),
@@ -919,6 +1328,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
       default="kl",
       help="at the fitted PITs (kl) or at the true ones (copula_kl)",
     )
+  for command in (*iid_ones, series, second, pilot, without):
     command.add_argument(
       *flags("units"),
       type=units,
@@ -927,20 +1337,49 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
       help="the repetitions of every entry, with D=N for another number at d",
     )
   weather.add_argument(*flags("context_length"), type=int, default=730)
-  weather.add_argument(*flags("vine_arm"), default="vine-mixture")
+  weather.add_argument(
+    *flags("vine_arm"),
+    help="the vine's label (default: vine-orders, or vine-mixture in the first "
+    "version)",
+  )
   weather.add_argument(
     *flags("structure_arm"),
-    default="vine",
-    help="the label of the vine on a single structure",
+    help="the label of the vine on a single structure (default: the vine's "
+    "with -first, or vine in the first version)",
+  )
+  weather.add_argument(
+    *flags("members"),
+    action="store_true",
+    help="add a single order, a single structure and the chain rule without "
+    "covariates, on corrected margins",
   )
   args = parser.parse_args(argv)
+  if args.command == "application":
+    args.first_version = first = (args.summary / FIRST_APPLICATION).exists()
+    if first and args.members:
+      parser.error(
+        "--members is for corrected margins: the first version's "
+        "table has a single order and structure in any case"
+      )
+    args.vine_arm = args.vine_arm or (
+      "vine-mixture" if first else "vine-orders"
+    )
+    args.structure_arm = args.structure_arm or (
+      "vine" if first else f"{args.vine_arm}-first"
+    )
+  if "vine_arm" in args and args.vine_name is None:
+    args.vine_name = vine_name(args)
+    if args.vine_name is None:
+      parser.error("--vine-arm has no name of its own: give --vine-name")
   for text in getattr(args, "left_out", []):
-    learner_name, d, *n = text.split(":")
-    shown = getattr(args, "learner", list(LEARNERS))
+    name, d, *n = text.split(":")
+    known = args.command == "versions" or name in getattr(
+      args, "learner", list(LEARNERS)
+    )
     if (
-      learner_name not in shown
+      not known
       or int(d) not in args.d
-      or not {int(size) for size in n} <= set(args.n)
+      or not {int(size) for size in n} <= set(getattr(args, "n", []))
     ):
       parser.error(f"--left-out names no entry of the table: {text}")
   return args

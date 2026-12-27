@@ -6,6 +6,7 @@ folder on the path as when Python runs it.
 
 from __future__ import annotations
 
+import re
 import runpy
 import subprocess
 from pathlib import Path
@@ -15,7 +16,7 @@ import pandas as pd
 import pytest
 
 if TYPE_CHECKING:
-  from collections.abc import Callable
+  from collections.abc import Callable, Mapping
 
   Main = Callable[[list[str]], int]
 
@@ -31,6 +32,27 @@ LEVELS = {
   "constant-gaussian": 0.6,
   "independence": 1.2,
 }
+SERIES = ("timesfm", "tsicl", "timestral")
+#: On corrected margins, every arm's divergence at the fitted PITs and at the
+#: true ones.
+CORRECTED = {
+  "chain": (0.4, 0.2),
+  "chain-noz": (0.45, 0.26),
+  "vine-orders": (0.43, 0.21),
+  "vine-onedir": (0.47, 0.23),
+  "constant-vine": (0.6, 0.3),
+  "constant-gaussian": (0.7, 0.35),
+  "independence": (0.9, 0.5),
+  "independence-uncorrected": (1.0, 0.5),
+}
+#: The application's scores. The first is the only one without draws.
+SCORES = (
+  "joint_nll",
+  "energy",
+  "variogram_centered",
+  "crps_dew_point_temperature",
+  "crps_water_vapor_mixing_ratio",
+)
 
 
 @pytest.fixture
@@ -106,15 +128,175 @@ def _write(tmp_path: Path, tables: dict[str, pd.DataFrame]) -> Path:
 
 
 def _run(
-  main: Main, command: str, folder: Path, tmp_path: Path, *options: str
+  main: Main,
+  command: str,
+  folder: Path | list[Path],
+  tmp_path: Path,
+  *options: str,
 ) -> str:
-  """The text of the one file that the command writes."""
+  """The text of the one file that the command writes.
+
+  The paper's checks refuse two hyphens in a row, and its spell checker,
+  whose words these are, reads "recal" as a misspelling.
+  """
   out = tmp_path / "out"
-  assert main([command, "-s", str(folder), "-o", str(out), *options]) == 0
+  folders = folder if isinstance(folder, list) else [folder]
+  read = ["-s", *map(str, folders)]
+  assert main([command, *read, "-o", str(out), *options]) == 0
   (path,) = out.iterdir()
   text = path.read_text()
   path.unlink()
+  assert "--" not in text
+  assert "recal" not in re.findall(r"[\w\-'’]+", text)
   return text
+
+
+def _commit_of(folder: Path) -> str:
+  """The abbreviated commit that ``folder`` is in."""
+  git = ["git", "-C", str(folder), "log", "-1", "--abbrev=7", "--format=%h"]
+  done = subprocess.run(git, check=True, capture_output=True, text=True)
+  return done.stdout.strip()
+
+
+def _row(label: str, values: list[str], below: str = "") -> str:
+  """A row of differences with their standard errors, 0.01, on a second line.
+
+  ``below`` is what the second line has of the label.
+  """
+  numbers = " & ".join(f"${value}$" for value in values)
+  errors = " & ".join([r"\se{0.010}"] * len(values))
+  return f"  {label} & {numbers} \\\\\n  {below} & {errors} \\\\\n"
+
+
+def _corrected(
+  d: int, arms: Mapping[str, tuple[float, float]] = CORRECTED
+) -> dict[str, pd.DataFrame]:
+  """The S3 tables of one dimension on corrected margins.
+
+  Every divergence is 1 larger at d = 5, and 0.1 larger at L = 365.
+  """
+  entry = ["d", "native_levels", "backend", "metric", "arm", "units"]
+  levels = pd.DataFrame(
+    [
+      {
+        "d": d,
+        "context_length": length,
+        "native_levels": "native",
+        "backend": learner,
+        "arm": arm,
+        "metric": metric,
+        "units": 10,
+        "mean": mean + (d == 5) + 0.1 * (length == 365),
+      }
+      for length in (365, 730)
+      for learner in SERIES
+      for arm, means in arms.items()
+      for metric, mean in zip(("kl", "copula_kl"), means, strict=True)
+    ]
+  )
+  pooled = levels.groupby(entry, as_index=False, sort=False)["mean"].mean()
+  tables: dict[str, pd.DataFrame] = {}
+  for end, table in (("", levels), ("_pooled", pooled)):
+    keys = [c for c in table.columns if c not in ("arm", "units", "mean")]
+    chain = table[table["arm"] == "chain"].set_index(keys)["mean"]
+    own = table[table["arm"] != "chain"].set_index(keys)
+    own["mean"] -= chain.reindex(own.index)
+    tables[f"table_s3a{end}"] = table
+    tables[f"table_s3a_constant{end}"] = (
+      own.assign(quantity=own["arm"] + " - chain", se=0.01)
+      .drop(columns="arm")
+      .reset_index()
+    )
+  return tables
+
+
+def _corrected_folders(tmp_path: Path) -> list[Path]:
+  """One committed folder per dimension, as the run on corrected margins has."""
+  return [_write(tmp_path / f"d{d}", _corrected(d)) for d in (3, 5)]
+
+
+def _noz(
+  processes: tuple[str, ...], sizes: list[tuple[int, int]], units: int = 10
+) -> dict[str, pd.DataFrame]:
+  """The table of the chain rule without covariates less the one with them.
+
+  Its pooled rows have "all" in place of the process and of n.
+  """
+  pair = {"backend": TABPFN, "arm": "chain-noz", "versus": "chain", "se": 0.01}
+  rows = [
+    {
+      "dgp": process,
+      "d": d,
+      "n": n,
+      "metric": metric,
+      "units": units,
+      "mean": n / 1000 + d / 100 - less,
+      **pair,
+    }
+    for process in processes
+    for d, n in sizes
+    for metric, less in (("kl", 0.0), ("copula_kl", 0.1))
+  ]
+  pooled = [{**row, "dgp": "all", "n": "all", "mean": 9.0} for row in rows[:4]]
+  return {"chain_noz": pd.DataFrame(rows + pooled)}
+
+
+def _pilot(d: int, versions: Mapping[str, float]) -> dict[str, pd.DataFrame]:
+  """The pilot's table of one dimension: each version less the first chain rule.
+
+  It also holds each one less the constant vine on corrected margins.
+  """
+  vine = "constant-recal-vine-tabpfn"
+  means = {f"{name} - chain": mean for name, mean in versions.items()}
+  means |= {
+    f"{name} - {vine}": mean - versions[vine]
+    for name, mean in versions.items()
+    if name != vine
+  }
+  return {
+    "table": pd.DataFrame(
+      [
+        {
+          "d": d,
+          "context_length": length,
+          "native_levels": "native",
+          "backend": learner,
+          "metric": "kl",
+          "quantity": quantity,
+          "units": 10,
+          "mean": mean,
+          "se": 0.01,
+        }
+        for length in ("730", "pooled")
+        for learner in SERIES
+        for quantity, mean in means.items()
+      ]
+    )
+  }
+
+
+def _stations(arms: Mapping[str, float], drawn: set[str]) -> pd.DataFrame:
+  """The application's table, from one score per arm.
+
+  The arms outside ``drawn`` have a log score only. The first arm is what the
+  others are compared with, over the 28 days of each of the 131 stations.
+  """
+  chain, *others = arms
+  rows = [
+    {"context_length": 730, "score": score, "arm": arm, "units": 131}
+    for score in SCORES
+    for arm in arms
+    if arm in drawn or score == "joint_nll"
+  ]
+  table = pd.DataFrame(rows).assign(note="")
+  table["mean"] = table["arm"].map(dict(arms))
+  gap = (table["mean"] - arms[chain]).where(table["arm"].isin(others))
+  return table.assign(
+    chain_pairs=gap.notna().map({True: 131 * 28, False: None}),
+    diff_chain_mean=gap,
+    diff_chain_low=gap - 0.01,
+    diff_chain_high=gap + 0.01,
+  )
 
 
 def test_every_difference_is_the_estimator_less_the_chain_rule(
@@ -131,14 +313,8 @@ def test_every_difference_is_the_estimator_less_the_chain_rule(
     rf"${value}$ \se{{0.010}}" for value in ("0.100", "0.300", "0.400", "1.000")
   )
   assert text.count(rf"$10$ & $0.200$ & {cells} \\") == len(PROCESSES)
-  commit = subprocess.run(
-    ["git", "-C", str(folder), "log", "-1", "--abbrev=7", "--format=%h"],
-    check=True,
-    capture_output=True,
-    text=True,
-  ).stdout.strip()
+  commit = _commit_of(folder)
   assert text.startswith(f"% Source: npcc summary (commit {commit}).\n")
-  assert "--" not in text
 
 
 def test_a_difference_of_the_wrong_sign_stops_the_script(
@@ -305,11 +481,10 @@ def test_the_forecasting_table_reads_both_directions(
     "recal": 0.8,
   }
   axes = {"d": 3, "context_length": 730, "native_levels": "native"}
-  names = ("timesfm", "tsicl", "timestral")
   levels = pd.DataFrame(
     [
       {**axes, "backend": b, "arm": a, "metric": "kl", "units": 10, "mean": m}
-      for b in names
+      for b in SERIES
       for a, m in arms.items()
     ]
   )
@@ -331,7 +506,7 @@ def test_the_forecasting_table_reads_both_directions(
         "mean": mean,
         "se": 0.01,
       }
-      for b in names
+      for b in SERIES
       for quantity, mean in quantities.items()
     ]
   )
@@ -362,13 +537,6 @@ def test_the_application_gives_intervals_and_dashes(
   main: Main, tmp_path: Path
 ) -> None:
   """A score that is not computed is a dash, and one that is lacking stops."""
-  scores = (
-    "joint_nll",
-    "energy",
-    "variogram_centered",
-    "crps_dew_point_temperature",
-    "crps_water_vapor_mixing_ratio",
-  )
   drawn = ("chain-mixture", "vine-mixture", "constant-vine")
   drawn += ("constant-gaussian", "independence")
   table = pd.DataFrame(
@@ -385,7 +553,7 @@ def test_the_application_gives_intervals_and_dashes(
         "diff_chain_high": 0.2,
         "note": "",
       }
-      for score in scores
+      for score in SCORES
       for arm in (*drawn, "chain", "vine", "recal")
       if arm in drawn or score == "joint_nll"
     ]
@@ -400,4 +568,212 @@ def test_the_application_gives_intervals_and_dashes(
   lacking = table[table["arm"] != "recal"]
   folder = _write(tmp_path / "lacking", {"table_a1a_supplement": lacking})
   with pytest.raises(SystemExit, match=r"no row with .*arm = recal"):
+    _run(main, "application", folder, tmp_path)
+
+
+def test_the_worth_of_the_covariates_is_shown_by_process(
+  main: Main, tmp_path: Path
+) -> None:
+  """The design with constant dependence has one n, and a row once it is given.
+
+  Any other gap is a run that is not finished, and stops the script.
+  """
+  sizes = [(d, n) for d in (5, 10) for n in (500, 1000, 2000)]
+  whole = _write(tmp_path / "whole", _noz(PROCESSES, sizes))
+  text = _run(main, "covariates", whole, tmp_path)
+  values = ["0.550", "1.050", "2.050", "0.450", "0.950", "1.950"]
+  first, second = r"Mixture & $5$", r"Simplified vine & $5$"
+  assert _row(first, values, below=" & ") in text
+  assert _row(second, values, below=" & ") in text
+  assert text.index(first) < text.index(second) < text.index("Non-simplified")
+  assert "9.000" not in text
+  assert "Constant" not in text
+
+  constant = _write(
+    tmp_path / "constant", _noz(("cvine",), [(5, 1000), (10, 1000)])
+  )
+  text = _run(main, "covariates", [whole, constant], tmp_path)
+  assert (
+    r"  Constant dependence & $5$ &  & $1.050$ &  &  & $0.950$ &  \\" in text
+  )
+  assert r"   & $10$ &  & $1.100$ &  &  & $1.000$ &  \\" in text
+
+  half = _write(tmp_path / "half", _noz(("cvine",), [(5, 1000)]))
+  with pytest.raises(SystemExit, match="no row with dgp = cvine, d = 10"):
+    _run(main, "covariates", [whole, half], tmp_path)
+  part = _write(tmp_path / "part", _noz(PROCESSES, sizes[1:]))
+  with pytest.raises(SystemExit, match="no row with .*d = 5, n = 500"):
+    _run(main, "covariates", part, tmp_path)
+  other = _write(tmp_path / "other", _noz(("strange",), sizes))
+  with pytest.raises(SystemExit, match="without a name: {'strange'}"):
+    _run(main, "covariates", [whole, other], tmp_path)
+
+
+def test_the_worth_of_the_covariates_names_the_d_with_fewer_repetitions(
+  main: Main, tmp_path: Path
+) -> None:
+  """At d = 20 there may be five of them, but only if the command says so."""
+  sizes = [(d, n) for d in (5, 20) for n in (500, 1000, 2000)]
+  tables = _noz(PROCESSES, sizes)
+  table = tables["chain_noz"]
+  table["units"] = table["units"].mask(table["d"] == 20, 5)
+  folder = _write(tmp_path, tables)
+  dims = ("-d", "5", "20")
+  with pytest.raises(SystemExit, match="5 repetitions instead of 10 .*d = 20"):
+    _run(main, "covariates", folder, tmp_path, *dims)
+  text = _run(main, "covariates", folder, tmp_path, *dims, "-u", "10", "20=5")
+  assert r"   & $20$ & $0.700$ & $1.200$ & $2.200$ & $0.600$" in text
+
+
+def test_the_corrected_table_compares_every_estimator_with_the_chain_rule(
+  main: Main, tmp_path: Path
+) -> None:
+  """Both divergences are read, over all context lengths unless one is asked.
+
+  The correction is a part of the margins, so independence without it has a
+  row in the joint block only.
+  """
+  folders = _corrected_folders(tmp_path)
+  text = _run(main, "corrected", folders, tmp_path)
+  read = ", ".join(f"summary (commit {_commit_of(f)})" for f in folders)
+  assert text.startswith(f"% Source: npcc {read}.\n")
+  title = "Divergence of the copula at the true PITs"
+  joint, copula = text.split(title)
+  for part, chain, vine, alone in (
+    (joint, ("0.450", "1.450"), "0.030", "0.500"),
+    (copula, ("0.250", "1.250"), "0.010", "0.300"),
+  ):
+    levels = " & ".join(f"${level}$" for level in chain for _ in SERIES)
+    assert rf"  Chain rule & {levels} \\" in part
+    assert _row("RCBicop vine", [vine] * 6) in part
+    assert _row("Independence", [alone] * 6) in part
+  uncorrected = _row("Independence,", ["0.600"] * 6, "uncorrected margins")
+  assert uncorrected in joint
+  assert "uncorrected" not in copula
+  assert "without covariates" not in text
+
+  options = ("-c", "730", "-z", "-d", "3", "-v", "vine-onedir")
+  text = _run(main, "corrected", folders, tmp_path, *options)
+  assert r"  Chain rule & $0.400$ & $0.400$ & $0.400$ \\" in text
+  assert _row("One-direction vine", ["0.070"] * 3) in text
+  assert _row("Chain rule", ["0.050"] * 3, "without covariates") in text
+
+
+def test_an_independence_row_that_hides_another_is_refused(
+  main: Main, tmp_path: Path
+) -> None:
+  """At the true PITs, one row stands for independence with and without it.
+
+  It may do so only as long as the two are equal.
+  """
+  arms = {**CORRECTED, "independence-uncorrected": (1.0, 0.6)}
+  folder = _write(tmp_path, _corrected(3, arms))
+  with pytest.raises(SystemExit, match=r"from 0\.65 to 0\.55 at the true PITs"):
+    _run(main, "corrected", folder, tmp_path, "-d", "3")
+
+
+def test_the_name_of_the_vine_follows_its_label(
+  main: Main, tmp_path: Path
+) -> None:
+  """A vine must not appear under the name of another one.
+
+  The first version's application labels the paper's vine the same whichever
+  it is, and says in a file of its own which one it read.
+  """
+  arms = {**CORRECTED, "vine-averaged": (0.46, 0.22)}
+  folder = _write(tmp_path / "series", _corrected(3, arms))
+  options = ("-d", "3", "-v", "vine-averaged")
+  with pytest.raises(SystemExit):
+    _run(main, "corrected", folder, tmp_path, *options)
+  text = _run(main, "corrected", folder, tmp_path, *options, "-w", "mean vine")
+  assert _row("Mean vine", ["0.060"] * 3) in text
+
+  drawn = {"chain-mixture": 1.0, "vine-mixture": 1.1, "constant-vine": 1.2}
+  drawn |= {"constant-gaussian": 1.3, "independence": 1.4}
+  members = {"chain": 1.1, "vine": 1.2, "recal": 1.3}
+  table = _stations({**drawn, **members}, set(drawn))
+  first = {"table_a1a_supplement": table}
+  folder = _write(tmp_path / "before", first)
+  assert "  One-direction vine & " in _run(
+    main, "application", folder, tmp_path
+  )
+  read = pd.DataFrame([{"table": "table_a1a_supplement", "vine": "orders"}])
+  folder = _write(tmp_path / "since", {**first, "paper_vine": read})
+  assert "  RCBicop vine & " in _run(main, "application", folder, tmp_path)
+
+
+def test_a_version_of_the_pilot_is_a_dash_only_where_it_was_not_run(
+  main: Main, tmp_path: Path
+) -> None:
+  """Its difference also has to agree with the way by the constant vine."""
+  versions = {
+    "constant-recal-vine-tabpfn": -0.1,
+    **{f"pilot-{name}": 0.1 for name in "abc"},
+    **{f"pilot-{name}-stored": 0.05 for name in "de"},
+    **{f"pilot-{name}-tabpfn": -0.2 for name in "de"},
+  }
+  raw = {f"pilot-{name}-tabpfn-raw": -0.3 for name in "de"}
+  three = _write(tmp_path / "3", _pilot(3, versions))
+  five = _write(tmp_path / "5", _pilot(5, versions | raw))
+  with pytest.raises(
+    SystemExit, match="no row with d = 3, .*pilot-d-tabpfn-raw"
+  ):
+    _run(main, "versions", [three, five], tmp_path)
+  gone = ("-x", "d-tabpfn-raw:3", "e-tabpfn-raw:3")
+  text = _run(main, "versions", [three, five], tmp_path, *gone)
+  dashes = " & ".join([r"\textendash{}"] * 3)
+  assert text.count(rf" & {dashes} & $-0.300$ & $-0.300$ & $-0.300$ \\") == 2
+  assert _row("(b) Covariates,", ["0.100"] * 6, "last seven days") in text
+  assert _row("Constant vine", ["-0.100"] * 6) in text
+
+  every = _write(tmp_path / "every", _pilot(3, versions | raw))
+  with pytest.raises(SystemExit, match="holds what --left-out names"):
+    _run(main, "versions", [every, five], tmp_path, *gone)
+
+  tables = _pilot(3, versions | raw)
+  table = tables["table"]
+  own = table["quantity"] == "pilot-a - chain"
+  table["mean"] = table["mean"].mask(own, -table["mean"])
+  wrong = _write(tmp_path / "wrong", tables)
+  with pytest.raises(SystemExit, match=r"by the constant vine 0\.1"):
+    _run(main, "versions", [wrong, five], tmp_path)
+
+
+def test_the_application_on_corrected_margins_shows_members_on_request(
+  main: Main, tmp_path: Path
+) -> None:
+  """They have a log score only, and every arm needs the pairs of the others."""
+  drawn = {"chain": 1.0, "vine-orders": 1.03, "constant-vine": 1.1}
+  drawn |= {"constant-gaussian": 1.2, "independence": 1.3}
+  drawn |= {"independence-uncorrected": 1.4}
+  members = {"chain-first": 1.05, "vine-orders-first": 1.06, "chain-noz": 1.07}
+  table = _stations({**drawn, **members}, set(drawn))
+  folder = _write(tmp_path / "whole", {"table_a1a": table})
+  text = _run(main, "application", folder, tmp_path)
+  for name, mean in (
+    ("RCBicop vine", "0.030"),
+    ("Constant vine", "0.100"),
+    ("Constant Gaussian", "0.200"),
+    ("Independence", "0.300"),
+    ("Independence,", "0.400"),
+  ):
+    assert rf"  {name} & {' & '.join([f'${mean}$'] * 5)} \\" in text
+  assert r"  uncorrected margins & {\scriptsize$[0.390, 0.410]$} & " in text
+  assert "Single" not in text
+  assert "without covariates" not in text
+
+  text = _run(main, "application", folder, tmp_path, "-k")
+  dashes = " & ".join([r"\textendash{}"] * 4)
+  for name, mean in (
+    ("Single order", "0.050"),
+    ("Single structure", "0.060"),
+    ("Chain rule", "0.070"),
+  ):
+    assert rf"  {name} & ${mean}$ & {dashes} \\" in text
+  assert r"  without covariates & {\scriptsize$[0.060, 0.080]$} &  & " in text
+
+  short = table["chain_pairs"].mask(table["arm"] == "independence", 131 * 27)
+  tables = {"table_a1a": table.assign(chain_pairs=short)}
+  folder = _write(tmp_path / "short", tables)
+  with pytest.raises(SystemExit, match="3537 pairs instead of 3668"):
     _run(main, "application", folder, tmp_path)
