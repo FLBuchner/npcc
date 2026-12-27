@@ -1631,6 +1631,12 @@ vine mixture, the constant vine and Gaussian copulas), in the layout of
 scripts/paper/a1_additions/station_nll.py --final $R/a1-final-20261227
 --out <new folder>`, which holds it to `a1_station_recal.csv` and to the
 constant station scores within 1e-12 before writing.
+`a1_added_after_l365_constant_paired.csv` and
+`a1_added_after_l365_logscore_rh_lt100.csv` come from the summary stage
+alone, rerun on the final job's stage from e48397b (#161, job 15441267),
+which adds the constant copulas less the one-direction vine; the other
+tables are unchanged. Experiments recomputed both from the raw log scores,
+which checks their pairs and cases, not the interval function itself.
 
 ## Figure: Kendall's tau against Z (main text)
 

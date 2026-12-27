@@ -54,3 +54,22 @@ $R/a1-final-20261227/collect/log_scores.csv and constant/constant_log_scores.csv
 into $R/a1-station-nll-20261227 (log $R/a1-station-nll-20261227.log). Its checks
 passed: a1_station_recal.csv reproduced within 1.89e-15 and the constant station
 scores' joint_nll within 2.66e-15 (tolerance 1e-12).
+
+Replaced: a1/a1_added_after_l365_constant_paired.csv (md5
+befb9c99a255213f608799771961c014), a1/a1_added_after_l365_logscore_rh_lt100.csv
+(23d29d9df1443e4da4961ed95d628618) and a1/manifest.json
+(079cd9c6be849a1baa8d8eaae0bc99d1), copied byte for byte from
+$R/a1-paired-onedir-20261227/a1, which adds the constant copulas less the
+one-direction vine to both paired tables. Producing source: PR #161, npcc
+e48397bb22c4658681efd0fcc2acb0d97c064151, frozen at $R/a1paired-src-e48397b (its
+293 files match the commit by sha256); venv npcc-prepared-gpu-venv-a763113, CPU.
+Slurm job 15441267 (shared-cpu, cpu264, 00:01:04),
+$R/a1-paired-onedir-20261227/job.sbatch: the A1 summary stage alone,
+npcc-summary a1 --in $R/a1-final-20261227/stage --format csv
+--onedir $R/a1-onedir-8582a78/L730, on the final job's staged inputs read in
+place. Its other 23 tables equal the final job's byte for byte; only these two
+and the manifest differ. check.txt is still the final job's, on its own a1/.
+Experiments recomputed both tables from the raw log scores and matched all 29
+constant-paired rows (log score, own margins) and all 32 rh_lt100 rows within
+1e-16, the new ones included, 2026-12-27; this checks the pairs and the cases,
+not the interval function itself.

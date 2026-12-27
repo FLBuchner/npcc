@@ -1,6 +1,6 @@
 {
   "study": "a1",
-  "written": "2026-12-27T10:48:25+01:00",
+  "written": "2026-12-27T12:12:06+01:00",
   "inputs": [
     {
       "label": "",
@@ -44,6 +44,6 @@
     "table_a1a_rh_lt100",
     "table_a1a_supplement"
   ],
-  "npcc_commit": "5e742cef3b60f0344a689374eb174ff4ca557ebc",
+  "npcc_commit": "e48397bb22c4658681efd0fcc2acb0d97c064151",
   "uncommitted": null
 }
