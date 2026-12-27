@@ -52,6 +52,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
   "CONSTANT_VERSUS",
+  "GAIN_SIZES",
   "INDEPENDENCE",
   "MIN_REPORTED_SHARE",
   "NORMALIZED",
@@ -59,7 +60,6 @@ __all__ = [
   "ORDERS_SUFFIX",
   "PAPER_VINE",
   "PAPER_VINES",
-  "PAPER_VINE_TABLES",
   "REFERENCES",
   "REFIT_SUFFIX",
   "S1_CHAIN_REFERENCE",
@@ -74,6 +74,7 @@ __all__ = [
   "VINE_KINDS",
   "VINE_VERSIONS",
   "against",
+  "averaging_gain",
   "cell_costs",
   "clip_share",
   "constant_table",
@@ -1054,7 +1055,82 @@ def s1_tables(
   out["table_s1_vines"] = vine_versions(
     scores, masses, ("backend", "d", "metric"), paper_vine
   )
+  top = _top(collected.tables.get("scores", pd.DataFrame()))
+  out["table_s4b_s1"] = averaging_gain(
+    _with_vine_kind(top, collected), paper_vine
+  )
   return out
+
+
+#: The mixture sizes of the averaging gain in S1's own cells: S1 stores
+#: five members of each arm.
+GAIN_SIZES: tuple[int, ...] = (1, 2, 3, 4, 5)
+
+
+def averaging_gain(
+  scores: pd.DataFrame, paper_vine: str = PAPER_VINE
+) -> pd.DataFrame:
+  """What averaging the stored members gains, for the chain and the vine.
+
+  Read as Figure S4-b reads its curve: each arm's divergence at mixture
+  size ``k``, the mixture of its first ``k`` stored members in their
+  stored order, on the full test design. The arms are the chain and the
+  paper's vine on the cell's own backend (``vine_kind``, see
+  :func:`_with_vine_kind`): a member of the one-direction vine is its own
+  one-direction density, and a member of the order mixture the mean of
+  its structure's one-direction densities over every order.
+
+  Parameters
+  ----------
+  scores : pandas.DataFrame
+      The cells' scores at every mixture size on the full test design
+      (:func:`_top`), with ``vine_kind``.
+  paper_vine : str, default=PAPER_VINE
+      The paper's vine, one of :data:`PAPER_VINES`.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per DGP, ``d``, ``n``, backend and arm (its label, such as
+      ``vine-folds10-onedir``): ``units``, the replicates; for each metric
+      ``m`` (``kl``, ``copula_kl``) and each ``k`` of :data:`GAIN_SIZES`,
+      ``m_k<k>``, the mean over the replicates; ``m_k1_k5`` and
+      ``m_k1_k5_se``, the mean of ``k = 1`` less ``k = 5`` paired within
+      each replicate and its standard error, over ``m_k1_k5_units``
+      replicates holding both; and ``paper_vine``.
+  """
+  vine = paper_suffix(paper_vine)[1:]
+  entry = ["dgp", "d", "n", "backend", "arm"]
+  first, last = GAIN_SIZES[0], GAIN_SIZES[-1]
+  empty = pd.DataFrame(columns=[*entry, "units", "paper_vine"])
+  if scores.empty:
+    return empty
+  picked = (scores["arm"] == "chain") | (scores["vine_kind"] == vine)
+  rows = scores[picked & scores["k"].isin(GAIN_SIZES)]
+  if rows.empty:
+    return empty
+  levels = describe(rows, (*entry, "k", "metric"))
+  wide = levels.pivot_table(
+    index=entry, columns=["metric", "k"], values="mean", aggfunc="first"
+  )
+  wide.columns = [f"{metric}_k{k}" for metric, k in wide.columns]
+  units = rows.groupby(entry)["rep"].nunique().rename("units")
+  table = pd.concat([units, wide], axis=1)
+  unit = [*entry, *_present(rows, ("setting", "rep", "n_test")), "metric"]
+  per_k = rows.pivot_table(
+    index=unit, columns="k", values="value", aggfunc="first"
+  )
+  if {first, last} <= set(per_k.columns):
+    diff = (per_k[first] - per_k[last]).dropna().rename("diff").reset_index()
+    gain = describe(diff, (*entry, "metric"), "diff")
+    for metric, part in gain.groupby("metric"):
+      name = f"{metric}_k{first}_k{last}"
+      named = part.set_index(entry)[["mean", "se", "units"]].rename(
+        columns={"mean": name, "se": f"{name}_se", "units": f"{name}_units"}
+      )
+      table = table.join(named)
+  table = table.reset_index().assign(paper_vine=vine)
+  return cast("pd.DataFrame", table.sort_values(entry).reset_index(drop=True))
 
 
 def _s1_comparisons(
