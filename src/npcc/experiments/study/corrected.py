@@ -108,6 +108,7 @@ from npcc.experiments.corrected import (
   CorrectedFit,
   CorrectedSettings,
   fit_corrected,
+  spread_summary,
   tabular_controls,
   vine_label,
 )
@@ -1642,6 +1643,10 @@ def truth_covariates(args: argparse.Namespace) -> int:
 def table(args: argparse.Namespace) -> int:
   """Write :func:`tables` at ``--out`` from its finished cells.
 
+  Beside them, ``pit_spread.csv`` gives the SD of the PITs before and after
+  the correction over the series, by ``d``, learner and ``L``
+  (:func:`~npcc.experiments.corrected.spread_summary`).
+
   Parameters
   ----------
   args : argparse.Namespace
@@ -1670,6 +1675,14 @@ def table(args: argparse.Namespace) -> int:
     scores, args.paper_vine, truth=truth, times=times
   ).items():
     frame.to_csv(out / f"{name}.csv", index=False)
+  spread = [p / "corrected_pits" for p in done]
+  if all(p.with_suffix(f".{args.format}").exists() for p in spread):
+    rows = pd.concat(
+      [read_table(p, args.format) for p in spread], ignore_index=True
+    )
+    spread_summary(rows, ["d", "backend", "context_length"], "series").to_csv(
+      out / "pit_spread.csv", index=False
+    )
   logger.info("%d cells tabulated under %s", len(done), out)
   return 0
 

@@ -113,6 +113,7 @@ from npcc.experiments.corrected import (
   CorrectedFit,
   CorrectedSettings,
   fit_corrected,
+  spread_summary,
   tabular_controls,
   vine_label,
 )
@@ -524,6 +525,8 @@ _VINES = ("vine-onedir", "vine-orders")
 
 #: The correction's worth: corrected independence less uncorrected.
 CORRECTION_PAIR = (INDEPENDENCE, UNCORRECTED)
+#: The chain without ``Z`` against each constant copula, on the log score.
+NOZ_PAIRS = ((NOZ_CHAIN, CONSTANT_VINE), (NOZ_CHAIN, CONSTANT_GAUSSIAN))
 #: The scores of the same-margins table, read off ``margins = "independence"``.
 SAME_MARGIN_SCORES = (
   "energy",
@@ -555,14 +558,15 @@ def _paired_rows(
   """Each pair's difference within a case, on one score and ``L``.
 
   ``pairs`` defaults to every arm less the chain and less each vine
-  output, and the correction's pair.
+  output, the correction's pair, and the chain without ``Z`` less each
+  constant copula.
   """
   wide = group.pivot_table(
     index=["station", "issue"], columns="arm", values="value"
   )
   arms = list(wide.columns)
   if pairs is None:
-    pairs = _pairs(arms, (REFERENCE, *_VINES), (CORRECTION_PAIR,))
+    pairs = _pairs(arms, (REFERENCE, *_VINES), (CORRECTION_PAIR, *NOZ_PAIRS))
   rows: list[dict[str, object]] = []
   for arm, reference in pairs:
     if arm not in wide.columns or reference not in wide.columns:
@@ -613,7 +617,14 @@ def _diagnostics(draw_scores: pd.DataFrame) -> dict[str, pd.DataFrame]:
           _pairs(
             arms,
             (INDEPENDENCE,),
-            tuple((vine, REFERENCE) for vine in _VINES),
+            (
+              *((vine, REFERENCE) for vine in _VINES),
+              *(
+                (arm, constant)
+                for arm in (REFERENCE, "vine-orders")
+                for constant in (CONSTANT_VINE, CONSTANT_GAUSSIAN)
+              ),
+            ),
           )
           if pairs == "same"
           else _pairs(arms, (REFERENCE, INDEPENDENCE))
@@ -686,6 +697,8 @@ def summarize(
   checks: pd.DataFrame,
   k: int,
   humidity: pd.DataFrame | None = None,
+  members: pd.DataFrame | None = None,
+  spread: pd.DataFrame | None = None,
 ) -> dict[str, pd.DataFrame]:
   """The thin tables: levels, differences from the chain, and counts.
 
@@ -700,6 +713,10 @@ def summarize(
   humidity : pandas.DataFrame, optional
       One row per station, ``L`` and test day, with ``saturated``
       (:func:`~npcc.experiments.application.runner.humidity_on_test_days`).
+  members : pandas.DataFrame, optional
+      The cells' ``members`` rows, for ``a1_members``.
+  spread : pandas.DataFrame, optional
+      The cells' ``corrected_pits`` rows, for ``pit_spread``.
 
   Returns
   -------
@@ -714,7 +731,12 @@ def summarize(
       can hold on the three variables), ``a1_paired_first`` (each
       mixture's log score less its first member's, in ``a1_paired``'s
       columns), ``a1_same_margins`` (on the margins of corrected
-      independence, every arm less it and each vine output less the chain),
+      independence, every arm less it, each vine output less the chain, and
+      the chain and ``vine-orders`` less each constant copula), given
+      ``members``, ``a1_members`` (:func:`members_table`), given ``spread``,
+      ``pit_spread`` (the SD of the PITs before and after the correction
+      over the stations,
+      :func:`~npcc.experiments.corrected.spread_summary`),
       ``a1_crps_margins`` (the CRPS of T, RH and p from the draws, every arm
       less the chain and less corrected independence) and, given
       ``humidity``, ``a1_paired_rh_lt100``: the log
@@ -776,11 +798,88 @@ def summarize(
     "a1_structures": cast("pd.DataFrame", short),
   }
   out["a1_paired_first"] = _first_rows(frame)
+  if members is not None:
+    out["a1_members"] = members_table(log_scores, members)
+  if spread is not None:
+    out["pit_spread"] = spread_summary(spread, ["context_length"], "station")
   out.update(_diagnostics(draw_scores))
   out["a1_station_scores"] = station_scores(log_scores, draw_scores)
   if humidity is not None:
     out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired)
   return out
+
+
+#: The mixtures whose members :func:`members_table` reads.
+MEMBER_ARMS = (REFERENCE, NOZ_CHAIN, "vine-orders", "vine-onedir")
+
+
+def members_table(
+  log_scores: pd.DataFrame, members: pd.DataFrame
+) -> pd.DataFrame:
+  """Each member's log score, and the mixture's less it, per ``L``.
+
+  A member's log score is that of the corrected independence copula (the
+  margins and the correction) less the member's copula log density.
+
+  Parameters
+  ----------
+  log_scores, members : pandas.DataFrame
+      The collected cells' rows.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per ``L``, mixture of :data:`MEMBER_ARMS` and member, the
+      chain's by its order (``member`` is its ``described`` order) and a
+      vine's by its index: ``stations``, ``mean`` (the equal-station mean
+      of the member's log score), and ``mixture_minus_member`` with its
+      date-block interval (``low``, ``high``) and ``n_cases``.
+  """
+  keys = ["station", "context_length", "issue"]
+
+  def indexed(rows: pd.DataFrame, column: str) -> pd.Series:
+    rows = rows.assign(
+      issue=pd.to_datetime(rows["issue"]).astype("datetime64[ns]")
+    )
+    return rows.set_index(keys)[column]
+
+  base = indexed(log_scores[log_scores["arm"] == INDEPENDENCE], "joint_nll")
+  out: list[dict[str, object]] = []
+  for arm in MEMBER_ARMS:
+    mixture = indexed(log_scores[log_scores["arm"] == arm], "joint_nll")
+    own = members[members["arm"] == arm]
+    label = "described" if arm in (REFERENCE, NOZ_CHAIN) else "member"
+    names = own[label].astype(str)
+    for (length, name), rows in own.groupby(
+      [own["context_length"], names], sort=False
+    ):
+      member = (base - indexed(rows, "copula_logpdf")).dropna()
+      wide = pd.DataFrame(
+        {"mixture": mixture.reindex(member.index), "member": member}
+      ).dropna()
+      wide.index = wide.index.droplevel("context_length")
+      row = paired_difference(
+        wide,
+        "mixture",
+        "member",
+        context_length=int(cast("int", length)),
+        score="joint_nll",
+        margins="own",
+      )
+      out.append(
+        {
+          "context_length": int(cast("int", length)),
+          "decomposition": arm,
+          "member": name,
+          "stations": int(rows["station"].nunique()),
+          "mean": float(member.groupby(level="station").mean().mean()),
+          "mixture_minus_member": row["mean"],
+          "low": row["low"],
+          "high": row["high"],
+          "n_cases": row["n_cases"],
+        }
+      )
+  return pd.DataFrame(out)
 
 
 def _first_rows(frame: pd.DataFrame) -> pd.DataFrame:
@@ -1029,7 +1128,13 @@ def collect(args: argparse.Namespace) -> int:
   )
   humidity = humidity_on_test_days(cfg, [Cell(*c) for c in cells])
   tables = summarize(
-    frames["log_scores"], frames["draw_scores"], checks, cfg.k, humidity
+    frames["log_scores"],
+    frames["draw_scores"],
+    checks,
+    cfg.k,
+    humidity,
+    members=frames["members"],
+    spread=frames["corrected_pits"],
   )
   for name, frame in tables.items():
     frame.to_csv(out / f"{name}.csv", index=False)

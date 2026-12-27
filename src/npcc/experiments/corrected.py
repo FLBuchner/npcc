@@ -57,12 +57,13 @@ from __future__ import annotations
 import json
 import math
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
+import pandas as pd
 import torch
 from pyvinecopulib.core.extend import to_numpy
 
@@ -117,6 +118,7 @@ __all__ = [
   "fold_nesting",
   "open_unit",
   "pit_spread",
+  "spread_summary",
   "tabular_controls",
   "vine_label",
 ]
@@ -685,6 +687,42 @@ def pit_spread(v: np.ndarray) -> list[dict[str, float]]:
     }
     for j in range(v.shape[1])
   ]
+
+
+def spread_summary(
+  spread: pd.DataFrame, by: Sequence[str], unit: str
+) -> pd.DataFrame:
+  """The PITs' SD before and after the correction, over the units.
+
+  Parameters
+  ----------
+  spread : pandas.DataFrame
+      The cells' ``corrected_pits`` rows: ``source`` (``corrected`` or the
+      margins' own), ``split``, ``variable`` and ``sd``, beside ``by``.
+  by : sequence of str
+      The entries besides ``source``, ``split`` and ``variable``.
+  unit : str
+      What a row of ``spread`` belongs to (``station`` or ``series``), the
+      name of the count column.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per entry of ``by``, ``split``, ``variable`` and ``source``:
+      the units counted (``<unit>s``) and the mean, least and largest SD
+      over them (``sd_mean``, ``sd_min``, ``sd_max``). A uniform's SD is
+      ``1 / sqrt(12)``, about 0.289.
+  """
+  keys = [*by, "split", "variable", "source"]
+  return cast(
+    "pd.DataFrame",
+    spread.groupby(keys, as_index=False, sort=True).agg(
+      **{f"{unit}s": ("sd", "size")},
+      sd_mean=("sd", "mean"),
+      sd_min=("sd", "min"),
+      sd_max=("sd", "max"),
+    ),
+  )
 
 
 @contextmanager

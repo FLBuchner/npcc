@@ -683,6 +683,10 @@ def test_the_s3_command_writes_cells_the_summary_reads(
     "a1_backend_orders",
   ):
     assert (out / f"{name}.csv").exists()
+  spread = pd.read_csv(out / "pit_spread.csv")
+  assert {"d", "backend", "context_length", "series", "sd_mean"} <= set(
+    spread.columns
+  )
 
 
 #: The arms of the S3 tables on corrected PITs.
