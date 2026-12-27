@@ -973,6 +973,10 @@ copula estimator on the same corrected margins.
     independence`).
   - `collect` writes `a1_paired.csv` and `table_a1a.csv` in today's
     columns, every arm less `chain` and less each vine output.
+  - `collect --n-boot`, `--seed` and `--block` set the bootstrap of every
+    interval; by default 10,000 replicates, seed 2026 and blocks of
+    `round(n_dates ** (1 / 3))` dates. `--extra-block 28` also writes
+    `a1_paired_blocks28.csv`.
   - `a1_structures.csv` counts, per L, the stations whose vine mixture
     holds fewer structures than `possible`, which is `min(K, 3)`: three
     variables admit only three regular vines.
@@ -1775,7 +1779,7 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   application table whose name the summary's own takes comes through with
   `_application` appended.
 - **Paired intervals**: `a1_paired.csv`, per L and score, `primary` less
-  `reference` with its date-block interval (500 replicates, seed 2026).
+  `reference` with its date-block interval (10,000 replicates, seed 2026).
   The vine mixture less every other arm comes first, with
   `added_after_l365` false, except its `joint_nll` rows read through the
   one-direction pass (L = 730 in the final job), which are true, as in

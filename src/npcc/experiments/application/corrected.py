@@ -97,7 +97,9 @@ from npcc.experiments.application.runner import (
 from npcc.experiments.application.scores import (
   CENTERED,
   DRAW_PAIRED,
+  Bootstrap,
   crps_column,
+  date_block_summary,
   paired_difference,
   score_draws,
 )
@@ -554,6 +556,7 @@ def _paired_rows(
   score: str,
   pairs: Sequence[tuple[str, str]] | None = None,
   margins: str = "own",
+  boot: Bootstrap | None = None,
 ) -> list[dict[str, object]]:
   """Each pair's difference within a case, on one score and ``L``.
 
@@ -581,6 +584,7 @@ def _paired_rows(
       context_length=length,
       score=score,
       margins=margins,
+      boot=boot,
     )
     rows.append(
       {
@@ -599,7 +603,9 @@ def _paired_rows(
   return rows
 
 
-def _diagnostics(draw_scores: pd.DataFrame) -> dict[str, pd.DataFrame]:
+def _diagnostics(
+  draw_scores: pd.DataFrame, boot: Bootstrap | None = None
+) -> dict[str, pd.DataFrame]:
   """The same-margins table and the modeled variables' CRPS from draws."""
   out: dict[str, pd.DataFrame] = {}
   for name, margins, scores, pairs in (
@@ -629,7 +635,7 @@ def _diagnostics(draw_scores: pd.DataFrame) -> dict[str, pd.DataFrame]:
           if pairs == "same"
           else _pairs(arms, (REFERENCE, INDEPENDENCE))
         )
-        found = _paired_rows(group, int(length), score, wanted, margins)
+        found = _paired_rows(group, int(length), score, wanted, margins, boot)
         rows.extend({**r, "margins": margins} for r in found)
     out[name] = pd.DataFrame(rows)
   return out
@@ -699,6 +705,7 @@ def summarize(
   humidity: pd.DataFrame | None = None,
   members: pd.DataFrame | None = None,
   spread: pd.DataFrame | None = None,
+  boot: Bootstrap | None = None,
 ) -> dict[str, pd.DataFrame]:
   """The thin tables: levels, differences from the chain, and counts.
 
@@ -717,6 +724,8 @@ def summarize(
       The cells' ``members`` rows, for ``a1_members``.
   spread : pandas.DataFrame, optional
       The cells' ``corrected_pits`` rows, for ``pit_spread``.
+  boot : Bootstrap, optional
+      Every interval's replicates, seed and block.
 
   Returns
   -------
@@ -757,7 +766,7 @@ def summarize(
   paired: list[dict[str, object]] = []
   levels: list[dict[str, object]] = []
   for (length, score), group in frame.groupby(["context_length", "score"]):
-    rows = _paired_rows(group, int(length), str(score))
+    rows = _paired_rows(group, int(length), str(score), boot=boot)
     paired.extend(rows)
     chains = {r["primary"]: r for r in rows if r["reference"] == REFERENCE}
     station = group.groupby(["station", "arm"])["value"].mean().unstack("arm")
@@ -797,16 +806,89 @@ def summarize(
     "table_a1a": pd.DataFrame(levels),
     "a1_structures": cast("pd.DataFrame", short),
   }
-  out["a1_paired_first"] = _first_rows(frame)
+  out["a1_paired_first"] = _first_rows(frame, boot)
   if members is not None:
-    out["a1_members"] = members_table(log_scores, members)
+    out["a1_members"] = members_table(log_scores, members, boot)
   if spread is not None:
     out["pit_spread"] = spread_summary(spread, ["context_length"], "stations")
-  out.update(_diagnostics(draw_scores))
+  out.update(_diagnostics(draw_scores, boot))
   out["a1_station_scores"] = station_scores(log_scores, draw_scores)
   if humidity is not None:
-    out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired)
+    out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired, boot)
   return out
+
+
+def blocks_table(
+  log_scores: pd.DataFrame, block: int, boot: Bootstrap | None = None
+) -> pd.DataFrame:
+  """``a1_paired``'s log-score pairs with a second block length beside.
+
+  The estimates, pairs, seed and replicates are ``a1_paired``'s; the
+  intervals and standard errors are given with the blocks of ``boot`` (the
+  rule, ``_rule``) and with blocks of ``block`` days. The second set does
+  not decide.
+
+  Parameters
+  ----------
+  log_scores : pandas.DataFrame
+      The collected cells' rows.
+  block : int
+      The second block length, in days.
+  boot : Bootstrap, optional
+      The replicates, seed and first block length.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per ``L`` and pair: ``primary_minus_reference``, ``n_cases``,
+      ``rule_block`` (the first block length), ``low_rule``,
+      ``high_rule``, ``se_rule``, ``low_<block>``, ``high_<block>``,
+      ``se_<block>`` and ``note``.
+  """
+  boot = boot or Bootstrap()
+  logs = log_scores.assign(
+    issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]"),
+    value=log_scores["joint_nll"],
+  )
+  rows: list[dict[str, object]] = []
+  for length, group in logs.groupby("context_length"):
+    wide = group.pivot_table(
+      index=["station", "issue"], columns="arm", values="value"
+    )
+    arms = list(wide.columns)
+    pairs = _pairs(arms, (REFERENCE, *_VINES), (CORRECTION_PAIR, *NOZ_PAIRS))
+    for arm, reference in pairs:
+      both = wide[[arm, reference]].dropna()
+      if both.empty:
+        continue
+      stations = both.index.get_level_values("station").to_numpy()
+      issues = both.index.get_level_values("issue").to_numpy()
+      diff = (both[arm] - both[reference]).to_numpy(dtype=np.float64)
+      n_dates = len(np.unique(issues))
+      rule = boot.block or max(1, round(n_dates ** (1.0 / 3.0)))
+      row: dict[str, object] = {
+        "context_length": int(cast("int", length)),
+        "score": "joint_nll",
+        "primary": arm,
+        "reference": reference,
+        "n_cases": len(diff),
+        "rule_block": rule,
+      }
+      for label, size in (("rule", boot.block), (str(block), block)):
+        mean, low, high, se = date_block_summary(
+          stations,
+          issues,
+          diff,
+          seed=boot.seed,
+          n_boot=boot.n_boot,
+          block=size,
+        )
+        row["primary_minus_reference"] = mean
+        row.update({f"low_{label}": low, f"high_{label}": high})
+        row[f"se_{label}"] = se
+      row["note"] = f"blocks of {block} days do not decide"
+      rows.append(row)
+  return pd.DataFrame(rows)
 
 
 #: The mixtures whose members :func:`members_table` reads.
@@ -814,7 +896,9 @@ MEMBER_ARMS = (REFERENCE, NOZ_CHAIN, "vine-orders", "vine-onedir")
 
 
 def members_table(
-  log_scores: pd.DataFrame, members: pd.DataFrame
+  log_scores: pd.DataFrame,
+  members: pd.DataFrame,
+  boot: Bootstrap | None = None,
 ) -> pd.DataFrame:
   """Each member's log score, and the mixture's less it, per ``L``.
 
@@ -825,6 +909,8 @@ def members_table(
   ----------
   log_scores, members : pandas.DataFrame
       The collected cells' rows.
+  boot : Bootstrap, optional
+      The intervals' replicates, seed and block.
 
   Returns
   -------
@@ -865,6 +951,7 @@ def members_table(
         context_length=int(cast("int", length)),
         score="joint_nll",
         margins="own",
+        boot=boot,
       )
       out.append(
         {
@@ -882,7 +969,9 @@ def members_table(
   return pd.DataFrame(out)
 
 
-def _first_rows(frame: pd.DataFrame) -> pd.DataFrame:
+def _first_rows(
+  frame: pd.DataFrame, boot: Bootstrap | None = None
+) -> pd.DataFrame:
   """Each mixture's log score less its first member's, per ``L``."""
   logs = frame[frame["score"] == "joint_nll"]
   rows: list[dict[str, object]] = []
@@ -893,7 +982,7 @@ def _first_rows(frame: pd.DataFrame) -> pd.DataFrame:
       for arm in sorted(arms)
       if arm.endswith(FIRST) and arm.removesuffix(FIRST) in arms
     ]
-    rows.extend(_paired_rows(group, int(length), "joint_nll", pairs))
+    rows.extend(_paired_rows(group, int(length), "joint_nll", pairs, boot=boot))
   return pd.DataFrame(rows)
 
 
@@ -901,6 +990,7 @@ def _unsaturated(
   frame: pd.DataFrame,
   humidity: pd.DataFrame,
   paired: list[dict[str, object]],
+  boot: Bootstrap | None = None,
 ) -> pd.DataFrame:
   """The log score's pairs without the days of 100 % published humidity."""
   keys = ["station", "context_length", "issue"]
@@ -916,7 +1006,7 @@ def _unsaturated(
   }
   rows = []
   for length, group in dry.groupby("context_length"):
-    for row in _paired_rows(group, int(length), "joint_nll"):
+    for row in _paired_rows(group, int(length), "joint_nll", boot=boot):
       key = (row["context_length"], row["primary"], row["reference"])
       rows.append({**row, "n_cases_all": all_cases.get(key)})
   return pd.DataFrame(rows)
@@ -1135,7 +1225,14 @@ def collect(args: argparse.Namespace) -> int:
     humidity,
     members=frames["members"],
     spread=frames["corrected_pits"],
+    boot=Bootstrap(n_boot=args.n_boot, seed=args.seed, block=args.block),
   )
+  if args.extra_block is not None:
+    tables[f"a1_paired_blocks{args.extra_block}"] = blocks_table(
+      frames["log_scores"],
+      args.extra_block,
+      Bootstrap(n_boot=args.n_boot, seed=args.seed, block=args.block),
+    )
   for name, frame in tables.items():
     frame.to_csv(out / f"{name}.csv", index=False)
   logger.info("%d cells collected under %s", len(done), out)
@@ -1183,6 +1280,17 @@ def main(argv: Sequence[str] | None = None) -> int:
   c = sub.add_parser("collect", help="stack the cells and write the tables")
   c.add_argument("--config", type=Path, required=True)
   c.add_argument("--backend")
+  c.add_argument("--n-boot", type=int, default=10_000)
+  c.add_argument("--seed", type=int, default=2026)
+  c.add_argument(
+    "--block", type=int, help="block length; n_dates ** (1 / 3) by default"
+  )
+  c.add_argument(
+    "--extra-block",
+    type=int,
+    help="also the log-score pairs with blocks of this many days (not "
+    "deciding)",
+  )
   c.add_argument("--format", default="csv", choices=["csv", "parquet"])
   c.add_argument("--out", type=Path, required=True)
   args = parser.parse_args(argv)
