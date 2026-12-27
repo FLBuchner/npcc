@@ -898,6 +898,37 @@ npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   (`s4d_vm2.sh`, above); their rows enter the comparisons as arms of their
   own, by label, once they are in the cells' scores.
 
+**The constant copulas against the true vine.** `summaries/s4d_constant/`
+sets them beside the chain and beside S4-d's truth, a simplified vine that
+does not move with the covariates. `scripts/paper/s4d_constant.py` writes
+it from the stored cells, without a fit; the truth is drawn again from the
+config and must give the copula log densities the cells stored:
+
+```bash
+python scripts/paper/s4d_constant.py --constant $R/constant-s4d-<date> \
+  --noz $R/chain-noz-s4d-<date>/s4d --config configs/study_s4d.toml \
+  --base-seed 317 --out summaries/s4d_constant
+```
+
+- `levels.csv`: every arm's divergence by d and metric, mean and SE.
+  `constant-vine` is the equal-weight mixture of five vines on the vine
+  arm's structures, Dissmann's first and four weighted random ones, and
+  `constant-vine-member-<j>` each of them alone, `0` on Dissmann's.
+  `reference-true-copula` is no estimator: the true copula at the fitted
+  transforms, with the constant vine's clamp (`kl` alone).
+- `paired.csv`: each constant copula, and Dissmann's member alone, less
+  the chain, paired within a replicate (a positive value says the chain is
+  the closer to the truth); `units.csv` holds each cell's values.
+- `structure.csv`, by replicate: the pairs Dissmann's member shares with
+  the true vine, in the first tree and in all, with the families,
+  rotations and first-tree Kendall's taus on them; the true first tree's
+  sum of absolute Kendall's taus against the largest any spanning tree
+  has; and how many of the five members are on the true structure.
+  `members.csv` gives the same by member, `edges.csv` by shared pair.
+- `checks.csv`: the stored fits rebuilt from their pair copulas against
+  the stored densities, the true vine through the same recursion, and the
+  test points the clamp moves.
+
 ## The chain without covariates (S1, S4-d)
 
 `chain-noz` is the cell's chain with the covariates left out of its
