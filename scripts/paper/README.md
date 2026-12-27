@@ -1585,7 +1585,7 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   application table whose name the summary's own takes comes through with
   `_application` appended.
 - **Paired intervals**: `a1_paired.csv`, per L and score, `primary` less
-  `reference` with its date-block interval (500 replicates, seed 2026).
+  `reference` with its date-block interval (10,000 replicates, seed 2026).
   The vine mixture less every other arm comes first, with
   `added_after_l365` false, except its `joint_nll` rows read through the
   one-direction pass (L = 730 in the final job), which are true, as in
