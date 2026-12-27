@@ -12,6 +12,8 @@ the paper's text width, so that the fonts keep their size there::
       --out reliability.pdf
     python scripts/paper/figures.py months --table A1/tau/L730/panel_c.csv \
       --out months.pdf
+    python scripts/paper/figures.py dependence --table S3/tau/panel_a.csv \
+      --out dependence.pdf
 
 ``kl`` is the divergence against ``n`` for one learner, one panel per process
 and dimension; ``members`` the divergence against the number of orders or
@@ -23,6 +25,10 @@ independence, which is the same without the change of the margins.
 ``reliability`` is the observed Kendall's tau of temperature and humidity
 against the predicted one, by fifths of the days of a station, from the tables
 of ``tau_reliability.py``, and ``months`` the monthly means of both.
+``dependence`` is Kendall's tau of one pair of variables against the
+covariates in the simulations, where the truth is known: along a path of
+covariate values in an i.i.d. sample (``panel_a.csv``), and over the test year
+of a series (``panel_b.csv``, read from the same folder).
 
 An estimator has one color, line and marker in every figure, those of the
 figure of Kendall's tau (``tau_figure/plot.py``), so that a panel without one
@@ -97,6 +103,15 @@ STYLE: dict[str, dict[str, object]] = {
   },
 }
 
+
+#: The truth in the figure of Kendall's tau in the simulations.
+TRUTHS: dict[str, dict[str, object]] = {
+  "truth": {"linestyle": "-", "label": "truth"},
+  "truth-covariates": {
+    "linestyle": (0, (3, 1.5)),
+    "label": "truth given the covariates",
+  },
+}
 
 #: The application's pair with the strongest dependence, as its tables name it.
 TEMPERATURE_HUMIDITY = "obs:air_temperature-obs:relative_humidity"
@@ -517,6 +532,89 @@ def draw_months(table: pd.DataFrame, *, vine: str = "orders") -> Figure:
   return fig
 
 
+def draw_dependence(
+  sample: pd.DataFrame, series: pd.DataFrame, *, vine: str = "orders"
+) -> Figure:
+  """Kendall's tau of one pair against the covariates, truth and estimators.
+
+  On the left an i.i.d. sample, along a path of covariate values; on the right
+  the test year of a series, whose truth given the past also moves with the
+  hidden regime. A constant copula has one tau, drawn as a line across.
+  """
+  fig, axes = plt.subplots(1, 2, figsize=(WIDTH, 2.75))
+  names = {"chain": "chain", f"vine-{vine}": vine}
+  constant = ("constant-vine", "constant-gaussian")
+  panels = (
+    (sample, "z", r"covariate index $s$", "(a) i.i.d. sample"),
+    (series, "day", "day of the test year", "(b) series"),
+  )
+  for ax, (table, x, label, title) in zip(axes, panels, strict=True):
+    for arm in (*constant, *names):
+      rows = table[table["estimator"] == arm].sort_values(x)
+      if rows.empty:
+        raise SystemExit(f"no {arm} in the table of panel {title}")
+      style = STYLE[names.get(arm, arm)]
+      if arm in constant:
+        ax.axhline(
+          float(rows["tau"].iloc[0]),
+          color=str(style["color"]),
+          linestyle=str(style["linestyle"]),
+          linewidth=1.2,
+          label=str(style["label"]),
+          zorder=2,
+        )
+      else:
+        ax.plot(
+          rows[x],
+          rows["tau"],
+          linewidth=1.4,
+          markersize=3.2,
+          markeredgecolor="white",
+          markeredgewidth=0.4,
+          zorder=4,
+          **style,
+        )
+    for arm, style in TRUTHS.items():
+      rows = table[table["estimator"] == arm].sort_values(x)
+      if rows.empty and arm == "truth":
+        raise SystemExit(f"no truth in the table of panel {title}")
+      if not rows.empty:
+        ax.plot(
+          rows[x],
+          rows["tau"],
+          color="#191919",
+          linewidth=1.0,
+          zorder=3,
+          **style,
+        )
+    ax.set_xlabel(label, fontsize=8)
+    ax.set_title(title, fontsize=9)
+    tidy(ax)
+  axes[0].set_ylabel("Kendall's tau", fontsize=8)
+  found = {}
+  for ax in axes:
+    for handle, text in zip(*ax.get_legend_handles_labels(), strict=True):
+      found.setdefault(text, handle)
+  order = [
+    str(s["label"])
+    for s in (*TRUTHS.values(), *STYLE.values())
+    if s["label"] in found
+  ]
+  fig.legend(
+    [found[text] for text in order],
+    order,
+    loc="lower center",
+    ncol=3,
+    fontsize=7.5,
+    frameon=False,
+    handlelength=2.4,
+    columnspacing=1.6,
+    handletextpad=0.5,
+  )
+  fig.tight_layout(rect=(0, 0.13, 1, 1), w_pad=1.5)
+  return fig
+
+
 def main(argv: list[str] | None = None) -> int:
   """Read one table and write one figure."""
   parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -553,8 +651,12 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--context-length", type=int, default=730)
     command.add_argument("--vine", choices=list(VINES), default="orders")
   months = commands.add_parser("months", help="tau by month")
-  months.add_argument("--vine", choices=list(VINES), default="orders")
-  for command in (kl, members, stations, reliability, months):
+  dependence = commands.add_parser(
+    "dependence", help="tau against the covariates, simulations"
+  )
+  for command in (months, dependence):
+    command.add_argument("--vine", choices=list(VINES), default="orders")
+  for command in (kl, members, stations, reliability, months, dependence):
     command.add_argument("--table", type=Path, required=True)
     command.add_argument("--out", type=Path, required=True)
   args = parser.parse_args(argv)
@@ -576,6 +678,9 @@ def main(argv: list[str] | None = None) -> int:
     )
   elif args.command == "months":
     fig = draw_months(table, vine=args.vine)
+  elif args.command == "dependence":
+    series = pd.read_csv(args.table.with_name("panel_b.csv"))
+    fig = draw_dependence(table, series, vine=args.vine)
   else:
     fig = draw_reliability(
       table,

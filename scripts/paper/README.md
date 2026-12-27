@@ -1580,6 +1580,15 @@ tau below. It reads a table and fits nothing.
   monthly means of the predicted tau, both constant copulas' and the observed
   one.
 
+- **Kendall's tau against the covariates in the simulations** (main text):
+  `figures.py dependence --table <S3TAU>/panel_a.csv --out <pdf>`, which also
+  reads `panel_b.csv` from the same folder: one pair of variables, on the left
+  along a path of covariate values in an i.i.d. sample, on the right over the
+  test year of a series, with the truth, the truth given the covariates, the
+  chain rule, the vine and both constant copulas. `<S3TAU>` is
+  `summaries/s3_corrected_2026-12-27/tau`, written by
+  `scripts/paper/tau_figure/`.
+
 The vine is the one averaged over its orders (`orders`) or the one-direction
 vine (`onedir`), whichever the table has; `--vine` picks one from a table with
 both, and `stations` and `reliability` take `orders` unless told otherwise.
