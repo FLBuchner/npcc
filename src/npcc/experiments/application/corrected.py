@@ -50,7 +50,8 @@ same-margins diagnostic, ``margins = "independence"``).
 ``draw_scores``, ``members`` (each member's copula log density per test
 day), ``corrected_pits`` (the corrected and uncorrected PITs' SD per
 variable on the training and test days), ``timing``, ``check.json``,
-``draws.npz`` and ``DONE`` last. ``collect`` stacks them at the root and
+``draws.npz`` (each sampled arm's draws, and the copula's PITs of the
+observations, :func:`write_cell`) and ``DONE`` last. ``collect`` stacks them at the root and
 writes the thin tables of :func:`summarize`.
 """
 
@@ -130,6 +131,7 @@ __all__ = [
   "a1_cell",
   "main",
   "summarize",
+  "write_cell",
 ]
 
 logger = logging.getLogger(__name__)
@@ -191,6 +193,8 @@ class A1Cell:
       The same on the variables' scales, ``(n, m, 3)``.
   fit : CorrectedFit
       The fit.
+  issue : numpy.ndarray
+      Every row's issue time, ``(T,)``.
   """
 
   log_scores: pd.DataFrame
@@ -203,6 +207,7 @@ class A1Cell:
   pit_draws: dict[str, np.ndarray]
   draws: dict[str, np.ndarray]
   fit: CorrectedFit
+  issue: np.ndarray
 
 
 def learner_controls(
@@ -456,6 +461,7 @@ def a1_cell(
     pit_draws=pit_draws,
     draws=draws,
     fit=fit,
+    issue=series.issue,
   )
 
 
@@ -813,29 +819,7 @@ def run(args: argparse.Namespace) -> int:
       device=device,
       knots=knot_levels(cfg, cell.context_length),
     )
-    dest.mkdir(parents=True, exist_ok=True)
-    for name, frame in zip(
-      TABLES,
-      (
-        result.log_scores,
-        result.draw_scores,
-        result.members,
-        result.spread,
-        result.timing,
-      ),
-      strict=True,
-    ):
-      write_table(frame, dest / name, args.format)
-    np.savez(
-      dest / "draws.npz",
-      allow_pickle=False,
-      **{k: v.astype(np.float32) for k, v in result.draws.items()},
-    )
-    replace_text(
-      dest / "check.json",
-      json.dumps(result.checks, indent=2, default=str) + "\n",
-    )
-    replace_text(dest / "DONE", "")
+    write_cell(dest, result, args.format)
     logger.info(
       "%s: %.1f s on %s",
       cell.key,
@@ -843,6 +827,57 @@ def run(args: argparse.Namespace) -> int:
       result.checks["device_name"],
     )
   return 0
+
+
+def write_cell(
+  dest: Path, result: A1Cell, fmt: str, *, pits: bool = True
+) -> None:
+  """Write one cell's tables, arrays, check and ``DONE``, the last.
+
+  Parameters
+  ----------
+  dest : pathlib.Path
+      The cell's folder, created where missing.
+  result : A1Cell
+      The cell.
+  fmt : {"csv", "parquet"}
+      The tables' format.
+  pits : bool, default=True
+      Also store in ``draws.npz`` the copula's PITs of the observations:
+      ``v_train`` at the fitted training rows and ``v_test`` at the test
+      rows (corrected where the cell is), their issue times
+      ``train_issue`` and ``test_issue``, and ``pit_variables``, the
+      columns' names. Nothing else written depends on it.
+  """
+  dest.mkdir(parents=True, exist_ok=True)
+  for name, frame in zip(
+    TABLES,
+    (
+      result.log_scores,
+      result.draw_scores,
+      result.members,
+      result.spread,
+      result.timing,
+    ),
+    strict=True,
+  ):
+    write_table(frame, dest / name, fmt)
+  arrays = {k: v.astype(np.float32) for k, v in result.draws.items()}
+  if pits:
+    data = result.fit.data
+    arrays.update(
+      v_train=result.fit.v_train,
+      v_test=result.fit.v_test,
+      train_issue=result.issue[data.fitted_rows],
+      test_issue=result.issue[np.asarray(data.test, dtype=np.int64)],
+      pit_variables=np.array(MODELED),
+    )
+  np.savez(dest / "draws.npz", allow_pickle=False, **arrays)
+  replace_text(
+    dest / "check.json",
+    json.dumps(result.checks, indent=2, default=str) + "\n",
+  )
+  replace_text(dest / "DONE", "")
 
 
 def _plan(cells: Sequence[Cell], run_dir: Path, out: Path) -> int:
