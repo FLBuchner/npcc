@@ -1095,11 +1095,76 @@ def decision(
   )
 
 
+def edge_list(structure: str) -> str:
+  """A vine structure's edges, tree by tree, as ``a,b|c,...; ...``.
+
+  Parameters
+  ----------
+  structure : str
+      The structure's matrix, as JSON (``structure_json``).
+
+  Returns
+  -------
+  str
+      Each edge's conditioned pair, then ``|`` and its conditioning set
+      from the second tree on, the edges separated by ``; `` in
+      pyvinecopulib's tree and edge order.
+  """
+  s = structure_from_json(structure)
+  order, d = s.order, int(s.dim)
+  edges = []
+  for t in range(d - 1):
+    for e in range(d - 1 - t):
+      pair = f"{order[e]},{s.struct_array(t, e)}"
+      given = ",".join(str(s.struct_array(k, e)) for k in range(t))
+      edges.append(f"{pair}|{given}" if given else pair)
+  return "; ".join(edges)
+
+
+def structure_table(constant: Path, keys: Sequence[str]) -> pd.DataFrame:
+  """The constant recalibrated vine's structures each cell's test used.
+
+  Parameters
+  ----------
+  constant : pathlib.Path
+      The constant copulas' run, whose cells' ``members`` hold them.
+  keys : sequence of str
+      The cells.
+
+  Returns
+  -------
+  pandas.DataFrame
+      ``cell``, ``member``, ``structure`` (the matrix, as JSON) and
+      ``edges`` (:func:`edge_list`), in the members' order: the structures
+      ``constant-recal-vine-tabpfn`` is fitted on.
+  """
+  frames = []
+  for key in keys:
+    members = pd.read_csv(constant / "cells" / key / "members.csv")
+    vine = members[
+      (members["decomposition"] == "constant")
+      & (members["copula_backend"] == "recal-vine")
+    ].sort_values("member")
+    frames.append(
+      pd.DataFrame(
+        {
+          "cell": key,
+          "member": vine["member"].to_numpy(),
+          "structure": vine["structure"].astype(str).to_numpy(),
+          "edges": [edge_list(str(v)) for v in vine["structure"]],
+        }
+      )
+    )
+  return pd.concat(frames, ignore_index=True)
+
+
 def table(args: argparse.Namespace) -> int:
   """Write ``table.csv`` and ``decision.txt`` from the finished cells.
 
   They go into ``--table-out`` (``--out`` by default), which must not
-  hold either file already.
+  hold either file already, with ``structures.csv``, every cell's
+  constant recalibrated vine structures (:func:`structure_table`), and the
+  same per cell in ``cells/<key>/structures.csv``.
   """
   done = sorted(p.parent for p in (args.out / "cells").glob("*/DONE"))
   keys = [p.name for p in done]
@@ -1118,13 +1183,21 @@ def table(args: argparse.Namespace) -> int:
   out = paired_table(scores)
   dest = args.out if args.table_out is None else args.table_out
   dest.mkdir(parents=True, exist_ok=True)
-  for name in ("table.csv", "decision.txt"):
-    if (dest / name).exists():
-      raise ValueError(
-        f"--table-out must not hold a {name} already; got {dest}. Name a "
-        "new folder."
-      )
+  written = [
+    dest / name for name in ("table.csv", "decision.txt", "structures.csv")
+  ] + [dest / "cells" / k / "structures.csv" for k in keys]
+  held = [str(p) for p in written if p.exists()]
+  if held:
+    raise ValueError(
+      f"--table-out must not hold the files table writes; got {held[:3]}. "
+      "Name a new folder."
+    )
   out.to_csv(dest / "table.csv", index=False)
+  structures = structure_table(args.constant, keys)
+  structures.to_csv(dest / "structures.csv", index=False)
+  for key, rows in structures.groupby("cell", sort=False):
+    (dest / "cells" / str(key)).mkdir(parents=True, exist_ok=True)
+    rows.to_csv(dest / "cells" / str(key) / "structures.csv", index=False)
   lines = [
     decision(out, args.units, name, version, against)
     for name, (version, against) in RULES.items()

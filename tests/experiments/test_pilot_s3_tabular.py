@@ -302,3 +302,29 @@ def test_each_recalibration_pairs_its_chain_with_and_without_z() -> None:
   assert got.loc[(tabpfn, "pooled"), "mean"] == pytest.approx(-0.09)
   assert got.loc[(tabpfn, "pooled"), "se"] == pytest.approx(0.01 / 3**0.5)
   assert got.loc[(stored, "pooled"), "units"] == 3
+
+
+def test_a_structure_lists_every_edge_with_its_conditioning_set() -> None:
+  """The edge list must be the vine's own, tree by tree.
+
+  Read off the matrix with the order reversed or the trees misaligned, the
+  supplement would name another vine than the one each test fitted; the
+  edges are checked against pyvinecopulib's own listing of the same
+  structure.
+  """
+  structure = pv.RVineStructure.sample(5, seeds=[1])
+  text = PILOT["edge_list"](structure_json(structure))
+  edges = text.split("; ")
+  assert len(edges) == 10
+  listed = str(pv.Vinecop.from_structure(structure)).splitlines()[2:]
+  for edge, line in zip(edges, listed, strict=True):
+    pair, _, given = edge.partition("|")
+    fields = line.split()
+    a, b = (int(v) for v in pair.split(","))
+    assert [fields[2].rstrip(","), fields[3]] == [str(a), str(b)]
+    tree = int(fields[0])
+    if tree > 1:
+      expected = sorted(int(v.rstrip(",")) for v in fields[4 : 4 + tree - 1])
+      assert sorted(int(v) for v in given.split(",")) == expected
+    else:
+      assert given == ""
