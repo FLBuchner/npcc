@@ -1222,6 +1222,9 @@ def panel_a1_corrected(
       a cell's folder name is not at ``context_length``, a cell lacks an
       arm, or its draw scores do not list its draws' days.
   """
+  for cell_dir in cell_dirs:
+    with np.load(cell_dir / "draws.npz", allow_pickle=False) as stored:
+      check_dates(stored["test_issue"], "the tau figure")
   check_a1_summary(
     summary, context_length, constant_arms, A1_CORRECTED_SUMMARY_TABLES
   )
@@ -1233,7 +1236,6 @@ def panel_a1_corrected(
   pair = _a1_columns(MODELED)
   for cell_dir in cell_dirs:
     with np.load(cell_dir / "draws.npz", allow_pickle=False) as stored:
-      check_dates(stored["test_issue"], "the tau figure")
       missing = [a for a in (*arms, *constant_arms) if a not in stored.files]
       if missing:
         raise ValueError(

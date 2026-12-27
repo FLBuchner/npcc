@@ -504,7 +504,8 @@ def load_station(
       ``None`` for files of another source, such as synthetic ones.
   presence_only : bool, default=False
       Read which values are present and no value: each present covariate
-      and response is ``0.0``, a missing one NaN. The cases, their dates and
+      and response is ``1.0`` (a humidity the series accepts), a missing one
+      NaN. The cases, their dates and
       every day's completeness are those of the data, so a series built
       from them has the data's training and test days. Sealed days may be
       read this way without the go.
@@ -601,9 +602,9 @@ def load_station(
 
 
 def _read(values: np.ndarray, presence_only: bool) -> np.ndarray:
-  """A column's values, or with ``presence_only`` 0.0 where present."""
+  """A column's values, or with ``presence_only`` 1.0 where present."""
   out = np.asarray(values, dtype=np.float64)
-  return np.where(np.isfinite(out), 0.0, np.nan) if presence_only else out
+  return np.where(np.isfinite(out), 1.0, np.nan) if presence_only else out
 
 
 def _humidity(temperature: np.ndarray, dew_point: np.ndarray) -> np.ndarray:
