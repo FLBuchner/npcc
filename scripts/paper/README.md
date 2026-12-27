@@ -1258,9 +1258,14 @@ finished cells, from `predictions.npz` and `draws.npz`, writing only into
   These pair the constant copulas with the vine mixture the cells stored,
   which is the AVERAGED vine (`vine-mixture-averaged`) once the
   one-direction pass is read, so they are not the main comparison and are
-  not cited for it. The constant copulas less the one-direction vine
-  mixture are `table_a1a_supplement.csv` (every test day) and
-  `table_a1a_rh_lt100.csv` (without the days at 100% relative humidity).
+  not cited for it. Read through the one-direction pass, `npcc-summary a1`
+  appends to `a1_added_after_l365_constant_paired.csv`, after those rows,
+  each constant copula's log score less the one-direction vine mixture
+  (`subtrahend = vine-mixture`, own margins, every test day, the same
+  date-block interval), at the L the pass reached (L = 730). The constant
+  copulas less the one-direction vine mixture are also in
+  `table_a1a_supplement.csv` (every test day) and `table_a1a_rh_lt100.csv`
+  (without the days at 100% relative humidity).
   The checks' `training_days_with_pseudo_obs` is the training days with
   pseudo-observations, the days the constant copulas are fitted to: every
   training day but each station's first 65 (`min_history` 64 and one
@@ -1495,10 +1500,13 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
     independence, under `primary` and `reference`). `n_cases` counts the
     days kept and `n_cases_all` every test day, so their difference is
     `test_rh100` of the case counts. Collected with `--onedir`, the vine
-    mixture is the one-direction vine. It holds the run's arms alone; every
-    arm, the constant copulas included, less the chain mixture and less the
-    one-direction vine on these days is `npcc-summary a1`'s
-    `table_a1a_rh_lt100`.
+    mixture is the one-direction vine. Collect writes the run's arms
+    alone; `npcc-summary a1` appends, after those rows, each constant
+    copula less the one-direction vine mixture (where the pass reached)
+    and less the chain mixture (every L), on the same days, with
+    `mirrors = added_after_l365_constant_paired`. Every arm less the chain
+    mixture and less the one-direction vine on these days is also
+    `npcc-summary a1`'s `table_a1a_rh_lt100`.
   - `saturated_days`: the station-days the published humidity puts at 100,
     which `npcc-summary a1` leaves out for `table_a1a_rh_lt100`.
   - `checks`: per L, the energy score's largest change under centering,

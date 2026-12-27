@@ -35,7 +35,13 @@ import numpy as np
 import pandas as pd
 
 from npcc.experiments._study import read_table
-from npcc.experiments.application.scores import CENTERED, date_block_interval
+from npcc.experiments.application.scores import (
+  CASE,
+  CENTERED,
+  date_block_interval,
+  paired_difference,
+  unsaturated_pairs,
+)
 from npcc.experiments.summary.collect import Collected
 from npcc.experiments.summary.simulation import describe
 
@@ -345,7 +351,12 @@ def a1_tables(
       application wrote in an input directory, with its ``source``: the
       paired differences' intervals among them; a constant copulas'
       table, whose vine log score is always the averaged vine's, has its
-      vine arms renamed as :func:`_averaged_labels` renames them.
+      vine arms renamed as :func:`_averaged_labels` renames them. Read
+      through the one-direction pass, ``a1_added_after_l365_constant_paired``
+      and ``a1_added_after_l365_logscore_rh_lt100`` gain the constant
+      copulas' log score less the one-direction vine mixture, the latter
+      less the chain mixture as well, after their own rows
+      (:func:`_constant_onedir`).
       ``table_a1a_rh_lt100``, where the application listed its saturated
       test days (``summary_added_after_l365_saturated_days``): the log
       score's rows of the supplement's layout at every ``L``, every arm
@@ -395,6 +406,7 @@ def a1_tables(
     return {}
   out: dict[str, pd.DataFrame] = {}
   daily = _daily(logs, draws, collected)
+  passed.update(_constant_onedir(passed, daily))
   table = _compared(station, daily)
   saturated = passed.get(_SATURATED_DAYS)
   if saturated is not None:
@@ -543,6 +555,113 @@ def _unsaturated(daily: pd.DataFrame, saturated: pd.DataFrame) -> pd.DataFrame:
   )
   table.insert(0, "added_after_l365", True)
   return table.sort_values(["context_length", "arm"]).reset_index(drop=True)
+
+
+#: The constant copulas' paired table, as it comes through
+#: :func:`_application_summaries`.
+_CONSTANT_PAIRED = "a1_added_after_l365_constant_paired"
+#: The application's log score without the saturated test days, as it
+#: comes through :func:`_application_summaries`.
+_LOGSCORE_UNSATURATED = "a1_added_after_l365_logscore_rh_lt100"
+#: The constant copulas' arms, as ``npcc-application constant`` names them.
+_CONSTANT_ARMS: tuple[str, ...] = (
+  "constant-vine",
+  "constant-gaussian",
+  "constant-tll-vine",
+)
+
+
+def _constant_onedir(
+  passed: dict[str, pd.DataFrame], daily: pd.DataFrame
+) -> dict[str, pd.DataFrame]:
+  """The constant copulas less the one-direction vine, in their tables.
+
+  The constant stage pairs the constant copulas with the vine mixture the
+  cells stored, the averaged one, and the application's table without the
+  saturated days holds the run's arms alone, so neither sets them against
+  the one-direction vine mixture, the paper's vine. Where the per-issue
+  log scores hold it (:data:`PRIMARY`, read through :func:`a1_with_onedir`)
+  and a constant copula's, each constant copula less it is appended to
+  :data:`_CONSTANT_PAIRED`
+  (:func:`~npcc.experiments.application.scores.paired_difference`, own
+  margins); and, on the days not listed as saturated, each constant copula
+  less it and less the chain mixture to :data:`_LOGSCORE_UNSATURATED`
+  (:func:`~npcc.experiments.application.scores.unsaturated_pairs`, its
+  ``mirrors`` naming the constant copulas' table). Both pair within a case,
+  with the date-block interval at its defaults. The rows a table already
+  holds stay as they are, the new ones after them with its ``source``. A
+  table not passed through is not written.
+  """
+  logs = daily[daily["score"] == A1_LOG_SCORE]
+  out: dict[str, pd.DataFrame] = {}
+  paired = passed.get(_CONSTANT_PAIRED)
+  if paired is not None and not logs.empty:
+    rows: list[dict[str, object]] = []
+    for length, group in logs.groupby("context_length"):
+      wide = group.pivot(
+        index=["station", "issue"], columns="arm", values="value"
+      )
+      if PRIMARY not in wide.columns:
+        continue
+      rows.extend(
+        {
+          "added_after_l365": True,
+          **paired_difference(
+            wide,
+            arm,
+            PRIMARY,
+            context_length=int(cast("int", length)),
+            score=A1_LOG_SCORE,
+            margins="own",
+          ),
+        }
+        for arm in _CONSTANT_ARMS
+        if arm in wide.columns
+      )
+    if rows:
+      out[_CONSTANT_PAIRED] = _appended(paired, pd.DataFrame(rows))
+  unsaturated = passed.get(_LOGSCORE_UNSATURATED)
+  saturated = passed.get(_SATURATED_DAYS)
+  if unsaturated is not None and saturated is not None and not logs.empty:
+    scores = logs.drop(columns="score").rename(columns={"value": A1_LOG_SCORE})
+    wet = saturated[CASE].assign(
+      issue=pd.to_datetime(saturated["issue"]).astype("datetime64[ns]"),
+      saturated=True,
+    )
+    humidity = (
+      scores[CASE]
+      .assign(issue=pd.to_datetime(scores["issue"]).astype("datetime64[ns]"))
+      .drop_duplicates(CASE)
+      .merge(wet.drop_duplicates(CASE), on=CASE, how="left")
+    )
+    humidity["saturated"] = humidity["saturated"].notna()
+    rows_dry = unsaturated_pairs(
+      scores,
+      humidity,
+      _CONSTANT_ARMS,
+      (PRIMARY, CHAIN_MIXTURE),
+      mirrors=_CONSTANT_PAIRED.removeprefix("a1_"),
+    )
+    if not rows_dry.empty:
+      out[_LOGSCORE_UNSATURATED] = _appended(unsaturated, rows_dry)
+  return out
+
+
+def _appended(table: pd.DataFrame, rows: pd.DataFrame) -> pd.DataFrame:
+  """``table`` as it is, then ``rows`` in its columns, with its ``source``.
+
+  Every column of ``table`` but ``source`` must be one of ``rows``, so no
+  row comes out with a blank its table would not have.
+  """
+  sources = sorted(set(table["source"].astype(str)))
+  rows = rows.assign(source=";".join(sources))
+  missing = [c for c in table.columns if c not in rows.columns]
+  if missing:
+    raise ValueError(
+      f"the rows appended to a table must hold its columns; got none for "
+      f"{missing}"
+    )
+  return pd.concat([table, rows[list(table.columns)]], ignore_index=True)
 
 
 #: The chain mixture, every arm's second reference in Table A1-a.
