@@ -1,0 +1,13 @@
+context_length,minuend,subtrahend,n_cases,mean,low,high,source
+365,chain,recal,47471,-0.2076086476369197,-0.2423565541547535,-0.1742353199339167,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-b10000-20261227/b10000-seed2026/stage
+365,chain-mixture,recal,47471,-0.2836591971889518,-0.3201102768882408,-0.2489659957021461,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-b10000-20261227/b10000-seed2026/stage
+365,recal,independence,47471,0.0133834276128608,-0.0366791753375679,0.062547667029915,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-b10000-20261227/b10000-seed2026/stage
+365,vine-averaged,recal,47471,-0.2420917408374349,-0.279989491275609,-0.205477368454817,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-b10000-20261227/b10000-seed2026/stage
+365,vine-mixture-averaged,recal,47471,-0.2875131231723529,-0.3233644731646209,-0.2531064152142411,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-b10000-20261227/b10000-seed2026/stage
+730,chain,recal,47471,-0.2095389265910331,-0.2436797708351639,-0.1762591626927899,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-b10000-20261227/b10000-seed2026/stage
+730,chain-mixture,recal,47471,-0.2718672498702204,-0.3064189949339705,-0.23851229807468,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-b10000-20261227/b10000-seed2026/stage
+730,recal,independence,47471,-0.0175218367729229,-0.0624017437835624,0.0277269032904693,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-b10000-20261227/b10000-seed2026/stage
+730,vine,recal,47471,-0.154253695645318,-0.1908737272691902,-0.1182862831304727,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-b10000-20261227/b10000-seed2026/stage
+730,vine-averaged,recal,47471,-0.2360858078171746,-0.2730822202537577,-0.2002223468877061,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-b10000-20261227/b10000-seed2026/stage
+730,vine-mixture,recal,47471,-0.1808158530879316,-0.2161422015570266,-0.1464436577164223,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-b10000-20261227/b10000-seed2026/stage
+730,vine-mixture-averaged,recal,47471,-0.2794547608926785,-0.3136256262806878,-0.2461209802876423,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-b10000-20261227/b10000-seed2026/stage

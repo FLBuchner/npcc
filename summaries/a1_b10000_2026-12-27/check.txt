@@ -1,0 +1,215 @@
+Paired differences (summary_paired, summary_paired_recal)
+  L=365 energy: vine-mixture - chain-mixture                 +0.0106 [+0.0050, +0.0161]         expected +0.0110 [+0.0050, +0.0160]
+  L=365 variogram: vine-mixture - chain-mixture              +0.0046 [+0.0027, +0.0065]         expected +0.0050 [+0.0030, +0.0060]
+  L=365 joint_nll: chain-mixture - independence              -0.2703 [-0.3170, -0.2256]         expected -0.2700 [-0.3210, -0.2260]
+  L=365 energy: chain-mixture - independence                 +0.0014 [-0.0020, +0.0048]         expected +0.0014 [-0.0023, +0.0050]
+  L=365 variogram: chain-mixture - independence              +0.0021 [+0.0009, +0.0033]         expected +0.0021 [+0.0009, +0.0032]
+  L=365 crps_dew_point_temperature: chain-mixture - independence -0.0428 [-0.0655, -0.0190]         expected -0.0430 [-0.0650, -0.0180]
+  L=365 crps_water_vapor_mixing_ratio: chain-mixture - independence -0.0191 [-0.0288, -0.0101]         expected -0.0190 [-0.0280, -0.0100]
+  L=365 joint_nll: chain-mixture - chain                     -0.0761 [-0.0976, -0.0548]         expected (no value fixed)
+  L=730 joint_nll: chain-mixture - chain                     -0.0623 [-0.0827, -0.0424]         expected (no value fixed)
+  L=365 variogram_centered: vine-mixture - chain-mixture     +0.0067 [+0.0016, +0.0119]         expected (no value fixed)
+  L=365 variogram_centered: vine-mixture - independence      +0.0104 [+0.0037, +0.0178]         expected (no value fixed)
+  L=730 variogram_centered: vine-mixture - chain-mixture     +0.0070 [+0.0020, +0.0121]         expected (no value fixed)
+  L=730 variogram_centered: vine-mixture - independence      +0.0085 [+0.0021, +0.0150]         expected (no value fixed)
+  L=365 variogram_centered: chain-mixture - independence     +0.0038 [+0.0009, +0.0068]         expected (no value fixed)
+  L=730 variogram_centered: chain-mixture - independence     +0.0015 [-0.0012, +0.0043]         expected (no value fixed)
+  L=365 joint_nll: chain-mixture - recal                     -0.2837 [-0.3201, -0.2490]         expected -0.2840 [-0.3180, -0.2500]
+Added after the L = 365 results: crps_margins
+  L=365 crps_air_temperature: chain-mixture - independence   +0.0006 [-0.0176, +0.0172]         expected (none)
+  L=365 crps_air_temperature: vine-mixture - independence    +0.0000 [+0.0000, +0.0000]         expected +0.0000 [+0.0000, +0.0000]
+  L=365 crps_air_temperature: vine-mixture - chain-mixture   -0.0006 [-0.0172, +0.0176]         expected (none)
+  L=365 crps_relative_humidity: chain-mixture - independence +0.0890 [+0.0446, +0.1329]         expected (none)
+  L=365 crps_relative_humidity: vine-mixture - independence  +0.2419 [+0.1392, +0.3436]         expected (none)
+  L=365 crps_relative_humidity: vine-mixture - chain-mixture +0.1528 [+0.0840, +0.2190]         expected (none)
+  L=365 crps_surface_air_pressure: chain-mixture - independence -0.0376 [-0.0667, -0.0104]         expected (none)
+  L=365 crps_surface_air_pressure: vine-mixture - independence -0.0217 [-0.0720, +0.0255]         expected (none)
+  L=365 crps_surface_air_pressure: vine-mixture - chain-mixture +0.0159 [-0.0073, +0.0376]         expected (none)
+  L=730 crps_air_temperature: chain-mixture - independence   -0.0040 [-0.0172, +0.0099]         expected (none)
+  L=730 crps_air_temperature: vine-mixture - independence    +0.0000 [+0.0000, +0.0000]         expected (none)
+  L=730 crps_air_temperature: vine-mixture - chain-mixture   +0.0040 [-0.0099, +0.0172]         expected (none)
+  L=730 crps_relative_humidity: chain-mixture - independence +0.0470 [+0.0108, +0.0834]         expected (none)
+  L=730 crps_relative_humidity: vine-mixture - independence  +0.1627 [+0.0736, +0.2479]         expected (none)
+  L=730 crps_relative_humidity: vine-mixture - chain-mixture +0.1157 [+0.0531, +0.1725]         expected (none)
+  L=730 crps_surface_air_pressure: chain-mixture - independence -0.0400 [-0.0675, -0.0141]         expected (none)
+  L=730 crps_surface_air_pressure: vine-mixture - independence -0.0319 [-0.0763, +0.0091]         expected (none)
+  L=730 crps_surface_air_pressure: vine-mixture - chain-mixture +0.0081 [-0.0098, +0.0249]         expected (none)
+Added after the L = 365 results: same_margins
+  L=365 energy: chain-mixture - independence                 -0.0025 [-0.0034, -0.0017]         expected -0.0025 [-0.0034, -0.0017]
+  L=365 energy: vine-mixture - independence                  -0.0023 [-0.0031, -0.0016]         expected (none)
+  L=365 energy: vine-mixture - chain-mixture                 +0.0002 [-0.0000, +0.0004]         expected (none)
+  L=365 variogram: chain-mixture - independence              -0.0002 [-0.0004, +0.0001]         expected (none)
+  L=365 variogram: vine-mixture - independence               -0.0001 [-0.0003, +0.0001]         expected (none)
+  L=365 variogram: vine-mixture - chain-mixture              +0.0001 [-0.0001, +0.0002]         expected (none)
+  L=365 variogram_centered: chain-mixture - independence     -0.0007 [-0.0020, +0.0006]         expected (none)
+  L=365 variogram_centered: vine-mixture - independence      -0.0008 [-0.0021, +0.0004]         expected (none)
+  L=365 variogram_centered: vine-mixture - chain-mixture     -0.0001 [-0.0006, +0.0003]         expected (none)
+  L=365 crps_dew_point_temperature: chain-mixture - independence -0.0331 [-0.0435, -0.0223]         expected (none)
+  L=365 crps_dew_point_temperature: vine-mixture - independence -0.0297 [-0.0394, -0.0199]         expected (none)
+  L=365 crps_dew_point_temperature: vine-mixture - chain-mixture +0.0034 [+0.0011, +0.0057]         expected (none)
+  L=365 crps_water_vapor_mixing_ratio: chain-mixture - independence -0.0151 [-0.0219, -0.0091]         expected (none)
+  L=365 crps_water_vapor_mixing_ratio: vine-mixture - independence -0.0140 [-0.0204, -0.0083]         expected (none)
+  L=365 crps_water_vapor_mixing_ratio: vine-mixture - chain-mixture +0.0011 [+0.0003, +0.0020]         expected (none)
+  L=730 energy: chain-mixture - independence                 -0.0028 [-0.0036, -0.0019]         expected (none)
+  L=730 energy: vine-mixture - independence                  -0.0025 [-0.0032, -0.0018]         expected (none)
+  L=730 energy: vine-mixture - chain-mixture                 +0.0003 [+0.0001, +0.0005]         expected (none)
+  L=730 variogram: chain-mixture - independence              -0.0001 [-0.0003, +0.0001]         expected (none)
+  L=730 variogram: vine-mixture - independence               -0.0001 [-0.0003, +0.0001]         expected (none)
+  L=730 variogram: vine-mixture - chain-mixture              +0.0000 [-0.0001, +0.0002]         expected (none)
+  L=730 variogram_centered: chain-mixture - independence     -0.0004 [-0.0017, +0.0008]         expected (none)
+  L=730 variogram_centered: vine-mixture - independence      -0.0005 [-0.0017, +0.0007]         expected (none)
+  L=730 variogram_centered: vine-mixture - chain-mixture     -0.0001 [-0.0005, +0.0004]         expected (none)
+  L=730 crps_dew_point_temperature: chain-mixture - independence -0.0393 [-0.0499, -0.0286]         expected (none)
+  L=730 crps_dew_point_temperature: vine-mixture - independence -0.0350 [-0.0448, -0.0254]         expected (none)
+  L=730 crps_dew_point_temperature: vine-mixture - chain-mixture +0.0043 [+0.0020, +0.0065]         expected (none)
+  L=730 crps_water_vapor_mixing_ratio: chain-mixture - independence -0.0179 [-0.0253, -0.0111]         expected (none)
+  L=730 crps_water_vapor_mixing_ratio: vine-mixture - independence -0.0163 [-0.0232, -0.0101]         expected (none)
+  L=730 crps_water_vapor_mixing_ratio: vine-mixture - chain-mixture +0.0016 [+0.0006, +0.0026]         expected (none)
+  T, RH, p CRPS gap between arms                             0                                  expected 0
+Added after the L = 365 results: variogram_shares
+  L=365 RH,p: 113.85 (73.66-133.63), part 0.00134, share 2.2%
+           expected 113.85 (73.66-133.63), part 0.00134, share 2.2%
+  L=365 RH,p: spread of the arms' shares                     0.05 pp                            expected <= 0.1 pp
+  L=365 T,RH: 5.12 (1.82-12.29), part 0.06003, share 97.5%
+           expected 5.12 (1.82-12.29), part 0.06003, share 97.5%
+  L=365 T,RH: spread of the arms' shares                     0.01 pp                            expected <= 0.1 pp
+  L=365 T,p: 118.98 (77.12-136.96), part 0.00021, share 0.3%
+           expected 118.98 (77.12-136.96), part 0.00021, share 0.3%
+  L=365 T,p: spread of the arms' shares                      0.04 pp                            expected <= 0.1 pp
+  L=730 RH,p: 113.85 (73.66-133.63), part 0.00129, share 2.2%
+           expected (none)
+  L=730 RH,p: spread of the arms' shares                     0.03 pp                            expected <= 0.1 pp
+  L=730 T,RH: 5.12 (1.82-12.29), part 0.05748, share 97.5%
+           expected (none)
+  L=730 T,RH: spread of the arms' shares                     0.02 pp                            expected <= 0.1 pp
+  L=730 T,p: 118.98 (77.12-136.96), part 0.00020, share 0.3%
+           expected (none)
+  L=730 T,p: spread of the arms' shares                      0.03 pp                            expected <= 0.1 pp
+Case counts (summary_case_counts, part = overall)
+  L=365 stations                                             131                                expected 131
+  L=365 test_days                                            47,471                             expected 47,471
+  L=365 test_days_min                                        344                                expected 344
+  L=365 test_days_max                                        363                                expected 363
+  L=365 test_rh100                                           2,088                              expected 2,088
+  L=365 scored_days_min                                      50                                 expected 50
+  L=365 scored_days_max                                      52                                 expected 52
+  L=365 scored_dates                                         52                                 expected 52
+  L=365 training_days (training days)                        187,007                            expected 187,007
+  L=365 training_days_min (training days, fewest per station) 1,271                              expected 1,271
+  L=365 training_days_max (training days, most per station)  1,434                              expected 1,434
+  L=365 training_rh100 (training days at RH = 100)           8,230                              expected 8,230
+  L=365 scored_days                                          6,804                              expected (none)
+  L=365 scored_rh100                                         260                                expected (none)
+  L=365 test_chain_warmup (stations)                         0 (0)                              expected 0 at L = 365; station 103's first 17 test days at L = 730
+  L=365 scored_chain_warmup (stations)                       0 (0)                              expected 0 at L = 365; station 103's first 17 test days at L = 730
+  L=730 stations                                             131                                expected (none)
+  L=730 test_days                                            47,471                             expected (none)
+  L=730 test_days_min                                        344                                expected (none)
+  L=730 test_days_max                                        363                                expected (none)
+  L=730 test_rh100                                           2,088                              expected (none)
+  L=730 scored_days_min                                      50                                 expected (none)
+  L=730 scored_days_max                                      52                                 expected (none)
+  L=730 scored_dates                                         52                                 expected (none)
+  L=730 training_days (training days)                        187,007                            expected (none)
+  L=730 training_days_min (training days, fewest per station) 1,271                              expected (none)
+  L=730 training_days_max (training days, most per station)  1,434                              expected (none)
+  L=730 training_rh100 (training days at RH = 100)           8,230                              expected (none)
+  L=730 scored_days                                          6,804                              expected (none)
+  L=730 scored_rh100                                         260                                expected (none)
+  L=730 test_chain_warmup (stations)                         17 (1)                             expected 0 at L = 365; station 103's first 17 test days at L = 730
+  L=730 scored_chain_warmup (stations)                       3 (1)                              expected 0 at L = 365; station 103's first 17 test days at L = 730
+Training days with pseudo-observations, the constant copulas' data (summary_added_after_l365_constant_checks)
+  L=365 training_days_with_pseudo_obs                        178,492                            expected 178,492
+  L=365 training days without one                            8,515 (65 per station)             expected 65 per station (min_history 64, one pending row)
+  L=730 training_days_with_pseudo_obs                        178,492                            expected (none)
+  L=730 training days without one                            8,515 (65 per station)             expected 65 per station (min_history 64, one pending row)
+Added after the L = 365 results: members (per station, no refit)
+  L=365 stations 131, vine members 2-3                       3 below 3 (k = 5)                  expected 3 below 3
+    below 3: s005: 2, s043: 2, s110: 2
+    expected s005: 2, s043: 2, s110: 2
+    chain orders: 5 at every station
+  L=730 stations 131, vine members 1-3                       3 below 3 (k = 5)                  expected (no value fixed)
+    below 3: s003: 2, s014: 1, s043: 2
+    expected s003, s014, s043 below 3 in a partial read, one at 1
+    chain orders: 5 at every station
+Added after the L = 365 results: logscore_rh_lt100 (beside the value on every test day)
+  L=365 test days left out (RH = 100)                        2,088                              expected 2,088
+  L=365 paired: chain-mixture - independence                 -0.2658 [-0.3124, -0.2209]         expected all days -0.2703 [-0.3170, -0.2256]
+  L=365 paired: chain-mixture - chain                        -0.0755 [-0.0971, -0.0542]         expected all days -0.0761 [-0.0976, -0.0548]
+  L=365 paired_recal: chain - recal                          -0.2101 [-0.2447, -0.1766]         expected all days -0.2076 [-0.2424, -0.1742]
+  L=365 paired_recal: chain-mixture - recal                  -0.2856 [-0.3218, -0.2510]         expected all days -0.2837 [-0.3201, -0.2490]
+  L=365 paired_recal: recal - independence                   +0.0198 [-0.0313, +0.0693]         expected all days +0.0134 [-0.0367, +0.0625]
+  L=365 paired_recal: vine-averaged - recal                  -0.2428 [-0.2801, -0.2064]         expected all days -0.2421 [-0.2800, -0.2055]
+  L=365 paired_recal: vine-mixture-averaged - recal          -0.2880 [-0.3235, -0.2544]         expected all days -0.2875 [-0.3234, -0.2531]
+  L=365 added_after_l365_constant_paired: constant-vine - chain-mixture +0.0931 [+0.0600, +0.1281]         expected (no all-day row)
+  L=365 added_after_l365_constant_paired: constant-gaussian - chain-mixture +0.0975 [+0.0635, +0.1342]         expected (no all-day row)
+  L=365 added_after_l365_constant_paired: constant-tll-vine - chain-mixture +0.1181 [+0.0821, +0.1564]         expected (no all-day row)
+  L=730 test days left out (RH = 100)                        2,088                              expected 2,088
+  L=730 paired: vine-mixture - chain                         +0.0299 [+0.0221, +0.0382]         expected all days +0.0287 [+0.0210, +0.0369]
+  L=730 paired: vine-mixture - chain-mixture                 +0.0904 [+0.0668, +0.1149]         expected all days +0.0911 [+0.0676, +0.1152]
+  L=730 paired: vine-mixture - independence                  -0.1981 [-0.2549, -0.1400]         expected all days -0.1983 [-0.2550, -0.1399]
+  L=730 paired: vine-mixture - recal                         -0.1838 [-0.2187, -0.1500]         expected all days -0.1808 [-0.2161, -0.1464]
+  L=730 paired: vine-mixture - vine                          -0.0255 [-0.0316, -0.0199]         expected all days -0.0266 [-0.0327, -0.0210]
+  L=730 paired: vine-mixture - vine-averaged                 +0.0535 [+0.0290, +0.0784]         expected all days +0.0553 [+0.0312, +0.0797]
+  L=730 paired: vine-mixture - vine-mixture-averaged         +0.0971 [+0.0781, +0.1169]         expected all days +0.0986 [+0.0796, +0.1183]
+  L=730 paired: chain-mixture - independence                 -0.2884 [-0.3319, -0.2456]         expected all days -0.2894 [-0.3328, -0.2467]
+  L=730 paired: chain-mixture - chain                        -0.0605 [-0.0809, -0.0403]         expected all days -0.0623 [-0.0827, -0.0424]
+  L=730 paired_recal: chain - recal                          -0.2137 [-0.2476, -0.1806]         expected all days -0.2095 [-0.2437, -0.1763]
+  L=730 paired_recal: chain-mixture - recal                  -0.2742 [-0.3087, -0.2410]         expected all days -0.2719 [-0.3064, -0.2385]
+  L=730 paired_recal: recal - independence                   -0.0142 [-0.0601, +0.0315]         expected all days -0.0175 [-0.0624, +0.0277]
+  L=730 paired_recal: vine - recal                           -0.1584 [-0.1945, -0.1229]         expected all days -0.1543 [-0.1909, -0.1183]
+  L=730 paired_recal: vine-averaged - recal                  -0.2373 [-0.2740, -0.2017]         expected all days -0.2361 [-0.2731, -0.2002]
+  L=730 paired_recal: vine-mixture - recal                   -0.1838 [-0.2187, -0.1500]         expected all days -0.1808 [-0.2161, -0.1464]
+  L=730 paired_recal: vine-mixture-averaged - recal          -0.2809 [-0.3145, -0.2478]         expected all days -0.2795 [-0.3136, -0.2461]
+  L=730 added_after_l365_constant_paired: constant-vine - vine-mixture +0.0240 [-0.0207, +0.0698]         expected (no all-day row)
+  L=730 added_after_l365_constant_paired: constant-vine - chain-mixture +0.1143 [+0.0846, +0.1458]         expected (no all-day row)
+  L=730 added_after_l365_constant_paired: constant-gaussian - vine-mixture +0.0266 [-0.0184, +0.0723]         expected (no all-day row)
+  L=730 added_after_l365_constant_paired: constant-gaussian - chain-mixture +0.1170 [+0.0867, +0.1489]         expected (no all-day row)
+  L=730 added_after_l365_constant_paired: constant-tll-vine - vine-mixture +0.0405 [-0.0046, +0.0873]         expected (no all-day row)
+  L=730 added_after_l365_constant_paired: constant-tll-vine - chain-mixture +0.1309 [+0.0994, +0.1646]         expected (no all-day row)
+Added after the L = 365 results: table_a1a_rh_lt100 (every arm less the chain mixture and less the one-direction vine, RH < 100)
+  L=365 chain (45383 of 47471)                               - chain +0.0755 [+0.0542, +0.0971]   - vine (no one-direction vine)
+  L=365 chain-mixture (45383 of 47471)                       - chain +0.0000 [+0.0000, +0.0000]   - vine (no one-direction vine)
+  L=365 constant-gaussian (45383 of 47471)                   - chain +0.0975 [+0.0635, +0.1342]   - vine (no one-direction vine)
+  L=365 constant-tll-vine (45383 of 47471)                   - chain +0.1181 [+0.0821, +0.1564]   - vine (no one-direction vine)
+  L=365 constant-vine (45383 of 47471)                       - chain +0.0931 [+0.0600, +0.1281]   - vine (no one-direction vine)
+  L=365 independence (45383 of 47471)                        - chain +0.2658 [+0.2209, +0.3124]   - vine (no one-direction vine)
+  L=365 recal (45383 of 47471)                               - chain +0.2856 [+0.2510, +0.3218]   - vine (no one-direction vine)
+  L=365 vine-averaged (45383 of 47471)                       - chain +0.0428 [+0.0347, +0.0511]   - vine (no one-direction vine)
+  L=365 vine-mixture-averaged (45383 of 47471)               - chain -0.0024 [-0.0136, +0.0079]   - vine (no one-direction vine)
+  L=730 chain (45383 of 47471)                               - chain +0.0605 [+0.0403, +0.0809]   - vine -0.0299 [-0.0382, -0.0221]
+  L=730 chain-mixture (45383 of 47471)                       - chain +0.0000 [+0.0000, +0.0000]   - vine -0.0904 [-0.1149, -0.0668]
+  L=730 constant-gaussian (45383 of 47471)                   - chain +0.1170 [+0.0867, +0.1489]   - vine +0.0266 [-0.0184, +0.0723]
+  L=730 constant-tll-vine (45383 of 47471)                   - chain +0.1309 [+0.0994, +0.1646]   - vine +0.0405 [-0.0046, +0.0873]
+  L=730 constant-vine (45383 of 47471)                       - chain +0.1143 [+0.0846, +0.1458]   - vine +0.0240 [-0.0207, +0.0698]
+  L=730 independence (45383 of 47471)                        - chain +0.2884 [+0.2456, +0.3319]   - vine +0.1981 [+0.1400, +0.2549]
+  L=730 recal (45383 of 47471)                               - chain +0.2742 [+0.2410, +0.3087]   - vine +0.1838 [+0.1500, +0.2187]
+  L=730 vine (45383 of 47471)                                - chain +0.1158 [+0.0902, +0.1434]   - vine +0.0255 [+0.0199, +0.0316]
+  L=730 vine-averaged (45383 of 47471)                       - chain +0.0369 [+0.0294, +0.0447]   - vine -0.0535 [-0.0784, -0.0290]
+  L=730 vine-mixture (45383 of 47471)                        - chain +0.0904 [+0.0668, +0.1149]   - vine +0.0000 [+0.0000, +0.0000]
+  L=730 vine-mixture-averaged (45383 of 47471)               - chain -0.0067 [-0.0155, +0.0016]   - vine -0.0971 [-0.1169, -0.0781]
+Built-in checks (summary_added_after_l365_checks)
+  L=365 n_cases                                              6.8e+03                            expected 
+  L=365 n_unmatched_stored                                   0                                  expected 
+  L=365 energy_centering_max_abs_diff                        8.88e-15                           expected 
+  L=365 energy_stored_max_abs_diff                           4.98e-07                           expected 
+  L=365 energy_stored_max_excess                             0                                  expected 
+  L=365 variogram_stored_max_abs_diff                        9.33e-08                           expected 
+  L=365 variogram_stored_max_excess                          0                                  expected 
+  L=365 crps_dew_point_temperature_stored_max_abs_diff       1.88e-07                           expected 
+  L=365 crps_dew_point_temperature_stored_max_excess         0                                  expected 
+  L=365 crps_water_vapor_mixing_ratio_stored_max_abs_diff    1.61e-07                           expected 
+  L=365 crps_water_vapor_mixing_ratio_stored_max_excess      0                                  expected 
+  L=365 variogram_parts_stored_max_abs_diff                  1.74e-09                           expected 
+  L=730 n_cases                                              6.8e+03                            expected 
+  L=730 n_unmatched_stored                                   0                                  expected 
+  L=730 energy_centering_max_abs_diff                        9.6e-15                            expected 
+  L=730 energy_stored_max_abs_diff                           4.64e-07                           expected 
+  L=730 energy_stored_max_excess                             0                                  expected 
+  L=730 variogram_stored_max_abs_diff                        4.9e-08                            expected 
+  L=730 variogram_stored_max_excess                          0                                  expected 
+  L=730 crps_dew_point_temperature_stored_max_abs_diff       1.91e-07                           expected 
+  L=730 crps_dew_point_temperature_stored_max_excess         0                                  expected 
+  L=730 crps_water_vapor_mixing_ratio_stored_max_abs_diff    1.76e-07                           expected 
+  L=730 crps_water_vapor_mixing_ratio_stored_max_excess      0                                  expected 
+  L=730 variogram_parts_stored_max_abs_diff                  1.03e-09                           expected 

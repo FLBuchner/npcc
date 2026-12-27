@@ -1,0 +1,81 @@
+A1, rolling weather forecasts, the first version of the forecasting estimator,
+both context lengths with the one-direction pass: the summary with intervals
+of 10,000 bootstrap replicates, seed 2026 (Baobab, 2026-12-27).
+S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
+
+It supersedes summaries/a1_2026-12-27/ (last changed at
+69cb3014c0335d931f170e6bd7acf732727b181c), whose intervals have 500
+replicates: with so few, the seed decided on which side of zero some intervals
+end. Its COMMIT describes the run, its inputs and its checks, which are the
+same here; nothing was fitted or drawn again.
+
+New here, byte for byte from $R/a1-b10000-20261227:
+  - the tables with an interval: in a1/, table_a1a, table_a1a_supplement,
+    table_a1a_rh_lt100, a1_paired, a1_paired_recal and a1_added_after_l365_
+    {constant_paired, crps_margins, logscore_rh_lt100, same_margins}; in
+    constant/, summary_added_after_l365_constant_paired. Beside the intervals
+    (low, high, and diff_ and diff_chain_ before them) only the column source
+    of the a1/ tables differs from the superseded ones: it names the folder a
+    row was read from. Every other column is the same text;
+  - a1/manifest.json and check.txt, of the run that wrote these tables. The
+    manifest lists two more, table_a1_vines and paper_vine, which the
+    superseded folder does not have and which are left out here; check.txt
+    also prints the constant copulas' rows that #161 added;
+  - boot_seeds.csv and the four files of the jobs, below.
+Every other file is a byte-identical copy from summaries/a1_2026-12-27/. The job
+wrote these tables too, with the same values.
+
+Jobs (shared-cpu, CUDA hidden, venv $S/npcc-prepared-gpu-venv-a763113), arrays
+of four tasks: 10,000 replicates with the seeds 2026 (task 0, the tables here),
+1 and 2, and 500 replicates with the seed 2026:
+  1. job.sbatch with again.py, array 15445097, npcc
+     8c9f7b1e3577139abe8820e679eb3bd365cc3a70 (#157), archive
+     $R/boot-src-8c9f7b1e3577139abe8820e679eb3bd365cc3a70: npcc-application
+     collect on the finished run $R/a1-timesfm-20261224, and the constant
+     copulas' summary from the scores that the final job stored in
+     $R/a1-final-20261227/constant. Its last step, npcc-summary a1, is
+     superseded by the second job.
+  2. summary.sbatch with summary_again.py, array 15445317, npcc
+     66dc372bc14ed56a2a264e8b02c120c4effd9df6 (#170), archive
+     $R/boot-src-66dc372bc14ed56a2a264e8b02c120c4effd9df6: npcc-summary a1 on
+     the first job's stage folders. #170 holds #161, which adds the constant
+     copulas less the one-direction vine to the two paired tables, and #157
+     does not.
+The commands take no seed: the two Python scripts set the defaults of the
+bootstrap, which for task 0 are those of both sources.
+
+Checks:
+  - With 500 replicates, every table with an interval gave the superseded one
+    back, the same text but for the folder in source.
+  - Experiments' own intervals, computed from the raw files with 10,000
+    replicates and the seeds 2026, 1 and 2, agree with these to 1e-8 (512
+    intervals of a1/). The 12 rows that #161 added are not among them; they
+    equal the same comparisons in table_a1a_supplement and table_a1a_rh_lt100.
+
+boot_seeds.csv: the comparisons whose interval lies above zero, below zero or
+around it depending on the seed (2026, 1 or 2, 10,000 replicates each), which
+the paper calls not clear. None of the 690 intervals of the ten tables does, so
+it has its header alone. Written by scripts/paper/boot_seeds.py, which found no
+difference outside the intervals, in $R/a1-b10000-20261227, where compare/<seed>
+holds each task's a1/ and constant/:
+  python boot_seeds.py --out boot_seeds.csv \
+    --summary 2026=compare/2026 1=compare/1 2=compare/2
+
+md5 of the new files:
+b44fb2ef74a9b939793c5049d4c2e98d  a1/table_a1a.csv
+cf50c58dda61b0a23bd6a5cc8217d407  a1/table_a1a_supplement.csv
+1a1127209e09462baf4722c9dc7a6d52  a1/table_a1a_rh_lt100.csv
+b9cb58a57095f2195d3bfebe72fc3458  a1/a1_paired.csv
+80f6ea19a363b5dcb098a78a3e5b5376  a1/a1_paired_recal.csv
+6cc6b1a49f963ba45bfc99607a9f960a  a1/a1_added_after_l365_constant_paired.csv
+01c055a2f05c31d3e6904dcde69218ec  a1/a1_added_after_l365_crps_margins.csv
+898339f64035ecebc8be54b776a35b03  a1/a1_added_after_l365_logscore_rh_lt100.csv
+36f0f286d3ba34afa496f83caa5428b3  a1/a1_added_after_l365_same_margins.csv
+3f1edb1d438816492d827769ec0a0c74  a1/manifest.json
+201e3f21533f23c0ec7d8d00f7984fb9  constant/summary_added_after_l365_constant_paired.csv
+6d53139676e8b3b1f46537ad90cc8db4  check.txt
+e394beffee5a14743341e2d052f585fa  boot_seeds.csv
+706e2388a43dc85ac125f7c55cf8c2f0  job.sbatch
+a3532d88e7961597466493168d2ac969  again.py
+f44f9a67b8755858d5772a3f55b1ea70  summary.sbatch
+125786aadbe945ac641121c9c5b9b857  summary_again.py

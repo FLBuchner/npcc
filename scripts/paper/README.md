@@ -1709,7 +1709,21 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   s043 below three, one of them at one), the chain's orders where they
   vary, and each RH < 100 difference beside its value on every test day.
 
-**Committed:** `summaries/a1_2026-12-27/`, the final job above over both L
+**Committed:** `summaries/a1_b10000_2026-12-27/`, which the paper reads. Its
+intervals have 10,000 bootstrap replicates, seed 2026, the defaults above.
+`summaries/a1_2026-12-27/`, described next, is the same summary with 500
+replicates and is superseded: with so few, the seed decided on which side of
+zero some intervals end. Both have the same files and values but for the
+intervals and, in the tables that have them, the folder in `source`.
+`boot_seeds.csv` lists the comparisons whose interval lies above zero, below
+zero or around it depending on the seed (2026, 1 or 2, 10,000 replicates
+each); the paper calls them not clear. `scripts/paper/boot_seeds.py` writes it.
+Nothing was fitted or drawn anew for the new folder: its `job.sbatch` collects
+the finished run and summarizes the constant copulas' stored scores again, and
+its `summary.sbatch` runs `npcc-summary a1` on both, from #170's source, which
+has the rows that #161 adds.
+
+`summaries/a1_2026-12-27/` is the final job above over both L
 with `ONEDIR = $R/a1-onedir-8582a78/L730`, run read-only on Baobab
 (`shared-cpu`, job 15440657) from 5e742ce: its `a1/` tables, `check.txt`
 and the constant stage's tables in `constant/`, without the per-issue
