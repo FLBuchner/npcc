@@ -930,3 +930,46 @@ def test_the_entry_point_draws_the_truth_again_in_worker_processes(
     scores = pd.read_parquet(out / "cells" / key / "scores.parquet")
     constant = scores[scores["decomposition"] == "constant"]
     assert set(constant["metric"]) == {"kl", "copula_kl"}
+
+
+def test_worker_processes_write_what_one_process_writes(
+  register_linear_gaussian_backend: None, tmp_path: Path
+) -> None:
+  """A study's cells must come out of a pool as they do in one process.
+
+  Each job crosses to its worker as a pickle and its study is frozen again
+  there without the load-time checks. A study whose state came back other
+  than the parent's -- a mapping lost or thawed, another truth drawn --
+  would score its cells against another truth, and only the numbers would
+  show it. The wall-clock tables, ``timing`` and ``arms``, are left out.
+  """
+  path = tmp_path / "study.toml"
+  path.write_text(_STUDY)
+  config = load_study(path)
+  run = tmp_path / "run"
+  runner.run_study(config, RunConfig(out=run, device="cpu"))
+  keys = sorted(p.name for p in (run / "cells").iterdir())
+  outs = {}
+  for workers in (1, 2):
+    outs[workers] = tmp_path / f"workers{workers}"
+    record = study_constant.add_constant(
+      [run],
+      "parquet",
+      criterion="aic",
+      out=outs[workers],
+      configs=[config],
+      base_seed=317,
+      workers=workers,
+    )
+    assert sorted(cast("list[str]", record["written"])) == keys
+  tables = ("scores", "pointwise", "members", study_constant.PAIRS)
+  for key in keys:
+    for name in tables:
+      one, two = (
+        pd.read_parquet(outs[w] / "cells" / key / f"{name}.parquet")
+        for w in (1, 2)
+      )
+      pd.testing.assert_frame_equal(one, two)
+    scores = pd.read_parquet(outs[2] / "cells" / key / "scores.parquet")
+    constant = scores[scores["decomposition"] == "constant"]
+    assert set(constant["metric"]) == {"kl", "copula_kl"}
