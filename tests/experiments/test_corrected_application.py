@@ -71,6 +71,8 @@ save_draws = true
 """
 _N_TEST = 6
 _N_SCORED = 3
+#: The copula's PITs of the observations, stored beside the draws.
+PIT_ARRAYS = ("v_train", "v_test", "train_issue", "test_issue", "pit_variables")
 
 
 def _register_ar() -> None:
@@ -326,7 +328,10 @@ def test_the_a1_commands_run_and_collect_end_to_end(finished: Path) -> None:
   assert check["folds"]["nested"] is True
   assert check["structures"] == 3
   with np.load(cell / "draws.npz") as stored:
-    assert set(stored.files) == sampled
+    assert set(stored.files) == sampled | set(PIT_ARRAYS)
+    assert stored["v_test"].shape == (_N_TEST, 3)
+    assert stored["v_train"].shape == (len(stored["train_issue"]), 3)
+    assert len(stored["test_issue"]) == _N_TEST
   collect = ["collect", "--config", str(finished), "--out", str(out)]
   assert app_corrected.main(collect) == 0
   paired = pd.read_csv(out / "a1_paired.csv")
@@ -372,6 +377,21 @@ def test_the_a1_commands_run_and_collect_end_to_end(finished: Path) -> None:
   dry = pd.read_csv(out / "a1_paired_rh_lt100.csv")
   assert set(dry["score"]) == {"joint_nll"}
   assert (dry["n_cases"] <= dry["n_cases_all"]).all()
+  stations = pd.read_csv(out / "a1_station_scores.csv")
+  assert list(stations.columns) == [
+    "score",
+    "context_length",
+    "station",
+    "arm",
+    "value",
+  ]
+  assert set(stations["arm"]) == set(app_corrected.STATION_ARMS) & set(
+    logs["arm"]
+  )
+  assert {"joint_nll", "energy", "variogram_centered"} <= set(stations["score"])
+  assert not stations["score"].str.startswith("violation_").any()
+  noz = stations[stations["arm"] == "chain-noz"]
+  assert set(noz["score"]) == {"joint_nll"}
 
 
 def test_the_log_score_is_repeated_without_saturated_days() -> None:
@@ -445,3 +465,106 @@ def test_stations_short_of_k_structures_are_counted() -> None:
   short = tables["a1_structures"]
   assert short["short_of_k"].tolist() == [1]
   assert short["stations"].tolist() == [2]
+
+
+def test_storing_the_pits_changes_nothing_else_written(
+  finished: Path, tmp_path: Path
+) -> None:
+  """The PITs added to ``draws.npz`` must leave every other number as it was.
+
+  They were added after the cells' plan was fixed; a change to any table,
+  draw or check beside them would make the run another one than the one
+  planned. The command's cell (with the PITs) and a separate fit written
+  without them must agree bit for bit, but for the wall-clock timing.
+  """
+  out = tmp_path / "with"
+  argv = [
+    "run",
+    "--config",
+    str(finished),
+    "--run",
+    str(finished.parent / "run"),
+    "--learner",
+    "linear-gaussian",
+    "--s1-config",
+    str(S1_CONFIG),
+    "--device",
+    "cpu",
+    "--out",
+    str(out),
+  ]
+  assert app_corrected.main(argv) == 0
+  with_pits = out / "cells" / "s000_L8"
+  without = tmp_path / "without"
+  app_corrected.write_cell(
+    without, _cell(finished, "linear-gaussian"), "csv", pits=False
+  )
+  for name in app_corrected.TABLES:
+    if name == "timing":
+      continue
+    assert (with_pits / f"{name}.csv").read_bytes() == (
+      without / f"{name}.csv"
+    ).read_bytes(), name
+  left = json.loads((with_pits / "check.json").read_text())
+  right = json.loads((without / "check.json").read_text())
+  left.pop("seconds")
+  right.pop("seconds")
+  assert left == right
+  with (
+    np.load(with_pits / "draws.npz") as a,
+    np.load(without / "draws.npz") as b,
+  ):
+    assert set(a.files) - set(b.files) == set(PIT_ARRAYS)
+    for key in b.files:
+      np.testing.assert_array_equal(a[key], b[key])
+
+
+def test_station_scores_average_each_station_over_its_own_days() -> None:
+  """Each station's value must be its mean over its days, per arm and score.
+
+  The station-level figure reads one number per station; averaging over
+  stations, mixing ``L``, taking the same-margins rows, or keeping a
+  member arm (``chain-first``) would put another quantity in its place.
+  """
+  days = ["2021-01-01", "2021-01-02"]
+  logs = pd.DataFrame(
+    [
+      {
+        "station": station,
+        "context_length": length,
+        "issue": day,
+        "arm": arm,
+        "copula_logpdf": 0.0,
+        "joint_nll": 10.0 * station + length / 365 + i,
+      }
+      for station in (0, 1)
+      for length in (365, 730)
+      for i, day in enumerate(days)
+      for arm in ("chain", "chain-first", "chain-noz")
+    ]
+  )
+  draws = pd.DataFrame(
+    [
+      {
+        "station": station,
+        "context_length": 730,
+        "issue": day,
+        "arm": "chain",
+        "margins": margins,
+        "energy": station + i + (0.0 if margins == "own" else 100.0),
+        "violation_freezing": 0.5,
+      }
+      for station in (0, 1)
+      for i, day in enumerate(days)
+      for margins in ("own", "independence")
+    ]
+  )
+  out = app_corrected.station_scores(logs, draws).set_index(
+    ["score", "context_length", "station", "arm"]
+  )["value"]
+  assert out[("joint_nll", 365, 1, "chain")] == pytest.approx(11.5)
+  assert out[("joint_nll", 730, 0, "chain-noz")] == pytest.approx(2.5)
+  assert out[("energy", 730, 1, "chain")] == pytest.approx(1.5)
+  arms = set(out.index.get_level_values("arm"))
+  assert arms == {"chain", "chain-noz"}
+  assert set(out.index.get_level_values("score")) == {"joint_nll", "energy"}

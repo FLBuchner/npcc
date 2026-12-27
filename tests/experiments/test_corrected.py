@@ -49,7 +49,9 @@ from npcc.experiments.study.config import (
   StudyConfig,
 )
 from npcc.experiments.study.corrected import (
+  RULE_COLUMNS,
   S3A_COLUMNS,
+  TIMES_NOTE,
   TRUTH_COVARIATES,
   CorrectedCell,
   check_truth,
@@ -660,7 +662,13 @@ def test_the_s3_command_writes_cells_the_summary_reads(
   assert (dest / "scores.csv").stat().st_mtime_ns == before
   collected = collect([out], fmt="csv", arms=["vine-folds10"])
   assert cell.key in set(collected.tables["scores"]["cell"])
-  assert corrected_main(["table", "--out", str(out)]) == 0
+  times = tmp_path / "a1_backend.csv"
+  pd.DataFrame({"backend": ["timesfm"], "minutes_per_cell": [1.0]}).to_csv(
+    times, index=False
+  )
+  assert (
+    corrected_main(["table", "--out", str(out), "--times", str(times)]) == 0
+  )
   s3a = pd.read_csv(out / "table_s3a.csv")
   assert list(s3a.columns) == list(S3A_COLUMNS)
   assert set(s3a["arm"]) == set(TABLE_ARMS)
@@ -668,7 +676,12 @@ def test_the_s3_command_writes_cells_the_summary_reads(
   assert {"vine-orders - chain", "constant-vine - vine-orders"} <= set(
     paired["quantity"]
   )
-  for name in ("table_s3a_pooled", "table_s3a_constant_pooled"):
+  for name in (
+    "table_s3a_pooled",
+    "table_s3a_constant_pooled",
+    "a1_backend_onedir",
+    "a1_backend_orders",
+  ):
     assert (out / f"{name}.csv").exists()
 
 
@@ -925,3 +938,130 @@ def test_the_truth_arm_joins_every_entry_of_its_series() -> None:
   assert not chain["below_2se"]
   with pytest.raises(ValueError, match="every series"):
     study_tables(pd.DataFrame(rows), truth=truth[truth["rep"] == 0])
+
+
+def _rule_scores(reps: range = range(3, 13)) -> pd.DataFrame:
+  """S3 rows at d = 3 for the learner rule, with a constant arm to ignore.
+
+  Per series, the joint KL is ``timesfm`` 1 with ``vine-orders`` and 2
+  with ``vine-onedir`` (its onedir vine reads 3), ``tsicl`` 1.1 give or
+  take 0.5 by replicate, and ``timestral`` 2; every value also adds
+  ``L / 1000``.
+  """
+  base = {
+    "timesfm": {"chain": 1.0, "orders": 1.0, "onedir": 3.0},
+    "tsicl": {"chain": 1.1, "orders": 1.1, "onedir": 1.1},
+    "timestral": {"chain": 2.0, "orders": 2.0, "onedir": 2.0},
+  }
+  rows = []
+  for backend, arms in base.items():
+    for rep in reps:
+      swing = (0.5 if rep % 2 else -0.5) if backend == "tsicl" else 0.0
+      for length in (365, 730):
+        common = {
+          "cell": f"{backend}{rep}{length}",
+          "setting": "forecasting",
+          "dgp": "seasonal",
+          "d": 3,
+          "n": 1460,
+          "rep": rep,
+          "backend": backend,
+          "context_length": length,
+          "native_levels": "native",
+          "copula_backend": "tabpfn-quantiles",
+          "k": 5,
+          "metric": "kl",
+        }
+        shift = swing + length / 1000
+        rows.append(
+          {**common, "decomposition": "chain", "value": arms["chain"] + shift}
+        )
+        for output in ("orders", "onedir"):
+          rows.append(
+            {
+              **common,
+              "decomposition": f"vine-folds10-{output}",
+              "value": arms[output] + shift,
+            }
+          )
+        rows.append(
+          {
+            **common,
+            "decomposition": "constant",
+            "copula_backend": "recal-vine",
+            "value": -100.0,
+          }
+        )
+  return pd.DataFrame(rows)
+
+
+#: The first version's times, as its ``a1_backend.csv`` holds them.
+RULE_TIMES_CSV = pd.DataFrame(
+  {
+    "backend": ["timesfm", "timestral", "tsicl"],
+    "seconds_per_row": [2.2, 0.9, 1.3],
+    "cells_365": [4, 4, 8],
+    "minutes_per_cell_365": [50.0, 20.0, 28.0],
+    "cells_730": [5, 4, 3],
+    "minutes_per_cell_730": [86.0, 36.0, 54.0],
+    "minutes_per_cell": [68.0, 28.0, 41.0],
+    "device": ["NVIDIA GeForce RTX 3080"] * 3,
+  }
+)
+
+
+def test_the_learner_rule_reads_the_chain_and_one_vine_with_old_times() -> None:
+  """The rule must average the chain and the named vine, and copy the times.
+
+  The verdict is the fastest learner within one paired SE of the best, so
+  reading another arm (here a constant vine far below the rest), pairing
+  across series, or losing the first version's times would change the
+  learner it names. Each vine must give its own file: here the best is
+  TimesFM with ``vine-orders`` and TS-ICL with ``vine-onedir``.
+  """
+  out = study_tables(_rule_scores(), times=RULE_TIMES_CSV)
+  orders = out["a1_backend_orders"].set_index("backend")
+  assert list(out["a1_backend_orders"].columns) == list(RULE_COLUMNS)
+  assert orders.loc["timesfm", "kl_mean"] == pytest.approx(1.5475)
+  assert orders.loc["timesfm", "diff_mean"] == pytest.approx(0.0)
+  assert orders.loc["tsicl", "diff_mean"] == pytest.approx(0.1)
+  # The swing of +-0.5 by replicate, paired over the ten series.
+  assert orders.loc["tsicl", "diff_se"] == pytest.approx(
+    0.5 * np.sqrt(10 / 9) / np.sqrt(10)
+  )
+  assert orders.loc["tsicl", "units"] == 20
+  assert list(orders["within_one_se"]) == [True, False, True]
+  assert orders.loc["tsicl", "minutes_per_cell"] == 41.0
+  assert orders["chosen"].tolist() == [False, False, True]
+  assert set(orders["verdict"]) == {
+    "tsicl: the fastest per cell on the NVIDIA GeForce RTX 3080 within one"
+    " paired SE of the best, timesfm"
+  }
+  assert set(orders["note"]) == {TIMES_NOTE}
+  assert set(orders["vine"]) == {"vine-orders"}
+  onedir = out["a1_backend_onedir"].set_index("backend")
+  assert onedir.loc["timesfm", "kl_mean"] == pytest.approx(2.5475)
+  assert onedir.loc["tsicl", "diff_mean"] == pytest.approx(0.0)
+  assert set(onedir["verdict"]) == {
+    "tsicl: the fastest per cell on the NVIDIA GeForce RTX 3080 within one"
+    " paired SE of the best, tsicl"
+  }
+
+
+def test_the_learner_rule_waits_for_every_unit_and_the_times() -> None:
+  """The verdict must wait for all 60 units and for the times.
+
+  A rule read on nine series, or without the first version's times to
+  order the learners by speed, would name a learner the full table may
+  not; the table must say why it is withheld instead.
+  """
+  short = study_tables(_rule_scores(range(3, 12)), times=RULE_TIMES_CSV)
+  rule = short["a1_backend_orders"]
+  assert rule["chosen"].isna().all()
+  assert set(rule["verdict"]) == {
+    "verdict withheld: 54 of 60 backend x L x rep units"
+  }
+  untimed = study_tables(_rule_scores())["a1_backend_orders"]
+  assert untimed["chosen"].isna().all()
+  assert set(untimed["verdict"]) == {"verdict withheld: no times"}
+  assert untimed["minutes_per_cell"].isna().all()

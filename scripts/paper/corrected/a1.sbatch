@@ -14,18 +14,30 @@ set -euo pipefail
 R=/srv/beegfs/scratch/users/v/vattert/npcc-runs
 S=/srv/beegfs/scratch/users/v/vattert
 SRC=$R/corrected-src-$SHA
-PY=$S/npcc-prepared-gpu-venv-a763113/bin/python
+# a763113 copied, plus timesfm 3.0.2 (--no-deps): A1 reads TimesFM's knot
+# levels, so the backend must be importable; everything else is a763113's.
+PY=$S/npcc-corrected-a1-venv-a763113-timesfm/bin/python
 RUN=${RUN:-$R/a1-timesfm-20261224}
 CONFIG=${CONFIG:-$R/a1-prepared/application_a1.toml}
 cd "$SRC"
 export PYTHONPATH=$SRC/src HF_HUB_OFFLINE=1 NPCC_COMMIT=$SHA
 $PY -c "import npcc,sys,os; sys.exit(0 if os.path.realpath(npcc.__file__).startswith(os.path.realpath('src')) else 5)" || exit 5
 [ "${DRY_RUN:-0}" = 1 ] || echo "shard $SLURM_ARRAY_TASK_ID/$SHARDS L = $LENGTHS on $(hostname) $(nvidia-smi --query-gpu=name --format=csv,noheader) source $SHA"
+# Every backend the shard needs is built once, on the CPU, before the first
+# cell: TabPFN-3 (correction and copulas) and TimesFM (its knot levels, as
+# the run reads them), so a missing package stops the shard in seconds.
 [ "${DRY_RUN:-0}" = 1 ] || CUDA_VISIBLE_DEVICES= $PY -c "
+import sys
 from npcc.core import create_backend
+from npcc.experiments.application.config import load_config
+from npcc.experiments.application.constant import knot_levels
 from npcc.experiments.study.config import native_table_config
 create_backend('tabpfn-quantiles', transform='probit', quantile_table_config=native_table_config(None), eps=1e-6, batch_size=None, device='cpu')
-" || exit 6
+cfg = load_config(sys.argv[1]).with_backend('timesfm')
+for length in sys.argv[2:]:
+    print(f'timesfm L = {length}: {len(knot_levels(cfg, int(length)))} knot levels')
+print('backends built: tabpfn-quantiles, timesfm')
+" "$CONFIG" $LENGTHS || exit 6
 extra=()
 [ "${NOZ:-0}" = 1 ] && extra+=(--noz)
 start=$(date +%s)

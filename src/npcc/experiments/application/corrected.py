@@ -50,7 +50,8 @@ same-margins diagnostic, ``margins = "independence"``).
 ``draw_scores``, ``members`` (each member's copula log density per test
 day), ``corrected_pits`` (the corrected and uncorrected PITs' SD per
 variable on the training and test days), ``timing``, ``check.json``,
-``draws.npz`` and ``DONE`` last. ``collect`` stacks them at the root and
+``draws.npz`` (each sampled arm's draws, and the copula's PITs of the
+observations, :func:`write_cell`) and ``DONE`` last. ``collect`` stacks them at the root and
 writes the thin tables of :func:`summarize`.
 """
 
@@ -129,7 +130,9 @@ __all__ = [
   "A1Cell",
   "a1_cell",
   "main",
+  "station_scores",
   "summarize",
+  "write_cell",
 ]
 
 logger = logging.getLogger(__name__)
@@ -191,6 +194,8 @@ class A1Cell:
       The same on the variables' scales, ``(n, m, 3)``.
   fit : CorrectedFit
       The fit.
+  issue : numpy.ndarray
+      Every row's issue time, ``(T,)``.
   """
 
   log_scores: pd.DataFrame
@@ -203,6 +208,7 @@ class A1Cell:
   pit_draws: dict[str, np.ndarray]
   draws: dict[str, np.ndarray]
   fit: CorrectedFit
+  issue: np.ndarray
 
 
 def learner_controls(
@@ -456,6 +462,7 @@ def a1_cell(
     pit_draws=pit_draws,
     draws=draws,
     fit=fit,
+    issue=series.issue,
   )
 
 
@@ -616,6 +623,62 @@ def _diagnostics(draw_scores: pd.DataFrame) -> dict[str, pd.DataFrame]:
   return out
 
 
+#: The arms of :func:`station_scores`, each mixture whole.
+STATION_ARMS = (
+  REFERENCE,
+  NOZ_CHAIN,
+  *_VINES,
+  CONSTANT_VINE,
+  CONSTANT_GAUSSIAN,
+  INDEPENDENCE,
+  UNCORRECTED,
+)
+#: The keys of a draw score's row; the rest are scores, except the shares
+#: of draws breaking a physical check (``violation_*``).
+_DRAW_KEYS = ("station", "context_length", "issue", "arm", "margins")
+
+
+def station_scores(
+  log_scores: pd.DataFrame, draw_scores: pd.DataFrame
+) -> pd.DataFrame:
+  """Each station's mean score over its days, per arm, score and ``L``.
+
+  Parameters
+  ----------
+  log_scores, draw_scores : pandas.DataFrame
+      The collected cells' rows.
+
+  Returns
+  -------
+  pandas.DataFrame
+      ``score``, ``context_length``, ``station``, ``arm`` and ``value``,
+      the mean over the station's days, for the arms of
+      :data:`STATION_ARMS`: the log score (``joint_nll``) and every draw
+      score on the arm's own margins, not the shares of draws breaking a
+      physical check. An arm without draws, such as ``chain-noz``, has the
+      log score alone.
+  """
+  logs = log_scores[log_scores["arm"].isin(STATION_ARMS)]
+  long = [logs.assign(score="joint_nll", value=logs["joint_nll"])[_LONG]]
+  own = draw_scores[
+    (draw_scores["margins"] == "own") & draw_scores["arm"].isin(STATION_ARMS)
+  ]
+  for score in own.columns:
+    if (
+      score in _DRAW_KEYS
+      or score.startswith("violation_")
+      or not pd.api.types.is_numeric_dtype(own[score])
+    ):
+      continue
+    long.append(own.assign(score=score, value=own[score])[_LONG])
+  frame = pd.concat(long, ignore_index=True)
+  keys = ["score", "context_length", "station", "arm"]
+  return cast(
+    "pd.DataFrame",
+    frame.groupby(keys, as_index=False, sort=True)["value"].mean(),
+  )
+
+
 def summarize(
   log_scores: pd.DataFrame,
   draw_scores: pd.DataFrame,
@@ -653,7 +716,8 @@ def summarize(
       ``humidity``, ``a1_paired_rh_lt100``: the log
       score's rows of ``a1_paired`` again without the days whose published
       humidity is 100 %, with ``n_cases_all``, the cases before they were
-      left out.
+      left out; ``a1_station_scores``, each station's mean over its days
+      (:func:`station_scores`).
   """
   long = [
     log_scores.assign(score="joint_nll", value=log_scores["joint_nll"])[_LONG]
@@ -704,6 +768,7 @@ def summarize(
     "a1_structures": cast("pd.DataFrame", short),
   }
   out.update(_diagnostics(draw_scores))
+  out["a1_station_scores"] = station_scores(log_scores, draw_scores)
   if humidity is not None:
     out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired)
   return out
@@ -813,29 +878,7 @@ def run(args: argparse.Namespace) -> int:
       device=device,
       knots=knot_levels(cfg, cell.context_length),
     )
-    dest.mkdir(parents=True, exist_ok=True)
-    for name, frame in zip(
-      TABLES,
-      (
-        result.log_scores,
-        result.draw_scores,
-        result.members,
-        result.spread,
-        result.timing,
-      ),
-      strict=True,
-    ):
-      write_table(frame, dest / name, args.format)
-    np.savez(
-      dest / "draws.npz",
-      allow_pickle=False,
-      **{k: v.astype(np.float32) for k, v in result.draws.items()},
-    )
-    replace_text(
-      dest / "check.json",
-      json.dumps(result.checks, indent=2, default=str) + "\n",
-    )
-    replace_text(dest / "DONE", "")
+    write_cell(dest, result, args.format)
     logger.info(
       "%s: %.1f s on %s",
       cell.key,
@@ -843,6 +886,57 @@ def run(args: argparse.Namespace) -> int:
       result.checks["device_name"],
     )
   return 0
+
+
+def write_cell(
+  dest: Path, result: A1Cell, fmt: str, *, pits: bool = True
+) -> None:
+  """Write one cell's tables, arrays, check and ``DONE``, the last.
+
+  Parameters
+  ----------
+  dest : pathlib.Path
+      The cell's folder, created where missing.
+  result : A1Cell
+      The cell.
+  fmt : {"csv", "parquet"}
+      The tables' format.
+  pits : bool, default=True
+      Also store in ``draws.npz`` the copula's PITs of the observations:
+      ``v_train`` at the fitted training rows and ``v_test`` at the test
+      rows (corrected where the cell is), their issue times
+      ``train_issue`` and ``test_issue``, and ``pit_variables``, the
+      columns' names. Nothing else written depends on it.
+  """
+  dest.mkdir(parents=True, exist_ok=True)
+  for name, frame in zip(
+    TABLES,
+    (
+      result.log_scores,
+      result.draw_scores,
+      result.members,
+      result.spread,
+      result.timing,
+    ),
+    strict=True,
+  ):
+    write_table(frame, dest / name, fmt)
+  arrays = {k: v.astype(np.float32) for k, v in result.draws.items()}
+  if pits:
+    data = result.fit.data
+    arrays.update(
+      v_train=result.fit.v_train,
+      v_test=result.fit.v_test,
+      train_issue=result.issue[data.fitted_rows],
+      test_issue=result.issue[np.asarray(data.test, dtype=np.int64)],
+      pit_variables=np.array(MODELED),
+    )
+  np.savez(dest / "draws.npz", allow_pickle=False, **arrays)
+  replace_text(
+    dest / "check.json",
+    json.dumps(result.checks, indent=2, default=str) + "\n",
+  )
+  replace_text(dest / "DONE", "")
 
 
 def _plan(cells: Sequence[Cell], run_dir: Path, out: Path) -> int:
