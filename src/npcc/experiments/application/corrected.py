@@ -46,6 +46,14 @@ with the centered variogram score among the columns, and again on the
 margins of the independence copula on the copula's margins (the
 same-margins diagnostic, ``margins = "independence"``).
 
+**Draw groups.** A tabular learner's predictions depend, in their last
+digits, on the rows predicted with them, and an inverse Rosenblatt
+transform carries that on from variable to variable. ``--draw-groups K``
+draws the scored days in ``K`` groups, one after the other, each every
+``K``-th scored day by the calendar. With draws on every day and ``K = 7``,
+the first group makes the prediction calls of a run that draws on every
+seventh day, and so gives its draws.
+
 **Outputs**, under a new ``--out``, per cell: ``log_scores``,
 ``draw_scores``, ``members`` (each member's copula log density per test
 day), ``corrected_pits`` (the corrected and uncorrected PITs' SD per
@@ -268,6 +276,7 @@ def a1_cell(
   knots: np.ndarray,
   train_issue: np.ndarray | None = None,
   no_draws: Sequence[str] = (),
+  draw_groups: int = 1,
 ) -> A1Cell:
   """The corrected copula step of one finished cell, scored as its arms.
 
@@ -293,6 +302,12 @@ def a1_cell(
   no_draws : sequence of str, default=()
       Arms, by their table names, that are not drawn from; their log
       scores stay.
+  draw_groups : int, default=1
+      The groups the scored days are drawn in, one after the other: every
+      arm and its correction's inverse at the days of the first, then at
+      those of the second (:func:`_grouped_days`). The first group's
+      prediction calls are those of a run whose ``draw_stride`` is
+      ``draw_groups`` times this one's.
 
   Returns
   -------
@@ -303,9 +318,12 @@ def a1_cell(
   ------
   ValueError
       If the stored arrays do not match the station's series, a read-out
-      check fails, the training days are not ``train_issue``, or the
-      correction does not give a draw back.
+      check fails, the training days are not ``train_issue``, the
+      correction does not give a draw back, or ``draw_groups`` is not
+      positive.
   """
+  if draw_groups < 1:
+    raise ValueError(f"draw_groups must be at least 1; got {draw_groups}")
   start = time.perf_counter()
   read = _readout(cfg, cell, cell_dir, knots)
   _refuse(cell, read.gaps)
@@ -403,9 +421,6 @@ def a1_cell(
 
   choices, levels = read.choices, read.levels
   n, m, _ = levels.shape
-  at = np.repeat(scored, m)
-  flat = levels.reshape(-1, d)
-  pick = choices.reshape(-1)
   orders_of = order_choices(series, scored)
   vine = vine_label(settings.hfunc_folds)
   sampled: dict[str, tuple[str, int]] = {INDEPENDENCE: (INDEPENDENCE, 1)}
@@ -414,26 +429,31 @@ def a1_cell(
       continue
     size = fit.arms[label].fitted.shape[0]
     sampled[names[label]] = (label, size)
-  copula_draws: dict[str, np.ndarray] = {}
-  pit_draws: dict[str, np.ndarray] = {}
-  draws: dict[str, np.ndarray] = {}
-  round_trip: dict[str, dict[str, float]] = {}
-  for name, (label, size) in sampled.items():
-    with timer.step("sample", decomposition=name):
-      v = fit.sample(
-        label,
-        member_index(pick, size),
-        flat,
-        at,
-        orders_of.reshape(-1) if label.endswith("-orders") else None,
-      )
-    if not ((v >= 0.0) & (v <= 1.0)).all():
-      raise ValueError(f"The {name} arm must draw in the unit cube")
-    pits, check = fit.invert_correction(v, at)
-    round_trip[name] = check
-    copula_draws[name] = v.reshape(n, m, d)
-    pit_draws[name] = pits.reshape(n, m, d)
-    draws[name] = read.margins.icdf(pit_draws[name])
+  copula_draws = {name: np.empty((n, m, d)) for name in sampled}
+  pit_draws = {name: np.empty((n, m, d)) for name in sampled}
+  trips: dict[str, list[dict[str, float]]] = {name: [] for name in sampled}
+  for days in _grouped_days(series, scored, draw_groups):
+    at = np.repeat(scored[days], m)
+    flat = levels[days].reshape(-1, d)
+    pick = choices[days].reshape(-1)
+    along = orders_of[days].reshape(-1)
+    for name, (label, size) in sampled.items():
+      with timer.step("sample", decomposition=name):
+        v = fit.sample(
+          label,
+          member_index(pick, size),
+          flat,
+          at,
+          along if label.endswith("-orders") else None,
+        )
+      if not ((v >= 0.0) & (v <= 1.0)).all():
+        raise ValueError(f"The {name} arm must draw in the unit cube")
+      pits, check = fit.invert_correction(v, at)
+      trips[name].append(check)
+      copula_draws[name][days] = v.reshape(-1, m, d)
+      pit_draws[name][days] = pits.reshape(-1, m, d)
+  round_trip = {name: _round_trip(checks) for name, checks in trips.items()}
+  draws = {name: read.margins.icdf(pit_draws[name]) for name in sampled}
   if corrected:
     copula_draws[UNCORRECTED] = levels
     pit_draws[UNCORRECTED] = levels
@@ -460,6 +480,7 @@ def a1_cell(
     "corrected": corrected,
     "test_days": len(tests),
     "scored_days": n,
+    "draw_groups": draw_groups,
     "training_days_with_pseudo_obs": fit.info["train_rows"],
     "structures": fit.info["structures"],
     "folds": fit.info.get("folds"),
@@ -485,6 +506,32 @@ def a1_cell(
     fit=fit,
     issue=series.issue,
   )
+
+
+def _grouped_days(
+  series: DailySeries, scored: np.ndarray, groups: int
+) -> list[np.ndarray]:
+  """The scored days' positions in each group that holds any, in order.
+
+  Group ``g`` holds the ``g``-th scored day and every ``groups``-th after it,
+  by the calendar as :func:`~npcc.experiments.application.forecast.
+  scored_issues` counts them, so a missing day moves no other day to
+  another group.
+  """
+  day = series.issue[scored].astype("datetime64[D]").astype(np.int64)
+  group = (day - day[0]) // series.cfg.draw_stride % groups
+  return [np.flatnonzero(group == g) for g in np.unique(group)]
+
+
+def _round_trip(checks: Sequence[dict[str, float]]) -> dict[str, float]:
+  """An arm's round trip over its groups: the largest gap, points summed."""
+  gap = "round_trip_max_abs_diff"
+  return {
+    key: max(c[key] for c in checks)
+    if key == gap
+    else sum(c[key] for c in checks)
+    for key in checks[0]
+  }
 
 
 def _log_mean_exp(member_logs: np.ndarray) -> np.ndarray:
@@ -1221,6 +1268,7 @@ def run(args: argparse.Namespace) -> int:
         "corrected": not chronological,
         "correction_folds": args.correction_folds,
         "hfunc_folds": args.hfunc_folds,
+        "draw_groups": args.draw_groups,
         "arms": arms,
         "commit": code_provenance()["npcc_commit"],
       },
@@ -1255,6 +1303,7 @@ def run(args: argparse.Namespace) -> int:
       knots=knot_levels(cfg, cell.context_length),
       train_issue=train_issue,
       no_draws=tuple(args.no_draws),
+      draw_groups=args.draw_groups,
     )
     write_cell(dest, result, args.format)
     logger.info(
@@ -1457,6 +1506,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     nargs="*",
     default=[],
     help="arms not drawn from, by their table names; their log scores stay",
+  )
+  p.add_argument(
+    "--draw-groups",
+    type=int,
+    default=1,
+    help="draw the scored days in this many groups, each every n-th day",
   )
   p.add_argument("--stations", type=int, nargs="+")
   p.add_argument("--context-lengths", type=int, nargs="+")

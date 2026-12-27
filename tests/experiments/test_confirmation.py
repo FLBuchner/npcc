@@ -36,7 +36,11 @@ from npcc.experiments.corrected import (
 )
 from npcc.experiments.study._timing import StepTimer
 from npcc.experiments.tau_figure import panel_a1_corrected
-from tests.conftest import LinearGaussianBackend
+from tests.conftest import (
+  TABPFN_TARGET,
+  FakeTabPFNRegressor,
+  LinearGaussianBackend,
+)
 
 from .test_application import _WeatherAR
 
@@ -522,7 +526,7 @@ def test_a_cell_off_the_training_list_is_refused(corrected_run: Path) -> None:
 
 
 def test_drawing_every_day_keeps_each_scored_days_draws(
-  stored: Path,
+  confirmed: Path,
 ) -> None:
   """A day scored at a stride must get the same draws at stride one.
 
@@ -530,12 +534,12 @@ def test_drawing_every_day_keeps_each_scored_days_draws(
   date only, so every seventh day must keep the draws it had at a stride of
   seven. Arms left out of the draws keep their log scores.
   """
-  daily = _config(stored, "daily", _CONFIRM).read_text()
+  daily = _config(confirmed, "daily", _CONFIRM).read_text()
   daily = daily.replace("draw_stride = 2", "draw_stride = 1")
-  path = stored / "daily.toml"
+  path = confirmed / "daily.toml"
   path.write_text(daily)
-  out = stored / "daily-margins"
-  argv = ["margins", "--config", str(path), "--stored", str(stored / "run")]
+  out = confirmed / "daily-margins"
+  argv = ["margins", "--config", str(path), "--stored", str(confirmed / "run")]
   argv += ["--device", "cpu", "--check-every", "2", "--out", str(out)]
   assert confirmation.main(argv) == 0
   key = "s000_L8"
@@ -556,7 +560,7 @@ def test_drawing_every_day_keeps_each_scored_days_draws(
     no_draws=("vine-onedir",),
   )
   strided = _corrected(
-    stored / "confirm.toml", stored / "margins" / "cells" / key
+    confirmed / "confirm.toml", confirmed / "margins" / "cells" / key
   )
   assert "vine-onedir" not in every.copula_draws
   assert "vine-onedir" in set(every.log_scores["arm"])
@@ -574,6 +578,139 @@ def test_drawing_every_day_keeps_each_scored_days_draws(
     np.testing.assert_allclose(
       every.draws[arm][at], strided.draws[arm], rtol=1e-12, atol=1e-12
     )
+
+
+def _recorded(
+  config: Path,
+  cell_dir: Path,
+  draw_groups: int,
+  monkeypatch: pytest.MonkeyPatch,
+) -> tuple[list[tuple[int, np.ndarray]], app_corrected.A1Cell]:
+  """A cell on a TabPFN stand-in, with every prediction call it makes.
+
+  A call is the regressor's number, in the order they were fitted, and the
+  rows it was given. The stand-in's quantiles move with its features, so
+  that a draw reaches the next variable's call.
+  """
+  calls: list[tuple[int, np.ndarray]] = []
+  fitted: list[object] = []
+
+  class Recording(FakeTabPFNRegressor):
+    def fit(self, X: np.ndarray, y: np.ndarray) -> FakeTabPFNRegressor:
+      self.number = len(fitted)
+      fitted.append(self)
+      return super().fit(X, y)
+
+    def predict(
+      self,
+      X: np.ndarray,
+      *,
+      output_type: str = "mean",
+      quantiles: list[float] | None = None,
+    ) -> object:
+      rows = torch.as_tensor(X).numpy().astype(np.float64)
+      calls.append((self.number, rows))
+      base = super().predict(X, output_type=output_type, quantiles=quantiles)
+      return np.asarray(base) + 0.2 * np.tanh(rows).mean(axis=1)
+
+  monkeypatch.setattr(TABPFN_TARGET, Recording)
+  cfg = load_config(config)
+  cell = application_cells(cfg)[0]
+  controls = app_corrected.learner_controls(
+    cfg, cell, "tabpfn-quantiles", CPU, S1_CONFIG
+  )
+  settings = CorrectedSettings(
+    # Below a member's draws, so that the calls are split into chunks too.
+    controls=dataclasses.replace(controls, batch_size=8),
+    correct=True,
+    arms=(CHAIN, VINE_ARM, CONSTANT_VINE, CONSTANT_GAUSSIAN),
+  )
+  result = app_corrected.a1_cell(
+    cfg,
+    cell,
+    cell_dir,
+    settings=settings,
+    device=CPU,
+    knots=knot_levels(cfg, cell.context_length),
+    no_draws=("vine-onedir",),
+    draw_groups=draw_groups,
+  )
+  return calls, result
+
+
+@pytest.mark.parametrize("groups", [2, 7])
+def test_the_first_draw_group_makes_the_strided_runs_calls(
+  stored: Path, groups: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """Drawing on every day must begin with the strided run's every call.
+
+  TabPFN's answer for a row depends, in its last digits, on the rows of its
+  call, and a chain's or a vine's draws carry that from variable to
+  variable. The confirmation run's draws agree with the stored ones only if
+  its first group makes the same calls: the same regressors, in the same
+  order, on the same rows in the same chunks. Every day drawn in one group
+  makes others.
+  """
+  text = _config(stored, f"calls-{groups}", _CONFIRM).read_text()
+  paths = {}
+  for stride in (1, groups):
+    paths[stride] = stored / f"calls-{groups}-stride-{stride}.toml"
+    paths[stride].write_text(
+      text.replace("draw_stride = 2", f"draw_stride = {stride}")
+    )
+  out = stored / f"calls-{groups}-margins"
+  argv = ["margins", "--config", str(paths[1]), "--stored", str(stored / "run")]
+  # Independence draws on the first day alone, which every stride scores.
+  argv += ["--device", "cpu", "--check-every", "14", "--out", str(out)]
+  assert confirmation.main(argv) == 0
+  cell_dir = out / "cells" / "s000_L8"
+
+  want, strided = _recorded(paths[groups], cell_dir, 1, monkeypatch)
+  calls, grouped = _recorded(paths[1], cell_dir, groups, monkeypatch)
+  assert len(calls) > len(want)
+  first = calls[: len(want)]
+  assert [(r, x.shape) for r, x in first] == [(r, x.shape) for r, x in want]
+  for (_, rows), (_, expected) in zip(first, want, strict=True):
+    np.testing.assert_array_equal(rows, expected)
+  whole, _ = _recorded(paths[1], cell_dir, 1, monkeypatch)
+  assert [x.shape for _, x in whole[: len(want)]] != [x.shape for _, x in want]
+
+  days = grouped.draw_scores["issue"].drop_duplicates().to_numpy()
+  assert len(days) == 10
+  at = np.searchsorted(days, strided.draw_scores["issue"].unique())
+  for arm, draws in strided.copula_draws.items():
+    np.testing.assert_array_equal(grouped.copula_draws[arm][at], draws)
+    np.testing.assert_array_equal(grouped.draws[arm][at], strided.draws[arm])
+    assert np.isfinite(grouped.draws[arm]).all()
+
+
+def test_a_missing_day_moves_no_other_day_to_another_draw_group(
+  stored: Path,
+) -> None:
+  """Draw groups must count days by the calendar, as the scored days are.
+
+  Counted by position, every day after a missing one would join the group
+  before its own, and the first group would not be the stored run's days.
+  """
+  path = _config(stored, "gap", _CONFIRM)
+  path.write_text(
+    path.read_text().replace("draw_stride = 2", "draw_stride = 1")
+  )
+  cfg = load_config(path)
+  series = load_series(cfg, application_cells(cfg)[0])
+  scored = np.flatnonzero(series.test)
+  assert len(scored) == 10
+  whole = app_corrected._grouped_days(series, scored, 7)
+  assert [scored[g].tolist() for g in whole] == [
+    scored[k::7].tolist() for k in range(7)
+  ]
+  kept = np.delete(scored, 3)
+  gapped = app_corrected._grouped_days(series, kept, 7)
+  assert [kept[g].tolist() for g in gapped] == [
+    [r for r in scored[k::7] if r != scored[3]]
+    for k in range(7)
+    if scored[k::7].tolist() != [scored[3]]
+  ]
 
 
 def test_a_second_block_length_keeps_the_estimates_and_first_intervals(
