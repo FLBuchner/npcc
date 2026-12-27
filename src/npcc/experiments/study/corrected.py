@@ -897,7 +897,9 @@ def _pooled(long: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
   ]
   lengths = long.groupby(groups)["context_length"].transform("nunique")
   complete = long[lengths == long["context_length"].nunique()]
-  return complete.groupby(groups, as_index=False)["value"].mean()
+  return cast(
+    "pd.DataFrame", complete.groupby(groups, as_index=False)["value"].mean()
+  )
 
 
 def _beyond(table: pd.DataFrame) -> pd.DataFrame:
@@ -972,7 +974,9 @@ def tables(
   for column in S3A_COLUMNS:
     if column not in table.columns:
       table[column] = np.nan
-  out = {"table_s3a": table[list(S3A_COLUMNS)]}
+  out: dict[str, pd.DataFrame] = {
+    "table_s3a": cast("pd.DataFrame", table[list(S3A_COLUMNS)])
+  }
   long = frame[[*keys, "arm", "value"]]
   pooled = _pooled(long, [*ENTRY, "arm", "metric"])
   out["table_s3a_pooled"] = describe(
