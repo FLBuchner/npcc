@@ -934,6 +934,20 @@ python scripts/paper/s4d_constant.py --constant $R/constant-s4d-<date> \
   the stored densities, the true vine through the same recursion, and the
   test points the clamp moves.
 
+The true structure is among the constant vine's five in 1 of the 20 cells
+(d = 5, replicate 7), where it is Dissmann's; no random member is on it in
+any cell. The five members' divergences beside their mixture's, mean and
+SE over the ten replicates:
+
+| member | `copula_kl`, d = 5 | `copula_kl`, d = 10 | `kl`, d = 5 | `kl`, d = 10 |
+|---|---|---|---|---|
+| mixture of the five | 0.0895 (0.0106) | 0.4610 (0.0205) | 0.2184 (0.0067) | 0.6929 (0.0244) |
+| 0, Dissmann's | 0.1157 (0.0197) | 0.4758 (0.0366) | 0.2585 (0.0163) | 0.7469 (0.0361) |
+| 1, random | 0.1090 (0.0192) | 0.6498 (0.0402) | 0.2485 (0.0154) | 0.9001 (0.0395) |
+| 2, random | 0.1311 (0.0164) | 0.6825 (0.0330) | 0.2703 (0.0120) | 0.9468 (0.0325) |
+| 3, random | 0.1428 (0.0169) | 0.6285 (0.0534) | 0.2804 (0.0132) | 0.8996 (0.0535) |
+| 4, random | 0.1117 (0.0182) | 0.6742 (0.0306) | 0.2539 (0.0141) | 0.9379 (0.0345) |
+
 **A reference that knows the true structure.** The arm
 `constant-vine-true-structure` is no competitor and no estimator: in each
 S4-d cell it is one simplified vine fitted on the TRUE structure, which
@@ -969,7 +983,34 @@ python scripts/paper/s4d_true_structure.py table \
 the chain on S1's simplified vine at n = 1000, on S4-d, and the first less
 the second within a replicate (`quantity` `s1`, `s4d` and `s1 - s4d`), as
 Table S4-d does (`s4d_tables`, which refuses a pair whose recorded truth,
-training or test seed differs):
+training or test seed differs). What the two cells of a pair share was
+checked on the 20 pairs, and `contrast_pairs.csv` records it:
+
+- **The same in every pair**: the recorded truth, training and test seeds;
+  the true margins' slopes and error laws; the true structure, and every
+  pair's family and rotation, compared between the two truths drawn again
+  from their configs; the training and test covariates, equal to the last
+  bit as the cells stored them; and the chain's variable orders.
+- **The same up to numerical error**: the uniforms the responses are drawn
+  from. They are recovered as the true Rosenblatt transforms of the true
+  transforms, whose h-functions and inverses are numerical. They agree to
+  1e-6 but at 81 of the 163840 test points and 12 of the 20000 training
+  rows; the largest gap is 0.0017.
+- **Different**: the parameters of the true pairs whose shape moves with
+  the covariates in S1. S1 drew the constant shape for 140 of the 550
+  pairs (26 of 100 at d = 5, 114 of 450 at d = 10), and only those have
+  S4-d's Kendall's tau. So the responses differ at every test point, and
+  with them the fitted margins, their transforms and every fitted copula.
+  The constant vine's structures are selected on those transforms:
+  Dissmann's is the same in 1 pair of 20. The torch seed, which hashes the
+  cell's key, differs too.
+
+Each S1 cell is read from the root the summary's `--supersede` pairs
+choose, and its constant copulas from the pass that covers it: replicates
+0 to 4 from `$R/s1-vm2` (`constant-20261226-s1vm2` for 0 and 1,
+`constant-20261226-s1vm2-b` for 2 to 4), 5 to 9 from `$R/s1`
+(`constant-20261226/s1`), but replicate 5 at d = 5 from
+`$R/s1-folds10-rerun`.
 
 ```bash
 python scripts/paper/s4d_contrast.py --s4d $R/s4d \
