@@ -26,6 +26,10 @@ if TYPE_CHECKING:
 #: The feature transforms a copula regression may read its conditioning
 #: scores on, as the simulation study's forecasting setting allows them.
 FEATURE_TRANSFORMS = ("identity", "probit")
+#: How the vine mixture's members draw: along their sampler's one order, or
+#: from the equal-weight mixture over every order their variables can be
+#: drawn in (:meth:`~npcc.RosenblattVinecop.order_inverse_rosenblatt`).
+VINE_DRAWS = ("onedir", "orders")
 
 
 def _date(value: object, name: str) -> dt.date:
@@ -113,6 +117,12 @@ class ApplicationConfig:
       and the margins' scores at every test issue.
   save_draws : bool
       Whether each cell keeps its scenarios, on every variable's scale.
+  vine_draws : {"onedir", "orders"}
+      How each vine member draws: ``"onedir"`` inverts every edge's first
+      argument given its second, along the sampler's one order;
+      ``"orders"`` draws each scenario along one of the ``2 ** (d - 1)``
+      orders the member's variables can be drawn in, uniform and
+      independent per scenario, the sampler of the orders density.
   """
 
   data_dir: Path
@@ -133,6 +143,7 @@ class ApplicationConfig:
   n_draws: int = 100
   draw_stride: int = 7
   save_draws: bool = True
+  vine_draws: Literal["onedir", "orders"] = "onedir"
 
   def __post_init__(self) -> None:
     """Refuse settings no cell can run."""
@@ -173,6 +184,10 @@ class ApplicationConfig:
         f"simulation study's forecasting cells allow; got "
         f"{self.feature_transform!r}"
       )
+    if self.vine_draws not in VINE_DRAWS:
+      raise ValueError(
+        f"vine_draws must be one of {VINE_DRAWS}; got {self.vine_draws!r}"
+      )
     for name in ("verify", "save_draws", "past_observations"):
       if type(getattr(self, name)) is not bool:
         raise ValueError(f"{name} must be a boolean")
@@ -211,6 +226,23 @@ class ApplicationConfig:
         A copy; its checkpoint is the one :attr:`model_paths` names.
     """
     return replace(self, backend=backend)
+
+  def with_vine_draws(
+    self, vine_draws: Literal["onedir", "orders"]
+  ) -> ApplicationConfig:
+    """The same settings with another vine sampler.
+
+    Parameters
+    ----------
+    vine_draws : {"onedir", "orders"}
+        How each vine member draws; see :attr:`vine_draws`.
+
+    Returns
+    -------
+    ApplicationConfig
+        A copy.
+    """
+    return replace(self, vine_draws=vine_draws)
 
   def with_context_lengths(
     self, context_lengths: tuple[int, ...]

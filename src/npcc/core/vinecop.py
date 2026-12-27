@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from copy import copy
-from typing import TYPE_CHECKING, ClassVar, NamedTuple, Self, cast
+from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple, Self, cast
 
 import numpy as np
 import pyvinecopulib as pv
@@ -28,6 +28,7 @@ from pyvinecopulib.core import (
 )
 from pyvinecopulib.core.extend import to_numpy
 
+from npcc.core._forecast import restricted_rows
 from npcc.core._placement import TensorPlacement, resolve_device
 from npcc.core._transform import TRANSFORMS, Transform
 from npcc.core._trim import spread_gaps
@@ -533,8 +534,9 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
         Backend and numerical configuration; its ``device``, when it names
         one, is the vine's.
     structure : RVineStructure
-        The structure. Required: a Rosenblatt pair has no ``flip``, which
-        selection needs; choose one with :func:`select_structure`.
+        The structure. Required: selection would fit a Rosenblatt pair,
+        two backend regressions, on every candidate edge; choose one with
+        :func:`select_structure`, which scores the edges with TLL pairs.
     var_types : list of str, or None, optional
         One ``"c"`` per variable.
     x : array, shape (n, p), or None, optional
@@ -554,8 +556,8 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     """
     if structure is None:
       raise NotImplementedError(
-        f"{cls.__name__}.from_data must be given a structure: a Rosenblatt "
-        "pair has no flip, which selection needs. Pass "
+        f"{cls.__name__}.from_data must be given a structure: selection "
+        "would fit a Rosenblatt pair on every candidate edge. Pass "
         "structure=select_structure(u)."
       )
     vine = cls(
@@ -955,6 +957,301 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     """
     _, v_given_u, u_given_v = self.logpdf_by_direction(u, x=x)
     return self.mix_orders(v_given_u, u_given_v)
+
+  def removal_orders(self) -> list[list[int]]:
+    """Every order in which the variables can be removed.
+
+    The ``2 ** (d - 1)`` orders :meth:`mix_orders` averages over: at each
+    step either conditioned variable of the remaining vine's last edge goes,
+    and the last variable goes alone. The first is the order of
+    :meth:`sample`.
+
+    Returns
+    -------
+    list of list of int
+        The orders, each the variables labeled as in :attr:`order`, in the
+        order they are removed.
+
+    Raises
+    ------
+    ValueError
+        If the vine is truncated, so that its last tree has no single edge.
+    """
+    if self.trunc_lvl != self.d - 1:
+      raise ValueError(
+        f"removal_orders must be given an untruncated vine; got trunc_lvl "
+        f"{self.trunc_lvl} on {self.d} variables."
+      )
+    edges = self._edges()
+    position = {int(v): k for k, v in enumerate(self.order)}
+
+    def orders(remaining: frozenset[int]) -> list[list[int]]:
+      if not remaining:
+        return [[]]
+      top = edges[max(remaining, key=lambda i: len(edges[i].given))]
+      if not top.given and len(remaining) == 1:
+        # The last edge: either variable goes, then the other alone.
+        ends = sorted((top.first, top.second), key=position.__getitem__)
+        return [ends, ends[::-1]]
+      out: list[list[int]] = []
+      # The sampler's choice first: the variable earlier in the order.
+      for variable in sorted((top.first, top.second), key=position.__getitem__):
+        rest = frozenset(
+          i
+          for i in remaining
+          if variable not in (edges[i].first, edges[i].second)
+        )
+        out.extend([variable, *tail] for tail in orders(rest))
+      return out
+
+    return orders(frozenset(range(len(edges))))
+
+  def reordered(self, removal: Sequence[int]) -> RosenblattVinecop:
+    """The same vine, relabeled so that its sampler removes along ``removal``.
+
+    The structure is rewritten with ``removal`` as its order, so that every
+    edge's first argument is the variable it removes, and each pair is moved
+    onto its new slot, its arguments swapped
+    (:meth:`~npcc.core.RosenblattBicop.flip`) where the removed variable was
+    its second. Each pair keeps the order of the conditioning values it was
+    fitted on, so a non-simplified vine evaluates every pair on the columns
+    it was estimated with. The relabeled vine is the same model: its
+    :meth:`logpdf` is this one's, and its :meth:`sample` and
+    :meth:`inverse_rosenblatt` draw from the density of ``removal``'s
+    directions (:meth:`peeling_directions`), which its own
+    :meth:`logpdf_by_direction` returns as ``u_given_v.sum(dim=0)``.
+
+    Parameters
+    ----------
+    removal : sequence of int
+        A valid removal order, the variables labeled as in :attr:`order`.
+
+    Returns
+    -------
+    RosenblattVinecop
+        A vine sharing this one's pairs, on this one's device and context.
+
+    Raises
+    ------
+    RuntimeError
+        If the vine has not been fitted.
+    ValueError
+        If the vine is truncated, or ``removal`` is not a valid removal
+        order.
+    """
+    if not any(self.pair_copulas):
+      raise RuntimeError(
+        "RosenblattVinecop must be fitted before it is reordered; call fit."
+      )
+    if self.trunc_lvl != self.d - 1:
+      raise ValueError(
+        f"reordered must be given an untruncated vine; got trunc_lvl "
+        f"{self.trunc_lvl} on {self.d} variables."
+      )
+    removal = [int(v) for v in removal]
+    # Refuses a permutation that is not a valid removal order.
+    self.peeling_directions(removal)
+    edges = self._edges()
+    slot = {
+      (frozenset((e.first, e.second)), e.given): i for i, e in enumerate(edges)
+    }
+    order = [int(v) for v in self.order]
+    tree_of = [len(e.given) for e in edges]
+    edge_of = [
+      i - sum(self.d - 1 - t for t in range(tree_of[i]))
+      for i in range(len(edges))
+    ]
+    remaining = set(range(len(edges)))
+    struct: list[list[int]] = [[] for _ in range(self.d - 1)]
+    pairs: list[list[RosenblattBicop]] = [[] for _ in range(self.d - 1)]
+    cond_order: dict[tuple[int, int], tuple[int, ...]] = {}
+    for column, variable in enumerate(removal[:-1]):
+      mine = sorted(
+        (i for i in remaining if variable in (edges[i].first, edges[i].second)),
+        key=tree_of.__getitem__,
+      )
+      remaining -= set(mine)
+      given: frozenset[int] = frozenset()
+      for tree, i in enumerate(mine):
+        edge = edges[i]
+        partner = edge.second if edge.first == variable else edge.first
+        if tree_of[i] != tree or edge.given != given:
+          raise ValueError(
+            f"reordered must be given a removal order whose edges chain "
+            f"tree by tree; got {removal}"
+          )
+        struct[tree].append(partner)
+        pair = self.pair_copulas[tree][edge_of[i]]
+        pairs[tree].append(pair if edge.first == variable else pair.flip())
+        fitted = self._cond_positions(tree, edge_of[i])
+        cond_order[tree, column] = tuple(order[c] for c in fitted)
+        given = given | {partner}
+    structure = RVineStructure.from_struct_array(removal, struct)
+    vine = RosenblattVinecop(
+      pairs, structure, var_types=self.var_types, context=self._context
+    )
+    vine._set_cond_order(cond_order)
+    if {
+      (frozenset((e.first, e.second)), e.given) for e in vine._edges()
+    } != set(slot):
+      raise ValueError(
+        f"reordered must keep the vine's edges; got another vine for {removal}"
+      )
+    return vine
+
+  def order_inverse_rosenblatt(
+    self,
+    w: torch.Tensor,
+    /,
+    *,
+    orders: torch.Tensor,
+    x: torch.Tensor | None = None,
+  ) -> torch.Tensor:
+    """Each point's inverse Rosenblatt transform along its own removal order.
+
+    Point ``i`` is drawn along order ``orders[i]`` of :meth:`removal_orders`
+    by that order's :meth:`reordered` vine: its first variable is its level,
+    and each next one inverts that variable's conditional distribution given
+    those drawn before it, in the directions the order takes. Column ``j``
+    of ``w`` is the level of variable ``j + 1`` whatever the order, as in
+    :meth:`inverse_rosenblatt`, so order ``0``, the sampler's own, gives
+    :meth:`inverse_rosenblatt`'s draws: bit for bit when every point takes
+    it, and up to rounding otherwise, its points then forming a smaller
+    cascade. With ``w`` uniform and ``orders``
+    uniform on the ``2 ** (d - 1)`` orders, independently, the draws have
+    :meth:`order_mixture_logpdf`'s density.
+
+    The points of one order are drawn in one cascade. Inside
+    :func:`~npcc.forecast_at`, each forecasts its own row.
+
+    Parameters
+    ----------
+    w : torch.Tensor, shape (n, d)
+        Independent uniforms.
+    orders : torch.Tensor, shape (n,), dtype int
+        Each point's index into :meth:`removal_orders`.
+    x : torch.Tensor, shape (n, p), or None, optional
+        External covariates, one row per point.
+
+    Returns
+    -------
+    torch.Tensor, shape (n, d)
+        The draws, on the vine's device and in its dtype.
+
+    Raises
+    ------
+    RuntimeError
+        If the vine has not been fitted.
+    ValueError
+        If the vine is truncated, ``w`` is not ``(n, d)``, ``orders`` is not
+        one index of an order per point, or ``x`` does not hold one row per
+        point.
+    """
+    removals = self.removal_orders()
+    w_t = self._prep(w)
+    if w_t.dim() != 2 or w_t.shape[1] != self.d:
+      raise ValueError(
+        f"order_inverse_rosenblatt must be given levels of shape (n, "
+        f"{self.d}); got {tuple(w_t.shape)}"
+      )
+    n = int(w_t.shape[0])
+    which = torch.as_tensor(orders, device=self._device)
+    if (
+      which.shape != (n,)
+      or which.is_floating_point()
+      or which.is_complex()
+      or (n and (int(which.min()) < 0 or int(which.max()) >= len(removals)))
+    ):
+      raise ValueError(
+        f"orders must be one integer in [0, {len(removals)}) per point, "
+        f"shape ({n},); got shape {tuple(which.shape)} and dtype "
+        f"{which.dtype}"
+      )
+    x_t = None if x is None else self._prep(x)
+    if x_t is not None and int(x_t.shape[0]) != n:
+      raise ValueError(
+        f"order_inverse_rosenblatt must be given one covariate row per "
+        f"point; got {int(x_t.shape[0])} rows for {n} points"
+      )
+    out = torch.empty((n, self.d), dtype=torch.float64, device=self._device)
+    for j, removal in enumerate(removals):
+      rows = which == j
+      if not bool(rows.any()):
+        continue
+      # Inside `forecast_at`, each point forecasts its own row; one order
+      # draws only some of them.
+      with restricted_rows(rows):
+        out[rows] = self.reordered(removal).inverse_rosenblatt(
+          w_t[rows], x=None if x_t is None else x_t[rows]
+        )
+    return out
+
+  def sample_orders(
+    self,
+    n: int,
+    *,
+    seeds: Sequence[int] | None = None,
+    x: torch.Tensor | None = None,
+    allocation: Literal["random", "stratified"] = "random",
+  ) -> torch.Tensor:
+    """Draw from the equal-weight mixture over every removal order.
+
+    The draws of :meth:`order_mixture_logpdf`'s density: draw ``i`` is
+    made along one order of :meth:`removal_orders` by
+    :meth:`order_inverse_rosenblatt`, at covariate row ``x[i]``. Under
+    ``"random"`` allocation each draw's order is uniform on the
+    ``2 ** (d - 1)`` orders, independently of every other draw, so the
+    draws are independent draws of the mixture. Under ``"stratified"``,
+    draw ``i`` takes order ``i mod 2 ** (d - 1)``: each order then holds
+    its share of the draws up to one, a stratified sample of the mixture
+    whose draws are not independent, since their orders are not.
+
+    The draw's uniforms are one pseudo-random ``(n, d + 1)`` block on the
+    vine's device, seeded as :meth:`sample` seeds its own: column ``0``
+    picks each random order, the others are the levels. Both allocations
+    read the same levels.
+
+    Parameters
+    ----------
+    n : int
+        The number of draws.
+    seeds : sequence of int, or None, optional
+        Seeds of the draw, the first seeding it; ``None`` draws from fresh
+        entropy.
+    x : torch.Tensor, shape (n, p), or None, optional
+        One covariate row per draw.
+    allocation : {"random", "stratified"}, default="random"
+        How the draws are spread over the orders.
+
+    Returns
+    -------
+    torch.Tensor, shape (n, d)
+        The draws, on the vine's device.
+
+    Raises
+    ------
+    RuntimeError
+        If the vine has not been fitted.
+    ValueError
+        If the vine is truncated, ``allocation`` is neither, or ``x`` does
+        not hold ``n`` rows.
+    """
+    if allocation not in ("random", "stratified"):
+      raise ValueError(
+        f"allocation must be 'random' or 'stratified'; got {allocation!r}"
+      )
+    if x is not None and int(x.shape[0]) != n:
+      raise ValueError(
+        f"sample_orders must be given one covariate row per draw; got "
+        f"{int(x.shape[0])} rows for {n} draws"
+      )
+    k = len(self.removal_orders())
+    base = self._draw_uniform((n, self.d + 1), seeds=list(seeds or []))
+    if allocation == "random":
+      orders = torch.clamp((base[:, 0] * k).long(), max=k - 1)
+    else:
+      orders = torch.arange(n, device=self._device) % k
+    return self.order_inverse_rosenblatt(base[:, 1:], orders=orders, x=x)
 
   def get_pair_copula(
     self,
