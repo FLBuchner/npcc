@@ -1,0 +1,635 @@
+"""The copula step on corrected PITs, and its S3 command.
+
+Every regression is a hermetic backend: ``linear-gaussian`` for the tabular
+learner, ``ar-forecaster`` for the chronological one, and a memorizing
+backend that gives itself away when it reads a row it was fitted on.
+"""
+
+from __future__ import annotations
+
+import json
+import runpy
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, cast
+
+import numpy as np
+import pandas as pd
+import pytest
+import torch
+
+from npcc.core import (
+  FitControlsRosenblattVinecop,
+  draw_orders,
+  forecast_at,
+  registry,
+)
+from npcc.core.margin import MarginOptions
+from npcc.experiments.constant import log_mean_exp, structure_json
+from npcc.experiments.corrected import (
+  CHAIN,
+  CONSTANT_GAUSSIAN,
+  CONSTANT_VINE,
+  NOZ_CHAIN,
+  ROUND_TRIP_TOLERANCE,
+  VINE_ARM,
+  CopulaData,
+  CorrectedFit,
+  CorrectedSettings,
+  fit_corrected,
+  fold_nesting,
+  tabular_controls,
+)
+from npcc.experiments.study._recal import RecalibratedIndependence
+from npcc.experiments.study._timing import StepTimer
+from npcc.experiments.study.config import (
+  DgpSpec,
+  ForecastingSpec,
+  StudyConfig,
+)
+from npcc.experiments.study.corrected import CorrectedCell
+from npcc.experiments.study.corrected import main as corrected_main
+from npcc.experiments.study.runner import (
+  DGPS,
+  _draw_structures,
+  _series_design,
+  cell_seeds,
+  resolve_cells,
+)
+from npcc.experiments.summary.collect import collect
+
+from ..conftest import LinearGaussianBackend
+
+ROOT = Path(__file__).resolve().parents[2]
+S1_CONFIG = ROOT / "configs" / "study_s1.toml"
+CPU = torch.device("cpu")
+
+
+class MemorizingBackend(LinearGaussianBackend):
+  """:class:`LinearGaussianBackend` that reads a row it was fitted on exactly.
+
+  At a query whose features equal a fitted row's, it predicts that row's own
+  response as the median, so the row's PIT is exactly one half; elsewhere it
+  is the linear regression. A training value read in sample shows as 0.5.
+  """
+
+  _rows: torch.Tensor
+  _responses: torch.Tensor
+
+  def _fit_model(self, x: torch.Tensor, z: torch.Tensor) -> None:
+    super()._fit_model(x, z)
+    self._rows, self._responses = x.clone(), z.clone()
+
+  def _predict_quantiles(
+    self, x: torch.Tensor, alphas: torch.Tensor
+  ) -> torch.Tensor:
+    quantiles = super()._predict_quantiles(x, alphas)
+    same = (x[:, None, :] == self._rows[None, :, :]).all(dim=2)
+    seen = same.any(dim=1)
+    mean = quantiles.mean(dim=1, keepdim=True)
+    own = self._responses[same.float().argmax(dim=1)].unsqueeze(1)
+    return torch.where(seen[:, None], quantiles - mean + own, quantiles)
+
+
+@pytest.fixture
+def register_memorizing_backend() -> Any:
+  """Register :class:`MemorizingBackend` as ``"memorizing"``."""
+
+  def factory(**kwargs: object) -> MemorizingBackend:
+    margin = {
+      k: v for k, v in kwargs.items() if k in MarginOptions.__annotations__
+    }
+    return MemorizingBackend(**cast("MarginOptions", margin))
+
+  registry.register_backend("memorizing", factory)
+  try:
+    yield
+  finally:
+    registry._REGISTRY.pop("memorizing", None)
+
+
+def _controls(backend: str = "linear-gaussian") -> FitControlsRosenblattVinecop:
+  return FitControlsRosenblattVinecop(
+    backend=backend, transform="probit", device="cpu"
+  )
+
+
+def _data(
+  d: int = 3, t: int = 260, n_test: int = 40, seed: int = 0
+) -> CopulaData:
+  """PITs that depend on each other and on ``Z``, a 10-day warm-up."""
+  gen = np.random.default_rng(seed)
+  x = gen.normal(size=(t, 2))
+  z = gen.normal(size=(t, d)) + 0.8 * x[:, [0]]
+  z[:, 1:] += 0.6 * z[:, [0]]
+  u = torch.special.ndtr(torch.as_tensor(z / z.std(axis=0))).numpy()
+  u[:10] = np.nan
+  rows = np.arange(t - n_test, t)
+  u_true = torch.special.ndtr(torch.as_tensor(gen.normal(size=(n_test, d))))
+  return CopulaData(
+    u=u,
+    x=x,
+    train=np.arange(t) < t - n_test,
+    test=rows,
+    u_true=u_true.numpy(),
+  )
+
+
+def _settings(d: int, **kwargs: Any) -> CorrectedSettings:
+  orders = tuple(tuple(o) for o in draw_orders(d, list(range(5))))
+  return CorrectedSettings(
+    controls=kwargs.pop("controls", _controls()),
+    orders=orders,
+    structure_seed=7,
+    **kwargs,
+  )
+
+
+def _fit(d: int = 3, **kwargs: Any) -> CorrectedFit:
+  data = kwargs.pop("data", None) or _data(d)
+  return fit_corrected(
+    data, _settings(d, **kwargs), device=CPU, timer=StepTimer(CPU, {})
+  )
+
+
+@pytest.mark.usefixtures("register_memorizing_backend")
+def test_the_correction_is_read_out_of_fold() -> None:
+  """No training row's corrected PIT may come from a fit that saw that row.
+
+  The copulas are fitted on the correction's values at the training days.
+  Read in sample, each would be the correction's answer at its own
+  response, uniform by construction, and every copula would be fitted on
+  PITs flatter than the test year's. The memorizing backend puts a row it
+  was fitted on at exactly one half: in sample every value is, out of fold
+  none is.
+  """
+  data = _data(3)
+  fit = _fit(3, data=data, controls=_controls("memorizing"), arms=())
+  assert not (np.abs(fit.v_train - 0.5) < 1e-9).any()
+  rows = data.fitted_rows
+  in_sample = RecalibratedIndependence(3, device=CPU)
+  in_sample.fit(
+    torch.as_tensor(data.u[rows]),
+    replace(_controls("memorizing"), pit_folds=1),
+    x=torch.as_tensor(data.x[rows]),
+  )
+  read = torch.stack([f.fitted_cdf() for f in in_sample.factors_], dim=1)
+  np.testing.assert_allclose(read.numpy(), 0.5, atol=1e-9)
+
+
+@pytest.mark.parametrize("n", [137, 200, 263])
+def test_the_ten_folds_split_the_five(n: int) -> None:
+  """Each of the vine's ten folds must lie inside one of the correction's five.
+
+  The vine's h-functions are read over ten folds and the correction over
+  five; nested, the chain rule is what the five-fold test certified and the
+  vine is S1's folds10. Folds are dealt by position in one permutation, so
+  nesting holds for any ``n`` on the same distinct rows in the same order,
+  and fails when a duplicated row or another row order changes the
+  permutation -- the two faults the check must catch.
+  """
+  gen = np.random.default_rng(n)
+  rows = gen.normal(size=(n, 3))
+  other = np.concatenate([rows[:, :2], gen.uniform(size=(n, 2))], axis=1)
+  assert fold_nesting(rows, other, 5, 10)["nested"]
+  duplicated = rows.copy()
+  duplicated[5] = duplicated[3]
+  broken = fold_nesting(duplicated, other, 5, 10)
+  assert broken["outer_duplicates"] == 1 and not broken["nested"]
+  shuffled = other[gen.permutation(n)]
+  assert not fold_nesting(rows, shuffled, 5, 10)["nested"]
+
+
+def test_the_fit_checks_the_nesting_on_its_own_rows() -> None:
+  """A fit must record the fold check on the series' rows, and pass it.
+
+  The nesting depends on the rows each regression is given, so it is
+  checked on the cell's own correction and vine rows; a fit that skipped
+  it could run the vine on another partition unnoticed.
+  """
+  fit = _fit(3, arms=(VINE_ARM,))
+  folds = fit.info["folds"]
+  assert folds == {
+    "correction": 5,
+    "hfunc": 10,
+    "nested": True,
+    "outer_duplicates": 0,
+    "inner_duplicates": 0,
+  }
+
+
+@pytest.mark.parametrize("d", [3, 5])
+def test_the_copula_kl_holds_no_correction(d: int) -> None:
+  """At the true PITs, every arm's score must be its copula factor alone.
+
+  The correction belongs to the margins: at the true PITs, the copula is
+  read at the true PITs themselves, never through the correction, and
+  without the correction's density, the constant copulas' alike. With a
+  correction that moves the PITs, a score holding it would differ.
+  """
+  data = _data(d)
+  fit = _fit(d, data=data)
+  assert np.abs(fit.correction_logs).max() > 1e-2
+  u_true = np.clip(data.u_true, 1e-6, 1 - 1e-6)
+  z = torch.as_tensor(data.x[data.test])
+  true_joint = np.zeros(len(data.test))
+  true_copula = np.linspace(-0.5, 0.5, len(data.test))
+  cell = CorrectedCell(
+    _cell(d), fit, np.zeros((len(data.test), d)), (true_joint, true_copula)
+  )
+  read = {(a[0], a[1]): a for a in cell.arms()}
+  with torch.inference_mode():
+    for j, member in enumerate(fit.members[CHAIN]):
+      at = member.logpdf(torch.as_tensor(u_true), x=z).numpy()
+      np.testing.assert_allclose(fit.arms[CHAIN].true[j], at, atol=1e-12)
+    corrected = fit.correction
+    assert corrected is not None
+    v_true = corrected.rosenblatt(torch.as_tensor(u_true), x=z).numpy()
+    chain = fit.members[CHAIN][0].logpdf(torch.as_tensor(v_true), x=z)
+  assert np.abs(fit.arms[CHAIN].true[0] - chain.numpy()).max() > 1e-3
+  constant = fit.constant
+  assert constant is not None
+  np.testing.assert_allclose(
+    fit.arms[CONSTANT_VINE].true, constant.member_logpdf(u_true)
+  )
+  for (decomposition, _), (_, _, _, copula) in read.items():
+    assert copula is not None
+    if decomposition in ("recal", "independence"):
+      np.testing.assert_allclose(copula, -true_copula[None])
+  copula = read[("constant", "recal-gaussian")][3]
+  assert copula is not None
+  np.testing.assert_allclose(
+    copula[0], constant.gaussian.logpdf(u_true) - true_copula
+  )
+
+
+def _cell(d: int) -> Any:
+  (cell,) = resolve_cells(_config(d), 317)
+  return cell
+
+
+def _config(d: int) -> StudyConfig:
+  return StudyConfig(
+    name="s3-corrected-unit",
+    settings=("forecasting",),
+    dims=(d,),
+    ns=(160,),
+    reps=1,
+    backends=("timesfm",),
+    dgps=(DgpSpec("seasonal", "seasonal"),),
+    forecasting=ForecastingSpec(context_lengths=(365,), test_steps=30),
+    device="cpu",
+  )
+
+
+@pytest.mark.parametrize("d", [3, 5])
+def test_the_vines_share_structures_selected_on_v(d: int) -> None:
+  """The vine and the constant vine must hold the same structures, from ``V``.
+
+  The two vines are compared as estimators on one set of structures, so a
+  constant vine on other structures would confound the copula with the
+  graph; and the structures are selected and drawn on the corrected
+  training PITs, Dissmann's first, at the cell's vine seed.
+  """
+  fit = _fit(d)
+  constant = fit.constant
+  assert constant is not None
+  vines = fit.members["vine-folds10"]
+  assert len(vines) == len(constant.members) == len(fit.structures)
+  for vine, member, structure in zip(
+    vines, constant.members, fit.structures, strict=True
+  ):
+    expected = np.asarray(structure.matrix)
+    np.testing.assert_array_equal(np.asarray(vine.matrix), expected)
+    np.testing.assert_array_equal(np.asarray(member.structure.matrix), expected)
+  drawn = _draw_structures(
+    torch.as_tensor(fit.v_train), 5, 7, StepTimer(CPU, {}), "x", "vine"
+  )
+  assert [structure_json(s) for s in drawn] == [
+    structure_json(s) for s in fit.structures
+  ]
+  assert fit.arms[CONSTANT_VINE].described == [
+    structure_json(s) for s in fit.structures
+  ]
+
+
+@pytest.mark.parametrize("d", [3, 5])
+def test_every_k_is_read_from_the_stored_members(d: int) -> None:
+  """Each arm's mixture of its first ``k`` members must be scored, every ``k``.
+
+  A single order, a single structure and ``K = 1`` to ``5`` are all read
+  after the run from one fit, so every member's log densities must be
+  stored and ``scores`` must hold each ``k``'s mixture, the log-mean-exp of
+  the first ``k`` members' log ratios.
+  """
+  data = _data(d)
+  fit = _fit(d, data=data)
+  n = len(data.test)
+  cell = CorrectedCell(
+    _cell(d),
+    fit,
+    np.zeros((n, d)),
+    (np.zeros(n), np.zeros(n)),
+  )
+  scores = pd.DataFrame(cell.score_rows())
+  pointwise = cell.pointwise()
+  structures = len(fit.structures)
+  expected = {
+    CHAIN: 5,
+    NOZ_CHAIN: 5,
+    "vine-folds10": structures,
+    "vine-folds10-onedir": structures,
+    "vine-folds10-orders": structures,
+  }
+  for arm, k in expected.items():
+    mine = scores[(scores["decomposition"] == arm) & (scores["metric"] == "kl")]
+    assert sorted(mine["k"]) == list(range(1, k + 1))
+    rows = pointwise[pointwise["decomposition"] == arm]
+    ratios = rows.pivot(
+      index="member", columns="test_index", values="log_ratio"
+    )
+    for kk in range(1, k + 1):
+      value = float(-log_mean_exp(ratios.to_numpy()[:kk]).mean())
+      got = mine[mine["k"] == kk]["value"].iloc[0]
+      assert got == pytest.approx(value, rel=1e-12)
+  if d == 5:
+    assert structures == 5
+
+
+def test_draws_go_back_through_the_correction() -> None:
+  """A draw of ``V`` must map to PITs whose correction gives it back.
+
+  A1's draws go from the copula to the margins' PITs through the
+  correction's inverse given ``Z``; an inverse read at another day's
+  covariates, or the forward map, would put the draws on the wrong margins.
+  """
+  data = _data(3)
+  fit = _fit(3, data=data, arms=(CHAIN, VINE_ARM, CONSTANT_GAUSSIAN))
+  gen = np.random.default_rng(1)
+  rows = np.repeat(data.test[:4], 25)
+  levels = gen.uniform(0.01, 0.99, size=(len(rows), 3))
+  members = gen.integers(0, 5, size=len(rows))
+  for arm in (CHAIN, "vine-folds10-onedir", CONSTANT_GAUSSIAN, "independence"):
+    v = fit.sample(arm, members % 3 if "vine" in arm else members, levels, rows)
+    u, check = fit.invert_correction(v, rows)
+    assert check["round_trip_max_abs_diff"] <= ROUND_TRIP_TOLERANCE
+    assert np.abs(u - v).max() > 1e-3
+    corrected = fit.correction
+    assert corrected is not None
+    back = corrected.rosenblatt(
+      torch.as_tensor(u), x=torch.as_tensor(data.x[rows])
+    ).numpy()
+    np.testing.assert_allclose(back, v, atol=ROUND_TRIP_TOLERANCE)
+  orders = gen.integers(0, 4, size=len(rows))
+  v = fit.sample("vine-folds10-orders", members % 3, levels, rows, orders)
+  assert ((v > 0) & (v < 1)).all()
+  with pytest.raises(ValueError, match="has no sampler|to be drawn from"):
+    fit.sample("vine-folds10", members % 3, levels, rows)
+
+
+def test_a_probit_configuration_still_gives_identity_features(
+  tmp_path: Path,
+) -> None:
+  """The copula step's features must be untransformed whatever a config says.
+
+  S3's and A1's configurations name ``probit`` copula features for their
+  time series learners; TabPFN-3's regressions in the chain and the vine
+  take S1's, untransformed. Reading the setting from a probit file would
+  change every factor and break the reproduction of the tested version.
+  """
+  text = S1_CONFIG.read_text().replace(
+    "[study]\n", '[study]\nfeature_transform = "probit"\n', 1
+  )
+  path = tmp_path / "probit.toml"
+  path.write_text(text)
+  controls = tabular_controls(path, "linear-gaussian", CPU)
+  assert controls.feature_transform == "identity"
+  assert tabular_controls(S1_CONFIG, "linear-gaussian", CPU) == controls
+
+
+@pytest.mark.usefixtures("register_ar_forecaster")
+def test_a_chronological_learner_reads_its_own_pits_prequentially() -> None:
+  """With a time series learner, the step must fit the stored PITs as A1 did.
+
+  The branch that keeps TimesFM as the copula learner runs the same code:
+  no correction, the whole series fitted, each test day read off its own
+  one-step forecast -- the prequential density the fit made. A correction
+  or a chain without ``Z`` asked of such a learner must be refused.
+  """
+  data = _data(3, t=200, n_test=20)
+  controls = FitControlsRosenblattVinecop(
+    backend="ar-forecaster",
+    transform="probit",
+    device="cpu",
+    backend_kwargs={"context_length": 64},
+  )
+  fit = _fit(
+    3,
+    data=data,
+    controls=controls,
+    correct=False,
+    arms=(CHAIN, VINE_ARM, CONSTANT_VINE, CONSTANT_GAUSSIAN),
+  )
+  assert fit.correction is None
+  np.testing.assert_array_equal(fit.correction_logs, 0.0)
+  test = torch.as_tensor(data.test)
+  for j, member in enumerate(fit.members[CHAIN]):
+    chain = member.fitted_logpdf()[test].detach().numpy()
+    np.testing.assert_allclose(fit.arms[CHAIN].fitted[j], chain, atol=1e-10)
+  with pytest.raises(ValueError, match="correct must be False"):
+    _settings(3, controls=controls)
+  with pytest.raises(ValueError, match="window columns"):
+    _settings(3, controls=controls, correct=False, arms=(NOZ_CHAIN,))
+  rows = np.repeat(data.test[:2], 5)
+  levels = np.full((len(rows), 3), 0.3)
+  with forecast_at(torch.as_tensor(rows)):
+    expected = fit.members[CHAIN][0].inverse_rosenblatt(
+      torch.as_tensor(levels), x=torch.as_tensor(data.x[rows])
+    )
+  got = fit.sample(CHAIN, np.zeros(len(rows), int), levels, rows)
+  np.testing.assert_allclose(got, expected.numpy())
+
+
+PILOT_SCRIPT = ROOT / "scripts/paper/pilot_s3_tabular/pilot.py"
+
+
+@pytest.mark.usefixtures("register_linear_gaussian_backend")
+def test_the_chain_reproduces_the_pilots_version_d() -> None:
+  """The chain and the constant vine must give the pilot's (d) factors.
+
+  The run's numbers are those of the tested version only if the chain on
+  corrected PITs is the pilot's ``d-tabpfn`` -- same correction, folds,
+  rows, orders and controls -- and the constant vine on corrected PITs its
+  ``constant-recal-vine-tabpfn`` on the same structures. A different row
+  set, fold or clamp would move them.
+  """
+  pilot: dict[str, Any] = runpy.run_path(str(PILOT_SCRIPT))
+  d, t, n_test = 3, 260, 40
+  data = _data(d, t=t, n_test=n_test)
+  fit = _fit(d, data=data)
+  rows = data.test
+  u_true = data.u_true
+  assert u_true is not None
+  structures = [structure_json(s) for s in fit.structures]
+  stored = pilot["Stored"](
+    u=data.u,
+    x=data.x,
+    u_test=data.u[rows],
+    margin_logs=np.zeros((n_test, d)),
+    test_rows=rows,
+    rng_cpu=torch.get_rng_state().numpy(),
+    rng_cuda=np.zeros(0, np.uint8),
+    v_fitted=data.u.copy(),
+    v_true=data.u.copy(),
+    u_true=np.concatenate([np.full((t - n_test, d), 0.5), u_true]),
+    recal_test_rows=rows,
+    points=pd.DataFrame({"test_index": np.arange(n_test)}),
+    recal_fitted=np.zeros(n_test),
+    recal_true=np.zeros(n_test),
+    orders=[list(o) for o in draw_orders(d, list(range(5)))],
+    structures=structures,
+  )
+  controls = replace(_controls(), pit_folds=5)
+  fitted, recal, _ = pilot["run_cell"](stored, data.x, controls, CPU)
+  version = fitted["pilot-d-tabpfn"]
+  np.testing.assert_array_equal(fit.arms[CHAIN].factors_fitted, version.fitted)
+  np.testing.assert_array_equal(fit.correction_logs, recal["fitted"])
+  constant = fitted["constant-recal-vine-tabpfn"].fitted[:, 0, :]
+  np.testing.assert_allclose(fit.arms[CONSTANT_VINE].fitted, constant)
+
+
+def _stored_cell(d: int, root: Path) -> Any:
+  """A stored S3 cell on the real seasonal design, its PITs synthetic."""
+  config = _config(d)
+  (cell,) = resolve_cells(config, 317)
+  seeds = cell_seeds(cell, config, 317)
+  _, _, x, rows, test = _series_design(
+    cell, config, seeds, StepTimer(CPU, {}), DGPS
+  )
+  t = x.shape[0]
+  gen = np.random.default_rng(d)
+  z = gen.normal(size=(t, d)) + 0.5 * x.numpy()[:, [0]]
+  z[:, 1:] += 0.5 * z[:, [0]]
+  u = torch.special.ndtr(torch.as_tensor(z / z.std(axis=0))).numpy()
+  u[:12] = np.nan
+  dest = root / "cells" / cell.key
+  dest.mkdir(parents=True)
+  np.savez(
+    dest / "copula_data.npz",
+    u=u,
+    x=x.numpy(),
+    u_test=u[rows.numpy()],
+    margin_logs=np.full((len(rows), d), -0.1),
+    test_rows=rows.numpy(),
+    rng_cpu=torch.get_rng_state().numpy(),
+    rng_cuda=np.zeros(0, np.uint8),
+  )
+  points = pd.DataFrame(
+    {
+      "test_index": np.arange(len(rows)),
+      "margin_logpdf": np.full(len(rows), -0.1 * d),
+      "true_logpdf": test.true_logpdf.numpy(),
+      "true_copula_logpdf": test.true_copula_logpdf.numpy(),
+    }
+  )
+  points.to_csv(dest / "points.csv", index=False)
+  return config, cell
+
+
+@pytest.mark.usefixtures("register_linear_gaussian_backend")
+@pytest.mark.parametrize("d", [3, 5])
+def test_the_s3_command_writes_cells_the_summary_reads(
+  d: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """One S3 cell, end to end: the command's tables, read by ``npcc-summary``.
+
+  The command must refit nothing it reads, write every arm with its
+  members, check its design against the stored cell, and leave tables that
+  ``npcc-summary s3`` collects as S3's own cells. A table the summary cannot
+  read would surface only after the real run.
+  """
+  stored = tmp_path / "stored"
+  config, cell = _stored_cell(d, stored)
+  config_path = tmp_path / "s3.toml"
+  monkeypatch.setattr(
+    "npcc.experiments.study.corrected.load_study", lambda _: config
+  )
+  out = tmp_path / "out"
+  status = corrected_main(
+    [
+      "run",
+      "--stored",
+      str(stored),
+      "--points",
+      str(stored),
+      "--config",
+      str(config_path),
+      "--s1-config",
+      str(S1_CONFIG),
+      "--base-seed",
+      "317",
+      "--d",
+      str(d),
+      "--reps",
+      "0",
+      "--copula-backend",
+      "linear-gaussian",
+      "--device",
+      "cpu",
+      "--out",
+      str(out),
+    ]
+  )
+  assert status == 0
+  dest = out / "cells" / cell.key
+  assert (dest / "DONE").exists()
+  scores = pd.read_csv(dest / "scores.csv")
+  arms = set(
+    zip(scores["decomposition"], scores["copula_backend"], strict=True)
+  )
+  assert arms == {
+    ("chain", "linear-gaussian"),
+    ("chain-noz", "linear-gaussian"),
+    ("vine-folds10", "linear-gaussian"),
+    ("vine-folds10-onedir", "linear-gaussian"),
+    ("vine-folds10-orders", "linear-gaussian"),
+    ("constant", "recal-vine"),
+    ("constant", "recal-gaussian"),
+    ("recal", "linear-gaussian"),
+    ("independence", "none"),
+  }
+  assert set(scores["metric"]) == {"kl", "copula_kl"}
+  spread = pd.read_csv(dest / "corrected_pits.csv")
+  assert len(spread) == 4 * d
+  check = json.loads((dest / "check.json").read_text())
+  assert check["folds"]["nested"]
+  factors = pd.read_csv(dest / "factors.csv")
+  assert set(factors["arm"]) == {CHAIN, NOZ_CHAIN}
+  # Run again: a finished cell is left as it is.
+  before = (dest / "scores.csv").stat().st_mtime_ns
+  corrected_main(
+    [
+      "run",
+      "--stored",
+      str(stored),
+      "--config",
+      str(config_path),
+      "--s1-config",
+      str(S1_CONFIG),
+      "--base-seed",
+      "317",
+      "--d",
+      str(d),
+      "--reps",
+      "0",
+      "--copula-backend",
+      "linear-gaussian",
+      "--device",
+      "cpu",
+      "--out",
+      str(out),
+    ]
+  )
+  assert (dest / "scores.csv").stat().st_mtime_ns == before
+  collected = collect([out], fmt="csv", arms=["vine-folds10"])
+  assert cell.key in set(collected.tables["scores"]["cell"])
