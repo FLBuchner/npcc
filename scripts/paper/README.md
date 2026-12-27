@@ -1674,6 +1674,26 @@ QT_AB_RESULTS=results/qt_ab_2026-11 \
   uv run --no-sync python scripts/qt_ab/exact_interpolation.py
 ```
 
+### Nori's outermost cells (supplement A, "Learners")
+
+`summaries/nori_probe_probit_2026-11-11/` (`nori_probe.csv`, `COMMIT`): on
+E1's cell clayton/linear, rep 0, at n = 200 and 2000, under logit and
+probit, the dtype of Nori's quantile head (`output_dtypes`, float16 in all
+eight pipelines), ties and crossings among the 21 levels (`tie_share`,
+`crossing_share`, `distinct_per_row`), the width of the outermost cell over
+its neighbor's before the read-out (`outer_cell_ratio_lo`, `_hi`), the
+same ratio of the smoothed slopes and the density excess on the outermost
+cells after it (`outer_slope_ratio_after_*`, `outer_density_excess_*`), and
+their probability (`outer_cell_mass`). The supplement cites the probit
+rows. One GPU process of about 15 s, run at ca4e52c on text-analytics-vm2
+on 2026-11-11; not rerun:
+
+```bash
+git checkout ca4e52c
+QT_AB_RESULTS=results/nori_probe_probit_2026-11-11 PYTHONPATH=src \
+  uv run --no-sync python scripts/qt_ab/nori_probe.py
+```
+
 ## Earlier results kept here
 
 - `summaries/qnorm_screen_2026-11-11/` (`pairs.csv`, `groups.csv`,
