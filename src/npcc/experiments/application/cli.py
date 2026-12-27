@@ -5,7 +5,8 @@ data and warm-up and fits nothing; ``run`` sweeps the cells
 (:mod:`npcc.experiments.application.runner`) and, unless it runs one shard,
 writes the collected tables, their summaries and an echo of the resolved
 configuration to ``--out``. ``--backend`` replaces the configured backend,
-``--stations`` and ``--context-lengths`` narrow the sweep.
+``--vine-draws`` the configured vine sampler, and ``--stations`` and
+``--context-lengths`` narrow the sweep.
 
 ``run --add-arm recal`` adds the recalibrated independence copula to every
 finished cell of ``--out`` that lacks it, from the PITs the cell stored
@@ -71,7 +72,7 @@ from npcc.experiments._study import (
   start,
   write_tables,
 )
-from npcc.experiments.application.config import load_config
+from npcc.experiments.application.config import VINE_DRAWS, load_config
 from npcc.experiments.application.constant import (
   QUANTILE_TOLERANCE,
   constant_cells,
@@ -188,6 +189,15 @@ def build_parser() -> argparse.ArgumentParser:
       "--backend",
       default=None,
       help="The one-step forecaster of every regression, over the config's.",
+    )
+    sub.add_argument(
+      "--vine-draws",
+      default=None,
+      choices=VINE_DRAWS,
+      help=(
+        "How the vine mixture's members draw, over the config's: along "
+        "their sampler's one order, or along an order drawn per scenario."
+      ),
     )
     sub.add_argument(
       "--stations",
@@ -383,6 +393,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.error(str(exc))
   if args.backend is not None:
     cfg = cfg.with_backend(args.backend)
+  if args.vine_draws is not None:
+    cfg = cfg.with_vine_draws(args.vine_draws)
   if lengths is not None:
     cfg = cfg.with_context_lengths(lengths)
   if args.stage == "preflight":

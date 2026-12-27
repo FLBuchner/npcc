@@ -539,6 +539,42 @@ def test_from_data_fits_the_vine_it_evaluates(
     RosenblattVinecop.from_data(u, controls)
 
 
+def test_select_is_refused_before_any_pair_is_fitted(
+  register_linear_gaussian_backend: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """``select`` must refuse at once, leaving the vine as it was.
+
+  A Rosenblatt pair can be flipped, so upstream's selection would no
+  longer refuse it: it would fit a pair, two backend regressions, on every
+  candidate edge, a path that is neither supported nor tested, and replace
+  the vine's structure and pairs with its result. The refusal must name
+  the class and the way out, and fire before a single pair is fitted.
+  """
+  structure = RVineStructure.from_order([2, 4, 1, 3])
+  u = random_tensor((60, 4), low=0.05, high=0.95, seed=3)
+  controls = FitControlsRosenblattVinecop(
+    backend="linear-gaussian", transform="probit", device="cpu"
+  )
+  vine = RosenblattVinecop(None, structure, device="cpu").fit(u, controls)
+  before = vine.logpdf(u)
+  fits: list[int] = []
+
+  def counted(self: RosenblattBicop, *args: object, **kwargs: object) -> None:
+    del self, args, kwargs
+    fits.append(1)
+    raise AssertionError("select must not fit a pair")
+
+  monkeypatch.setattr(RosenblattBicop, "fit", counted)
+  with pytest.raises(
+    NotImplementedError,
+    match=r"RosenblattVinecop\.select must not be called.*select_structure",
+  ):
+    vine.select(u, controls)
+  assert not fits
+  assert str(vine.structure) == str(structure)
+  assert torch.equal(vine.logpdf(u), before)
+
+
 def test_fit_level_pairs_are_read_out_of_fold(
   register_linear_gaussian_backend: None,
 ) -> None:

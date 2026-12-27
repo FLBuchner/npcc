@@ -178,7 +178,9 @@ def signature(cfg: ApplicationConfig) -> str:
   The stations and context lengths are left out, since a cell is keyed by
   its own, so a run that grows resumes on the cells it has; so are the
   device, the batch size and ``save_draws``, which change throughput or
-  what is kept, not any score.
+  what is kept, not any score. ``vine_draws`` enters only away from its
+  default, so a run of the one-direction sampler has the signature of a
+  configuration without the setting.
 
   Parameters
   ----------
@@ -194,6 +196,8 @@ def signature(cfg: ApplicationConfig) -> str:
   for name in ("stations", "context_lengths", "device", "batch_size"):
     echo.pop(name)
   echo.pop("save_draws")
+  if echo["vine_draws"] == "onedir":
+    echo.pop("vine_draws")
   echo.pop("model_paths")
   echo.pop("data_dir")
   payload = {
