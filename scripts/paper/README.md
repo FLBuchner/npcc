@@ -1603,7 +1603,7 @@ which reads the draws and the corrected PITs that the corrected application
 stored (`$R/a1-corrected-20261227` on Baobab) and fits nothing; it takes
 seconds on a few CPUs (`--workers`). The script's docstring defines the
 comparison. `--n-boot`, `--seed` and `--block` set the bootstrap of every
-interval; by default 500 replicates, seed 2026 and blocks of
+interval; by default 10,000 replicates, seed 2026 and blocks of
 `round(n_dates ** (1 / 3))` dates, those of the application's scores. The
 seed is also that of the simulated checks. `--every 7` keeps only every
 seventh scored day of a station, counted from its first, so that cells drawn

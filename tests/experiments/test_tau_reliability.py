@@ -93,8 +93,12 @@ def _run(
   cells: Path,
   out: Path,
   options: tuple[str, ...] = (),
+  n_boot: int | None = 500,
 ) -> dict[str, pd.DataFrame]:
+  """The script's tables, by default with fewer replicates than the paper's."""
   where = ["--cells", str(cells), "--out", str(out)]
+  if n_boot is not None:
+    where += ["--n-boot", str(n_boot)]
   assert script["main"]([*where, "--context-length", "730", *options]) == 0
   names = ("fifths", "change", "spread", "checks")
   return {n: pd.read_csv(out / f"{n}.csv") for n in names}
@@ -279,20 +283,20 @@ def test_block_rule_matches_the_library(script: dict[str, Any]) -> None:
     bootstrap(block=0).counts(52, np.random.default_rng(9))
 
 
-def test_defaults_are_the_bootstrap_of_before(
+def test_defaults_are_the_papers_bootstrap(
   script: dict[str, Any], tmp_path: Path
 ) -> None:
-  """Without the new options, the intervals must be those of 500, 2026, None.
+  """Without options, the intervals must have the paper's bootstrap.
 
-  The committed tables were made with 500 replicates, seed 2026 and blocks of
+  The paper's tables have 10,000 replicates, seed 2026 and blocks of
   ``round(n_dates ** (1 / 3))`` dates; a default that moved would change
   every interval of a rerun without anything saying so.
   """
   cells = _cells(tmp_path / "cells", follow=True, stations=8)
   # Up to the 16 digits that a CSV file keeps.
-  got = _run(script, cells, tmp_path / "o")
+  got = _run(script, cells, tmp_path / "o", n_boot=None)
   stations = [script["read_station"](c)[0] for c in sorted(cells.iterdir())]
-  explicit = script["Bootstrap"](n_boot=500, seed=2026, block=None)
+  explicit = script["Bootstrap"](n_boot=10_000, seed=2026, block=None)
   for p, pair in enumerate(("obs:a-obs:b", "obs:a-obs:c", "obs:b-obs:c")):
     for arm in ("chain", "vine-orders"):
       table, change = script["reliability"](stations, arm, p, boot=explicit)

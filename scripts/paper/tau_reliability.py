@@ -108,7 +108,7 @@ REFERENCE = "independence"
 GROUPS = 5
 
 #: Replicates and seed of the bootstrap, those of the application's scores.
-N_BOOT, SEED = 500, 2026
+N_BOOT, SEED = 10_000, 2026
 
 #: Simulations behind each of the last two checks.
 N_SIM = 200
