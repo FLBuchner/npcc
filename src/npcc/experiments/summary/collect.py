@@ -34,6 +34,15 @@ beside the cell chosen from the input directories, each in place of any
 rows of the same label the cell holds, and :attr:`Collected.added` lists
 every such copy.
 
+**Failed rebuilds.** A vine rebuilt from its stored fit gives three arms,
+its refit-averaged vine and its two densities (:data:`REBUILT_SUFFIXES`),
+and the ``arms`` table records each one's rebuild check. Where any of them
+failed it, the three are of a rebuild that does not reproduce the stored
+fit: their rows leave every table but ``arms`` and the cell's pointwise
+rows, and :attr:`Collected.dropped` lists each, unless the cell is
+accepted by key. The chain, the stored vine, the references and the
+constant copulas stay.
+
 **Adopted trainings.** A study may adopt one training of a decomposition
 (:data:`ADOPTABLE`) per ``d`` and per part, such as the vine on 10 folds
 at ``d <= 10`` and on 20 at ``d = 20`` (:class:`Adopted`). Where one
@@ -67,6 +76,7 @@ __all__ = [
   "CLIP_EPS",
   "CONSTANT",
   "MIN_ESS_SHARE",
+  "REBUILT_SUFFIXES",
   "SERIES_SE_LAG",
   "Adopted",
   "Collected",
@@ -105,6 +115,11 @@ SELECTION_TABLES: tuple[str, ...] = ("cells", "scores", "arms")
 #: (:data:`~npcc.experiments.study.constant.DECOMPOSITION`): each is a
 #: density, so no mass of one is estimated.
 CONSTANT = "constant"
+
+#: The suffixes of the arms one rebuild of a vine gives, such as
+#: ``vine-folds10-refit``: its refit-averaged vine, its one-direction vine
+#: and its order mixture.
+REBUILT_SUFFIXES: tuple[str, ...] = ("-refit", "-onedir", "-orders")
 
 #: The decompositions a study may adopt a training of.
 ADOPTABLE: tuple[str, ...] = ("vine", "svine")
@@ -200,6 +215,9 @@ class Collected:
       One row per arm a superseded copy holds and the copy read lacks:
       ``cell``, ``part``, ``old``, ``new``, ``arm`` (``decomposition``,
       a colon and the copula backend).
+  dropped : pandas.DataFrame
+      The arms left out of a failed rebuild (see the module's notes):
+      ``part``, ``cell``, ``arm``, ``copula_backend``, ``reason``.
   added : pandas.DataFrame
       One row per cell of a root arms were added into (:func:`collect`'s
       ``added``): ``cell``, ``part``, ``source``, the root, ``status``
@@ -218,6 +236,7 @@ class Collected:
   overlays: pd.DataFrame = field(default_factory=pd.DataFrame)
   hidden: pd.DataFrame = field(default_factory=pd.DataFrame)
   added: pd.DataFrame = field(default_factory=pd.DataFrame)
+  dropped: pd.DataFrame = field(default_factory=pd.DataFrame)
 
   def read_pointwise(self, key: str, part: str, source: Path) -> pd.DataFrame:
     """A cell's ``pointwise`` table, with its overlaid constant copulas.
@@ -237,11 +256,14 @@ class Collected:
         The table as stored, its constant rows replaced by those of the
         constant pass's copy where :attr:`overlays` names one, and with
         the rows of a root arms were added into where :attr:`added` names
-        one, in place of the cell's rows of the same labels.
+        one, in place of the cell's rows of the same labels; without the
+        rows of the arms :attr:`dropped` lists.
     """
     stored = read_table(source / "cells" / key / "pointwise", self.fmt)
     if not self.added.empty:
       stored = self._with_added(stored, key, part)
+    if not self.dropped.empty:
+      stored = _without_dropped(stored, self.dropped, key, part)
     if self.overlays.empty:
       return stored
     held = self.overlays[
@@ -460,26 +482,33 @@ class Collected:
       superseded=superseded,
     )
 
-  def restrict(self, reps: Collection[int]) -> Collected:
-    """The cells of some replicates alone.
+  def restrict(self, reps: Collection[int], d: int | None = None) -> Collected:
+    """The cells of some replicates alone, at one ``d`` or at every one.
 
     Parameters
     ----------
     reps : collection of int
         The replicates to keep, read off each cell's ``cells`` row.
+    d : int or None, default=None
+        The dimension restricted; the cells of every other ``d`` are all
+        kept. ``None`` restricts every ``d``.
 
     Returns
     -------
     Collected
         Their tables and sources; every other cell is dropped from both, so
-        nothing read later through :meth:`cell_dir` reaches it either.
+        nothing read later through :meth:`cell_dir` reaches it either. A
+        cell is dropped whole, every arm's rows with it, so each row left
+        reads the same replicates.
     """
     cells = self.tables.get("cells", pd.DataFrame())
-    keep = (
-      set(cells.loc[cells["rep"].isin(list(reps)), "cell"])
-      if not cells.empty
-      else set()
-    )
+    if cells.empty:
+      keep: set[object] = set()
+    else:
+      held = cells["rep"].isin(list(reps))
+      if d is not None:
+        held |= cells["d"] != d
+      keep = set(cells.loc[held, "cell"])
     tables = {
       name: frame[frame["cell"].isin(keep)].reset_index(drop=True)
       if "cell" in frame.columns
@@ -522,6 +551,7 @@ def collect(
   constant_labels: Sequence[str] | None = None,
   added: Sequence[Path] = (),
   added_labels: Sequence[str] | None = None,
+  accept_rebuilds: Collection[str] = (),
 ) -> Collected:
   """Stack the row tables of every finished cell under ``dirs``.
 
@@ -576,6 +606,10 @@ def collect(
   added_labels : sequence of str, or None, default=None
       A part's label per ``added`` root; ``None`` puts each in the part
       ``""``.
+  accept_rebuilds : collection of str, default=()
+      Keys of cells whose failed rebuild is read all the same (see the
+      module's notes). Never a default: a cell is accepted by name, and a
+      key that names no failed rebuild is warned about.
 
   Returns
   -------
@@ -775,12 +809,149 @@ def collect(
     keep = [pair not in gone for pair in pairs]
     return cast("pd.DataFrame", frame[keep].reset_index(drop=True))
 
-  return replace(
+  collected = replace(
     collected,
     tables={name: collected.select(kept(f)) for name, f in stacked.items()},
     sources=kept(sources),
     refused=refused,
   )
+  return _without_failed_rebuilds(collected, accept_rebuilds)
+
+
+def rebuild_failures(arms: pd.DataFrame) -> pd.DataFrame:
+  """The rebuilt vines whose rebuild check failed, one row per vine.
+
+  Parameters
+  ----------
+  arms : pandas.DataFrame
+      The collected ``arms`` table.
+
+  Returns
+  -------
+  pandas.DataFrame
+      ``part``, ``cell``, ``base`` (the rebuilt vine's label without its
+      suffix), ``copula_backend`` and ``failed_on``, the labels whose
+      check failed, comma-separated.
+  """
+  columns = ["part", "cell", "base", "copula_backend", "failed_on"]
+  if arms.empty or "rebuild_check" not in arms.columns:
+    return pd.DataFrame(columns=columns)
+  frame = arms[arms["rebuild_check"].astype(str) == "fail"].copy()
+  label = frame["decomposition"].astype(str)
+  base = pd.Series(pd.NA, index=frame.index, dtype=object)
+  for suffix in REBUILT_SUFFIXES:
+    ends = label.str.endswith(suffix)
+    base[ends] = label[ends].str.slice(stop=-len(suffix))
+  frame = frame.assign(base=base)[base.notna()]
+  if "part" not in frame.columns:
+    frame["part"] = ""
+  if "copula_backend" not in frame.columns:
+    frame["copula_backend"] = ""
+  if frame.empty:
+    return pd.DataFrame(columns=columns)
+  keys = ["part", "cell", "base", "copula_backend"]
+  failed = (
+    frame.groupby(keys, dropna=False)["decomposition"]
+    .agg(lambda d: ",".join(sorted(set(d.astype(str)))))
+    .rename("failed_on")
+    .reset_index()
+  )
+  return cast("pd.DataFrame", failed[columns])
+
+
+def _without_failed_rebuilds(
+  collected: Collected, accepted: Collection[str]
+) -> Collected:
+  """``collected`` less every arm of a failed rebuild, listed as dropped."""
+  failed = rebuild_failures(collected.tables.get("arms", pd.DataFrame()))
+  stray = sorted(set(accepted) - set(failed["cell"].astype(str)))
+  if stray:
+    logger.warning(
+      "--accept-refit names %d cells with no failed rebuild: %s",
+      len(stray),
+      ", ".join(stray),
+    )
+  failed = failed[~failed["cell"].astype(str).isin(set(accepted))]
+  columns = ["part", "cell", "arm", "copula_backend", "reason"]
+  if failed.empty:
+    return replace(collected, dropped=pd.DataFrame(columns=columns))
+  rows = [
+    (r.part, r.cell, r.base + suffix, r.copula_backend, r.failed_on)
+    for r in failed.itertuples(index=False)
+    for suffix in REBUILT_SUFFIXES
+  ]
+  listed = pd.DataFrame(rows, columns=columns)
+  listed["reason"] = "rebuild check failed on " + listed["reason"]
+  frames = [
+    f[_present_columns(f, ("part", "cell", "decomposition"))]
+    for f in collected.tables.values()
+    if not f.empty and {"cell", "decomposition"} <= set(f.columns)
+  ]
+  held = (
+    pd.concat(frames, ignore_index=True)
+    if frames
+    else pd.DataFrame(columns=["part", "cell", "decomposition"])
+  )
+  if "part" not in held.columns:
+    held["part"] = ""
+  held = held.rename(columns={"decomposition": "arm"}).drop_duplicates()
+  dropped = listed.merge(held, on=["part", "cell", "arm"], how="inner")
+  dropped = dropped.sort_values(["part", "cell", "arm"]).reset_index(drop=True)
+  logger.warning(
+    "%d rebuilt vines failed their rebuild check; their -refit, -onedir and "
+    "-orders arms are left out of every table, listed in dropped_arms.csv: "
+    "%s",
+    len(failed),
+    ", ".join(sorted(failed["cell"].astype(str))),
+  )
+  tables = {
+    name: frame
+    if name == "arms"
+    else _without_dropped(frame, dropped, None, None)
+    for name, frame in collected.tables.items()
+  }
+  return replace(collected, tables=tables, dropped=dropped)
+
+
+def _present_columns(frame: pd.DataFrame, columns: Sequence[str]) -> list[str]:
+  """The entries of ``columns`` that ``frame`` has, in order."""
+  return [c for c in columns if c in frame.columns]
+
+
+def _without_dropped(
+  frame: pd.DataFrame,
+  dropped: pd.DataFrame,
+  key: str | None,
+  part: str | None,
+) -> pd.DataFrame:
+  """``frame`` less the rows of the arms ``dropped`` lists.
+
+  A cell's own table (``key`` and ``part`` given) has no ``cell`` column
+  to match on; a stacked one is matched on its ``part`` and ``cell``.
+  """
+  if frame.empty or "decomposition" not in frame.columns or dropped.empty:
+    return frame
+  mine = dropped
+  marked = frame
+  if key is not None:
+    mine = dropped[(dropped["cell"] == key) & (dropped["part"] == part)]
+    marked = frame.assign(cell=key, part=part)
+  elif "cell" not in frame.columns:
+    return frame
+  elif "part" not in frame.columns:
+    marked = frame.assign(part="")
+  if mine.empty:
+    return frame
+  on = ["part", "cell", "arm"]
+  if "copula_backend" in marked.columns and mine["copula_backend"].ne("").all():
+    on.append("copula_backend")
+  lost = mine[on].drop_duplicates().assign(_lost=True)
+  probe = marked.assign(arm=marked["decomposition"].astype(str))[on]
+  probe = probe.astype({c: str for c in on})
+  lost = lost.astype({c: str for c in on})
+  hit = probe.merge(lost, on=on, how="left")["_lost"].eq(True).to_numpy()
+  kept = frame[~hit]
+  return cast("pd.DataFrame", kept.reset_index(drop=True))
 
 
 #: The arms whose scores depend on the margins alone or on them and the

@@ -118,6 +118,7 @@ def vine_arms(paper_vine: str = PAPER_VINE) -> dict[str, str]:
     for arm, vine in ONEDIR_ARMS.items()
   }
 
+
 #: The scores of Table A1-a besides the log score, where a cell has them.
 DRAW_SCORES: tuple[str, ...] = (
   "energy",
@@ -461,9 +462,7 @@ def a1_tables(
     # Read without the one-direction pass, the cells' vine log scores are
     # the averaged densities: they take their own names, never the vine's.
     logs = logs.assign(arm=logs["arm"].replace(_AVERAGED_NAMES))
-  passed = (
-    _application_summaries(collected, paper_vine) if summaries else {}
-  )
+  passed = _application_summaries(collected, paper_vine) if summaries else {}
   added = _added_station_scores(passed, _ADDED_STATION_SCORES)
   constant = _added_station_scores(passed, _CONSTANT_STATION_SCORES)
   parts = [
@@ -1065,7 +1064,11 @@ def _vines(table: pd.DataFrame, paper_vine: str) -> pd.DataFrame:
     paper_vine=vine,
     _order=rows["vine_version"].map(order),
   ).sort_values(["context_length", "_order"])
-  return cast("pd.DataFrame", rows.drop(columns="_order").reset_index(drop=True))
+  return cast(
+    "pd.DataFrame", rows.drop(columns="_order").reset_index(drop=True)
+  )
+
+
 #: The columns of a summary table that name an arm being compared.
 _COMPARED: tuple[str, ...] = ("primary", "reference", "minuend", "subtrahend")
 

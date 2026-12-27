@@ -61,6 +61,7 @@ __all__ = [
   "PAPER_VINE",
   "PAPER_VINES",
   "REFERENCES",
+  "REFERENCE_ARMS",
   "REFIT_SUFFIX",
   "S1_CHAIN_REFERENCE",
   "S1_REPS",
@@ -84,6 +85,7 @@ __all__ = [
   "mass_tables",
   "onedir_cv_tables",
   "paper_suffix",
+  "paper_vine_missing",
   "pool",
   "s1_tables",
   "s2_control",
@@ -925,7 +927,6 @@ def _chain_vine_versions(
 def s1_tables(
   collected: Collected,
   *,
-  accept_refits: Collection[str] = (),
   s2: Mapping[str, pd.DataFrame] | None = None,
   paper_vine: str = PAPER_VINE,
 ) -> dict[str, pd.DataFrame]:
@@ -941,10 +942,6 @@ def s1_tables(
   ----------
   collected : Collected
       S1's cells.
-  accept_refits : collection of str, default=()
-      Keys of cells whose refit-averaged vine failed its rebuild check and
-      is read all the same; every other such cell is left out of both
-      one-direction tables.
   s2 : mapping of str to pandas.DataFrame, or None, default=None
       S2's summary tables by name, for the control of Table S1-d: its
       ``table_s2_constant`` and, for the check without the clipped points,
@@ -971,7 +968,13 @@ def s1_tables(
       and ``n``, with ``reference`` ``onedir`` (``orders`` where the
       order mixture is the paper's vine); then each backend's chain
       less the chain with TabPFN (:data:`S1_CHAIN_REFERENCE`), pooled
-      alike, with ``reference`` ``chain``. ``table_s1c_gain``: the gain over independence on the same
+      alike, with ``reference`` ``chain``. ``table_s1c_n``: the same at
+      each ``n``, pooled over DGPs as ``dgp = "all"``; a file of its own,
+      since a reader of ``table_s1c`` tells its references apart by every
+      column it does not know. ``paper_vine_missing``: the cells that hold
+      a vine density but not the paper's vine
+      (:func:`paper_vine_missing`), which every table of the paper's vine
+      leaves out. ``table_s1c_gain``: the gain over independence on the same
       margins, pooled alike. ``s1_margin_kl``: the margins' divergence,
       summed over the variables, by DGP, ``d``, ``n`` and backend, and as
       ``dgp = "all"`` pooled over DGPs and ``n``. ``mass`` and
@@ -998,15 +1001,15 @@ def s1_tables(
       control-variate mass (``version`` ``raw`` or ``cv``), withheld as in
       the mass tables; a cell holding a refit-averaged vine
       (:data:`REFIT_SUFFIX`) is read against it, never against its stored
-      vine, ``rebuilt`` counting those units. A cell whose refit failed
-      its rebuild check, unless in ``accept_refits``, is left out of both
-      one-direction tables, with a warning, and counted in each as
-      ``refit_failed``. ``table_s1_onedir_cv`` and
+      vine, ``rebuilt`` counting those units. A cell whose rebuild failed
+      its check has none of the rebuild's arms (:attr:`Collected.dropped`)
+      and is counted in both one-direction tables as ``refit_failed``. ``table_s1_onedir_cv`` and
       ``table_s1_onedir_cv_pooled``: the corrected comparison by entry and
       pooled by backend and ``d``, see :func:`onedir_cv_tables`.
-      Where the cells hold the constant copulas: ``table_s1d``, Table
-      S1-d, each constant copula less the chain, the one-direction vine
-      and the averaged vine (:func:`constant_table`); with ``s2``,
+      ``table_s1d``, Table S1-d, each constant copula less the chain, the
+      one-direction vine and the averaged vine, then the independence
+      copula (and recal where held) less the chain and less the paper's
+      vine at every ``d`` (:func:`constant_table`); with ``s2``,
       ``table_s1d_s2``, its difference from S2's at S2's ``d`` and ``n``
       (:func:`s2_control`).
       ``table_s1_unclipped``: every comparison above of the joint
@@ -1021,11 +1024,13 @@ def s1_tables(
   scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
   if scores.empty:
     return {}
-  arms = collected.tables.get("arms", pd.DataFrame())
-  failed = _failed_refits(arms, accept_refits)
+  failed = _failed_refits(collected, scores)
   scores = _with_vine_kind(scores, collected, failed)
   _warn_unheld("S1", scores, paper_vine)
   out = {"figure_s1a": _with_bounds(describe(scores, _ARM_BY))}
+  missing = paper_vine_missing("S1", scores, paper_vine)
+  if not missing.empty:
+    out["paper_vine_missing"] = missing
   masses = mass_tables(collected, scores)
   if masses:
     out["figure_s1a"] = _with_mass_columns(out["figure_s1a"], masses, _ARM_BY)
@@ -1167,12 +1172,25 @@ def _s1_comparisons(
     ],
     ignore_index=True,
   )
+  by_n = ("d", "n", "backend", "arm", "metric")
+  out["table_s1c_n"] = pd.concat(
+    [
+      _per_dgp_and_all(versus, by_n, "diff").assign(
+        reference=reference["vine_kind"]
+      ),
+      _per_dgp_and_all(chain, by_n, "diff").assign(reference="chain"),
+    ],
+    ignore_index=True,
+  )
   out["table_s1c_gain"] = _per_dgp_and_all(
     _gain(scores), ("d", "backend", "arm", "metric"), "gain"
   )
-  if _constant(scores["decomposition"]).any():
+  if _references_held(scores):
     out["table_s1d"] = constant_table(
-      scores, masses.get("corrected_cv"), _constant_versus(paper_vine)
+      scores,
+      masses.get("corrected_cv"),
+      _constant_versus(paper_vine),
+      _reference_versus(paper_vine),
     )
   return out
 
@@ -1207,10 +1225,29 @@ def _with_unclipped_control(
 CONSTANT_VERSUS: tuple[str, ...] = ("chain", "onedir", "averaged_cv")
 
 
+#: The unconditional references a constant comparison also reads against
+#: the chain and the paper's vine (``constant_table``'s ``references``):
+#: the independence copula and, where the cells hold it, the recalibrated
+#: independence copula.
+REFERENCE_ARMS: tuple[str, ...] = (INDEPENDENCE, "recal")
+
+
+def _reference_versus(paper_vine: str) -> tuple[str, ...]:
+  """The roles :data:`REFERENCE_ARMS` are read against: chain, paper vine."""
+  return ("chain", paper_suffix(paper_vine)[1:])
+
+
+def _references_held(scores: pd.DataFrame) -> bool:
+  """Whether the cells hold a constant copula or a reference to compare."""
+  held = _constant(scores["decomposition"]) | scores["arm"].isin(REFERENCE_ARMS)
+  return bool(held.any())
+
+
 def _constant_versus(paper_vine: str) -> tuple[str, ...]:
   """:data:`CONSTANT_VERSUS`, its one-direction role the paper's vine."""
   vine = paper_suffix(paper_vine)[1:]
   return tuple(vine if role == "onedir" else role for role in CONSTANT_VERSUS)
+
 
 #: The entries of the constant copulas' comparisons.
 _CONSTANT_BY: tuple[str, ...] = (
@@ -1253,6 +1290,7 @@ def constant_table(
   scores: pd.DataFrame,
   corrected_cv: pd.DataFrame | None = None,
   versus: Sequence[str] = CONSTANT_VERSUS,
+  references: Sequence[str] = (),
 ) -> pd.DataFrame:
   """Each constant copula less each conditional arm of its cell, paired.
 
@@ -1268,6 +1306,12 @@ def constant_table(
   versus : sequence of str, default=CONSTANT_VERSUS
       The roles read, among :data:`CONSTANT_VERSUS` and ``orders``, the
       order mixture's; a role no cell holds has no row.
+  references : sequence of str, default=()
+      Roles the unconditional references (:data:`REFERENCE_ARMS`) are
+      read against too, such as ``("chain", "onedir")``: each reference
+      the cells hold, less the arm playing each role, after every constant
+      copula's rows and alike, under ``arm`` ``independence`` or
+      ``recal``, at every ``d`` whether or not it holds a constant copula.
 
   Returns
   -------
@@ -1290,7 +1334,7 @@ def constant_table(
     return pd.DataFrame(columns=[*columns, "all_units", "beyond_2se"])
   constant = scores[_constant(scores["decomposition"]).to_numpy(dtype=bool)]
   tables = []
-  for role in versus:
+  for role in versus if not constant.empty else ():
     raw = describe(
       _constant_pairs(constant, scores, role), _CONSTANT_BY, "diff"
     )
@@ -1311,6 +1355,13 @@ def constant_table(
     reported = reported.merge(named, on=keys, how="left")
     reported["versus_arm"] = reported["versus_arm"].fillna(reported["named"])
     tables.append(reported.drop(columns="named"))
+  for arm in REFERENCE_ARMS:
+    reference = scores[(scores["arm"] == arm).to_numpy(dtype=bool)]
+    for role in references if not reference.empty else ():
+      raw = describe(
+        _constant_pairs(reference, scores, role), _CONSTANT_BY, "diff"
+      )
+      tables.append(raw.assign(all_units=raw["units"]))
   if not tables:
     return pd.DataFrame(columns=[*columns, "all_units", "beyond_2se"])
   table = pd.concat(tables, ignore_index=True)
@@ -1607,60 +1658,44 @@ def _s1b_onedir(
   ).reset_index()
   table = table.merge(reps, on=groups, how="left")
   table.loc[~table["complete"].astype(bool), ["mean", "se"]] = math.nan
-  return _count_failed(table, scores, failed, paper_vine)
+  return _count_failed(table, failed, paper_vine)
 
 
 def _count_failed(
   table: pd.DataFrame,
-  scores: pd.DataFrame,
   failed: pd.DataFrame,
   paper_vine: str = PAPER_VINE,
 ) -> pd.DataFrame:
-  """``refit_failed``: each entry's cells left out for a failed refit."""
-  onedir = scores[_paper(scores["decomposition"], paper_vine)]
-  lost = onedir[onedir["cell"].isin(set(failed["cell"]))]
+  """``refit_failed``: each entry's cells left out for a failed rebuild."""
   table = table.assign(refit_failed=0)
+  if failed.empty:
+    return table
+  lost = failed[_paper(failed["decomposition"], paper_vine)]
   if lost.empty:
     return table
-  entries = _present(lost, _ONEDIR_BY)
-  counts = lost.groupby(entries, dropna=False).size().rename("lost")
+  entries = [c for c in _present(lost, _ONEDIR_BY) if c in table.columns]
+  counts = lost.groupby(entries, dropna=False)["cell"].nunique().rename("lost")
   table = table.merge(counts.reset_index(), on=entries, how="left")
   table["refit_failed"] = table["lost"].fillna(0).astype(int)
   return table.drop(columns="lost")
 
 
-def _failed_refits(
-  arms: pd.DataFrame, accepted: Collection[str] = ()
-) -> pd.DataFrame:
-  """The refit-averaged vines whose rebuild check failed, by cell.
+def _failed_refits(collected: Collected, scores: pd.DataFrame) -> pd.DataFrame:
+  """The arms of a failed rebuild, by cell, with the cell's axes.
 
-  A cell in ``accepted`` is read all the same and is not listed; each
-  failed refit left out is named in a warning, and an accepted key that
-  names no failed refit is warned about as a likely mistake.
+  :func:`~npcc.experiments.summary.collect.collect` has already left them
+  out (:attr:`Collected.dropped`); the rows here count them. The cell's
+  axes are its chain's, the one arm every cell holds.
   """
   columns = ["cell", "decomposition", "copula_backend"]
-  if arms.empty or "rebuild_check" not in arms.columns:
-    failed = pd.DataFrame(columns=columns)
-  else:
-    refit = arms["decomposition"].astype(str).str.endswith(REFIT_SUFFIX)
-    failed = arms[refit & (arms["rebuild_check"] == "fail")][columns]
-    failed = failed.drop_duplicates()
-  keys = set(failed["cell"].astype(str))
-  stray = sorted(set(accepted) - keys)
-  if stray:
-    logger.warning(
-      "S1: --accept-refit names %d cells with no failed refit: %s",
-      len(stray),
-      ", ".join(stray),
-    )
-  failed = failed[~failed["cell"].astype(str).isin(set(accepted))]
-  if not failed.empty:
-    logger.warning(
-      "S1: %d refit-averaged vines failed their rebuild check; their cells "
-      "are left out of both one-direction tables: %s",
-      len(failed),
-      ", ".join(sorted(failed["cell"].astype(str))),
-    )
+  dropped = collected.dropped
+  if dropped.empty:
+    return pd.DataFrame(columns=columns)
+  failed = dropped.rename(columns={"arm": "decomposition"})[columns]
+  axes = _present(scores, ("cell", "dgp", "d", "n", "backend", "metric"))
+  chain = scores[scores["decomposition"] == "chain"][axes].drop_duplicates()
+  failed = failed.merge(chain, on="cell", how="inner")
+  failed["arm"] = _arm(failed)
   return cast("pd.DataFrame", failed.reset_index(drop=True))
 
 
@@ -1737,7 +1772,7 @@ def _onedir_vine(
     "rebuilt"
   ].sum()
   table = table.merge(rebuilt, on=groups, how="left")
-  table = _count_failed(table, scores, failed, paper_vine)
+  table = _count_failed(table, failed, paper_vine)
   return _withhold(table, _ONEDIR_BY)
 
 
@@ -1901,6 +1936,59 @@ def _high_d(arms: pd.DataFrame, scores: pd.DataFrame) -> pd.DataFrame:
   out["gain_hi"] = out["gain"] + 2.0 * out["gain_se"]
   return cast(
     "pd.DataFrame", out.sort_values([*cell, "arm"]).reset_index(drop=True)
+  )
+
+
+def paper_vine_missing(
+  study: str, scores: pd.DataFrame, paper_vine: str = PAPER_VINE
+) -> pd.DataFrame:
+  """The cells that hold a vine density but not the paper's vine.
+
+  Such a cell was reached by a pass that read the other density alone,
+  such as a one-direction pass at an ``n`` the order mixture was not run
+  at. Its rows enter no table of the paper's vine, so those tables read
+  the cells that hold it, with their ``units``, and never the other
+  density in its place.
+
+  Parameters
+  ----------
+  study : str
+      The study's name, for the warning.
+  scores : pandas.DataFrame
+      The scores read.
+  paper_vine : str, default=PAPER_VINE
+      The paper's vine, one of :data:`PAPER_VINES`.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per such cell and part: its axes and ``paper_vine``.
+  """
+  axes = _present(scores, ("part", "cell", "dgp", "d", "n", "backend", "rep"))
+  if scores.empty:
+    return pd.DataFrame(columns=[*axes, "paper_vine"])
+  label = scores["decomposition"]
+  unit = _present(scores, ("part", "cell"))
+  dense = scores.loc[_density(label).to_numpy(dtype=bool), unit]
+  paper = scores.loc[_paper(label, paper_vine).to_numpy(dtype=bool), unit]
+  lacking = dense.drop_duplicates().merge(
+    paper.drop_duplicates(), on=unit, how="left", indicator=True
+  )
+  lacking = lacking[lacking["_merge"] == "left_only"][unit]
+  missing = scores[axes].drop_duplicates().merge(lacking, on=unit)
+  if not missing.empty:
+    logger.warning(
+      "%s: %d cells hold a vine density but not the paper's vine (%s), "
+      "listed in paper_vine_missing.csv; its tables read the other cells",
+      study,
+      len(missing),
+      paper_suffix(paper_vine),
+    )
+  return cast(
+    "pd.DataFrame",
+    missing.sort_values(axes)
+    .reset_index(drop=True)
+    .assign(paper_vine=paper_vine),
   )
 
 
@@ -2110,10 +2198,11 @@ def s2_tables(
       (:data:`S2_REFERENCE`) fitted on the same backend's transforms,
       paired; without it in the cells, the differences are blank. ``mass``, ``mass_units``,
       ``chain_vine`` and ``chain_vine_mass_corrected``: as in S1.
-      ``table_s2_constant``: where the cells hold the constant copulas,
-      each less the chain, the CV-corrected averaged vine and, where the
-      cells hold it, the one-direction vine (:func:`constant_table`), the
-      control of S1's Table S1-d.
+      ``table_s2_constant``: each constant copula less the chain, the
+      CV-corrected averaged vine and, where the cells hold it, the
+      one-direction vine, then the independence copula (and recal where
+      held) less the chain and less the paper's vine
+      (:func:`constant_table`), the control of S1's Table S1-d.
       ``table_s2_unclipped`` and ``s2_clip_share``: as in S1, the
       comparisons being ``table_s2``'s paired columns, the chain less
       vine tables and ``table_s2_constant``. ``table_s2_vines``: the
@@ -2130,6 +2219,9 @@ def s2_tables(
   comparisons = _s2_comparisons(scores, masses, paper_vine)
   keys = _present(means, by)
   out = {"table_s2": means.merge(comparisons["table_s2"], on=keys, how="left")}
+  missing = paper_vine_missing("S2", scores, paper_vine)
+  if not missing.empty:
+    out["paper_vine_missing"] = missing
   if "table_s2_constant" in comparisons:
     out["table_s2_constant"] = comparisons["table_s2_constant"]
   out.update(_mass_outputs(masses, scores, ("dgp", "d", "n", "backend")))
@@ -2171,9 +2263,12 @@ def _s2_comparisons(
   ):
     if name in versions:
       out[table] = versions[name]
-  if _constant(scores["decomposition"]).any():
+  if _references_held(scores):
     out["table_s2_constant"] = constant_table(
-      scores, masses.get("corrected_cv"), _constant_versus(paper_vine)
+      scores,
+      masses.get("corrected_cv"),
+      _constant_versus(paper_vine),
+      _reference_versus(paper_vine),
     )
   return out
 
@@ -2313,6 +2408,9 @@ def s3_tables(
   keys = _present(means, by)
   table = means.merge(comparisons.pop("table_s3a"), on=keys, how="left")
   out = {"table_s3a": _with_mass_columns(table, masses, by)}
+  missing = paper_vine_missing("S3", scores, paper_vine)
+  if not missing.empty:
+    out["paper_vine_missing"] = missing
   out.update(_mass_outputs(masses, native, _S3_BY))
   out.update(comparisons)
   out["table_s3b_margins"] = _s3_margins(collected, native)
@@ -2472,7 +2570,10 @@ def _recal_dims(native: pd.DataFrame) -> list[object]:
 
 #: S3's one-direction and order-mixture vines, read with ``--arm
 #: vine-onedir`` and ``--arm vine-orders``.
-_S3_DENSITIES: tuple[str, ...] = (f"vine{ONEDIR_SUFFIX}", f"vine{ORDERS_SUFFIX}")
+_S3_DENSITIES: tuple[str, ...] = (
+  f"vine{ONEDIR_SUFFIX}",
+  f"vine{ORDERS_SUFFIX}",
+)
 #: S3's constant copulas: on the fitted transforms, and on the recalibrated
 #: ones (``constant-recal-*``), whose density is recal's times ``c(V)``.
 _S3_CONSTANTS: tuple[str, ...] = (
@@ -2491,11 +2592,14 @@ _S3_ARMS: tuple[str, ...] = (
   INDEPENDENCE,
   *_S3_CONSTANTS,
 )
+
+
 def _s3_pairs(paper_vine: str) -> tuple[tuple[str, str, str], ...]:
   """S3's paired comparisons with the paper's vine, ``vine-<paper_vine>``.
 
-  The chain less the paper's vine, and each constant copula less the
-  chain and less the paper's vine, as ``(name, minuend, subtrahend)``: a
+  The chain less the paper's vine, each constant copula less the chain
+  and less the paper's vine, and the independence copula and recal alike,
+  as ``(name, minuend, subtrahend)``: a
   constant copula less a conditional arm is positive where the conditional
   arm is the closer to the truth. On the recalibrated transforms it is
   what varying dependence adds once the margins are repaired.
@@ -2506,6 +2610,11 @@ def _s3_pairs(paper_vine: str) -> tuple[tuple[str, str, str], ...]:
     *(
       (f"{constant} - {arm}", constant, arm)
       for constant in _S3_CONSTANTS
+      for arm in ("chain", vine)
+    ),
+    *(
+      (f"{reference} - {arm}", reference, arm)
+      for reference in (INDEPENDENCE, _RECAL)
       for arm in ("chain", vine)
     ),
   )
@@ -3391,7 +3500,10 @@ def _as_decomposition(
 
 
 def s4_tables(
-  collected: Collected, *, partial_s1: bool = False, paper_vine: str = PAPER_VINE
+  collected: Collected,
+  *,
+  partial_s1: bool = False,
+  paper_vine: str = PAPER_VINE,
 ) -> dict[str, pd.DataFrame]:
   """S4, the ablations: Tables S4-a and S4-c, Figure S4-b, from S1's cells.
 
@@ -3450,9 +3562,10 @@ def s4_tables(
       state in each (``held``, ``missing``, ``not run``).
       ``table_s4a_pit_sd``: the spread of each margin's training transforms
       by ``pit_folds`` (uniform: 0.289). ``figure_s4b``: each mixture's
-      divergence against its size ``k``, from S1's stored members up to
-      ``k = 5`` and from the ``K = 10`` slice beyond, both over the
-      replicates both hold. ``s4b_agreement``:
+      divergence against its size ``k``, every ``k`` from the ``K = 10``
+      slice where it is read, so no step of the curve changes the card a
+      member was fitted on; from S1's stored members up to ``k = 5``
+      otherwise. ``s4b_agreement``:
       :func:`~npcc.experiments.study.compare.member_agreement` of the
       slice's members against S1's. ``table_s4c``: the vine less the
       simplified vine (non-simplified less simplified), paired, raw and as
@@ -3538,20 +3651,10 @@ def s4_tables(
     slice_scores = _top(parts["k"].tables.get("scores", pd.DataFrame()))
     if suffix:
       slice_scores = _s4b_rows(slice_scores, parts["k"], collected.arms, vine)
-    beyond = slice_scores[
-      (slice_scores["decomposition"] != INDEPENDENCE) & (slice_scores["k"] > 5)
+    curve = slice_scores[
+      (slice_scores["decomposition"] != INDEPENDENCE)
+      & ~slice_scores["decomposition"].isin(left_out)
     ]
-    # One curve over one set of replicates: those S1 and the slice share.
-    unit = _present(beyond, ("dgp", "d", "n", "backend", "rep"))
-    shared = (
-      beyond[unit]
-      .drop_duplicates()
-      .merge(curve[unit].drop_duplicates(), on=unit)
-    )
-    curve = pd.concat(
-      [curve.merge(shared, on=unit), beyond.merge(shared, on=unit)],
-      ignore_index=True,
-    )
     agreement = _member_agreement(s1, parts["k"])
     if not agreement.empty:
       out["s4b_agreement"] = agreement
@@ -3605,7 +3708,9 @@ def _s4b_rows(
   return cast("pd.DataFrame", kinds[~drop].drop(columns="vine_kind"))
 
 
-def _s4c_pair(simple: pd.DataFrame, full: pd.DataFrame, vine: str) -> pd.DataFrame:
+def _s4c_pair(
+  simple: pd.DataFrame, full: pd.DataFrame, vine: str
+) -> pd.DataFrame:
   """Table S4-c's two sides, each the paper's vine where ``vine`` names it.
 
   Without ``vine``, the simplified run's and S1's rows as they are, read
@@ -3637,7 +3742,9 @@ def _parts_vines(
     if scores.empty:
       continue
     held = set(scores["decomposition"].astype(str))
-    decomposition = "svine" if "svine" in held and "vine" not in held else "vine"
+    decomposition = (
+      "svine" if "svine" in held and "vine" not in held else "vine"
+    )
     scores = _with_vine_kind(scores, part, decomposition=decomposition)
     table = vine_versions(
       scores.assign(part=label),
@@ -3863,7 +3970,10 @@ def s4d_replicates(cells: pd.DataFrame) -> pd.DataFrame:
 
 
 def s4d_tables(
-  collected: Collected, *, partial_s1: bool = False, paper_vine: str = PAPER_VINE
+  collected: Collected,
+  *,
+  partial_s1: bool = False,
+  paper_vine: str = PAPER_VINE,
 ) -> dict[str, pd.DataFrame]:
   """S4-d, constant dependence, each replicate paired with S1's.
 
@@ -3945,6 +4055,9 @@ def s4d_tables(
   if mine.empty or theirs.empty or held.empty:
     return out
   _warn_unheld("S4-d", mine, paper_vine)
+  missing = paper_vine_missing("S4-d", mine, paper_vine)
+  if not missing.empty:
+    out["paper_vine_missing"] = missing
   out.update(_s4d_comparisons(mine, theirs, held, paper_vine))
   if "table_s4d" not in out:
     return out

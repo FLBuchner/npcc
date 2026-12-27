@@ -13,6 +13,12 @@ pseudo-observations under ``OUT``
 (:func:`~npcc.experiments.summary.pseudo_obs.write_pseudo_obs`): the cells
 are chosen by the same ``--in``, ``--supersede``, ``--adopt`` and
 ``--reps``, so each is read from the copy whose scores the summary reports.
+
+``--paper-vine`` names the vine the paper reads, ``onedir`` (the default)
+or ``orders``: every table that reads the paper's vine reads that one,
+under the same file name, and ``paper_vine.csv`` lists those tables with
+the vine each read, so a reader tells the two versions apart without a
+column in the tables themselves. The other vines stay arms of their own.
 """
 
 from __future__ import annotations
@@ -20,9 +26,10 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 import pandas as pd
 
@@ -46,11 +53,14 @@ from npcc.experiments.summary.collect import (
 from npcc.experiments.summary.pseudo_obs import write_pseudo_obs
 from npcc.experiments.summary.sanity import CHECK_AXES, check_cells
 from npcc.experiments.summary.simulation import (
+  PAPER_VINE,
+  PAPER_VINES,
   cell_costs,
   s1_tables,
   s2_tables,
   s3_tables,
   s4_tables,
+  s4_vine,
   s4d_tables,
   s5_tables,
 )
@@ -58,6 +68,70 @@ from npcc.experiments.summary.simulation import (
 __all__ = ["BUILDERS", "S2_CONTROL_TABLES", "main", "progress"]
 
 logger = logging.getLogger("npcc.experiments")
+
+#: The tables of each study that read the paper's vine (``--paper-vine``),
+#: listed in ``paper_vine.csv`` where written.
+PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
+  "s1": (
+    "table_s1b_onedir",
+    "table_s1b_onedir_vine",
+    "table_s1_onedir_cv",
+    "table_s1_onedir_cv_pooled",
+    "table_s1c",
+    "table_s1c_n",
+    "table_s1d",
+    "table_s1d_s2",
+    "table_s1_unclipped",
+    "table_s1_vines",
+    "table_s4b_s1",
+    "paper_vine_missing",
+  ),
+  "s2": (
+    "table_s2",
+    "table_s2_constant",
+    "table_s2_unclipped",
+    "table_s2_vines",
+    "paper_vine_missing",
+  ),
+  "s3": (
+    "table_s3a",
+    "table_s3a_constant",
+    "table_s3a_constant_pooled",
+    "table_s3a_backends",
+    "table_s3a_backends_pooled",
+    "table_s3_unclipped",
+    "table_s3_vines",
+    "paper_vine_missing",
+  ),
+  "s4": (
+    "table_s4a",
+    "table_s4a_trainings",
+    "table_s4a_units",
+    "figure_s4b",
+    "table_s4c",
+    "table_s4c_mass_corrected",
+    "table_s4c_mass_cv_corrected",
+    "table_s4_vines",
+  ),
+  "s4d": (
+    "table_s4d",
+    "table_s4d_arms",
+    "table_s4d_unclipped",
+    "table_s4d_vines",
+    "paper_vine_missing",
+  ),
+  "a1": (
+    "table_a1a",
+    "table_a1a_rh_lt100",
+    "table_a1a_supplement",
+    "table_a1_vines",
+  ),
+}
+
+#: Tables whose rows follow the order the cells were read in, sorted by
+#: their key columns (every column not of floats) before they are written,
+#: so two runs on the same cells write the same file.
+UNORDERED_TABLES: tuple[str, ...] = ("check_units", "s4b_agreement")
 
 #: Each study's table builder.
 BUILDERS: dict[str, Callable[[Collected], dict[str, pd.DataFrame]]] = {
@@ -74,7 +148,7 @@ BUILDERS: dict[str, Callable[[Collected], dict[str, pd.DataFrame]]] = {
 def progress(
   collected: Collected,
   configs: Sequence[Path],
-  reps: Collection[int] | None = None,
+  reps: Mapping[int | None, Sequence[int]] | None = None,
 ) -> pd.DataFrame:
   """Replicates finished against replicates configured, per cell.
 
@@ -84,8 +158,9 @@ def progress(
       The finished cells.
   configs : sequence of pathlib.Path
       Study configurations whose cells, together, are the study's.
-  reps : collection of int, or None, default=None
-      The replicates expected; ``None`` expects every one a configuration
+  reps : mapping of int or None to sequence of int, or None, default=None
+      The replicates expected, by ``d`` (``None`` for every ``d``), as
+      ``--reps`` reads them; ``None`` expects every one a configuration
       runs.
 
   Returns
@@ -100,7 +175,7 @@ def progress(
       {k: v for k, v in cell.axes().items() if k != "cell"}
       for path in configs
       for cell in load_study(path).cells()
-      if reps is None or cell.rep in reps
+      if _kept(reps, cell.d, cell.rep)
     ]
   ).drop_duplicates()
   if expected.empty:
@@ -126,6 +201,52 @@ def progress(
     )
   table = pd.concat([wanted, done, partial], axis=1).fillna(0).astype(int)
   return table.reset_index()
+
+
+def _kept(
+  reps: Mapping[int | None, Sequence[int]] | None, d: int, rep: int
+) -> bool:
+  """Whether ``--reps`` keeps the replicate ``rep`` at ``d``."""
+  if reps is None:
+    return True
+  return all(rep in kept for at, kept in reps.items() if at in (None, d))
+
+
+def _dim_reps(text: str) -> dict[int | None, tuple[int, ...]]:
+  """Parse ``--reps [D=]REPS[,[D=]REPS...]``: replicates, by ``d``.
+
+  A token with ``D=`` starts the replicates of that ``d``; a token without
+  extends the last one named, or those of every ``d`` before any is.
+  """
+  groups: dict[int | None, tuple[int, ...]] = {}
+  at: int | None = None
+  for token in text.split(","):
+    head, sep, rest = token.partition("=")
+    if sep:
+      if not head.strip().isdigit():
+        raise argparse.ArgumentTypeError(
+          f"--reps must read [D=]REPS, D an integer; got {text!r}"
+        )
+      at = int(head)
+      token = rest
+    groups[at] = tuple(sorted({*groups.get(at, ()), *parse_reps(token)}))
+  return groups
+
+
+def _merged_reps(
+  given: Sequence[Mapping[int | None, tuple[int, ...]]],
+) -> dict[int | None, tuple[int, ...]] | None:
+  """The ``--reps`` given, one entry per ``d``; a ``d`` named twice errs."""
+  if not given:
+    return None
+  merged: dict[int | None, tuple[int, ...]] = {}
+  for entry in given:
+    for at, kept in entry.items():
+      if at in merged:
+        where = "every d" if at is None else f"d = {at}"
+        raise ValueError(f"--reps must name {where} once; got it twice")
+      merged[at] = kept
+  return merged
 
 
 def _labeled(text: str) -> tuple[str, Path]:
@@ -166,6 +287,17 @@ def _adopting(text: str) -> Adopted:
     )
   except ValueError as error:
     raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def _by_key(frame: pd.DataFrame) -> pd.DataFrame:
+  """``frame`` sorted by every column not of floats, stably."""
+  keys = [c for c in frame.columns if not pd.api.types.is_float_dtype(frame[c])]
+  if frame.empty or not keys:
+    return frame
+  ordered = frame.astype({c: str for c in keys}).sort_values(
+    keys, kind="mergesort"
+  )
+  return cast("pd.DataFrame", frame.loc[ordered.index].reset_index(drop=True))
 
 
 def _projections(path: Path | None) -> pd.DataFrame | None:
@@ -347,12 +479,41 @@ def main(argv: list[str] | None = None) -> int:
   )
   parser.add_argument(
     "--reps",
-    type=parse_reps,
-    default=None,
+    type=_dim_reps,
+    action="append",
+    default=[],
+    metavar="[D=]REPS",
     help=(
       "Summarize only these replicates, such as 3-12: a study whose first "
       "replicates chose one of its settings is scored on the others. "
-      "Restricts progress.csv the same way. Not for a1."
+      "D= restricts that d alone, every arm alike, such as 20=5-9; repeat "
+      "or comma-separate for several d (20=5-9,10=0-4). Restricts "
+      "progress.csv the same way. Not for a1."
+    ),
+  )
+  parser.add_argument(
+    "--paper-vine",
+    choices=PAPER_VINES,
+    default=PAPER_VINE,
+    help=(
+      "The vine the paper reads: onedir, the one-direction vine (the "
+      "default), or orders, the order mixture. Every table that reads the "
+      "paper's vine reads this one, under the same file name; "
+      "paper_vine.csv lists them. Ask for the arms with --arm."
+    ),
+  )
+  parser.add_argument(
+    "--added",
+    type=_labeled,
+    action="append",
+    default=[],
+    metavar="[LABEL=]DIR",
+    help=(
+      "A root arms were added into (npcc-study add-arms --into), read "
+      "only: its rows of the added arms, such as a vine's -refit, -onedir "
+      "and -orders, are read beside the cell the --in folders give, in "
+      "place of the cell's rows of the same labels; added_arms.csv lists "
+      "each copy. LABEL is the part, as for --in."
     ),
   )
   parser.add_argument(
@@ -371,9 +532,10 @@ def main(argv: list[str] | None = None) -> int:
     action="append",
     default=[],
     help=(
-      "s1 only, repeatable: read the cell KEY's refit-averaged vine although "
-      "it failed its rebuild check; every other such cell is left out of "
-      "both one-direction tables. Each key is recorded in the manifest."
+      "Repeatable: read the arms of the cell KEY's rebuilt vine although "
+      "its rebuild check failed; every other such cell loses its -refit, "
+      "-onedir and -orders arms, listed in dropped_arms.csv. Each key is "
+      "recorded in the manifest. Not for a1."
     ),
   )
   parser.add_argument(
@@ -431,14 +593,22 @@ def main(argv: list[str] | None = None) -> int:
   inputs = [path.resolve() for _, path in args.inputs]
   constant_labels = [label for label, _ in args.constants]
   constants = [path.resolve() for _, path in args.constants]
+  added_labels = [label for label, _ in args.added]
+  added = [path.resolve() for _, path in args.added]
+  try:
+    reps = _merged_reps(args.reps)
+  except ValueError as error:
+    parser.error(str(error))
   if any(
     args.out.resolve() == p or p in args.out.resolve().parents
-    for p in (*inputs, *constants)
+    for p in (*inputs, *constants, *added)
   ):
     parser.error("--out must lie outside every --in directory")
   application = args.study == "a1"
-  if application and args.reps is not None:
+  if application and reps is not None:
     parser.error("--reps must be left out for a1, whose units are stations")
+  if application and args.accept_refits:
+    parser.error("--accept-refit must be left out for a1, which has no rebuild")
   if args.pseudo_obs and (application or not args.configs):
     parser.error("--pseudo-obs needs a simulation study and its --config")
   if args.pseudo_obs:
@@ -456,11 +626,14 @@ def main(argv: list[str] | None = None) -> int:
       adopt=args.adopt,
       constant=constants,
       constant_labels=constant_labels,
+      added=added,
+      added_labels=added_labels,
+      accept_rebuilds=args.accept_refits,
     )
   except ValueError as error:
     parser.error(str(error))
-  if args.reps is not None:
-    collected = collected.restrict(args.reps)
+  for at, kept in (reps or {}).items():
+    collected = collected.restrict(kept, at)
   logger.info(
     "%s: %d finished cells from %d directories",
     args.study,
@@ -492,8 +665,6 @@ def main(argv: list[str] | None = None) -> int:
     return 0
   if args.allow_partial_s1 and args.study not in ("s4", "s4d"):
     parser.error("--allow-partial-s1 is for s4 and s4d alone")
-  if args.accept_refits and args.study != "s1":
-    parser.error("--accept-refit is for s1 alone")
   if args.s2_summary is not None and args.study != "s1":
     parser.error("--s2-summary is for s1 alone")
   s2 = None if args.s2_summary is None else _s2_summary(args.s2_summary)
@@ -513,13 +684,26 @@ def main(argv: list[str] | None = None) -> int:
         "the averaged vine's *-averaged",
         args.onedir,
       )
-      tables = a1_tables(a1_with_onedir(collected, args.onedir.resolve()))
+      read = a1_with_onedir(collected, args.onedir.resolve(), args.paper_vine)
+      tables = a1_tables(read, paper_vine=args.paper_vine)
+    elif args.study == "a1":
+      tables = a1_tables(collected, paper_vine=args.paper_vine)
     elif args.study == "s4":
-      tables = s4_tables(collected, partial_s1=args.allow_partial_s1)
+      tables = s4_tables(
+        collected,
+        partial_s1=args.allow_partial_s1,
+        paper_vine=args.paper_vine,
+      )
     elif args.study == "s4d":
-      tables = s4d_tables(collected, partial_s1=args.allow_partial_s1)
+      tables = s4d_tables(
+        collected,
+        partial_s1=args.allow_partial_s1,
+        paper_vine=args.paper_vine,
+      )
     elif args.study == "s1":
-      tables = s1_tables(collected, accept_refits=args.accept_refits, s2=s2)
+      tables = s1_tables(collected, s2=s2, paper_vine=args.paper_vine)
+    elif args.study in ("s2", "s3"):
+      tables = BUILDERS[args.study](collected, paper_vine=args.paper_vine)
     else:
       tables = BUILDERS[args.study](collected)
   except ValueError as error:
@@ -548,7 +732,7 @@ def main(argv: list[str] | None = None) -> int:
       )
       tables["pending_arms"] = waiting
     if args.configs:
-      tables["progress"] = progress(collected, args.configs, args.reps)
+      tables["progress"] = progress(collected, args.configs, reps)
   if collected.adopt:
     for name, frame in tables.items():
       if "d" in frame.columns and not frame.empty:
@@ -562,6 +746,20 @@ def main(argv: list[str] | None = None) -> int:
     tables["constant_overlays"] = collected.overlays
   if not application:
     tables["hidden_arms"] = collected.hidden
+    tables["dropped_arms"] = collected.dropped
+  if not collected.added.empty:
+    tables["added_arms"] = collected.added
+  vine = args.paper_vine
+  if args.study == "s4":
+    vine = s4_vine(collected, args.paper_vine)
+  reading = [n for n in PAPER_VINE_TABLES.get(args.study, ()) if n in tables]
+  if reading:
+    tables["paper_vine"] = pd.DataFrame(
+      {"table": reading, "paper_vine": args.paper_vine, "vine": vine}
+    )
+  for name in UNORDERED_TABLES:
+    if name in tables:
+      tables[name] = _by_key(tables[name])
   args.out.mkdir(parents=True, exist_ok=True)
   for name, frame in tables.items():
     frame.to_csv(args.out / f"{name}.csv", index=False)
@@ -597,7 +795,13 @@ def main(argv: list[str] | None = None) -> int:
       if "cell_commits" in tables
       else {}
     ),
-    **({"accept_refit": args.accept_refits} if args.study == "s1" else {}),
+    **({"accept_refit": args.accept_refits} if not application else {}),
+    "paper_vine": {"named": args.paper_vine, "read": vine},
+    "reps": None
+    if reps is None
+    else [{"d": at, "reps": list(kept)} for at, kept in reps.items()],
+    "added": collected.added.to_dict(orient="records"),
+    "dropped": collected.dropped.to_dict(orient="records"),
     **(
       {"s2_summary": _s2_manifest(args.s2_summary)}
       if args.s2_summary is not None
