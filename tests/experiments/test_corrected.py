@@ -238,7 +238,11 @@ def test_the_copula_kl_holds_no_correction(d: int) -> None:
   data = _data(d)
   fit = _fit(d, data=data)
   assert np.abs(fit.correction_logs).max() > 1e-2
+  assert data.u_true is not None
   u_true = np.clip(data.u_true, 1e-6, 1 - 1e-6)
+  chain_true = fit.arms[CHAIN].true
+  vine_true = fit.arms[CONSTANT_VINE].true
+  assert chain_true is not None and vine_true is not None
   z = torch.as_tensor(data.x[data.test])
   true_joint = np.zeros(len(data.test))
   true_copula = np.linspace(-0.5, 0.5, len(data.test))
@@ -249,17 +253,15 @@ def test_the_copula_kl_holds_no_correction(d: int) -> None:
   with torch.inference_mode():
     for j, member in enumerate(fit.members[CHAIN]):
       at = member.logpdf(torch.as_tensor(u_true), x=z).numpy()
-      np.testing.assert_allclose(fit.arms[CHAIN].true[j], at, atol=1e-12)
+      np.testing.assert_allclose(chain_true[j], at, atol=1e-12)
     corrected = fit.correction
     assert corrected is not None
     v_true = corrected.rosenblatt(torch.as_tensor(u_true), x=z).numpy()
     chain = fit.members[CHAIN][0].logpdf(torch.as_tensor(v_true), x=z)
-  assert np.abs(fit.arms[CHAIN].true[0] - chain.numpy()).max() > 1e-3
+  assert np.abs(chain_true[0] - chain.numpy()).max() > 1e-3
   constant = fit.constant
   assert constant is not None
-  np.testing.assert_allclose(
-    fit.arms[CONSTANT_VINE].true, constant.member_logpdf(u_true)
-  )
+  np.testing.assert_allclose(vine_true, constant.member_logpdf(u_true))
   for (decomposition, _), (_, _, _, copula) in read.items():
     assert copula is not None
     if decomposition in ("recal", "independence"):
