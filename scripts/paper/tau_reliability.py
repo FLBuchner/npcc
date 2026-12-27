@@ -28,7 +28,8 @@ groups are those of the original sample. A date drawn twice does not make a
 pair with itself. ``--n-boot``, ``--seed`` and ``--block`` set the replicates,
 the seed and the length of a block in dates; by default those of the
 application's scores, with blocks of ``round(n_dates ** (1 / 3))`` dates. They
-reach every interval, those of ``checks.csv`` included.
+reach every interval, those of ``checks.csv`` included; the seed is also that
+of the simulations of the last two checks.
 
 The output folder gets four tables, by context length, estimator and pair:
 ``fifths.csv`` (per group), ``change.csv`` (last less first group),
@@ -464,7 +465,7 @@ def checks(
   pair : int
       The pair's index in :func:`variable_pairs`.
   boot : Bootstrap, default=BOOTSTRAP
-      The bootstrap of the intervals; the simulations have their own seed.
+      The bootstrap of the intervals; its seed is also the simulations'.
 
   Returns
   -------
@@ -480,7 +481,7 @@ def checks(
     own = [replace(s, pits=s.own[arm]) for s in stations]
     _, rows["own margins"] = reliability(own, arm, pair, boot=boot)
   for source in ("constant copula", "own copula"):
-    rows[source] = simulated_change(stations, arm, pair, source)
+    rows[source] = simulated_change(stations, arm, pair, source, seed=boot.seed)
   table = pd.DataFrame.from_dict(rows, orient="index")
   columns = ["predicted", "observed", "low", "high", "se"]
   return table[columns].rename_axis("check").reset_index()
@@ -558,7 +559,7 @@ def main(argv: list[str] | None = None) -> int:
     "--seed",
     type=int,
     default=SEED,
-    help="seed of the bootstrap (not of the simulations of checks.csv)",
+    help="seed of the bootstrap and of the simulations of checks.csv",
   )
   parser.add_argument(
     "--block",

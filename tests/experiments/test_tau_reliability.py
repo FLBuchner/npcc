@@ -322,23 +322,29 @@ def test_options_reach_every_interval(
   """Each bootstrap option must change every interval, and nothing else.
 
   An option read but not passed on to one of the comparisons would leave its
-  interval at the default, so the tables would mix two bootstraps.
+  interval at the default, so the tables would mix two bootstraps. The seed
+  must reach the simulated checks too, and the other two must not.
   """
   cells = _cells(tmp_path / "cells", follow=True, stations=8)
   default = _run(script, cells, tmp_path / "default")
   got = _run(script, cells, tmp_path / "other", options)
   for name in ("fifths", "change", "checks"):
     before, after = default[name], got[name]
-    for column in ("predicted", "observed"):
-      np.testing.assert_array_equal(after[column], before[column])
     bootstrapped = before["low"].notna()
+    for column in ("predicted", "observed"):
+      np.testing.assert_array_equal(
+        after[column][bootstrapped], before[column][bootstrapped]
+      )
     for column in ("low", "high"):
       assert (after[column] != before[column])[bootstrapped].all()
   pd.testing.assert_frame_equal(got["spread"], default["spread"])
   simulated = got["checks"]["se"].notna()
-  pd.testing.assert_frame_equal(
-    got["checks"][simulated], default["checks"][simulated]
-  )
+  before, after = default["checks"][simulated], got["checks"][simulated]
+  if options[0] == "--seed":
+    for column in ("observed", "se"):
+      assert (after[column] != before[column]).all()
+  else:
+    pd.testing.assert_frame_equal(after, before)
   assert set(got["checks"]["check"][~simulated]) == {"within months"}
 
 
