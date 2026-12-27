@@ -557,6 +557,122 @@ def test_every_arm_is_compared_without_the_saturated_days(
   ).exists()
 
 
+def test_the_constant_copulas_are_paired_with_the_one_direction_vine(
+  config: Path,
+  forecaster: list[int],
+  tmp_path: Path,
+  monkeypatch: pytest.MonkeyPatch,
+) -> None:
+  """The one-direction vine, the paper's vine, had no constant-copula rows.
+
+  The constant stage pairs the constant copulas with the vine mixture the
+  cells stored, the averaged vine, and collect's table without the
+  saturated days holds the run's arms alone, so neither paired table set
+  the constant copulas against the one-direction vine. Read as the final
+  job stages it, the summary must append each constant copula less the
+  one-direction vine where the pass reached (L = 8 here, 730 for A1) and,
+  without the saturated days, less the chain mixture at every L, leaving
+  the rows the two tables already held as they were, in order.
+  """
+  del forecaster
+  _main_length_8(monkeypatch)
+  _saturate_january_2(config)
+  run = _run(config, "--format", "csv")
+  only8 = tmp_path / "onedir8"
+  argv8 = ("--context-lengths", "8", "--format", "csv")
+  assert _onedir(config, run, only8, *argv8) == 0
+  base = ["--config", str(config), "--run", str(run), "--format", "csv"]
+  collected = tmp_path / "collect"
+  argv = ["collect", *base, "--onedir", str(only8), "--out", str(collected)]
+  assert cli.main(argv) == 0
+  constant = tmp_path / "constant"
+  argv = ["constant", *base, "--criterion", "bic", "--out", str(constant)]
+  assert cli.main(argv) == 0
+  stage = tmp_path / "stage"
+  stage.mkdir()
+  (stage / "cells").symlink_to(run / "cells")
+  (stage / "manifest.json").symlink_to(run / "manifest.json")
+  (stage / "selection.json").symlink_to(collected / "selection.json")
+  for path in [
+    *collected.glob("summary_*.csv"),
+    *constant.glob("summary_*.csv"),
+    constant / "constant_log_scores.csv",
+  ]:
+    (stage / path.name).symlink_to(path)
+  summary = tmp_path / "a1"
+  argv = ["a1", "--in", str(stage), "--format", "csv", "--onedir", str(only8)]
+  assert summary_cli.main([*argv, "--out", str(summary)]) == 0
+  constant_logs = pd.read_csv(constant / "constant_log_scores.csv")
+  constants = sorted(set(constant_logs["arm"]))
+  assert {"constant-vine", "constant-gaussian"} <= set(constants)
+  logs = pd.concat([pd.read_csv(collected / "log_scores.csv"), constant_logs])
+  wet = pd.read_csv(collected / "summary_added_after_l365_saturated_days.csv")
+  assert len(wet) > 0
+
+  written = pd.read_csv(
+    constant / "summary_added_after_l365_constant_paired.csv"
+  )
+  paired = pd.read_csv(summary / "a1_added_after_l365_constant_paired.csv")
+  before, added = paired.iloc[: len(written)], paired.iloc[len(written) :]
+  pd.testing.assert_series_equal(
+    before["mean"], written["mean"], check_names=False
+  )
+  # The draw scores' rows already pair with the vine mixture, whose draws
+  # are the one-direction density's; its log score is the averaged vine's.
+  logged = before[before["score"] == "joint_nll"]
+  assert not (logged["subtrahend"] == "vine-mixture").any()
+  assert added["added_after_l365"].all()
+  assert set(added["subtrahend"]) == {"vine-mixture"}
+  assert set(added["score"]) == {"joint_nll"}
+  assert set(added["margins"]) == {"own"}
+  assert sorted(zip(added["context_length"], added["minuend"])) == [
+    (8, arm) for arm in constants
+  ]
+  wide = logs[logs["context_length"] == 8].pivot(
+    index="issue", columns="arm", values="joint_nll"
+  )
+  for _, row in added.iterrows():
+    diff = wide[row["minuend"]] - wide["vine-mixture"]
+    assert row["mean"] == pytest.approx(diff.mean())
+    assert row["n_cases"] == len(wide)
+    assert row["low"] <= row["high"]
+
+  collect_dry = pd.read_csv(
+    collected / "summary_added_after_l365_logscore_rh_lt100.csv"
+  )
+  dry_table = pd.read_csv(summary / "a1_added_after_l365_logscore_rh_lt100.csv")
+  before = dry_table.iloc[: len(collect_dry)]
+  added = dry_table.iloc[len(collect_dry) :]
+  pd.testing.assert_series_equal(
+    before["primary_minus_reference"],
+    collect_dry["primary_minus_reference"],
+    check_names=False,
+  )
+  assert set(added["mirrors"]) == {"added_after_l365_constant_paired"}
+  assert added["added_after_l365"].all()
+  want = sorted(
+    (length, arm, reference)
+    for arm in constants
+    for length, reference in (
+      (6, "chain-mixture"),
+      (8, "chain-mixture"),
+      (8, "vine-mixture"),
+    )
+  )
+  got = zip(added["context_length"], added["primary"], added["reference"])
+  assert sorted(got) == want
+  for _, row in added.iterrows():
+    length = row["context_length"]
+    mine = logs[logs["context_length"] == length].pivot(
+      index="issue", columns="arm", values="joint_nll"
+    )
+    dry = mine.drop(index=wet.loc[wet["context_length"] == length, "issue"])
+    diff = dry[row["primary"]] - dry[row["reference"]]
+    assert row["primary_minus_reference"] == pytest.approx(diff.mean())
+    assert row["n_cases"] == len(dry)
+    assert row["n_cases_all"] == len(mine)
+
+
 def test_the_one_direction_log_scores_are_marked_as_added(
   config: Path,
   forecaster: list[int],
