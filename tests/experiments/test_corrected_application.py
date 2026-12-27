@@ -47,7 +47,9 @@ if TYPE_CHECKING:
 ROOT = Path(__file__).resolve().parents[2]
 S1_CONFIG = ROOT / "configs" / "study_s1.toml"
 CPU = torch.device("cpu")
-pytestmark = pytest.mark.usefixtures("register_linear_gaussian_backend")
+pytestmark = pytest.mark.usefixtures(
+  "register_linear_gaussian_backend", "ar_backend"
+)
 
 _CONFIG = """[application]
 backend = "ar-forecaster"
@@ -82,7 +84,7 @@ def _register_ar() -> None:
 
 
 @pytest.fixture(scope="module")
-def finished(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+def finished(tmp_path_factory: pytest.TempPathFactory) -> Path:
   """A finished one-cell A1 run: a quarter of training days, six test days."""
   root = tmp_path_factory.mktemp("a1")
   write_synthetic(
@@ -94,19 +96,21 @@ def finished(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
   )
   config = root / "application.toml"
   config.write_text(_CONFIG.format(root=root))
+  had = "ar-forecaster" in registry._REGISTRY
   _register_ar()
   try:
     out = root / "run"
     argv = ["run", "--config", str(config), "--out", str(out)]
     assert cli.main(argv) == 0
-    yield config
   finally:
-    registry._REGISTRY.pop("ar-forecaster", None)
+    if not had:
+      registry._REGISTRY.pop("ar-forecaster", None)
+  return config
 
 
 @pytest.fixture
 def ar_backend() -> Iterator[None]:
-  """The run's margins' learner, for the chronological branch."""
+  """Register the margins' learner, which the cells and one branch name."""
   _register_ar()
   try:
     yield
@@ -208,7 +212,6 @@ def test_the_log_score_adds_the_correction_to_the_margins_alone(
   assert len(logs) == _N_TEST * logs["arm"].nunique()
 
 
-@pytest.mark.usefixtures("ar_backend")
 def test_the_chronological_branch_is_the_runs_own_copula_step(
   finished: Path,
 ) -> None:
