@@ -81,3 +81,13 @@ d6b57c3b2ed99fa1ca0a42b786d06ecf  orders/d5/table_s3a_constant_pooled.csv
 327c18f2fa9a04e7db0e1646bc768603  orders/d5/table_s3a.csv
 784dd4d413faace45e81cbb644e485a1  orders/d5/table_s3a_pooled.csv
 c3494c7c5e1a47a0148f333d8ae0dba6  tables.sh
+
+Added afterwards: orders/d3/pit_spread.csv and orders/d5/pit_spread.csv, the PITs'
+SD before and after the correction over the series, by d, learner and L (it does
+not depend on the vine). Written by the table command of npcc
+5f62a6cd6652b9cbfd7cee83ce7c7bbab06cf87c (spread.sbatch, shared-cpu job 15443748)
+into $R/s3-corrected-20261227/summary-5f62a6c/, copied byte for byte; every other
+table that job wrote is byte-identical to the ones above.
+d684722dc83085817cdb95602fa2d597  orders/d3/pit_spread.csv
+7676f68e0e4b849c3af7a375963cf2fb  orders/d5/pit_spread.csv
+9f3eaad3ba73deb085d2cc12edfe1788  spread.sbatch
