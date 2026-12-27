@@ -907,19 +907,34 @@ def test_every_nth_day_blocks_count_dates_not_days(confirmed: Path) -> None:
   assert set(blocks["note"]) == {"blocks of 8 days (2 dates) do not decide"}
 
 
+def _collect_window(
+  corrected_run: Path, name: str, window: tuple[str, str], *extra: str
+) -> Path:
+  """The stored cell's summary over a window of its test days."""
+  root = corrected_run / name
+  root.mkdir()
+  (root / "cells").symlink_to(corrected_run / "corrected" / "cells")
+  argv = ["collect", "--config", str(corrected_run / "stored.toml")]
+  argv += ["--n-boot", "50", "--between", *window, "--out", str(root)]
+  argv += ["--run", str(corrected_run / "run"), *extra]
+  assert app_corrected.main(argv) == 0
+  return root
+
+
 def test_collect_reads_only_the_days_of_its_window(corrected_run: Path) -> None:
   """A window of dates must leave the other test days out of every table.
 
   January to September 2021 is reported beside 2022; a table that kept the
   other months would compare unequal periods.
   """
-  root = corrected_run / "window"
-  (root).mkdir()
-  (root / "cells").symlink_to(corrected_run / "corrected" / "cells")
-  argv = ["collect", "--config", str(corrected_run / "stored.toml")]
-  argv += ["--n-boot", "50", "--extra-seeds", "1", "2"]
-  argv += ["--between", "2021-01-01", "2021-01-10", "--out", str(root)]
-  assert app_corrected.main(argv) == 0
+  root = _collect_window(
+    corrected_run,
+    "window",
+    ("2021-01-01", "2021-01-10"),
+    "--extra-seeds",
+    "1",
+    "2",
+  )
   paired = pd.read_csv(root / "a1_paired.csv")
   cell = pd.read_csv(root / "cells" / "s000_L8" / "log_scores.csv")
   stacked = pd.read_csv(root / "log_scores.csv")
@@ -930,3 +945,80 @@ def test_collect_reads_only_the_days_of_its_window(corrected_run: Path) -> None:
   seeds = pd.read_csv(root / "a1_paired_seeds.csv")
   assert {"low_seed2026", "low_seed1", "low_seed2"} <= set(seeds.columns)
   assert seeds["n_cases"].max() == 10
+
+
+def test_the_pit_spread_of_a_window_holds_the_windows_days(
+  corrected_run: Path,
+) -> None:
+  """``pit_spread`` must be over the window's test days, not the cell's all.
+
+  A cell stores the spread over its whole test period. Read off that, the
+  summary of January to September 2021 showed the full year's test spread
+  beside tables of nine months. The training days are no part of a window.
+  """
+  keys = ["split", "variable", "source"]
+  whole = pd.read_csv(
+    corrected_run / "corrected" / "cells" / "s000_L8" / "corrected_pits.csv"
+  ).set_index(keys)
+
+  def spread(name: str, last: str) -> pd.Series:
+    root = _collect_window(corrected_run, name, ("2021-01-01", last))
+    table = pd.read_csv(root / "pit_spread.csv").set_index(keys)
+    return cast("pd.Series", table["sd_mean"])
+
+  every_day = spread("spread-all", "2021-01-20")
+  assert set(every_day.index) == set(whole.index)
+  np.testing.assert_allclose(
+    every_day.to_numpy(),
+    whole.loc[every_day.index, "sd"].to_numpy(),
+    rtol=1e-12,
+  )
+  half = spread("spread-half", "2021-01-10")
+  for split, same in (("train", True), ("test", False)):
+    a, b = half.loc[split].to_numpy(), every_day.loc[split].to_numpy()
+    assert (np.isclose(a, b, rtol=1e-12) == same).all(), split
+  with np.load(
+    corrected_run / "corrected" / "cells" / "s000_L8" / "draws.npz"
+  ) as arrays:
+    v = arrays["v_test"][arrays["test_issue"] < np.datetime64("2021-01-11")]
+  assert len(v) == 10
+  np.testing.assert_allclose(
+    [half.loc["test", j, "corrected"] for j in range(3)],
+    v.std(axis=0, ddof=1),
+    rtol=1e-12,
+  )
+
+
+def test_a_window_needs_the_margins_run(corrected_run: Path) -> None:
+  """``--between`` without ``--run`` must be refused, not half applied.
+
+  The margins' own PITs of the window's days are in the margins' run alone;
+  without it the uncorrected spread could only be the whole period's.
+  """
+  argv = ["collect", "--config", str(corrected_run / "stored.toml")]
+  argv += ["--between", "2021-01-01", "2021-01-10"]
+  argv += ["--out", str(corrected_run / "corrected")]
+  before = sorted(p.name for p in (corrected_run / "corrected").iterdir())
+  with pytest.raises(SystemExit):
+    app_corrected.main(argv)
+  after = sorted(p.name for p in (corrected_run / "corrected").iterdir())
+  assert after == before
+
+
+def test_a_later_window_keeps_the_strided_days(corrected_run: Path) -> None:
+  """Every n-th day must count from the first test day, window or not.
+
+  Counted from a window's own first day, the table would hold other days
+  than a run at that stride scores, or none of a strided run's.
+  """
+  root = _collect_window(
+    corrected_run,
+    "late",
+    ("2021-01-04", "2021-01-20"),
+    "--every",
+    "4",
+  )
+  table = pd.read_csv(root / "a1_paired_every4.csv")
+  energy = table[table["score"] == "energy"]
+  # Days 0, 4, ..., 16 of the test period, less day 0, before the window.
+  assert energy["n_cases"].max() == 4

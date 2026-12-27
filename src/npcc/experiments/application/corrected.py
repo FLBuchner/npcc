@@ -124,6 +124,7 @@ from npcc.experiments.corrected import (
   CorrectedFit,
   CorrectedSettings,
   fit_corrected,
+  pit_spread,
   spread_summary,
   tabular_controls,
   vine_label,
@@ -772,6 +773,7 @@ def summarize(
   boot: Bootstrap | None = None,
   every: int | None = None,
   extra_block: int | None = None,
+  first_days: pd.Series | None = None,
 ) -> dict[str, pd.DataFrame]:
   """The thin tables: levels, differences from the chain, and counts.
 
@@ -799,6 +801,10 @@ def summarize(
   extra_block : int, optional
       With ``every``, also the every-``every``-th-day pairs with blocks of
       ``extra_block`` days beside the rule's (not deciding).
+  first_days : pandas.Series, optional
+      With ``every``, each station's first test day, by station and ``L``,
+      where ``log_scores`` holds a window that may begin after it; the
+      first of ``log_scores`` by default.
 
   Returns
   -------
@@ -889,7 +895,9 @@ def summarize(
   if humidity is not None:
     out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired, boot)
   if every is not None:
-    out.update(_every_tables(log_scores, draw_scores, every, boot, extra_block))
+    if first_days is None:
+      first_days = _first_days(log_scores)
+    out.update(_every_tables(draw_scores, first_days, every, boot, extra_block))
   return out
 
 
@@ -1044,9 +1052,16 @@ def seeds_table(
   )
 
 
+def _first_days(log_scores: pd.DataFrame) -> pd.Series:
+  """Each station's first test day, by station and ``L``."""
+  issue = pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]")
+  keys = [log_scores["station"], log_scores["context_length"]]
+  return cast("pd.Series", issue.groupby(keys).min().rename("first"))
+
+
 def _every_tables(
-  log_scores: pd.DataFrame,
   draw_scores: pd.DataFrame,
+  first_days: pd.Series,
   every: int,
   boot: Bootstrap | None,
   extra_block: int | None = None,
@@ -1056,12 +1071,9 @@ def _every_tables(
   With ``extra_block`` (in days), also their pairs with blocks of
   ``extra_block // every`` dates beside the rule's, which do not decide.
   """
-  keys = ["station", "context_length"]
-  issue = pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]")
-  first = issue.groupby([log_scores[k] for k in keys]).min().rename("first")
   draws = draw_scores.assign(
     issue=pd.to_datetime(draw_scores["issue"]).astype("datetime64[ns]")
-  ).join(first, on=keys)
+  ).join(first_days, on=["station", "context_length"])
   days = (draws["issue"] - draws["first"]).dt.days
   kept = cast("pd.DataFrame", draws[days % every == 0].drop(columns="first"))
   own = kept[kept["margins"] == "own"]
@@ -1390,8 +1402,49 @@ def _plan(cells: Sequence[Cell], run_dir: Path, out: Path) -> int:
   return 1 if missing else 0
 
 
+def _window_spread(
+  spread: pd.DataFrame,
+  cells: Sequence[Path],
+  run_dir: Path,
+  window: tuple[np.datetime64, np.datetime64],
+) -> pd.DataFrame:
+  """The cells' PIT spread with its test rows over a window's days alone.
+
+  A cell stores the spread over all its test days. The corrected PITs of
+  each are in its ``draws.npz``, the margins' own in the margins' run.
+  """
+  frames = [spread[spread["split"] != "test"]]
+  for path in cells:
+    case = json.loads((path / "check.json").read_text())
+    with np.load(path / "draws.npz") as arrays:
+      corrected, issue = arrays["v_test"], arrays["test_issue"]
+    with np.load(run_dir / "cells" / path.name / "predictions.npz") as arrays:
+      test = arrays["test"]
+      own, own_issue = copula_data(arrays["pits"])[test], arrays["issue"][test]
+    if not np.array_equal(issue, own_issue):
+      raise ValueError(
+        f"--run must hold the margins cell {path.name} was computed on; got "
+        f"{len(own_issue)} test days against {len(issue)}"
+      )
+    day = issue.astype("datetime64[D]")
+    kept = (day >= window[0]) & (day <= window[1])
+    for source, values in (("corrected", corrected), ("uncorrected", own)):
+      rows = pd.DataFrame(pit_spread(values[kept])).assign(
+        station=case["station"],
+        context_length=case["context_length"],
+        source=source,
+        split="test",
+      )
+      frames.append(cast("pd.DataFrame", rows[spread.columns]))
+  return cast("pd.DataFrame", pd.concat(frames, ignore_index=True))
+
+
 def collect(args: argparse.Namespace) -> int:
   """Stack the finished cells' tables at ``--out`` and write the summary.
+
+  With ``--between``, every table of test days holds the window's days
+  alone; ``timing`` and ``checks`` stay each cell's own record, of all its
+  days, and ``--every`` still counts from a station's first test day.
 
   Parameters
   ----------
@@ -1402,6 +1455,12 @@ def collect(args: argparse.Namespace) -> int:
   -------
   int
       The exit status.
+
+  Raises
+  ------
+  ValueError
+      If ``--out`` holds no finished cell, or ``--between`` comes without
+      ``--run``.
   """
   out = cast("Path", args.out)
   done = sorted(p.parent for p in (out / "cells").glob("*/DONE"))
@@ -1414,8 +1473,17 @@ def collect(args: argparse.Namespace) -> int:
       [read(p / f"{name}.{args.format}") for p in done], ignore_index=True
     )
   check_dates(frames["log_scores"]["issue"], "collect")
+  first_days = _first_days(frames["log_scores"])
   if args.between is not None:
+    if args.run is None:
+      raise ValueError(
+        "--run must name the margins' run when --between is given: the "
+        "window's spread of the margins' own PITs is read from it; got none"
+      )
     first, last = (np.datetime64(d, "D") for d in args.between)
+    frames["corrected_pits"] = _window_spread(
+      frames["corrected_pits"], done, args.run, (first, last)
+    )
     for name in ("log_scores", "draw_scores", "members"):
       day = pd.to_datetime(frames[name]["issue"]).to_numpy("datetime64[D]")
       frames[name] = frames[name][(day >= first) & (day <= last)]
@@ -1448,6 +1516,7 @@ def collect(args: argparse.Namespace) -> int:
     boot=Bootstrap(n_boot=args.n_boot, seed=args.seed, block=args.block),
     every=args.every,
     extra_block=args.extra_block,
+    first_days=first_days,
   )
   if args.extra_seeds:
     tables["a1_paired_seeds"] = seeds_table(
@@ -1544,6 +1613,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     "--between",
     nargs=2,
     help="only the test days from the first date to the second, inclusive",
+  )
+  c.add_argument(
+    "--run",
+    type=Path,
+    help="the margins' run of the cells, which --between reads",
   )
   c.add_argument(
     "--extra-block",
