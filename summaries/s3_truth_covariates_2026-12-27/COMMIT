@@ -1,0 +1,62 @@
+S3, the truth given the covariates alone (truth-covariates), at d = 3 and 5,
+replicates 3-12 (vm2, CPU, 2026-12-27). S=/srv/beegfs/scratch/users/v/vattert,
+R=$S/npcc-runs.
+
+What it is: the copula estimators on corrected PITs condition on Z (the day's
+forecasts and its phase), not on the series' past, which reveals the hidden
+regime. In the DGP the regime is drawn independently of the covariates and
+starts from its stationary law, and the one-step margins do not depend on it,
+so the true PITs are the innovation PITs and their copula given Z mixes the
+two regimes' copulas at phase a_t with the stationary weights (0.7, 0.3).
+Per series, the value is the mean over the 365 test days of
+log c(u | past) - log c(u | Z) at the true PITs, the truth's copula_kl as an
+arm's; the means and SE are over the ten series. Nothing an estimator
+computed was read.
+
+  d  series  mean     SE       (truth_covariates_summary.csv)
+  3  10      0.0181   0.0041
+  5  10      0.0769   0.0131
+
+truth_covariates.csv: one row per series. Per series, d = 3: 0.0130 0.0145
+0.0001 0.0219 0.0290 0.0236 0.0291 -0.0052 0.0353 0.0193; d = 5: 0.1226
+0.0457 0.1040 0.1637 0.0639 0.0709 0.0625 0.0658 0.0326 0.0370 (reps 3-12).
+
+Code: npcc a7a756ee0e48e0f1ab72a1fd9e799a4ecf4d580e (branch truth-covariates,
+PR #170, on corrected-pits aa9ddc0), in the clone ~/npcc-truthcov on vm2, its
+own uv environment (cu130, CUDA hidden), NPCC_COMMIT set:
+
+  python -m npcc.experiments.study.corrected truth-covariates \
+    --config $R/s3-d3-20261223-probit.toml --base-seed 317 --d 3 \
+    --reps 3-12 --points <d = 3 points> --out <out>/d3
+  python -m npcc.experiments.study.corrected truth-covariates \
+    --config $R/s3-d5-20261224-probit.toml --base-seed 317 --d 5 \
+    --reps 3-12 --points <d = 5 points> --out <out>/d5
+
+Configs: $R/s3-d3-20261223-probit.toml (md5 48c8c2d6223330b6c918f7a146b6a56e),
+$R/s3-d5-20261224-probit.toml (md5 b9dd3449b5c4204b9db5eb3b6560f000); base
+seed 317. Outputs, with the per-day values and the checks:
+$R/truth-covariates-20261227-checked/{d3,d5} (truth_covariates.json records
+each check). An earlier computation from 173cf33, without the d = 5 check,
+is $R/truth-covariates-20261227; its values are the same to the last digit.
+
+Truth checks (one cell per series, the truth's columns alone):
+  d = 3  against the corrected run's points, $R/s3-corrected-20261227/d3,
+         TimesFM L = 365: copula log density given the past within 3.8e-14
+         (relative), true PITs within 7.2e-16, all 10 series.
+  d = 5  against the first S3 run's points, $R/s3-d5-20261224-probit, TimesFM
+         L = 365, which hold no true PITs: copula log density given the past
+         within 2.9e-14 (relative), all 10 series. Only the columns test_index
+         and true_copula_logpdf were read (d = 5 is blinded).
+  Experiments recomputed the 20 series with their own densities and regime
+  filter: within 7e-10 per day.
+
+Limits of the check (truth-covariates as a lower limit):
+  - It bounds an estimator from below only at the true PITs (copula_kl), not
+    in the joint divergence (kl).
+  - It holds only for copulas of mass one: the chain, the one-direction vine,
+    the all-orders vine, the constant copulas and independence. The averaged
+    vine is not a density and can fall below it with no error.
+  - It is read as arm less reference, paired within a series, on the mean
+    over the ten series, flagged below -2 SE (below_2se in the corrected S3
+    tables). One series can fall below it by chance: at d = 5 the strong
+    regime's probability averages 0.17 to 0.55 over a series' test year.
