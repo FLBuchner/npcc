@@ -18,9 +18,14 @@ from npcc.experiments.application import cli, confirmation, seal
 from npcc.experiments.application import corrected as app_corrected
 from npcc.experiments.application.config import load_config
 from npcc.experiments.application.constant import knot_levels
-from npcc.experiments.application.data import CaseSelection, write_synthetic
+from npcc.experiments.application.data import (
+  CaseSelection,
+  load_station,
+  write_synthetic,
+)
 from npcc.experiments.application.forecast import fit_margins
 from npcc.experiments.application.runner import application_cells, load_series
+from npcc.experiments.application.scores import Bootstrap, date_block_counts
 from npcc.experiments.corrected import (
   CHAIN,
   CONSTANT_GAUSSIAN,
@@ -29,6 +34,7 @@ from npcc.experiments.corrected import (
   CorrectedSettings,
 )
 from npcc.experiments.study._timing import StepTimer
+from npcc.experiments.tau_figure import panel_a1_corrected
 
 from .test_application import _WeatherAR
 
@@ -316,41 +322,56 @@ def test_the_confirmation_cell_has_the_stored_layout(confirmed: Path) -> None:
     assert set(d.files) == {"issue", "variables", "independence"}
 
 
-def test_a_sealed_day_is_refused_without_the_go(
-  stored: Path, monkeypatch: pytest.MonkeyPatch
+def test_every_entry_point_refuses_a_sealed_day_without_the_go(
+  corrected_run: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-  """No step may read a day from 2022 on before the go is given.
+  """No step may read a 2022 value, or make a number of one, before the go.
 
-  The confirmation days must stay unseen until the reading plan is
-  committed: loading a station, the margins command, the corrected stage
-  and the collect step must each refuse them, and accept them once the go
-  is set.
+  The confirmation days stay unseen until the reading plan is committed and
+  the run approved: loading the data, the margins, the corrected stage
+  (fits, draws and scores), the constant copulas, the collect step and the
+  tau figure must each refuse them without the go variable, and loading
+  accepts them once it is set. Reading only which values are present needs
+  no go, so setup check (b) runs before it.
   """
+  stored = corrected_run
   monkeypatch.delenv(seal.GO_VARIABLE, raising=False)
   config = _config(stored, "sealed", _SEALED)
   cfg = load_config(config)
+  cell = application_cells(cfg)[0]
   with pytest.raises(ValueError, match=seal.GO_VARIABLE):
-    load_series(cfg, application_cells(cfg)[0])
+    load_station(cfg.data_dir, 0, cfg.selection, sha256=None)
+  with pytest.raises(ValueError, match=seal.GO_VARIABLE):
+    load_series(cfg, cell)
   argv = ["margins", "--config", str(config), "--stored", str(stored / "run")]
   with pytest.raises(SystemExit):
-    confirmation.main([*argv, "--out", str(stored / "sealed")])
-  assert not (stored / "sealed").exists()
+    confirmation.main([*argv, "--device", "cpu", "--out", str(stored / "s1")])
+  assert not (stored / "s1").exists()
+  corrected_argv = [
+    "run",
+    "--config",
+    str(config),
+    "--run",
+    str(stored / "run"),
+    "--learner",
+    "linear-gaussian",
+    "--s1-config",
+    str(S1_CONFIG),
+    "--device",
+    "cpu",
+    "--out",
+    str(stored / "s2"),
+  ]
   with pytest.raises(SystemExit):
-    app_corrected.main(
-      [
-        "run",
-        "--config",
-        str(config),
-        "--run",
-        str(stored / "run"),
-        "--s1-config",
-        str(S1_CONFIG),
-        "--out",
-        str(stored / "sealed-corrected"),
-      ]
+    app_corrected.main(corrected_argv)
+  assert not (stored / "s2").exists()
+  with pytest.raises(ValueError, match=seal.GO_VARIABLE):
+    _corrected(config, stored / "run" / "cells" / cell.key)
+  with pytest.raises((ValueError, SystemExit)):
+    cli.main(
+      ["constant", "--config", str(config), "--out", str(stored / "run")]
     )
-  assert not (stored / "sealed-corrected").exists()
-  cells = stored / "sealed-collect" / "cells" / "s000_L8"
+  cells = stored / "s3" / "cells" / cell.key
   cells.mkdir(parents=True)
   frame = pd.DataFrame({"issue": ["2022-01-03"], "station": [0]})
   for name in app_corrected.TABLES:
@@ -359,20 +380,264 @@ def test_a_sealed_day_is_refused_without_the_go(
   (cells / "DONE").write_text("")
   with pytest.raises(SystemExit):
     app_corrected.main(
-      [
-        "collect",
-        "--config",
-        str(config),
-        "--out",
-        str(stored / "sealed-collect"),
-      ]
+      ["collect", "--config", str(config), "--out", str(stored / "s3")]
     )
+  np.savez(
+    cells / "draws.npz",
+    test_issue=np.array(["2022-01-03"], dtype="datetime64[ns]"),
+    v_test=np.full((1, 3), 0.5),
+  )
+  with pytest.raises(ValueError, match=seal.GO_VARIABLE):
+    panel_a1_corrected([cells], context_length=8)
+  check = confirmation.main(
+    [
+      "check-training",
+      "--config",
+      str(config),
+      "--stored",
+      str(stored / "run"),
+      "--corrected",
+      str(stored / "corrected"),
+    ]
+  )
+  assert check == 0
   monkeypatch.setenv(seal.GO_VARIABLE, "yes")
   with pytest.raises(ValueError, match=seal.GO_VARIABLE):
-    load_series(cfg, application_cells(cfg)[0])
+    load_series(cfg, cell)
   monkeypatch.setenv(seal.GO_VARIABLE, seal.GO_VALUE)
-  series = load_series(cfg, application_cells(cfg)[0])
+  series = load_series(cfg, cell)
   assert series.issue[series.test][0] >= np.datetime64("2022-01-01")
+
+
+@pytest.fixture(scope="module")
+def corrected_run(confirmed: Path) -> Path:
+  """The stored run's corrected stage, whose training days are the list."""
+  had = "ar-forecaster" in registry._REGISTRY
+  _register_ar()
+  try:
+    argv = [
+      "run",
+      "--config",
+      str(confirmed / "stored.toml"),
+      "--run",
+      str(confirmed / "run"),
+      "--learner",
+      "linear-gaussian",
+      "--s1-config",
+      str(S1_CONFIG),
+      "--noz",
+      "--device",
+      "cpu",
+      "--out",
+      str(confirmed / "corrected"),
+    ]
+    assert app_corrected.main(argv) == 0
+  finally:
+    if not had:
+      registry._REGISTRY.pop("ar-forecaster", None)
+  return confirmed
+
+
+def test_setup_check_b_compares_training_days_and_orders(
+  corrected_run: Path,
+) -> None:
+  """Check (b) must pass on the stored days and fail on any other.
+
+  It compares the training days a configuration gives, read from the
+  presence of values alone, and the chain's orders with the stored
+  corrected run's; a training period ending earlier must be caught.
+  """
+  stored = corrected_run
+  argv = [
+    "check-training",
+    "--stored",
+    str(stored / "run"),
+    "--corrected",
+    str(stored / "corrected"),
+  ]
+  table = stored / "check_b.csv"
+  config = str(stored / "confirm.toml")
+  assert (
+    confirmation.main([*argv, "--config", config, "--out", str(table)]) == 0
+  )
+  assert pd.read_csv(table)[["same_days", "same_orders"]].all().all()
+  shifted = stored / "shifted.toml"
+  shifted.write_text(
+    (stored / "confirm.toml")
+    .read_text()
+    .replace(
+      "train = [2020-10-01, 2020-12-31]", "train = [2020-10-01, 2020-12-20]"
+    )
+  )
+  assert confirmation.main([*argv, "--config", str(shifted)]) == 1
+
+
+def test_a_cell_off_the_training_list_is_refused(corrected_run: Path) -> None:
+  """The corrected stage must refuse a cell whose training days differ.
+
+  The plan fixes the training days by list, from the stored cells; a cell
+  whose own days differ by a single day must not be fitted.
+  """
+  stored = corrected_run
+  key = "s000_L8"
+  with np.load(stored / "corrected" / "cells" / key / "draws.npz") as d:
+    days = d["train_issue"]
+  cfg = load_config(stored / "confirm.toml")
+  cell = application_cells(cfg)[0]
+  controls = app_corrected.learner_controls(
+    cfg, cell, "linear-gaussian", CPU, S1_CONFIG
+  )
+  settings = CorrectedSettings(controls=controls, correct=True, arms=(CHAIN,))
+  kwargs = {
+    "settings": settings,
+    "device": CPU,
+    "knots": knot_levels(cfg, cell.context_length),
+  }
+  source = stored / "margins" / "cells" / key
+  app_corrected.a1_cell(cfg, cell, source, train_issue=days, **kwargs)
+  with pytest.raises(ValueError, match="given training days"):
+    app_corrected.a1_cell(cfg, cell, source, train_issue=days[1:], **kwargs)
+
+
+def test_drawing_every_day_keeps_each_scored_days_draws(
+  stored: Path,
+) -> None:
+  """A day scored at a stride must get the same draws at stride one.
+
+  The plan draws on every test day; its seeds depend on the station and the
+  date only, so every seventh day must keep the draws it had at a stride of
+  seven. Arms left out of the draws keep their log scores.
+  """
+  daily = _config(stored, "daily", _CONFIRM).read_text()
+  daily = daily.replace("draw_stride = 2", "draw_stride = 1")
+  path = stored / "daily.toml"
+  path.write_text(daily)
+  out = stored / "daily-margins"
+  argv = ["margins", "--config", str(path), "--stored", str(stored / "run")]
+  argv += ["--device", "cpu", "--check-every", "2", "--out", str(out)]
+  assert confirmation.main(argv) == 0
+  key = "s000_L8"
+  arms = (CHAIN, VINE_ARM, CONSTANT_VINE, CONSTANT_GAUSSIAN)
+  cfg = load_config(path)
+  cell = application_cells(cfg)[0]
+  controls = app_corrected.learner_controls(
+    cfg, cell, "linear-gaussian", CPU, S1_CONFIG
+  )
+  settings = CorrectedSettings(controls=controls, correct=True, arms=arms)
+  every = app_corrected.a1_cell(
+    cfg,
+    cell,
+    out / "cells" / key,
+    settings=settings,
+    device=CPU,
+    knots=knot_levels(cfg, cell.context_length),
+    no_draws=("vine-onedir",),
+  )
+  strided = _corrected(
+    stored / "confirm.toml", stored / "margins" / "cells" / key
+  )
+  assert "vine-onedir" not in every.copula_draws
+  assert "vine-onedir" in set(every.log_scores["arm"])
+  days = every.draw_scores["issue"].drop_duplicates().to_numpy()
+  at = np.searchsorted(days, strided.draw_scores["issue"].unique())
+  assert 0 < len(at) < len(days)
+  for arm in ("chain", "vine-orders", "constant-vine", "independence"):
+    np.testing.assert_array_equal(
+      every.copula_draws[arm][at], strided.copula_draws[arm]
+    )
+    np.testing.assert_array_equal(every.draws[arm][at], strided.draws[arm])
+
+
+def test_a_second_block_length_keeps_the_estimates_and_first_intervals(
+  confirmed: Path,
+) -> None:
+  """The table with 28-day blocks must give back a1_paired's intervals.
+
+  Its first set uses the same pairs, seed, replicates and block rule as
+  a1_paired; only the second set's block length differs. A change in the
+  first set would mean another code path than the deciding one.
+  """
+  key = "s000_L8"
+  result = _corrected(
+    confirmed / "stored.toml", confirmed / "run" / "cells" / key
+  )
+  logs = result.log_scores
+  checks = pd.DataFrame(
+    {"station": [0], "context_length": [8], "structures": [3]}
+  )
+  boot = Bootstrap(n_boot=200)
+  paired = app_corrected.summarize(
+    logs, result.draw_scores, checks, 3, boot=boot
+  )["a1_paired"]
+  paired = paired[paired["score"] == "joint_nll"].set_index(
+    ["primary", "reference"]
+  )
+  blocks = app_corrected.blocks_table(logs, 4, boot).set_index(
+    ["primary", "reference"]
+  )
+  assert set(blocks.index) == set(paired.index)
+  for column, theirs in (
+    ("primary_minus_reference", "primary_minus_reference"),
+    ("low_rule", "low"),
+    ("high_rule", "high"),
+  ):
+    np.testing.assert_array_equal(
+      blocks.loc[paired.index, column].to_numpy(), paired[theirs].to_numpy()
+    )
+  assert (blocks["se_4"] > 0).all()
+  assert set(blocks["note"]) == {"blocks of 4 days do not decide"}
+
+
+def test_the_block_length_is_an_argument_with_the_rule_by_default() -> None:
+  """The block length must default to the cube-root rule and be settable.
+
+  The plan keeps the rule (6 days for 273 dates) and reports 28-day blocks
+  beside it; a default that moved, or an argument that is ignored, would
+  change which intervals decide.
+  """
+  rule = date_block_counts(273, n_boot=50, rng=np.random.default_rng(1))
+  same = date_block_counts(
+    273, n_boot=50, rng=np.random.default_rng(1), block=6
+  )
+  other = date_block_counts(
+    273, n_boot=50, rng=np.random.default_rng(1), block=28
+  )
+  np.testing.assert_array_equal(rule, same)
+  assert not np.array_equal(rule, other)
+  assert (other.sum(axis=1) == 273).all()
+
+
+def test_every_seventh_day_tables_read_the_strided_days(
+  confirmed: Path,
+) -> None:
+  """The every-n-th-day tables must hold the days a strided run scores.
+
+  The plan reports the draw scores on every seventh day, as in 2021, beside
+  those on every day; a subset counted from another day would pair other
+  days than the strided run did.
+  """
+  key = "s000_L8"
+  result = _corrected(
+    confirmed / "stored.toml", confirmed / "run" / "cells" / key
+  )
+  checks = pd.DataFrame(
+    {"station": [0], "context_length": [8], "structures": [3]}
+  )
+  tables = app_corrected.summarize(
+    result.log_scores,
+    result.draw_scores,
+    checks,
+    3,
+    boot=Bootstrap(n_boot=50),
+    every=2,
+  )
+  assert {"a1_paired_every2", "a1_same_margins_every2"} <= set(tables)
+  full = tables["a1_paired"]
+  half = tables["a1_paired_every2"]
+  row = ("energy", "vine-orders", "chain")
+  n_full = full.set_index(["score", "primary", "reference"]).loc[row, "n_cases"]
+  n_half = half.set_index(["score", "primary", "reference"]).loc[row, "n_cases"]
+  assert n_half == -(-n_full // 2)
 
 
 def test_history_must_lie_between_the_periods() -> None:

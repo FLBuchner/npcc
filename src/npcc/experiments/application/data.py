@@ -487,6 +487,7 @@ def load_station(
   selection: CaseSelection,
   *,
   sha256: Mapping[str, str] | None = DATA_SHA256,
+  presence_only: bool = False,
 ) -> StationData:
   """One station's cases, in time order within each split.
 
@@ -501,6 +502,12 @@ def load_station(
   sha256 : mapping of str to str or None, optional
       The digest each file must have; the published ones by default, and
       ``None`` for files of another source, such as synthetic ones.
+  presence_only : bool, default=False
+      Read which values are present and no value: each present covariate
+      and response is ``0.0``, a missing one NaN. The cases, their dates and
+      every day's completeness are those of the data, so a series built
+      from them has the data's training and test days. Sealed days may be
+      read this way without the go.
 
   Returns
   -------
@@ -520,7 +527,8 @@ def load_station(
       tells apart.
   """
   directory = Path(directory).expanduser()
-  check_unsealed(selection.train[1], "the training split")
+  if not presence_only:
+    check_unsealed(selection.train[1], "the training split")
   if sha256 is not None:
     verify_data(directory, sha256)
   with (
@@ -554,7 +562,8 @@ def load_station(
       rows = np.flatnonzero(eligible & (ref >= first) & (ref < after))
       rows = rows[np.argsort(ref[rows], kind="stable")]
       # The dates are known before any value is read.
-      check_dates(ref[rows], f"station {station}'s {split} split")
+      if not presence_only:
+        check_dates(ref[rows], f"station {station}'s {split} split")
       if len(rows) < selection.min_cases:
         raise ValueError(
           f"station {station}'s {split} split must hold at least "
@@ -569,10 +578,10 @@ def load_station(
       xs = x[names].isel(s=rows)
       ys = y[variables].isel(s=rows)
       arrays[f"x_{split}"] = np.column_stack(
-        [np.asarray(xs[n].values, dtype=np.float64) for n in names]
+        [_read(xs[n].values, presence_only) for n in names]
       )
       arrays[f"y_{split}"] = np.column_stack(
-        [np.asarray(ys[n].values, dtype=np.float64) for n in variables]
+        [_read(ys[n].values, presence_only) for n in variables]
       )
       arrays[f"time_{split}"] = ref[rows] + lead
       arrays[f"row_{split}"] = rows.astype(np.int64)
@@ -589,6 +598,12 @@ def load_station(
     variables=tuple(variables),
     **arrays,
   )
+
+
+def _read(values: np.ndarray, presence_only: bool) -> np.ndarray:
+  """A column's values, or with ``presence_only`` 0.0 where present."""
+  out = np.asarray(values, dtype=np.float64)
+  return np.where(np.isfinite(out), 0.0, np.nan) if presence_only else out
 
 
 def _humidity(temperature: np.ndarray, dew_point: np.ndarray) -> np.ndarray:

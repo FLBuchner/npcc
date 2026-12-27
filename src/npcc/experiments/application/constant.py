@@ -399,8 +399,14 @@ def _readout(
     variables = tuple(str(v) for v in stored["variables"])
     # A confirmation cell stores the independence copula's draws alone.
     draws = {arm: stored[arm] for arm in SAMPLED if arm in stored.files}
-  if variables != VARIABLES or not np.array_equal(
-    draw_issue, series.issue[scored]
+  # A confirmation cell stores the independence draws on a subset of the
+  # scored issues, every seventh day when the run draws on every day.
+  at = np.searchsorted(series.issue[scored], draw_issue)
+  if (
+    variables != VARIABLES
+    or not len(draw_issue)
+    or at.max() >= len(scored)
+    or not np.array_equal(series.issue[scored][at], draw_issue)
   ):
     raise ValueError(
       f"cell {cell.key}'s draws must be at its scored issues, on "
@@ -412,7 +418,10 @@ def _readout(
   margins = margin_quantiles(quantiles[np.searchsorted(tests, scored)], knots)
   choices, levels = common_uniforms(series, scored)
   d = levels.shape[-1]
-  independence = margins.icdf(levels)
+  checked = margin_quantiles(
+    quantiles[np.searchsorted(tests, scored[at])], knots
+  )
+  independence = checked.icdf(levels[at])
   stored_independence = draws[INDEPENDENCE][..., :d].astype(np.float64)
   draw_gap = np.abs(independence - stored_independence)
   draw_excess = float(

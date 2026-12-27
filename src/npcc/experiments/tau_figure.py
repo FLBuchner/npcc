@@ -104,6 +104,7 @@ from npcc.experiments.application.derived import (
   TEMPERATURE,
 )
 from npcc.experiments.application.forecast import member_index
+from npcc.experiments.application.seal import check_dates
 from npcc.experiments.application.series import MODELED
 from npcc.experiments.constant import log_mean_exp
 
@@ -1059,6 +1060,7 @@ def panel_a1(
   pair = _a1_columns(MODELED)
   for cell_dir in cell_dirs:
     with np.load(cell_dir / "draws.npz", allow_pickle=False) as stored:
+      check_dates(stored["issue"], "the tau figure")
       columns = _a1_columns(stored["variables"])
       arms = {A1_ARMS[a]: stored[a] for a in A1_ARMS if a in stored.files}
       days = a1_day_taus(arms, stored["issue"], columns)
@@ -1231,6 +1233,7 @@ def panel_a1_corrected(
   pair = _a1_columns(MODELED)
   for cell_dir in cell_dirs:
     with np.load(cell_dir / "draws.npz", allow_pickle=False) as stored:
+      check_dates(stored["test_issue"], "the tau figure")
       missing = [a for a in (*arms, *constant_arms) if a not in stored.files]
       if missing:
         raise ValueError(

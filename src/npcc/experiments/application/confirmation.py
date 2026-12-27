@@ -26,8 +26,16 @@ pending rows excluded, history included. The training rows' PITs and log
 densities are copied from the stored cell, after checking that the two
 series agree on every training row. ``predictions.npz`` and ``draws.npz``
 are written in the stored cell's layout: the issues, test rows, PITs, log
-densities and test quantiles, and the draws of the independence copula at the
-scored days, which the corrected stage checks its read-out against.
+densities and test quantiles, and the draws of the independence copula on
+every seventh scored day, which the corrected stage checks its read-out
+against (on every scored day, the corrected stage draws from the rebuilt
+read-out, as it does for a stored cell).
+
+**The training days.** ``check-training`` compares, without a forecast,
+the training days a configuration gives with a stored corrected run's
+(``train_issue``) and the chain's orders with its members, station by
+station. It reads which values of the test days are present, and no value,
+so it needs no go.
 
 **The seal.** Test days from :data:`~npcc.experiments.application.seal.
 SEALED_FROM` on are read only with the go
@@ -48,8 +56,10 @@ import numpy as np
 import pandas as pd
 import torch
 
+from npcc.core import draw_orders
 from npcc.experiments._study import code_provenance, replace_text
 from npcc.experiments.application.config import load_config
+from npcc.experiments.application.data import load_station
 from npcc.experiments.application.forecast import (
   common_uniforms,
   fit_margins,
@@ -65,6 +75,8 @@ from npcc.experiments.application.runner import (
 )
 from npcc.experiments.application.scores import VARIABLES
 from npcc.experiments.application.seal import check_unsealed
+from npcc.experiments.application.series import MODELED, daily_series
+from npcc.experiments.corrected import CHAIN
 from npcc.experiments.study._timing import StepTimer
 
 if TYPE_CHECKING:
@@ -72,7 +84,7 @@ if TYPE_CHECKING:
 
   from npcc.experiments.application.config import ApplicationConfig
 
-__all__ = ["copy_training", "main", "margins_cell"]
+__all__ = ["copy_training", "main", "margins_cell", "training_check"]
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +140,7 @@ def margins_cell(
   stored_dir: Path,
   cell_dir: Path,
   device: str,
+  check_every: int = 7,
 ) -> dict[str, object]:
   """Write one confirmation cell's margins in a stored cell's layout.
 
@@ -144,6 +157,10 @@ def margins_cell(
       Where the cell is written.
   device : str
       The forecasters' device.
+  check_every : int, default=7
+      The independence copula's draws, which the corrected stage checks
+      its read-out against, are made on every ``check_every``-th scored day
+      only, counted from the first test day.
 
   Returns
   -------
@@ -171,9 +188,11 @@ def margins_cell(
   logpdf = copy_training(series.issue, train, stored_issue, stored_logpdf)
   pits[tests], logpdf[tests] = margins.pits[tests], margins.logpdf[tests]
   scored = scored_issues(series)
-  _, levels = common_uniforms(series, scored)
+  day = series.issue[scored].astype("datetime64[D]").astype(np.int64)
+  checked = scored[(day - day[0]) % check_every == 0]
+  _, levels = common_uniforms(series, checked)
   with timer.step("score"):
-    independence = inverse_margins(series, margins, levels, scored, device)
+    independence = inverse_margins(series, margins, levels, checked, device)
   cell_dir.mkdir(parents=True, exist_ok=True)
   _save_npz(
     cell_dir / "predictions.npz",
@@ -188,7 +207,7 @@ def margins_cell(
   _save_npz(
     cell_dir / "draws.npz",
     {
-      "issue": series.issue[scored],
+      "issue": series.issue[checked],
       "variables": np.array(VARIABLES),
       "independence": independence.astype(np.float32),
     },
@@ -211,6 +230,101 @@ def margins_cell(
   replace_text(cell_dir / "check.json", json.dumps(checks, indent=2) + "\n")
   replace_text(cell_dir / "DONE", "")
   return checks
+
+
+def training_check(
+  cfg: ApplicationConfig,
+  cell: Cell,
+  stored_dir: Path,
+  corrected_dir: Path,
+) -> dict[str, object]:
+  """Compare a cell's training days and orders with the stored ones.
+
+  No value is read and no forecast is made: the station is loaded with the
+  presence of its values alone
+  (:func:`~npcc.experiments.application.data.load_station`), its training
+  rows are those of the configuration, and the rows a fit reads are those
+  among them with a stored PIT, as :func:`copy_training` copies them.
+
+  Parameters
+  ----------
+  cfg : ApplicationConfig
+      The settings, such as the confirmation run's.
+  cell : Cell
+      The cell.
+  stored_dir : pathlib.Path
+      The stored run's cell, with ``predictions.npz``.
+  corrected_dir : pathlib.Path
+      The stored corrected cell, with ``draws.npz`` (``train_issue``) and
+      ``members.csv``.
+
+  Returns
+  -------
+  dict
+      ``training_days`` (the configuration's) and ``stored_days``, and
+      whether the days (``same_days``) and the chain's orders
+      (``same_orders``) agree.
+  """
+  data = load_station(
+    cfg.data_dir, cell.station, cfg.selection, sha256=None, presence_only=True
+  )
+  series = daily_series(data, cfg, cell.context_length)
+  train = series.training_rows()
+  with np.load(stored_dir / "predictions.npz") as stored:
+    pits = copy_training(series.issue, train, stored["issue"], stored["pits"])
+  with np.load(corrected_dir / "draws.npz") as stored:
+    expected = stored["train_issue"]
+  days = series.issue[train & np.isfinite(pits).all(axis=1)]
+  orders = draw_orders(len(MODELED), [cfg.base_seed + j for j in range(cfg.k)])
+  members = pd.read_csv(corrected_dir / "members.csv")
+  stored_orders = set(members.loc[members["arm"] == CHAIN, "described"])
+  return {
+    "station": cell.station,
+    "context_length": cell.context_length,
+    "training_days": len(days),
+    "stored_days": len(expected),
+    "same_days": bool(np.array_equal(days, np.asarray(expected, days.dtype))),
+    "same_orders": stored_orders
+    == {json.dumps([int(v) for v in o]) for o in orders},
+  }
+
+
+def check_training(args: argparse.Namespace) -> int:
+  """Compare every cell's training days and orders with the stored ones.
+
+  Parameters
+  ----------
+  args : argparse.Namespace
+      The parsed command line.
+
+  Returns
+  -------
+  int
+      0 if every cell agrees, 1 otherwise.
+  """
+  cfg = load_config(args.config)
+  if args.backend is not None:
+    cfg = cfg.with_backend(args.backend)
+  stations = None if args.stations is None else tuple(args.stations)
+  rows = [
+    training_check(
+      cfg,
+      cell,
+      cast("Path", args.stored) / "cells" / cell.key,
+      cast("Path", args.corrected) / "cells" / cell.key,
+    )
+    for cell in application_cells(cfg, stations)
+  ]
+  table = pd.DataFrame(rows)
+  if args.out is not None:
+    table.to_csv(args.out, index=False)
+  passed = bool((table["same_days"] & table["same_orders"]).all())
+  logger.info(
+    "%d cells: training days and orders %s",
+    len(table),
+    "agree" if passed else "DIFFER",
+  )
+  return 0 if passed else 1
 
 
 def margins(args: argparse.Namespace) -> int:
@@ -268,7 +382,9 @@ def margins(args: argparse.Namespace) -> int:
       raise ValueError(
         f"--stored must hold the finished cell {cell.key}; got none at {source}"
       )
-    checks = margins_cell(cfg, cell, source, dest, args.device)
+    checks = margins_cell(
+      cfg, cell, source, dest, args.device, args.check_every
+    )
     logger.info("%s: %.1f s", cell.key, checks["seconds"])
   return 0
 
@@ -298,13 +414,26 @@ def main(argv: Sequence[str] | None = None) -> int:
   p.add_argument("--stations", type=int, nargs="+")
   p.add_argument("--shard")
   p.add_argument("--device", default="cuda")
+  p.add_argument("--check-every", type=int, default=7)
   p.add_argument("--out", type=Path, required=True)
+  t = sub.add_parser(
+    "check-training",
+    help="training days and orders against the stored ones, no forecast",
+  )
+  t.add_argument("--config", type=Path, required=True)
+  t.add_argument("--stored", type=Path, required=True)
+  t.add_argument("--corrected", type=Path, required=True)
+  t.add_argument("--backend")
+  t.add_argument("--stations", type=int, nargs="+")
+  t.add_argument("--out", type=Path)
   args = parser.parse_args(argv)
   logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
   )
   try:
-    return {"margins": margins}[args.command](args)
+    return {"margins": margins, "check-training": check_training}[args.command](
+      args
+    )
   except ValueError as error:
     parser.error(str(error))
   return 2

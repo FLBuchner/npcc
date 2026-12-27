@@ -97,7 +97,9 @@ from npcc.experiments.application.runner import (
 from npcc.experiments.application.scores import (
   CENTERED,
   DRAW_PAIRED,
+  Bootstrap,
   crps_column,
+  date_block_summary,
   paired_difference,
   score_draws,
 )
@@ -264,6 +266,8 @@ def a1_cell(
   settings: CorrectedSettings,
   device: torch.device,
   knots: np.ndarray,
+  train_issue: np.ndarray | None = None,
+  no_draws: Sequence[str] = (),
 ) -> A1Cell:
   """The corrected copula step of one finished cell, scored as its arms.
 
@@ -283,6 +287,12 @@ def a1_cell(
   knots : numpy.ndarray
       The margins' knot levels (:func:`~npcc.experiments.application.
       constant.knot_levels`).
+  train_issue : numpy.ndarray of datetime64, optional
+      The training days the fits must read, such as a stored corrected
+      cell's ``train_issue``; the cell is refused if its own differ.
+  no_draws : sequence of str, default=()
+      Arms, by their table names, that are not drawn from; their log
+      scores stay.
 
   Returns
   -------
@@ -293,7 +303,8 @@ def a1_cell(
   ------
   ValueError
       If the stored arrays do not match the station's series, a read-out
-      check fails, or the correction does not give a draw back.
+      check fails, the training days are not ``train_issue``, or the
+      correction does not give a draw back.
   """
   start = time.perf_counter()
   read = _readout(cfg, cell, cell_dir, knots)
@@ -309,6 +320,13 @@ def a1_cell(
   data = CopulaData(
     u=u, x=series.features(), train=series.training_rows(), test=tests
   )
+  if train_issue is not None and not np.array_equal(
+    series.issue[data.fitted_rows], np.asarray(train_issue, series.issue.dtype)
+  ):
+    raise ValueError(
+      f"cell {cell.key} must fit on the given training days; got "
+      f"{int(data.fitted_rows.sum())} days against {len(train_issue)}"
+    )
   orders = draw_orders(d, [cfg.base_seed + j for j in range(cfg.k)])
   cell_settings = CorrectedSettings(
     controls=settings.controls,
@@ -392,7 +410,7 @@ def a1_cell(
   vine = vine_label(settings.hfunc_folds)
   sampled: dict[str, tuple[str, int]] = {INDEPENDENCE: (INDEPENDENCE, 1)}
   for label in fit.arms:
-    if label == vine or label == NOZ_CHAIN:
+    if label == vine or label == NOZ_CHAIN or names[label] in no_draws:
       continue
     size = fit.arms[label].fitted.shape[0]
     sampled[names[label]] = (label, size)
@@ -555,6 +573,7 @@ def _paired_rows(
   score: str,
   pairs: Sequence[tuple[str, str]] | None = None,
   margins: str = "own",
+  boot: Bootstrap | None = None,
 ) -> list[dict[str, object]]:
   """Each pair's difference within a case, on one score and ``L``.
 
@@ -582,6 +601,7 @@ def _paired_rows(
       context_length=length,
       score=score,
       margins=margins,
+      boot=boot,
     )
     rows.append(
       {
@@ -600,7 +620,9 @@ def _paired_rows(
   return rows
 
 
-def _diagnostics(draw_scores: pd.DataFrame) -> dict[str, pd.DataFrame]:
+def _diagnostics(
+  draw_scores: pd.DataFrame, boot: Bootstrap | None = None
+) -> dict[str, pd.DataFrame]:
   """The same-margins table and the modeled variables' CRPS from draws."""
   out: dict[str, pd.DataFrame] = {}
   for name, margins, scores, pairs in (
@@ -630,7 +652,7 @@ def _diagnostics(draw_scores: pd.DataFrame) -> dict[str, pd.DataFrame]:
           if pairs == "same"
           else _pairs(arms, (REFERENCE, INDEPENDENCE))
         )
-        found = _paired_rows(group, int(length), score, wanted, margins)
+        found = _paired_rows(group, int(length), score, wanted, margins, boot)
         rows.extend({**r, "margins": margins} for r in found)
     out[name] = pd.DataFrame(rows)
   return out
@@ -700,6 +722,8 @@ def summarize(
   humidity: pd.DataFrame | None = None,
   members: pd.DataFrame | None = None,
   spread: pd.DataFrame | None = None,
+  boot: Bootstrap | None = None,
+  every: int | None = None,
 ) -> dict[str, pd.DataFrame]:
   """The thin tables: levels, differences from the chain, and counts.
 
@@ -718,6 +742,12 @@ def summarize(
       The cells' ``members`` rows, for ``a1_members``.
   spread : pandas.DataFrame, optional
       The cells' ``corrected_pits`` rows, for ``pit_spread``.
+  boot : Bootstrap, optional
+      Every interval's replicates, seed and block.
+  every : int, optional
+      Also the draw scores' tables on every ``every``-th test day of a
+      station, counted from its first, with the suffix ``_every<every>``:
+      the days a run drawing at that stride scores.
 
   Returns
   -------
@@ -758,7 +788,7 @@ def summarize(
   paired: list[dict[str, object]] = []
   levels: list[dict[str, object]] = []
   for (length, score), group in frame.groupby(["context_length", "score"]):
-    rows = _paired_rows(group, int(length), str(score))
+    rows = _paired_rows(group, int(length), str(score), boot=boot)
     paired.extend(rows)
     chains = {r["primary"]: r for r in rows if r["reference"] == REFERENCE}
     station = group.groupby(["station", "arm"])["value"].mean().unstack("arm")
@@ -798,15 +828,118 @@ def summarize(
     "table_a1a": pd.DataFrame(levels),
     "a1_structures": cast("pd.DataFrame", short),
   }
-  out["a1_paired_first"] = _first_rows(frame)
+  out["a1_paired_first"] = _first_rows(frame, boot)
   if members is not None:
-    out["a1_members"] = members_table(log_scores, members)
+    out["a1_members"] = members_table(log_scores, members, boot)
   if spread is not None:
     out["pit_spread"] = spread_summary(spread, ["context_length"], "stations")
-  out.update(_diagnostics(draw_scores))
+  out.update(_diagnostics(draw_scores, boot))
   out["a1_station_scores"] = station_scores(log_scores, draw_scores)
   if humidity is not None:
-    out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired)
+    out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired, boot)
+  if every is not None:
+    out.update(_every_tables(log_scores, draw_scores, every, boot))
+  return out
+
+
+def blocks_table(
+  log_scores: pd.DataFrame, block: int, boot: Bootstrap | None = None
+) -> pd.DataFrame:
+  """``a1_paired``'s log-score pairs with a second block length beside.
+
+  The estimates, pairs, seed and replicates are ``a1_paired``'s; the
+  intervals and standard errors are given with the blocks of ``boot`` (the
+  rule, ``_rule``) and with blocks of ``block`` days. The second set does
+  not decide.
+
+  Parameters
+  ----------
+  log_scores : pandas.DataFrame
+      The collected cells' rows.
+  block : int
+      The second block length, in days.
+  boot : Bootstrap, optional
+      The replicates, seed and first block length.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per ``L`` and pair: ``primary_minus_reference``, ``n_cases``,
+      ``rule_block`` (the first block length), ``low_rule``,
+      ``high_rule``, ``se_rule``, ``low_<block>``, ``high_<block>``,
+      ``se_<block>`` and ``note``.
+  """
+  boot = boot or Bootstrap()
+  logs = log_scores.assign(
+    issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]"),
+    value=log_scores["joint_nll"],
+  )
+  rows: list[dict[str, object]] = []
+  for length, group in logs.groupby("context_length"):
+    wide = group.pivot_table(
+      index=["station", "issue"], columns="arm", values="value"
+    )
+    arms = list(wide.columns)
+    pairs = _pairs(arms, (REFERENCE, *_VINES), (CORRECTION_PAIR, *NOZ_PAIRS))
+    for arm, reference in pairs:
+      both = wide[[arm, reference]].dropna()
+      if both.empty:
+        continue
+      stations = both.index.get_level_values("station").to_numpy()
+      issues = both.index.get_level_values("issue").to_numpy()
+      diff = (both[arm] - both[reference]).to_numpy(dtype=np.float64)
+      n_dates = len(np.unique(issues))
+      rule = boot.block or max(1, round(n_dates ** (1.0 / 3.0)))
+      row: dict[str, object] = {
+        "context_length": int(cast("int", length)),
+        "score": "joint_nll",
+        "primary": arm,
+        "reference": reference,
+        "n_cases": len(diff),
+        "rule_block": rule,
+      }
+      for label, size in (("rule", boot.block), (str(block), block)):
+        mean, low, high, se = date_block_summary(
+          stations,
+          issues,
+          diff,
+          seed=boot.seed,
+          n_boot=boot.n_boot,
+          block=size,
+        )
+        row["primary_minus_reference"] = mean
+        row.update({f"low_{label}": low, f"high_{label}": high})
+        row[f"se_{label}"] = se
+      row["note"] = f"blocks of {block} days do not decide"
+      rows.append(row)
+  return pd.DataFrame(rows)
+
+
+def _every_tables(
+  log_scores: pd.DataFrame,
+  draw_scores: pd.DataFrame,
+  every: int,
+  boot: Bootstrap | None,
+) -> dict[str, pd.DataFrame]:
+  """The draw scores' tables on every ``every``-th test day of a station."""
+  keys = ["station", "context_length"]
+  issue = pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]")
+  first = issue.groupby([log_scores[k] for k in keys]).min().rename("first")
+  draws = draw_scores.assign(
+    issue=pd.to_datetime(draw_scores["issue"]).astype("datetime64[ns]")
+  ).join(first, on=keys)
+  days = (draws["issue"] - draws["first"]).dt.days
+  kept = cast("pd.DataFrame", draws[days % every == 0].drop(columns="first"))
+  own = kept[kept["margins"] == "own"]
+  paired: list[dict[str, object]] = []
+  for score in (c for c in DRAW_SCORES if c in own.columns):
+    long = own.assign(score=score, value=own[score])[_LONG]
+    for length, group in long.groupby("context_length"):
+      paired.extend(_paired_rows(group, int(length), score, boot=boot))
+  suffix = f"_every{every}"
+  out = {f"a1_paired{suffix}": pd.DataFrame(paired)}
+  for name, table in _diagnostics(kept, boot).items():
+    out[name + suffix] = table
   return out
 
 
@@ -815,7 +948,9 @@ MEMBER_ARMS = (REFERENCE, NOZ_CHAIN, "vine-orders", "vine-onedir")
 
 
 def members_table(
-  log_scores: pd.DataFrame, members: pd.DataFrame
+  log_scores: pd.DataFrame,
+  members: pd.DataFrame,
+  boot: Bootstrap | None = None,
 ) -> pd.DataFrame:
   """Each member's log score, and the mixture's less it, per ``L``.
 
@@ -826,6 +961,8 @@ def members_table(
   ----------
   log_scores, members : pandas.DataFrame
       The collected cells' rows.
+  boot : Bootstrap, optional
+      The intervals' replicates, seed and block.
 
   Returns
   -------
@@ -866,6 +1003,7 @@ def members_table(
         context_length=int(cast("int", length)),
         score="joint_nll",
         margins="own",
+        boot=boot,
       )
       out.append(
         {
@@ -883,7 +1021,9 @@ def members_table(
   return pd.DataFrame(out)
 
 
-def _first_rows(frame: pd.DataFrame) -> pd.DataFrame:
+def _first_rows(
+  frame: pd.DataFrame, boot: Bootstrap | None = None
+) -> pd.DataFrame:
   """Each mixture's log score less its first member's, per ``L``."""
   logs = frame[frame["score"] == "joint_nll"]
   rows: list[dict[str, object]] = []
@@ -894,7 +1034,7 @@ def _first_rows(frame: pd.DataFrame) -> pd.DataFrame:
       for arm in sorted(arms)
       if arm.endswith(FIRST) and arm.removesuffix(FIRST) in arms
     ]
-    rows.extend(_paired_rows(group, int(length), "joint_nll", pairs))
+    rows.extend(_paired_rows(group, int(length), "joint_nll", pairs, boot=boot))
   return pd.DataFrame(rows)
 
 
@@ -902,6 +1042,7 @@ def _unsaturated(
   frame: pd.DataFrame,
   humidity: pd.DataFrame,
   paired: list[dict[str, object]],
+  boot: Bootstrap | None = None,
 ) -> pd.DataFrame:
   """The log score's pairs without the days of 100 % published humidity."""
   keys = ["station", "context_length", "issue"]
@@ -917,7 +1058,7 @@ def _unsaturated(
   }
   rows = []
   for length, group in dry.groupby("context_length"):
-    for row in _paired_rows(group, int(length), "joint_nll"):
+    for row in _paired_rows(group, int(length), "joint_nll", boot=boot):
       key = (row["context_length"], row["primary"], row["reference"])
       rows.append({**row, "n_cases_all": all_cases.get(key)})
   return pd.DataFrame(rows)
@@ -995,6 +1136,11 @@ def run(args: argparse.Namespace) -> int:
       hfunc_folds=args.hfunc_folds,
       arms=tuple(arms),
     )
+    train_issue = None
+    if args.training_from is not None:
+      stored = cast("Path", args.training_from) / "cells" / cell.key
+      with np.load(stored / "draws.npz") as arrays:
+        train_issue = arrays["train_issue"]
     result = a1_cell(
       cfg,
       cell,
@@ -1002,6 +1148,8 @@ def run(args: argparse.Namespace) -> int:
       settings=settings,
       device=device,
       knots=knot_levels(cfg, cell.context_length),
+      train_issue=train_issue,
+      no_draws=tuple(args.no_draws),
     )
     write_cell(dest, result, args.format)
     logger.info(
@@ -1138,7 +1286,15 @@ def collect(args: argparse.Namespace) -> int:
     humidity,
     members=frames["members"],
     spread=frames["corrected_pits"],
+    boot=Bootstrap(n_boot=args.n_boot, seed=args.seed, block=args.block),
+    every=args.every,
   )
+  if args.extra_block is not None:
+    tables[f"a1_paired_blocks{args.extra_block}"] = blocks_table(
+      frames["log_scores"],
+      args.extra_block,
+      Bootstrap(n_boot=args.n_boot, seed=args.seed, block=args.block),
+    )
   for name, frame in tables.items():
     frame.to_csv(out / f"{name}.csv", index=False)
   logger.info("%d cells collected under %s", len(done), out)
@@ -1174,6 +1330,17 @@ def main(argv: Sequence[str] | None = None) -> int:
   p.add_argument("--correction-folds", type=int, default=5)
   p.add_argument("--hfunc-folds", type=int, default=10)
   p.add_argument("--noz", action="store_true")
+  p.add_argument(
+    "--training-from",
+    type=Path,
+    help="a corrected run whose cells' training days every fit must read",
+  )
+  p.add_argument(
+    "--no-draws",
+    nargs="*",
+    default=[],
+    help="arms not drawn from, by their table names; their log scores stay",
+  )
   p.add_argument("--stations", type=int, nargs="+")
   p.add_argument("--context-lengths", type=int, nargs="+")
   p.add_argument("--shard")
@@ -1186,6 +1353,20 @@ def main(argv: Sequence[str] | None = None) -> int:
   c = sub.add_parser("collect", help="stack the cells and write the tables")
   c.add_argument("--config", type=Path, required=True)
   c.add_argument("--backend")
+  c.add_argument("--n-boot", type=int, default=500)
+  c.add_argument("--seed", type=int, default=2026)
+  c.add_argument(
+    "--block", type=int, help="block length; n_dates ** (1 / 3) by default"
+  )
+  c.add_argument(
+    "--every", type=int, help="also the draw scores on every n-th test day"
+  )
+  c.add_argument(
+    "--extra-block",
+    type=int,
+    help="also the log-score pairs with blocks of this many days (not "
+    "deciding)",
+  )
   c.add_argument("--format", default="csv", choices=["csv", "parquet"])
   c.add_argument("--out", type=Path, required=True)
   args = parser.parse_args(argv)
