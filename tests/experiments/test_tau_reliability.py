@@ -116,7 +116,7 @@ def test_observations_that_follow(
   assert spread["share_month"] == pytest.approx(0, abs=0.05)
   constant = _row(got["spread"], "constant-vine", first)
   assert constant["tau"] == pytest.approx(-1 / 3, abs=0.02)
-  assert constant["sd_within"] < 0.02
+  assert np.isnan(constant["sd_within"])
   other = _row(got["change"], "chain", "obs:a-obs:c")
   assert other["predicted"] == pytest.approx(0, abs=0.02)
   assert other["low"] < 0 < other["high"]

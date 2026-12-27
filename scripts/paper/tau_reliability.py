@@ -311,7 +311,10 @@ def main(argv: list[str] | None = None) -> int:
           "stations": len(stations),
           "days": sum(len(s.issue) for s in stations),
         }
-        spreads.append({**key, **spread(stations, arm, p), **sizes})
+        varies = spread(stations, arm, p)
+        if arm in CONSTANT_ARMS:
+          varies = {"tau": varies["tau"]}
+        spreads.append({**key, **varies, **sizes})
         if arm in ARMS:
           table, change = reliability(stations, arm, p)
           for at, (name, value) in enumerate(key.items()):
