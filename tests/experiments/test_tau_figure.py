@@ -375,6 +375,141 @@ def test_l730_waits_for_the_final_summary(tmp_path: Path) -> None:
     tau_figure.panel_a1(cells, context_length=365)
 
 
+def _a1_corrected_cell(root: Path, station: int, length: int) -> Path:
+  """A corrected A1 cell whose draws are independent within a day.
+
+  Temperature and humidity move together from day to day, as forecasts do
+  with the season; each constant copula draws its own tau on every day; the
+  corrected PITs of the test days are equal in both variables.
+  """
+  rng = np.random.default_rng(station)
+  cell = root / "cells" / f"s{station:03d}_L{length}"
+  cell.mkdir(parents=True)
+  issue = np.arange("2021-01-01", "2021-03-01", 7, dtype="datetime64[D]")
+  shift = rng.normal(size=(len(issue), 1)) * 50.0
+  draws: dict[str, np.ndarray] = {}
+  for arm in ("independence", *tau_figure.A1_CORRECTED_ARMS):
+    values = rng.normal(size=(len(issue), 200, len(MODELED)))
+    values[..., :2] += shift[..., None]
+    draws[arm] = values.astype(np.float32)
+  for arm, rho in zip(tau_figure.CONSTANT_ARMS, (0.0, 1.0), strict=True):
+    values = rng.normal(size=(len(issue), 200, len(MODELED)))
+    values[..., 1] = rho * values[..., 0] + (1 - rho) * values[..., 1]
+    draws[arm] = values.astype(np.float32)
+  test_issue = np.arange("2021-01-01", "2021-03-01", dtype="datetime64[D]")
+  v_test = rng.random((len(test_issue), len(MODELED)))
+  v_test[:, 1] = v_test[:, 0]
+  np.savez(
+    cell / "draws.npz",
+    allow_pickle=False,
+    v_test=v_test,
+    test_issue=test_issue.astype("datetime64[ns]"),
+    pit_variables=np.array(MODELED),
+    **draws,
+  )
+  scores = pd.DataFrame(
+    [
+      {"issue": str(day), "arm": arm, "margins": margins}
+      for arm in draws
+      for margins in ("own", "independence")
+      for day in issue
+    ]
+  )
+  scores.to_csv(cell / "draw_scores.csv", index=False)
+  (cell / "DONE").touch()
+  return cell
+
+
+def test_corrected_panel_c_reads_days_constants_and_corrected_pits(
+  tmp_path: Path,
+) -> None:
+  """Panel (c) on corrected PITs must read each day alone, as A1's does.
+
+  Pooled over the month, the day-to-day shift would show a strong tau that
+  no day has. The constant copulas, drawn on every day by the run, must
+  give one tau each, and the observed series must be the corrected PITs of
+  the test days, here equal in both variables.
+  """
+  run = tmp_path / "run"
+  cells = [_a1_corrected_cell(run, s, 730) for s in range(3)]
+  summary = tmp_path / "summary"
+  summary.mkdir()
+  pd.DataFrame(
+    [
+      {"context_length": length, "arm": arm}
+      for length in tau_figure.A1_CONTEXT_LENGTHS
+      for arm in tau_figure.CONSTANT_ARMS
+    ]
+  ).to_csv(summary / "log_scores.csv", index=False)
+  panel = tau_figure.panel_a1_corrected(
+    cells, context_length=730, summary=summary
+  )
+  frame = panel.frame
+  drawn = frame[frame["estimator"].isin(tau_figure.A1_CORRECTED_ARMS)]
+  assert set(drawn["estimator"]) == set(tau_figure.A1_CORRECTED_ARMS)
+  assert set(drawn["month"]) == {1, 2}
+  assert (drawn["tau"].abs() < 0.1).all()
+  assert (drawn["units"] == 3).all()
+  pits = frame[frame["estimator"] == "pits"]
+  assert pits["tau"].tolist() == pytest.approx([1.0, 1.0])
+  constants = frame[frame["estimator"].isin(tau_figure.CONSTANT_ARMS)]
+  assert constants["month"].isna().all()
+  by_name = dict(zip(constants["estimator"], constants["tau"], strict=True))
+  assert by_name["constant-vine"] == pytest.approx(0.0, abs=0.05)
+  assert by_name["constant-gaussian"] == pytest.approx(1.0)
+  assert (constants["n_draws"] == 200).all()
+
+
+def test_corrected_panel_c_refuses_what_it_cannot_place(
+  tmp_path: Path,
+) -> None:
+  """Panel (c) on corrected PITs must not guess its draws' days or skip L.
+
+  The draws are stored without their issues: draw scores that do not list
+  one day per stored day would put the draws in the wrong months. At
+  L = 730, nothing is read before the run's collect output covers both
+  context lengths and the constant copulas.
+  """
+  run = tmp_path / "run"
+  cell = _a1_corrected_cell(run, 0, 730)
+  with pytest.raises(ValueError, match="no summary"):
+    tau_figure.panel_a1_corrected([cell], context_length=730)
+  summary = tmp_path / "summary"
+  summary.mkdir()
+  rows = [{"context_length": 730, "arm": a} for a in tau_figure.CONSTANT_ARMS]
+  pd.DataFrame(rows).to_csv(summary / "log_scores.csv", index=False)
+  with pytest.raises(ValueError, match="lacks"):
+    tau_figure.panel_a1_corrected([cell], context_length=730, summary=summary)
+  short = _a1_corrected_cell(run, 1, 365)
+  scores = pd.read_csv(short / "draw_scores.csv")
+  scores.iloc[1:].to_csv(short / "draw_scores.csv", index=False)
+  with pytest.raises(ValueError, match="one issue per day"):
+    tau_figure.panel_a1_corrected([short], context_length=365)
+
+
+def test_corrected_panel_c_command_writes_the_panel(tmp_path: Path) -> None:
+  """The a1-corrected command must write panel (c) from the run's cells.
+
+  It must also refuse --no-constants rather than drop the constant
+  copulas the run drew.
+  """
+  run = tmp_path / "run"
+  for s in range(2):
+    _a1_corrected_cell(run, s, 365)
+  out = tmp_path / "out"
+  args = ["a1-corrected", "--in", str(run), "--context-length", "365"]
+  assert tau_figure.main([*args, "--out", str(out)]) == 0
+  frame = pd.read_csv(out / "panel_c.csv")
+  assert set(frame["estimator"]) == {
+    *tau_figure.A1_CORRECTED_ARMS,
+    *tau_figure.CONSTANT_ARMS,
+    "pits",
+  }
+  assert (frame["units"] == 2).all()
+  with pytest.raises(ValueError, match="no-constants"):
+    tau_figure.main([*args, "--out", str(tmp_path / "b"), "--no-constants"])
+
+
 def _snapshot(out: Path) -> dict[str, bytes]:
   return {
     str(p.relative_to(out)): p.read_bytes()

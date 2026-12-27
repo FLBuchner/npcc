@@ -1934,10 +1934,15 @@ structures (S1, S3), and by `constant_samplers_at` per station (A1, on
   and both constant copulas, beside the truth given the past and the truth
   given the covariates alone. Result: `summaries/s3_corrected_2026-12-27/tau/`.
 - **(c)** `scripts/paper/tau_figure/a1.sh SRC OUT L [SUMMARY]`, CPU only,
-  from the draws `$R/a1-timesfm-20261224` stored. L = 365 runs at any time;
-  L = 730 is refused until the final A1 summary (`npcc-summary a1`'s
-  `table_a1a` and `a1_added_after_l365_constant_station_scores`) covers
-  both context lengths and both constant copulas.
+  from the draws the corrected A1 run `$R/a1-corrected-20261227` stored
+  (`python -m npcc.experiments.tau_figure a1-corrected`): the chain, the
+  vine averaged over its orders and both constant copulas, each read within
+  a station and day, beside the tau of the observations' corrected PITs of
+  the test days (`v_test`) within a station and month. A constant copula's
+  tau is the same on every day and is written once. L = 365 runs at any
+  time; L = 730 is refused until the run's `collect` output (SUMMARY, its
+  `log_scores`) covers both context lengths and both constant copulas.
+  The `a1` subcommand reads the earlier run `$R/a1-timesfm-20261224`.
 
 Every script takes `--dry-run`, which checks the inputs and prints the
 cost projected from the stored cell's timing, and fits nothing.

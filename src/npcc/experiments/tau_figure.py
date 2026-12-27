@@ -25,7 +25,9 @@ scale.
   draws of different days are never pooled, since the changes of the
   forecast from day to day would enter as dependence. There is no truth: in
   its place, the tau of the observed fitted PITs within a station and month,
-  averaged over stations.
+  averaged over stations. On corrected PITs (``a1-corrected``,
+  :func:`panel_a1_corrected`), the corrected run's draws, the constant
+  copulas among them, and the tau of the observations' corrected PITs.
 
 **The pair.** In panels (a) and (b), the pair shown is the one whose true
 tau varies most over the points shown, by its standard deviation
@@ -60,7 +62,8 @@ latter on the A1 configuration ``--a1-config`` or ``NPCC_A1_CONFIG`` names.
 covers both context lengths and the constant copulas: :func:`panel_a1`
 refuses a context length outside :data:`A1_READ_BEFORE_RULES` until that
 summary's ``table_a1a`` holds every length of :data:`A1_CONTEXT_LENGTHS`
-with every constant arm (:func:`check_a1_summary`).
+with every constant arm (:func:`check_a1_summary`); on corrected PITs,
+until the run's ``collect`` has written them all into ``log_scores``.
 
 Every panel is a tidy table of :data:`TAU_COLUMNS`. Run as::
 
@@ -72,6 +75,8 @@ Every panel is a tidy table of :data:`TAU_COLUMNS`. Run as::
       --stored STORED --corrected RUN --s1-config S1 --cell KEY --out OUT
     python -m npcc.experiments.tau_figure a1 --in RUN --context-length 365 \\
       --out OUT
+    python -m npcc.experiments.tau_figure a1-corrected --in RUN \\
+      --context-length 730 --summary RUN/summary-SHA --out OUT
 """
 
 from __future__ import annotations
@@ -183,6 +188,14 @@ A1_SUMMARY_TABLES: tuple[str, ...] = (
   "table_a1a",
   "a1_added_after_l365_constant_station_scores",
 )
+
+#: The table of the corrected run's ``collect`` that names an arm per
+#: context length: every station's, day's and arm's log score.
+A1_CORRECTED_SUMMARY_TABLES: tuple[str, ...] = ("log_scores",)
+
+#: The corrected A1 run's arms drawn by day in panel (c), by their stored
+#: names; the constant copulas are drawn too, and read as one tau.
+A1_CORRECTED_ARMS: tuple[str, ...] = ("chain", "vine-orders")
 
 #: The context lengths whose results had been read before the rules of the
 #: figure were fixed; any other is read only after the final A1 summary.
@@ -902,15 +915,18 @@ def check_a1_summary(
   summary: Path | None,
   context_length: int,
   constant_arms: Sequence[str] = CONSTANT_ARMS,
+  tables: Sequence[str] = A1_SUMMARY_TABLES,
 ) -> None:
   """Refuse to read A1 at a context length its final summary does not allow.
 
   A context length of :data:`A1_READ_BEFORE_RULES` may be read at any time.
-  Any other is read only once the final A1 summary exists: the tables of
-  :data:`A1_SUMMARY_TABLES` it holds must, together, cover every length of
+  Any other is read only once the final A1 summary exists: the ``tables``
+  it holds must, together, cover every length of
   :data:`A1_CONTEXT_LENGTHS` and, at each, every arm of ``constant_arms``.
   ``npcc-summary a1`` writes the constant copulas' station means into the
-  second of them, beside ``table_a1a``.
+  second of :data:`A1_SUMMARY_TABLES`, beside ``table_a1a``; the corrected
+  run's ``collect`` writes every arm into
+  :data:`A1_CORRECTED_SUMMARY_TABLES`.
 
   Parameters
   ----------
@@ -920,6 +936,8 @@ def check_a1_summary(
       The context length to read.
   constant_arms : sequence of str, default=CONSTANT_ARMS
       The constant copulas' arm names in those tables.
+  tables : sequence of str, default=A1_SUMMARY_TABLES
+      The summary's tables that name an arm per context length.
 
   Raises
   ------
@@ -937,11 +955,11 @@ def check_a1_summary(
     )
   covered: set[tuple[int, str]] = set()
   read_any = False
-  for name in A1_SUMMARY_TABLES:
-    for suffix, read in ((".csv", pd.read_csv), (".parquet", pd.read_parquet)):
+  for name in tables:
+    for suffix in (".csv", ".parquet"):
       path = summary / f"{name}{suffix}"
       if path.exists():
-        table = read(path)
+        table = _read_columns(path, ["context_length", "arm"])
         read_any = True
         covered |= {
           (int(length), str(arm))
@@ -952,7 +970,7 @@ def check_a1_summary(
         break
   if not read_any:
     raise ValueError(
-      f"the A1 summary {summary} must hold one of {list(A1_SUMMARY_TABLES)} "
+      f"the A1 summary {summary} must hold one of {list(tables)} "
       "as csv or parquet; it holds none"
     )
   missing = [
@@ -967,6 +985,13 @@ def check_a1_summary(
       f"covers both context lengths and the constant copulas; {summary} "
       f"lacks (L, arm) = {missing}"
     )
+
+
+def _read_columns(path: Path, columns: list[str]) -> pd.DataFrame:
+  """Some columns of a CSV or parquet table."""
+  if path.suffix == ".parquet":
+    return pd.read_parquet(path, columns=columns)
+  return pd.read_csv(path, usecols=columns)
 
 
 def _a1_columns(names: Sequence[str]) -> tuple[int, int]:
@@ -1027,15 +1052,7 @@ def panel_a1(
       or a cell's folder name is not at ``context_length``.
   """
   check_a1_summary(summary, context_length, constant_arms)
-  if not cell_dirs:
-    raise ValueError("panel_a1 must be given at least one cell; got none")
-  suffix = f"_L{context_length}"
-  wrong = [p.name for p in cell_dirs if not p.name.endswith(suffix)]
-  if wrong:
-    raise ValueError(
-      f"panel_a1 at L = {context_length} must read cells named *{suffix}; "
-      f"got {wrong}"
-    )
+  _a1_cells(cell_dirs, context_length)
   station_draws: list[pd.DataFrame] = []
   station_pits: list[pd.DataFrame] = []
   constant_taus: dict[str, list[float]] = {}
@@ -1056,6 +1073,36 @@ def panel_a1(
       taus = _constant_taus(constants_for(cell_dir), pair, n_constant, seed)
       for name, tau in taus.items():
         constant_taus.setdefault(name, []).append(tau)
+  records = _a1_records(station_draws, station_pits, constant_taus, n_constant)
+  return TauPanel(_rows("c", records), pair, pd.DataFrame())
+
+
+def _a1_cells(cell_dirs: Sequence[Path], context_length: int) -> None:
+  """Refuse an empty list of cells, or one not at ``context_length``."""
+  if not cell_dirs:
+    raise ValueError("panel (c) must be given at least one cell; got none")
+  suffix = f"_L{context_length}"
+  wrong = [p.name for p in cell_dirs if not p.name.endswith(suffix)]
+  if wrong:
+    raise ValueError(
+      f"panel (c) at L = {context_length} must read cells named *{suffix}; "
+      f"got {wrong}"
+    )
+
+
+def _a1_records(
+  station_draws: list[pd.DataFrame],
+  station_pits: list[pd.DataFrame],
+  constant_taus: dict[str, list[float]],
+  n_constant: int,
+) -> list[dict[str, object]]:
+  """Panel (c)'s rows: each station's monthly taus averaged over stations.
+
+  ``station_draws`` holds each station's ``arm``, ``month``, ``tau`` and
+  ``n_draws``, and ``station_pits`` its observed ``month`` and ``tau``, both
+  with a ``station`` column; ``constant_taus`` each constant copula's tau
+  per station, from ``n_constant`` draws each.
+  """
   label = f"{TEMPERATURE}-{RELATIVE_HUMIDITY}"
   records: list[dict[str, object]] = []
   by_arm = pd.concat(station_draws, ignore_index=True)
@@ -1092,6 +1139,122 @@ def panel_a1(
         "units": len(taus),
       }
     )
+  return records
+
+
+def _scored_issues(cell_dir: Path, n_days: int) -> np.ndarray:
+  """The issues of a corrected A1 cell's stored draws, in their order.
+
+  ``draws.npz`` holds each arm's draws on the scored days without their
+  issues; ``draw_scores`` lists those days, in the draws' order, once per
+  arm and margins.
+  """
+  for suffix in (".csv", ".parquet"):
+    path = cell_dir / f"draw_scores{suffix}"
+    if path.exists():
+      frame = _read_columns(path, ["issue", "arm", "margins"])
+      break
+  else:
+    raise ValueError(
+      f"the A1 cell {cell_dir.name} must hold draw_scores as csv or "
+      "parquet; it holds none"
+    )
+  first = frame["arm"].iloc[0]
+  rows = frame[(frame["arm"] == first) & (frame["margins"] == "own")]
+  issue = np.asarray(rows["issue"].to_numpy(), dtype="datetime64[D]")
+  if len(issue) != n_days:
+    raise ValueError(
+      f"the draw scores of {cell_dir.name} must list one issue per day of "
+      f"its stored draws, {n_days}; got {len(issue)}"
+    )
+  return issue
+
+
+def panel_a1_corrected(
+  cell_dirs: Sequence[Path],
+  *,
+  context_length: int,
+  summary: Path | None = None,
+  arms: Sequence[str] = A1_CORRECTED_ARMS,
+  constant_arms: Sequence[str] = CONSTANT_ARMS,
+) -> TauPanel:
+  """Panel (c) on corrected PITs: the corrected A1 run's draws, by month.
+
+  As :func:`panel_a1`, each arm's tau is computed within a station and day
+  (:func:`a1_day_taus`), averaged over the days of each month within the
+  station, then over the stations. The constant copulas are drawn by the
+  run too: their tau, the same on every day, is averaged over every scored
+  day within the station, then over the stations, and written once. In
+  place of a truth, the tau of the observations' corrected PITs
+  (``v_test``) within each station and test month, averaged over the
+  stations, as ``pits``: the PITs the copula step is fitted to.
+
+  Nothing is read before :func:`check_a1_summary` allows the context
+  length, on the run's ``collect`` output
+  (:data:`A1_CORRECTED_SUMMARY_TABLES`).
+
+  Parameters
+  ----------
+  cell_dirs : sequence of pathlib.Path
+      The corrected run's finished cells at ``context_length``, one per
+      station, each holding ``draws.npz`` (with ``v_test``,
+      ``test_issue`` and ``pit_variables``) and ``draw_scores``.
+  context_length : int
+      Their ``L``.
+  summary : pathlib.Path, or None, optional
+      The run's ``collect`` folder; see :func:`check_a1_summary`.
+  arms : sequence of str, default=A1_CORRECTED_ARMS
+      The arms drawn by day, by their stored names.
+  constant_arms : sequence of str, default=CONSTANT_ARMS
+      The constant copulas' stored names.
+
+  Returns
+  -------
+  TauPanel
+      Panel ``c``; ``units`` counts the stations each tau averages over.
+
+  Raises
+  ------
+  ValueError
+      If the summary does not allow the context length, there is no cell,
+      a cell's folder name is not at ``context_length``, a cell lacks an
+      arm, or its draw scores do not list its draws' days.
+  """
+  check_a1_summary(
+    summary, context_length, constant_arms, A1_CORRECTED_SUMMARY_TABLES
+  )
+  _a1_cells(cell_dirs, context_length)
+  station_draws: list[pd.DataFrame] = []
+  station_pits: list[pd.DataFrame] = []
+  constant_taus: dict[str, list[float]] = {}
+  n_draws = 0
+  pair = _a1_columns(MODELED)
+  for cell_dir in cell_dirs:
+    with np.load(cell_dir / "draws.npz", allow_pickle=False) as stored:
+      missing = [a for a in (*arms, *constant_arms) if a not in stored.files]
+      if missing:
+        raise ValueError(
+          f"the A1 cell {cell_dir.name} must store draws of {missing}; it "
+          f"stores {stored.files}"
+        )
+      columns = _a1_columns(stored["pit_variables"])
+      drawn = {a: stored[a] for a in (*arms, *constant_arms)}
+      v_test, test_issue = stored["v_test"], stored["test_issue"]
+    n_days, n_draws = drawn[arms[0]].shape[:2]
+    issue = _scored_issues(cell_dir, n_days)
+    days = a1_day_taus(drawn, issue, columns)
+    by_day = days[days["arm"].isin(arms)]
+    monthly = by_day.groupby(["arm", "month"], as_index=False).agg(
+      tau=("tau", "mean"), n_draws=("n_draws", "first")
+    )
+    station_draws.append(monthly.assign(station=cell_dir.name))
+    for name in constant_arms:
+      tau = float(days.loc[days["arm"] == name, "tau"].mean())
+      constant_taus.setdefault(name, []).append(tau)
+    test = np.ones(len(test_issue), dtype=bool)
+    pits = a1_pit_taus(v_test, test_issue, test, columns)
+    station_pits.append(pits.assign(station=cell_dir.name))
+  records = _a1_records(station_draws, station_pits, constant_taus, n_draws)
   return TauPanel(_rows("c", records), pair, pd.DataFrame())
 
 
@@ -1546,6 +1709,43 @@ def _run_a1(args: argparse.Namespace, out: Path) -> int:
   return 0
 
 
+def _run_a1_corrected(args: argparse.Namespace, out: Path) -> int:
+  if args.no_constants:
+    raise ValueError(
+      "a1-corrected must keep the constant copulas, which the run drew "
+      "beside its other arms; got --no-constants"
+    )
+  suffix = f"_L{args.context_length}"
+  # Nothing under the run is listed before the summary allows its L.
+  check_a1_summary(
+    args.summary,
+    args.context_length,
+    tables=A1_CORRECTED_SUMMARY_TABLES,
+  )
+  cells = sorted(
+    cell
+    for cell in (args.input / "cells").glob(f"s*{suffix}")
+    if (cell / "DONE").exists()
+  )
+  if args.dry_run:
+    print(f"corrected A1 at L = {args.context_length}: {len(cells)} cells")
+    return 0
+  panel = panel_a1_corrected(
+    cells, context_length=args.context_length, summary=args.summary
+  )
+  meta: dict[str, object] = {
+    "pipeline": "corrected",
+    "context_length": args.context_length,
+    "run": str(args.input),
+    "cells": len(cells),
+    "summary": None if args.summary is None else str(args.summary),
+    "arms": list(A1_CORRECTED_ARMS),
+    "constants": list(CONSTANT_ARMS),
+  }
+  _write(out, panel, meta)
+  return 0
+
+
 def _parser() -> argparse.ArgumentParser:
   parser = argparse.ArgumentParser(
     prog="python -m npcc.experiments.tau_figure",
@@ -1615,6 +1815,15 @@ def _parser() -> argparse.ArgumentParser:
     default=None,
     help="the A1 configuration the run used; NPCC_A1_CONFIG by default",
   )
+  ac = sub.add_parser(
+    "a1-corrected",
+    help="panel (c) on corrected PITs: the corrected A1 run's draws",
+  )
+  ac.add_argument("--in", dest="input", type=Path, required=True)
+  ac.add_argument("--context-length", type=int, required=True)
+  ac.add_argument(
+    "--summary", type=Path, default=None, help="the run's collect folder"
+  )
   for p in sub.choices.values():
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--n-truth", type=int, default=20000)
@@ -1656,6 +1865,8 @@ def main(argv: list[str] | None = None) -> int:
     _fresh(out)
   if args.study == "a1":
     return _run_a1(args, out)
+  if args.study == "a1-corrected":
+    return _run_a1_corrected(args, out)
   if args.study == "s3-corrected":
     return _run_corrected(args, out)
   return _run_series(args, out)
