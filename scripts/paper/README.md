@@ -1569,10 +1569,29 @@ tau below. It reads a table and fits nothing.
   the constant vine's and the vine's. The first version's table,
   `a1_added_after_l365_station_nll.csv`, works too: its reference is
   recalibrated independence and its vine the one-direction vine.
+- **Observed against predicted tau** (main text): `figures.py reliability
+  --table <TAU>/fifths.csv --out <pdf>`, for temperature and humidity at
+  L = 730: the tau of the observations in each fifth of a station's days
+  against the one predicted for these days, a panel for the chain rule and one
+  for the vine. The dashed line is the constant vine's tau, from `spread.csv`
+  beside the table.
 
 The vine is the one averaged over its orders (`orders`) or the one-direction
 vine (`onedir`), whichever the table has; `--vine` picks one from a table with
-both, and `stations` takes `orders` unless it says otherwise.
+both, and `stations` and `reliability` take `orders` unless told otherwise.
+
+**Predicted and observed tau, day by day.** `<TAU>` is the output of
+
+```bash
+python scripts/paper/tau_reliability.py --cells <A1 run>/cells --out <TAU>
+```
+
+which reads the draws and the corrected PITs that the corrected application
+stored (`$R/a1-corrected-20261227` on Baobab) and fits nothing; it takes
+seconds on a few CPUs (`--workers`). The script's docstring defines the
+comparison. It was added on 2026-12-27, after panel (c) of the figure of
+Kendall's tau had shown that the monthly means of the predicted tau vary
+little: it asks the same question for single days.
 
 ## The paper's tables
 

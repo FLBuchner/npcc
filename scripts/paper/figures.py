@@ -8,6 +8,8 @@ the paper's text width, so that the fonts keep their size there::
       --out members.pdf
     python scripts/paper/figures.py stations \
       --table A1/a1_station_scores.csv --out stations.pdf
+    python scripts/paper/figures.py reliability --table TAU/fifths.csv \
+      --out reliability.pdf
 
 ``kl`` is the divergence against ``n`` for one learner, one panel per process
 and dimension; ``members`` the divergence against the number of orders or
@@ -16,6 +18,9 @@ score that each weather station gains over independence on corrected margins,
 the chain rule's against the constant vine's and the vine's. On the table of
 the first version of the forecasting estimator, the reference is recalibrated
 independence, which is the same without the change of the margins.
+``reliability`` is the observed Kendall's tau of temperature and humidity
+against the predicted one, by fifths of the days of a station, from the tables
+of ``tau_reliability.py``.
 
 An estimator has one color, line and marker in every figure, those of the
 figure of Kendall's tau (``tau_figure/plot.py``), so that a panel without one
@@ -90,6 +95,9 @@ STYLE: dict[str, dict[str, object]] = {
   },
 }
 
+
+#: The application's pair with the strongest dependence, as its tables name it.
+TEMPERATURE_HUMIDITY = "obs:air_temperature-obs:relative_humidity"
 
 #: The two densities of a fitted vine that the paper can show, by the end of
 #: their labels.
@@ -358,6 +366,90 @@ def draw_stations(
   return fig
 
 
+def draw_reliability(
+  fifths: pd.DataFrame,
+  spread: pd.DataFrame,
+  *,
+  context_length: int,
+  pair: str = TEMPERATURE_HUMIDITY,
+  vine: str = "orders",
+) -> Figure:
+  """Observed against predicted Kendall's tau, a panel per decomposition.
+
+  Each point is a fifth of the days of every station, with the 95% interval
+  of the observed tau. The solid line is the diagonal, and the dashed one the
+  constant vine's tau, at which every point would lie if the dependence were
+  the same on all days.
+  """
+  arms = {"chain": "chain", f"vine-{vine}": vine}
+
+  def at(table: pd.DataFrame, arm: str) -> pd.DataFrame:
+    rows = table[
+      (table["context_length"] == context_length)
+      & (table["pair"] == pair)
+      & (table["estimator"] == arm)
+    ]
+    if rows.empty:
+      raise SystemExit(f"no {arm} for {pair} at L = {context_length}")
+    return rows
+
+  constant = float(at(spread, "constant-vine")["tau"].iloc[0])
+  points = {arm: at(fifths, arm).sort_values("group") for arm in arms}
+  every = pd.concat(points.values())
+  low = float(every[["predicted", "low"]].min().min())
+  high = float(every[["predicted", "high"]].max().max())
+  limits = (low - 0.03 * (high - low), high + 0.03 * (high - low))
+  fig, axes = plt.subplots(
+    1, 2, figsize=(WIDTH, 3.25), sharex=True, sharey=True
+  )
+  for ax, (arm, name), letter in zip(axes, arms.items(), "ab", strict=True):
+    rows, style = points[arm], STYLE[name]
+    ax.plot(limits, limits, color="#767676", linewidth=0.8, zorder=1)
+    ax.axhline(
+      constant,
+      color=str(STYLE["constant-vine"]["color"]),
+      linestyle="--",
+      linewidth=1.2,
+      zorder=2,
+    )
+    ax.annotate(
+      ESTIMATORS["constant-vine"],
+      (limits[1], constant),
+      xytext=(-2, -3),
+      textcoords="offset points",
+      ha="right",
+      va="top",
+      fontsize=7.5,
+      color="#404040",
+    )
+    ax.errorbar(
+      rows["predicted"],
+      rows["observed"],
+      yerr=[
+        rows["observed"] - rows["low"],
+        rows["high"] - rows["observed"],
+      ],
+      color=str(style["color"]),
+      marker=str(style["marker"]),
+      linestyle="none",
+      elinewidth=1.1,
+      capsize=0,
+      markersize=5,
+      markeredgecolor="white",
+      markeredgewidth=0.6,
+      zorder=3,
+    )
+    ax.set_xlim(limits)
+    ax.set_ylim(limits)
+    ax.set_aspect("equal")
+    ax.set_xlabel("predicted tau", fontsize=8)
+    ax.set_title(f"({letter}) {style['label']}", fontsize=9)
+    tidy(ax)
+  axes[0].set_ylabel("observed tau", fontsize=8)
+  fig.tight_layout(w_pad=1.5)
+  return fig
+
+
 def main(argv: list[str] | None = None) -> int:
   """Read one table and write one figure."""
   parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -386,9 +478,14 @@ def main(argv: list[str] | None = None) -> int:
       help="the vine to draw, for a table that has both",
     )
   stations = commands.add_parser("stations", help="gain per station")
-  stations.add_argument("--context-length", type=int, default=730)
-  stations.add_argument("--vine", choices=list(VINES), default="orders")
-  for command in (kl, members, stations):
+  reliability = commands.add_parser(
+    "reliability", help="observed against predicted tau"
+  )
+  reliability.add_argument("--pair", default=TEMPERATURE_HUMIDITY)
+  for command in (stations, reliability):
+    command.add_argument("--context-length", type=int, default=730)
+    command.add_argument("--vine", choices=list(VINES), default="orders")
+  for command in (kl, members, stations, reliability):
     command.add_argument("--table", type=Path, required=True)
     command.add_argument("--out", type=Path, required=True)
   args = parser.parse_args(argv)
@@ -404,9 +501,17 @@ def main(argv: list[str] | None = None) -> int:
     )
   elif args.command == "members":
     fig = draw_members(table, d=args.d, n=args.n, vine=args.vine)
-  else:
+  elif args.command == "stations":
     fig = draw_stations(
       table, context_length=args.context_length, vine=args.vine
+    )
+  else:
+    fig = draw_reliability(
+      table,
+      pd.read_csv(args.table.with_name("spread.csv")),
+      context_length=args.context_length,
+      pair=args.pair,
+      vine=args.vine,
     )
   args.out.parent.mkdir(parents=True, exist_ok=True)
   # A fixed creation date, so that the same table gives the same file.
