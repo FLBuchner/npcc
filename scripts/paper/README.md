@@ -794,6 +794,30 @@ it, once S1 is complete.
   `table_s4c_mass_corrected.csv` and `table_s4c_mass_cv_corrected.csv`
   (the simplified-vine run has no chain, so its control-variate entries are
   empty); `mass.csv` gives the simplified vines' masses.
+- **Same structures** (supplement, "Simplifying assumption"):
+  `summaries/s4_svine_structures_2026-12-27/` (`structures.csv`,
+  `table_s4c_same_structures.csv`, `COMMIT`). The simplified run selects
+  and draws its structures on margins of its own, so
+  `scripts/paper/s4_svine_structures.py` compares, member by member, the
+  structures its `svine-folds10` stored with those of S1's `vine-folds10`,
+  in the copy of S1's cell this summary reads. `structures.csv` has one row
+  per cell and member, `agree`, and each cell's `agreeing` count: every
+  selected structure (member 0) agrees, and three drawn members of the
+  simplified process differ (reps 4, 6 and 7). `table_s4c_same_structures.csv`
+  is Table S4-c again, by `s4_tables` with the adoptions and pairs above,
+  on the 17 cells whose members all agree: seven replicates on the
+  simplified process, ten on the other. S4's other parts enter no entry of
+  Table S4-c and are not read. Run on Baobab, CPU, about two minutes:
+
+  ```bash
+  python scripts/paper/s4_svine_structures.py --s4 $R/s4-svine \
+    --s1 $R/s1 --s1 $R/s1-folds10-rerun --s1 $R/s1-vm2 \
+    --s1 $R/s1-vm2moved-nori-d10 --s1 $R/s1-vm2-folds10-rerun \
+    --supersede $R/s1=$R/s1-folds10-rerun \
+    --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+    --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+    --out summaries/s4_svine_structures_2026-12-27
+  ```
 - **Recalibrated independence in S1** (supplement): `table_s4_recal.csv`,
   from S1's cells, by DGP, d, n, backend and metric: recal's KL and,
   paired by replicate, `recal - independence`, `chain - recal` and `vine -
