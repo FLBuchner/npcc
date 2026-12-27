@@ -56,8 +56,11 @@ root, after ``table``, ``table.csv`` -- every version against every
 reference, paired within a series, by learner and ``L`` and pooled over
 ``L`` as ``npcc-summary s3``'s ``table_s3a_constant_pooled.csv`` is
 (``A - B`` is ``A``'s divergence less ``B``'s, negative where ``A`` is the
-closer to the truth; ``se`` the standard error over series) -- and
-``decision.txt`` (:func:`decision`).
+closer to the truth; ``se`` the standard error over series), with each
+recalibration's chain given ``Z`` less the same without it
+(:data:`RECAL_PAIRS`) -- and ``decision.txt``, one line per entry of
+:data:`RULES` (:func:`decision`). ``--table-out`` writes both into a new
+folder instead, to recompute the table from the cells' files.
 
 Usage::
 
@@ -68,7 +71,12 @@ Usage::
       --s1-config configs/study_s1.toml --base-seed 317 --d 3 --reps 3-12 \\
       --out $R/pilot-s3-tabular-20261227
     python scripts/paper/pilot_s3_tabular/pilot.py table --overlay ... \\
-      --constant ... --out $R/pilot-s3-tabular-20261227
+      --constant ... --out $R/pilot-s3-tabular-20261227 [--table-out NEW]
+
+At ``d = 5`` the stored run holds the PITs, the recalibration and the stored
+arms at once: ``--stored`` and ``--overlay`` are both
+``$R/s3-d5-20261224-probit``, ``--constant`` is
+``$R/constant-s3-d5-20261227/s3``.
 """
 
 from __future__ import annotations
@@ -156,15 +164,33 @@ REFERENCE_PAIRS: tuple[tuple[str, str], ...] = (
   ("constant-recal-vine-tabpfn", "constant-recal-vine"),
   ("constant-recal-vine-tabpfn", "chain"),
 )
-#: The decision rule: version ``a`` against each, more than two standard
-#: errors below zero, on this learner's cells pooled over ``L``.
+#: Each recalibration's chain with ``Z`` against the same without it.
+RECAL_PAIRS: tuple[tuple[str, str], ...] = (
+  ("pilot-d-stored", "pilot-e-stored"),
+  ("pilot-d-tabpfn", "pilot-e-tabpfn"),
+)
+#: The decision lines, each fixed before its run: a name, then the version
+#: and the arms it must be more than two standard errors below, on
+#: :data:`RULE_BACKEND`'s cells pooled over ``L`` in :data:`RULE_METRIC`.
+#: ``decides`` is the test at ``d = 5``; ``varying dependence`` reads what
+#: ``Z`` adds once the margins are recalibrated. At ``d = 3`` both are
+#: information.
 RULE_BACKEND = "timesfm"
 RULE_METRIC = "kl"
-RULE_AGAINST: tuple[str, ...] = (
-  "chain",
-  "constant-recal-vine",
-  "constant-recal-vine-tabpfn",
-)
+RULES: dict[str, tuple[str, tuple[str, ...]]] = {
+  "decides": (
+    "d-tabpfn",
+    ("chain", "constant-recal-vine-tabpfn", "constant-recal-gaussian-tabpfn"),
+  ),
+  "varying dependence": (
+    "d-tabpfn",
+    (
+      "pilot-e-tabpfn",
+      "constant-recal-vine-tabpfn",
+      "constant-recal-gaussian-tabpfn",
+    ),
+  ),
+}
 #: How far the rebuilt design may be from the stored one: absolute on the
 #: covariates and PITs, relative to ``1 + |stored|`` on log densities.
 ABS_TOL = 1e-9
@@ -983,7 +1009,7 @@ def paired_table(scores: pd.DataFrame) -> pd.DataFrame:
     for v in VERSIONS
     for c in COMPARATORS
   ]
-  pairs += [(f"{a} - {b}", a, b) for a, b in REFERENCE_PAIRS]
+  pairs += [(f"{a} - {b}", a, b) for a, b in (*REFERENCE_PAIRS, *RECAL_PAIRS)]
   for name, minuend, subtrahend in pairs:
     wide[name] = (
       wide[minuend] - wide[subtrahend]
@@ -1010,8 +1036,14 @@ def paired_table(scores: pd.DataFrame) -> pd.DataFrame:
   return table.drop(columns="_q").reset_index(drop=True)
 
 
-def decision(table: pd.DataFrame, units: int) -> str:
-  """Whether version ``a`` beats every reference of the rule.
+def decision(
+  table: pd.DataFrame,
+  units: int,
+  name: str,
+  version: str,
+  against: Sequence[str],
+) -> str:
+  """Whether a version beats every reference of its rule.
 
   Parameters
   ----------
@@ -1019,19 +1051,25 @@ def decision(table: pd.DataFrame, units: int) -> str:
       From :func:`paired_table`.
   units : int
       The series every entry of the rule must hold.
+  name : str
+      The line's name, a key of :data:`RULES`.
+  version : str
+      The version.
+  against : sequence of str
+      The arms it must beat.
 
   Returns
   -------
   str
-      One line: ``HOLDS`` where every ``pilot-a - <reference>`` of
-      :data:`RULE_AGAINST`, on :data:`RULE_BACKEND`'s cells pooled over
-      ``L`` in :data:`RULE_METRIC`, is more than two standard errors below
-      zero on all ``units`` series; ``FAILS`` otherwise, naming each entry;
-      ``INCOMPLETE`` where an entry lacks a series.
+      One line: ``HOLDS`` where every ``pilot-<version> - <arm>``, on
+      :data:`RULE_BACKEND`'s cells pooled over ``L`` in :data:`RULE_METRIC`,
+      is more than two standard errors below zero on all ``units`` series;
+      ``FAILS`` otherwise, naming each entry; ``INCOMPLETE`` where an entry
+      lacks a series.
   """
   parts, holds, complete = [], True, True
-  for ref in RULE_AGAINST:
-    q = f"{arm_name('a')} - {ref}"
+  for ref in against:
+    q = f"{arm_name(version)} - {ref}"
     row = table[
       (table["backend"] == RULE_BACKEND)
       & (table["context_length"] == POOLED)
@@ -1049,16 +1087,20 @@ def decision(table: pd.DataFrame, units: int) -> str:
       f"{q} = {mean:+.4f} (SE {se:.4f}){'' if beats else ' NOT'} < -2 SE"
     )
   verdict = "INCOMPLETE" if not complete else "HOLDS" if holds else "FAILS"
+  d = sorted({int(v) for v in table["d"]}) if len(table) else []
   return (
-    f"decision rule {verdict}: version a must beat the stored chain rule and "
-    f"the constant vine on both recalibrations by more than 2 SE, "
-    f"{RULE_BACKEND}, pooled over L, {RULE_METRIC}, {units} series; "
-    + "; ".join(parts)
+    f"decision line ({name}) {verdict}: version {version} must beat "
+    f"{', '.join(against)} by more than 2 SE, {RULE_BACKEND}, pooled over "
+    f"L, {RULE_METRIC}, d = {d}, {units} series; " + "; ".join(parts)
   )
 
 
 def table(args: argparse.Namespace) -> int:
-  """Write ``table.csv`` and ``decision.txt`` from the finished cells."""
+  """Write ``table.csv`` and ``decision.txt`` from the finished cells.
+
+  They go into ``--table-out`` (``--out`` by default), which must not
+  hold either file already.
+  """
   done = sorted(p.parent for p in (args.out / "cells").glob("*/DONE"))
   keys = [p.name for p in done]
   pilot = pd.concat(
@@ -1074,10 +1116,21 @@ def table(args: argparse.Namespace) -> int:
   )
   scores = scores[scores["native_levels"] == "native"]
   out = paired_table(scores)
-  out.to_csv(args.out / "table.csv", index=False)
-  line = decision(out, args.units)
-  (args.out / "decision.txt").write_text(line + "\n")
-  print(line)
+  dest = args.out if args.table_out is None else args.table_out
+  dest.mkdir(parents=True, exist_ok=True)
+  for name in ("table.csv", "decision.txt"):
+    if (dest / name).exists():
+      raise ValueError(
+        f"--table-out must not hold a {name} already; got {dest}. Name a "
+        "new folder."
+      )
+  out.to_csv(dest / "table.csv", index=False)
+  lines = [
+    decision(out, args.units, name, version, against)
+    for name, (version, against) in RULES.items()
+  ]
+  (dest / "decision.txt").write_text("\n".join(lines) + "\n")
+  print("\n".join(lines))
   return 0
 
 
@@ -1103,6 +1156,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--out", type=Path, required=True)
     if name == "table":
       p.add_argument("--units", type=int, default=10)
+      p.add_argument("--table-out", type=Path)
       continue
     p.add_argument("--stored", type=Path, required=True)
     p.add_argument("--config", type=Path, required=True)

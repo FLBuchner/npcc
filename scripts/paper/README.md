@@ -756,6 +756,29 @@ training day, on S3's stored PITs. It fits no margin and no forecaster.
   `decision.txt` states the rule fixed before the run: (a) beats the stored
   chain rule and the constant vine on both recalibrations by more than
   2 SE, TimesFM, pooled over L, joint KL.
+- **Run**: job 15441465, from 70029a3, 60 cells, 43 GPU-minutes; the
+  rule fails. Version (a) beats the stored chain rule and the constant
+  vine on the stored recalibration, but not the constant vine on
+  TabPFN-3's (-0.004, SE 0.010).
+- **Details** (joint KL, pooled over L): the lagged PITs add almost
+  nothing, but with TimesFM's margins (b) - (a) is small and beyond 2 SE,
+  -0.009 (0.003). Without Z, (c) is not the constant vine everywhere:
+  with Timestral it is better by 0.008 (0.003), beyond 2 SE.
+- **Recomputed**: Experiments recomputed every score and all 936 rows of
+  `table.csv`, and the decision line, from the cells' `factors.csv` and
+  the stored `pointwise` files; they agree to 4e-16.
+- **d = 5 test of version (d)**: `job_d5.sbatch` (job 15441922, the
+  script at 70029a3), reading `$R/s3-d5-20261224-probit` for the PITs,
+  the stored recalibration and arms and `$R/constant-s3-d5-20261227/s3`,
+  into `$R/pilot-s3-tabular-d5-20261227`. The table adds d - e on each
+  recalibration (the chain given Z less the same without it), and
+  `decision.txt` holds two lines fixed before the run, TimesFM, pooled
+  over L, joint KL: `decides`, d-tabpfn below the stored chain rule and
+  the constant vine and Gaussian copula on TabPFN-3's V by more than
+  2 SE; `varying dependence`, d-tabpfn below e-tabpfn and the same two
+  constant copulas. The d = 3 table with both lines, for information, is
+  recomputed from the cells' files with `--table-out
+  $R/pilot-s3-tabular-20261227/table-<sha>`, beside the first one.
 
 ## S4, ablations (supplement)
 

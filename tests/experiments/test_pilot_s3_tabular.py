@@ -214,14 +214,17 @@ def test_every_arm_is_fitted_at_d_5() -> None:
   )
 
 
-def _rule_table(means: dict[str, float], units: int = 10) -> pd.DataFrame:
+def _rule_table(
+  version: str, means: dict[str, float], units: int = 10
+) -> pd.DataFrame:
   return pd.DataFrame(
     [
       {
+        "d": 5,
         "backend": "timesfm",
         "context_length": "pooled",
         "metric": "kl",
-        "quantity": f"pilot-a - {ref}",
+        "quantity": f"pilot-{version} - {ref}",
         "units": units,
         "mean": mean,
         "se": 0.01,
@@ -231,19 +234,71 @@ def _rule_table(means: dict[str, float], units: int = 10) -> pd.DataFrame:
   )
 
 
-def test_the_decision_rule_needs_every_reference_beaten() -> None:
-  """The rule must hold only when all three references lose by over 2 SE.
+@pytest.mark.parametrize("name", ["decides", "varying dependence"])
+def test_a_decision_line_needs_every_reference_beaten(name: str) -> None:
+  """A line must hold only when all three references lose by over 2 SE.
 
-  Read with the wrong sign, or with one reference left out, the line would
-  report a win the table does not show; an entry short of series must not
-  pass as decided.
+  Read with the wrong sign, off another version's rows, or with one
+  reference left out, the line would report a win the table does not show;
+  an entry short of series must not pass as decided.
   """
-  refs = PILOT["RULE_AGAINST"]
+  version, refs = PILOT["RULES"][name]
+  assert len(refs) == 3
+  decide = PILOT["decision"]
   win = dict.fromkeys(refs, -0.05)
-  assert "HOLDS" in PILOT["decision"](_rule_table(win), 10)
+  line = decide(_rule_table(version, win), 10, name, version, refs)
+  assert f"({name}) HOLDS" in line
   close = {**win, refs[2]: -0.015}
-  assert "FAILS" in PILOT["decision"](_rule_table(close), 10)
-  assert "FAILS" in PILOT["decision"](
-    _rule_table(dict.fromkeys(refs, 0.05)), 10
-  )
-  assert "INCOMPLETE" in PILOT["decision"](_rule_table(win, units=9), 10)
+  line = decide(_rule_table(version, close), 10, name, version, refs)
+  assert "FAILS" in line
+  lose = dict.fromkeys(refs, 0.05)
+  assert "FAILS" in decide(_rule_table(version, lose), 10, name, version, refs)
+  short = _rule_table(version, win, units=9)
+  assert "INCOMPLETE" in decide(short, 10, name, version, refs)
+  other = _rule_table("a", win)
+  assert "INCOMPLETE" in decide(other, 10, name, version, refs)
+
+
+def test_each_recalibration_pairs_its_chain_with_and_without_z() -> None:
+  """``d - e`` must pair each version with its own recalibration's.
+
+  Paired across recalibrations, the difference would mix the effect of
+  ``Z`` with that of the recalibration; with the sign reversed, a version
+  helped by ``Z`` would read as hurt. Pooled over ``L``, each series must
+  average its two lengths before the mean over series.
+  """
+  arms = {
+    "pilot-d-stored": 1.0,
+    "pilot-e-stored": 1.5,
+    "pilot-d-tabpfn": 0.2,
+    "pilot-e-tabpfn": 0.3,
+  }
+  rows = [
+    {
+      "setting": "forecasting",
+      "dgp": "seasonal",
+      "d": 5,
+      "n": 1460,
+      "rep": rep,
+      "backend": "timesfm",
+      "pit_folds": 5,
+      "context_length": length,
+      "native_levels": "native",
+      "metric": "kl",
+      "n_test": 365,
+      "arm": arm,
+      "value": value + (0.01 * rep if arm == "pilot-d-tabpfn" else 0.0),
+    }
+    for rep in range(3)
+    for length in (365, 730)
+    for arm, value in arms.items()
+  ]
+  table = PILOT["paired_table"](pd.DataFrame(rows))
+  got = table.set_index(["quantity", "context_length"])
+  stored = "pilot-d-stored - pilot-e-stored"
+  tabpfn = "pilot-d-tabpfn - pilot-e-tabpfn"
+  assert got.loc[(stored, "365"), "mean"] == pytest.approx(-0.5)
+  assert got.loc[(tabpfn, "365"), "mean"] == pytest.approx(-0.09)
+  assert got.loc[(tabpfn, "pooled"), "mean"] == pytest.approx(-0.09)
+  assert got.loc[(tabpfn, "pooled"), "se"] == pytest.approx(0.01 / 3**0.5)
+  assert got.loc[(stored, "pooled"), "units"] == 3
