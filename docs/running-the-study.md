@@ -212,6 +212,14 @@ uv run npcc-study --config C --out O --resume
   table. Its settings are hashed into the arm's `arm_key`, not into the
   study's signature. To add only the variant to a cell whose vine is
   pending, pass `--skip-arms vine` as well.
+- **Without covariates.** `--add-arm chain:noz` adds `chain-noz`, the
+  chain with the cell's covariates left out of its factors, fitted and
+  evaluated without them. The margins still condition on them, and the
+  arm draws the chain's orders from the chain's seed, so `chain-noz` less
+  `chain` is the covariates' effect on the copula alone. The training `noz`
+  overrides no copula setting. It is refused for `recal`, whose factors
+  condition on nothing else, and in a forecasting cell, whose window
+  columns ride with the covariates.
 - **A study's own training and outputs.** `trainings = { vine = "folds10" }`
   (or a table by `d`, `{ default = "folds10", 20 = "folds20" }`) fits the
   vine with that training in the run itself, labeled `vine-folds10`, in
