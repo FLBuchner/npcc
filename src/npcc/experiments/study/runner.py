@@ -38,10 +38,12 @@ beyond the first tree condition on: the covariates alone
 values as well. The recalibrated independence copula, ``"recal"``, is one
 member of ``d`` factors, each a chain factor of one copula score on the
 covariates alone
-(:class:`~npcc.experiments.study._recal.RecalibratedIndependence`). Every
-member's log ratio to the truth at every test point is kept, and the
-mixture of the first ``k`` members is scored for every ``k`` up to the
-number drawn: its log ratio is the log-mean-exp of
+(:class:`~npcc.experiments.study._recal.RecalibratedIndependence`). The
+chain without covariates, ``"chain-noz"`` (the training ``noz`` of
+:data:`TRAININGS`), draws the chain's orders and fits its factors on the
+copula scores alone. Every member's log ratio to the truth at every test
+point is kept, and the mixture of the first ``k`` members is scored for
+every ``k`` up to the number drawn: its log ratio is the log-mean-exp of
 theirs, so the whole curve over ``k`` comes from one fit.
 
 **Forecasting.** A forecasting cell's truth is a simulated series
@@ -147,6 +149,7 @@ __all__ = [
   "TABLES",
   "TRAININGS",
   "VINES",
+  "WITHOUT_COVARIATES",
   "Arm",
   "ArmSpec",
   "DrawDgp",
@@ -264,15 +267,28 @@ MARGIN_SOURCES: tuple[str, ...] = ("fitted", "stored", "refit")
 #: and its errors are closer to those of the fit on all of them, which is what
 #: the next tree meets at the test points. The margins' transforms, and so the
 #: chain, keep the study's folds.
+#:
+#: ``noz`` overrides no setting: it leaves the cell's covariates out of the
+#: copula's regressions, fitted and evaluated without them
+#: (:data:`WITHOUT_COVARIATES`). The margins still condition on them, so its
+#: transforms are the cell's, and with the members :func:`member_seed` draws
+#: for the decomposition, ``chain-noz`` is the cell's chain with the
+#: covariates taken out of its factors alone.
 TRAININGS: dict[str, dict[str, object]] = {
   "folds10": {"pit_folds": 10},
   "folds20": {"pit_folds": 20},
+  "noz": {},
 }
+
+#: The trainings of :data:`TRAININGS` whose copula regressions condition on
+#: no covariate. An unconditional cell's arms have none to leave out, so
+#: there such an arm is the one of the study's own training.
+WITHOUT_COVARIATES: tuple[str, ...] = ("noz",)
 
 #: The outputs a vine arm may be read as besides its own density, by name.
 #: An arm of decomposition ``g`` and training ``t`` read as output ``o`` is
 #: labeled ``g-t-o`` (``g-o`` with the study's training), beside the arm
-#: ``g-t`` whose fit it reads. Neither refits anything of its own:
+#: ``g-t`` whose fit it reads. None refits anything of its own:
 #:
 #: ``onedir`` is each member's one-direction log density
 #: (:meth:`~npcc.core.RosenblattVinecop.logpdf_by_direction`): every pair's
@@ -282,6 +298,14 @@ TRAININGS: dict[str, dict[str, object]] = {
 #: members' densities, as for the arm it is read from. It is written from the
 #: evaluation that scores that arm.
 #:
+#: ``orders`` is each member's equal-weight mixture over the orders its
+#: variables can be drawn in
+#: (:meth:`~npcc.core.RosenblattVinecop.mix_orders`): the mean of the
+#: one-direction densities of all ``2 ** (d - 1)`` orders, read off the same
+#: two directions of every pair as ``onedir``. It is normalized too, and
+#: reads both regressions of each pair rather than one; it is written from
+#: the same evaluation.
+#:
 #: ``refit`` is the averaged log density of a vine fitted again to add an
 #: output to a cell that already holds the arm: fitted copulas are not
 #: stored, so the members are rebuilt from :data:`COPULA_DATA`, and their
@@ -290,6 +314,7 @@ TRAININGS: dict[str, dict[str, object]] = {
 #: from one fit. :func:`add_arms` writes it, never a run on its own.
 OUTPUTS: dict[str, str] = {
   "onedir": "the one-direction density of the vine's sampler",
+  "orders": "the mean of the one-direction densities over every order",
   "refit": "the averaged density of a rebuilt vine",
 }
 
@@ -891,6 +916,12 @@ class ArmSpec:
         f"an arm's training must not be named like an output, one of "
         f"{sorted(OUTPUTS)}; got {self.training!r}"
       )
+    if self.decomposition == RECAL and self.training in WITHOUT_COVARIATES:
+      raise ValueError(
+        f"an arm of decomposition {RECAL!r} must condition on the covariates, "
+        f"its factors' only features; got training {self.training!r}. Leave "
+        "the covariates out of a chain or a vine instead."
+      )
     if self.output is not None and self.output not in OUTPUTS:
       raise ValueError(
         f"an arm's output must be one of {sorted(OUTPUTS)}; got {self.output!r}"
@@ -965,6 +996,17 @@ class ArmSpec:
         Empty for the study's own training.
     """
     return {} if self.training is None else dict(TRAININGS[self.training])
+
+  @property
+  def covariates(self) -> bool:
+    """Whether the copula's regressions condition on the cell's covariates.
+
+    Returns
+    -------
+    bool
+        ``False`` for a training of :data:`WITHOUT_COVARIATES`.
+    """
+    return self.training not in WITHOUT_COVARIATES
 
   @property
   def key(self) -> str:
@@ -1262,6 +1304,13 @@ def _fit_members(
       f"an arm's outputs read a vine; got {list(outputs)} for {spec.label}"
     )
   cell, timer, device = fitted.cell, fitted.timer, fitted.device
+  if not spec.covariates and fitted.test_rows is not None:
+    # A forecaster's window columns ride with the covariates: its settings
+    # (regression_kwargs) count them, so they cannot be dropped alone.
+    raise ValueError(
+      f"an arm without covariates must be fitted in an iid or unconditional "
+      f"cell; got {spec.label} in the forecasting cell {cell.key}"
+    )
   d = cell.d
   decomposition = spec.label
   members: list[Member] = []
@@ -1289,7 +1338,12 @@ def _fit_members(
   controls = replace(
     copula_controls(config, cell, backend, device), **spec.settings
   )
-  x = fitted.on_device(fitted.x)
+
+  def covariates(rows: torch.Tensor) -> torch.Tensor | None:
+    """What the members condition on: nothing for an arm without them."""
+    return fitted.on_device(rows) if spec.covariates else None
+
+  x = covariates(fitted.x)
   for j, member in enumerate(members):
     with timer.step(
       "copula_fit",
@@ -1299,24 +1353,31 @@ def _fit_members(
       regressions=regressions,
     ):
       member.fit(fitted.u, controls, x=x)
-  x_test = fitted.on_device(fitted.test.x)
+  x_test = covariates(fitted.test.x)
   u_true = fitted.test.u_true.to(device)
   rows = fitted.test_rows
 
   def with_outputs(
-    averaged: torch.Tensor, sampled: torch.Tensor
+    vine: RosenblattVinecop,
+    averaged: torch.Tensor,
+    v_given_u: torch.Tensor,
+    sampled: torch.Tensor,
   ) -> list[torch.Tensor]:
     """The averaged log density, then each output's, from one evaluation."""
-    named = {"onedir": sampled.sum(dim=0), "refit": averaged}
-    return [averaged, *(named[name] for name in outputs)]
+    named = {
+      "onedir": lambda: sampled.sum(dim=0),
+      "orders": lambda: vine.mix_orders(v_given_u, sampled),
+      "refit": lambda: averaged,
+    }
+    return [averaged, *(named[name]() for name in outputs)]
 
   def evaluate(member: Member, u: torch.Tensor) -> list[torch.Tensor]:
     """The member's log density at ``u``, then each output's."""
     if not outputs:
       return [member.logpdf(u, x=x_test)]
     vine = cast("RosenblattVinecop", member)
-    averaged, _, sampled = vine.logpdf_by_direction(u, x=x_test)
-    return with_outputs(averaged, sampled)
+    averaged, v_given_u, sampled = vine.logpdf_by_direction(u, x=x_test)
+    return with_outputs(vine, averaged, v_given_u, sampled)
 
   def prequential(member: Member, at: torch.Tensor) -> list[torch.Tensor]:
     """The member's forecast log density at fitted rows ``at``, and outputs'.
@@ -1328,8 +1389,8 @@ def _fit_members(
     if not outputs:
       return [member.fitted_logpdf()[at]]
     vine = cast("RosenblattVinecop", member)
-    averaged, _, sampled = vine.fitted_logpdf_by_direction()
-    return with_outputs(averaged[at], sampled[:, at])
+    averaged, v_given_u, sampled = vine.fitted_logpdf_by_direction()
+    return with_outputs(vine, averaged[at], v_given_u[:, at], sampled[:, at])
 
   logs: list[list[torch.Tensor]] = []
   at_truth: list[list[torch.Tensor]] = []

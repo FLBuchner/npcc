@@ -99,7 +99,7 @@ from npcc.experiments.application.scores import (
   INDEPENDENCE,
   VARIABLES,
   crps_column,
-  date_block_interval,
+  paired_difference,
   score_draws,
 )
 from npcc.experiments.application.series import DERIVED, MODELED
@@ -904,35 +904,24 @@ def _pairs(
   wide: pd.DataFrame, score: str, margins: str, length: int
 ) -> list[dict[str, object]]:
   """Each constant copula less each reference, and the two constants."""
-  stations = wide.index.get_level_values("station").to_numpy()
-  issues = wide.index.get_level_values("issue").to_numpy()
-  means = wide.groupby(level="station").mean().mean()
   constants = [a for a in ARM_NAMES.values() if a in wide.columns]
   pairs = [(c, r) for c in constants for r in _REFERENCES if r in wide.columns]
   if {ARM_NAMES[VINE], ARM_NAMES[GAUSSIAN]} <= set(constants):
     pairs.append((ARM_NAMES[VINE], ARM_NAMES[GAUSSIAN]))
-  rows: list[dict[str, object]] = []
-  for minuend, subtrahend in pairs:
-    diff = (wide[minuend] - wide[subtrahend]).to_numpy(dtype=np.float64)
-    mean, low, high = date_block_interval(stations, issues, diff)
-    rows.append(
-      {
-        ADDED_MARKER: True,
-        "context_length": length,
-        "score": score,
-        "margins": margins,
-        "minuend": minuend,
-        "subtrahend": subtrahend,
-        "n_cases": len(diff),
-        "nonfinite": int((~np.isfinite(diff)).sum()),
-        "minuend_mean": float(means[minuend]),
-        "subtrahend_mean": float(means[subtrahend]),
-        "mean": mean,
-        "low": low,
-        "high": high,
-      }
-    )
-  return rows
+  return [
+    {
+      ADDED_MARKER: True,
+      **paired_difference(
+        wide,
+        minuend,
+        subtrahend,
+        context_length=length,
+        score=score,
+        margins=margins,
+      ),
+    }
+    for minuend, subtrahend in pairs
+  ]
 
 
 def summarize_constant(
@@ -940,18 +929,20 @@ def summarize_constant(
 ) -> dict[str, pd.DataFrame]:
   """The constant copulas' summary tables, per ``L``.
 
-  Every difference is ``minuend - subtrahend``, paired within a case, with
-  its date-block interval (:func:`~npcc.experiments.application.scores.
-  date_block_interval` at its defaults) and the equal-station mean of each
-  side: each constant copula less the chain mixture (the main comparison),
-  the vine mixture and independence, and the vine mixture less the
-  Gaussian copula. The log score is paired on every test day, also with
-  ``recal`` where the cells hold it; the draw scores on the scored days,
-  with their own margins and under the independence arm's. The vine
-  mixture is the one the cells stored, the averaged vine of a run with a
-  one-direction pass; the constant copulas less the one-direction vine
-  are ``npcc-summary a1``'s ``table_a1a_supplement`` (every test day) and
-  ``table_a1a_rh_lt100`` (the days below 100% relative humidity).
+  Every difference is ``minuend - subtrahend``, paired within a case
+  (:func:`~npcc.experiments.application.scores.paired_difference`, its
+  date-block interval at the defaults), with the equal-station mean of
+  each side: each constant copula less the chain mixture (the main
+  comparison), the vine mixture and independence, and the vine mixture
+  less the Gaussian copula. The log score is paired on every test day,
+  also with ``recal`` where the cells hold it; the draw scores on the
+  scored days, with their own margins and under the independence arm's.
+  The vine mixture is the one the cells stored, the averaged vine of a run
+  with a one-direction pass. ``npcc-summary a1`` adds the constant copulas'
+  log score less the one-direction vine mixture, where it reads one, to
+  this table and to the log score's table without the saturated days; its
+  ``table_a1a_supplement`` (every test day) and ``table_a1a_rh_lt100``
+  (the days below 100% relative humidity) compare them as well.
 
   Parameters
   ----------
@@ -994,34 +985,21 @@ def summarize_constant(
     )
     rows.extend(_pairs(wide, "joint_nll", "own", int(length)))
     if "recal" in wide.columns:
-      for arm in (a for a in ARM_NAMES.values() if a in wide.columns):
-        diff = (wide[arm] - wide["recal"]).to_numpy(dtype=np.float64)
-        mean, low, high = date_block_interval(
-          wide.index.get_level_values("station").to_numpy(),
-          wide.index.get_level_values("issue").to_numpy(),
-          diff,
-        )
-        rows.append(
-          {
-            ADDED_MARKER: True,
-            "context_length": int(length),
-            "score": "joint_nll",
-            "margins": "own",
-            "minuend": arm,
-            "subtrahend": "recal",
-            "n_cases": len(diff),
-            "nonfinite": int((~np.isfinite(diff)).sum()),
-            "minuend_mean": float(
-              wide[arm].groupby(level="station").mean().mean()
-            ),
-            "subtrahend_mean": float(
-              wide["recal"].groupby(level="station").mean().mean()
-            ),
-            "mean": mean,
-            "low": low,
-            "high": high,
-          }
-        )
+      rows.extend(
+        {
+          ADDED_MARKER: True,
+          **paired_difference(
+            wide,
+            arm,
+            "recal",
+            context_length=int(length),
+            score="joint_nll",
+            margins="own",
+          ),
+        }
+        for arm in ARM_NAMES.values()
+        if arm in wide.columns
+      )
   for key, group in draws.groupby(["context_length", "margins"]):
     length, margins = cast("tuple[int, str]", key)
     for score in _DRAW_SCORES:

@@ -1567,6 +1567,105 @@ def test_the_cli_adds_into_a_new_root_and_records_its_run_there(
     cli.main([*common, "--into", str(into)])
 
 
+@pytest.mark.usefixtures("noisy")
+def test_the_orders_output_is_added_beside_onedir_from_one_fit(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """``orders`` must come from the fit ``onedir`` reads, with its columns.
+
+  The mixture over the drawing orders reads the same two directions of
+  every pair as the one-direction density. A second fit for it would
+  double the cost of the pass that adds both, and rows of other columns,
+  or a mixture that equaled one of the other two, would not pair with the
+  arms beside it in a summary.
+  """
+  out, into = tmp_path / "out", tmp_path / "into"
+  config = _config()
+  _run(config, out)
+  fits: list[int] = []
+  fit = RosenblattVinecop.fit
+
+  def spy(self: RosenblattVinecop, *args: Any, **kw: Any) -> Any:
+    fits.append(1)
+    return fit(self, *args, **kw)
+
+  monkeypatch.setattr(RosenblattVinecop, "fit", spy)
+  arms = [runner.parse_arm("vine:onedir"), runner.parse_arm("vine:orders")]
+  run = RunConfig(out=out, device="cpu", fmt="csv")
+  runner.add_arms(config, run, arms, truths=TRUTHS, into=into)
+  cells = _cells(into)
+  # One rebuild of each member gives the refit, onedir and orders arms.
+  assert len(fits) == len(cells) * config.k_max
+  labels = {"vine-refit", "vine-onedir", "vine-orders"}
+  for cell in cells:
+    assert set(_rows(cell, "arms", labels)["decomposition"]) == labels
+    for name in ("scores", "pointwise"):
+      onedir = _rows(cell, name, {"vine-onedir"})
+      orders = _rows(cell, name, {"vine-orders"})
+      assert list(orders.columns) == list(onedir.columns)
+      assert len(orders) == len(onedir)
+    pointwise = _rows(cell, "pointwise", labels)
+    ratio = {
+      label: pointwise.loc[
+        pointwise["decomposition"] == label, "copula_log_ratio"
+      ].to_numpy()
+      for label in labels
+    }
+    assert not np.allclose(ratio["vine-orders"], ratio["vine-onedir"])
+    assert not np.allclose(ratio["vine-orders"], ratio["vine-refit"])
+
+
+@pytest.mark.usefixtures("noisy")
+def test_a_simplified_vines_orders_output_is_added_finite_and_done(
+  tmp_path: Path, training: str
+) -> None:
+  """A simplified vine's ``orders`` output must be added done and finite.
+
+  S4 adds ``svine:<training>:onedir`` and ``svine:<training>:orders`` to
+  simplified-vine cells, with covariates and without. Left pending, the
+  arm would be missing from that run's tables; non-finite at a test point,
+  its scores would be too; equal to ``onedir``, it would compare nothing.
+  """
+  config = _config(decompositions=("svine",))
+  out = tmp_path / "out"
+  _run(config, out)
+  arms = [
+    runner.parse_arm(f"svine:{training}:onedir"),
+    runner.parse_arm(f"svine:{training}:orders"),
+  ]
+  assert [arm.decomposition for arm in arms] == ["svine", "svine"]
+  run = RunConfig(out=out, device="cpu", fmt="csv")
+  assert runner.add_arms(config, run, arms, truths=TRUTHS) > 0
+  fitted = f"svine-{training}"
+  onedir, orders = f"{fitted}-onedir", f"{fitted}-orders"
+  cells = _cells(out)
+  covariates = {
+    str(row["setting"]): int(row["p"])
+    for row in (pd.read_csv(cell / "cells.csv").iloc[0] for cell in cells)
+  }
+  # The iid cell's pairs condition on its covariates.
+  assert covariates["unconditional"] == 0
+  assert covariates["iid"] > 0
+  for cell in cells:
+    status = pd.read_csv(cell / "arms.csv").set_index("decomposition")
+    for label in (fitted, onedir, orders):
+      assert status.loc[label, "status"] == "done"
+    pointwise = _rows(cell, "pointwise", {onedir, orders})
+    by_label = {
+      label: pointwise.loc[
+        pointwise["decomposition"] == label, "copula_log_ratio"
+      ].to_numpy()
+      for label in (onedir, orders)
+    }
+    assert len(by_label[orders]) == len(by_label[onedir]) > 0
+    assert np.isfinite(by_label[orders]).all()
+    assert not np.allclose(by_label[orders], by_label[onedir])
+    scores = _rows(cell, "scores", {orders})
+    numeric = scores.select_dtypes("number").to_numpy()
+    assert len(scores) > 0
+    assert np.isfinite(numeric[~np.isnan(numeric)]).all()
+
+
 def _added(tmp_path: Path) -> tuple[StudyConfig, Path, Path, Path]:
   """A finished series cell and the onedir and recal arms added elsewhere."""
   config = _series_config()

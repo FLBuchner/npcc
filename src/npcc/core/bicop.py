@@ -265,6 +265,16 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
     view.v_given_ux_, view.u_given_vx_ = self.u_given_vx_, self.v_given_ux_
     return view
 
+  def _flip_raw(self) -> Self:
+    """The pair with its two arguments swapped.
+
+    Every fitted quantity lives in the two directional regressions, so
+    exchanging them exchanges the arguments: the swapped pair's ``hfunc1``
+    is this pair's ``hfunc2``, its density at ``(v, u)`` this one's at
+    ``(u, v)``. The regressions are shared, not copied.
+    """
+    return self._reversed()
+
   def _recording(self, sink: list[tuple[torch.Tensor, torch.Tensor]]) -> Self:
     """Return a view sharing the fitted margins that records its directions.
 

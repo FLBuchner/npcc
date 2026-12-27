@@ -23,7 +23,10 @@ and ``--add-arm vine:<training>`` adds a variant beside it, labeled
 one-direction density, ``vine-<training>-onedir``: given with
 ``--add-arm vine:<training>``, both come from one fit; given alone on a cell
 that holds the vine, the vine is rebuilt and written beside it as
-``vine-<training>-refit``. A ``--resume`` without ``--skip-arms`` adds every
+``vine-<training>-refit``. ``--add-arm vine:<training>:orders`` adds the
+mean over the vine's drawing orders of their one-direction densities,
+``vine-<training>-orders``, the same way, and given with the onedir output
+is read off the same fit. A ``--resume`` without ``--skip-arms`` adds every
 pending arm the same way before computing the cells not yet finished.
 A cell computed before arms could be added stored no margins, and
 ``--add-arm`` refuses it unless ``--refit-margins`` fits them again, within
@@ -214,10 +217,11 @@ def main(argv: list[str] | None = None) -> int:
     metavar="ARM",
     help=(
       "Add this arm, such as vine, vine:<training> or "
-      "vine:<training>:onedir, to every finished cell that lacks it, and "
+      "vine:<training>:onedir or vine:<training>:orders, to every finished "
+      "cell that lacks it, and "
       "every arm a cell holds as pending, on the cell's stored margins; "
       "computes no other cell. Repeat for several; a vine and its onedir "
-      "output given together are fitted once. Run again with --resume and "
+      "and orders outputs given together are fitted once. Run again with --resume and "
       "without this flag to write the tables."
     ),
   )

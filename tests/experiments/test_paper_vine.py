@@ -1,0 +1,584 @@
+"""The paper's vine (``--paper-vine``) and the options that came with it."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from npcc.experiments.summary import cli, simulation
+from npcc.experiments.summary.collect import Adopted, collect
+from tests.experiments._paper_vine_runs import (
+  NORI,
+  ONEDIR,
+  ORDERS,
+  REFIT,
+  TABPFN,
+  TRAINING,
+  iid_arms,
+  write_rebuild_checks,
+  write_runs,
+  write_s1,
+  write_s3,
+)
+from tests.experiments._study_cells import write_cell
+
+GOLDEN = Path(__file__).parent / "data" / "paper_vine_default"
+
+#: Files the change adds beside the tables written before it.
+ADDED_FILES: frozenset[str] = frozenset(
+  {
+    "table_s1c_n",
+    "table_s1_vines",
+    "table_s4b_s1",
+    "table_s2_vines",
+    "table_s3_vines",
+    "table_s4_vines",
+    "table_s4d_vines",
+    "paper_vine",
+    "dropped_arms",
+  }
+)
+#: Quantities and arms of the rows the independence references add.
+REFERENCE_QUANTITIES: frozenset[str] = frozenset(
+  f"{reference} - {arm}"
+  for reference in ("independence", "recal")
+  for arm in ("chain", "vine-onedir", "vine-orders")
+)
+#: Tables whose rows follow the cells' read order, compared sorted.
+UNORDERED: frozenset[str] = frozenset(cli.UNORDERED_TABLES)
+#: Tables the change alters by design, each with its reason.
+CHANGED: dict[tuple[str, str], str] = {
+  ("s4", "figure_s4b"): "every k now comes from the K = 10 slice",
+}
+
+
+def _by_key(frame: pd.DataFrame) -> pd.DataFrame:
+  keys = [c for c in frame.columns if not pd.api.types.is_float_dtype(frame[c])]
+  return frame.sort_values(
+    keys, key=lambda c: c.astype(str), kind="mergesort"
+  ).reset_index(drop=True)
+
+
+def _reference_rows(frame: pd.DataFrame) -> pd.Series:
+  """The rows an independence reference adds to a constant table."""
+  added = pd.Series(False, index=frame.index)
+  if "arm" in frame.columns and "versus" in frame.columns:
+    added |= frame["arm"].isin(simulation.REFERENCE_ARMS)
+  if "quantity" in frame.columns:
+    added |= frame["quantity"].isin(REFERENCE_QUANTITIES)
+  return added
+
+
+def _read(path: Path, runs: Path | None = None) -> pd.DataFrame:
+  if runs is None:
+    return pd.read_csv(path)
+  text = path.read_text().replace(str(runs), "<runs>")
+  copy = path.with_suffix(".normalized")
+  copy.write_text(text)
+  return pd.read_csv(copy)
+
+
+@pytest.mark.parametrize("study", ["s1", "s2", "s3", "s4", "s4d"])
+def test_the_default_writes_every_table_as_before(
+  tmp_path: Path, study: str
+) -> None:
+  """The paper's vine is the one-direction vine by default, so a summary
+  written without the option must equal the one the code wrote before it:
+  every table the same rows, the only differences the files added beside
+  them, the independence references' rows, the two tables sorted by key
+  and Figure S4-b read from the slice alone. The expected files were
+  written by the code before the change, from these runs."""
+  commands = write_runs(tmp_path / "runs")
+  out = tmp_path / "out"
+  assert cli.main([*commands[study], "--out", str(out)]) == 0
+  runs = tmp_path / "runs"
+  golden = {
+    p.name.removesuffix(".csv.gz"): p for p in GOLDEN.glob(f"{study}/*")
+  }
+  written = {p.stem: p for p in out.glob("*.csv")}
+  assert set(golden) <= set(written)
+  assert set(written) - set(golden) <= ADDED_FILES
+  for name, path in sorted(golden.items()):
+    if (study, name) in CHANGED:
+      continue
+    old = pd.read_csv(path)
+    new = _read(written[name], runs)
+    if name in UNORDERED:
+      old, new = _by_key(old), _by_key(new)
+    added = _reference_rows(new)
+    if added.any():
+      assert not _reference_rows(old).any(), name
+      new = new[~added].reset_index(drop=True)
+    pd.testing.assert_frame_equal(
+      new, old, check_dtype=False, rtol=1e-9, atol=1e-12, obj=name
+    )
+
+
+def _s1(tmp_path: Path, *extra: str) -> Path:
+  runs = tmp_path / "runs"
+  if not runs.exists():
+    write_s1(runs)
+  out = tmp_path / f"out{len(list(tmp_path.glob('out*')))}"
+  argv = ["s1", "--in", str(runs), "--adopt", TRAINING, "--arm", "constant"]
+  assert cli.main([*argv, *extra, "--out", str(out)]) == 0
+  return out
+
+
+def test_orders_is_read_wherever_the_one_direction_vine_was(
+  tmp_path: Path,
+) -> None:
+  """Named the paper's vine, the order mixture must take the one-direction
+  vine's place in every table that reads the paper's vine, under the same
+  file names, and the sidecar must say so; read as an arm of its own, the
+  one-direction vine stays in the tables of every arm."""
+  asked = ["--arm", ONEDIR, "--arm", ORDERS, "--arm", REFIT]
+  onedir = _s1(tmp_path, *asked)
+  orders = _s1(tmp_path, *asked, "--paper-vine", "orders")
+  table = pd.read_csv(orders / "table_s1b_onedir.csv")
+  assert set(table["arm"]) == {ORDERS}
+  assert set(pd.read_csv(onedir / "table_s1b_onedir.csv")["arm"]) == {ONEDIR}
+  s1c = pd.read_csv(orders / "table_s1c.csv")
+  assert set(s1c["reference"]) == {"orders", "chain"}
+  s1d = pd.read_csv(orders / "table_s1d.csv")
+  assert "orders" in set(s1d["versus"])
+  assert "onedir" not in set(s1d["versus"])
+  assert set(s1d.loc[s1d["versus"] == "orders", "versus_arm"]) == {ORDERS}
+  sidecar = pd.read_csv(orders / "paper_vine.csv")
+  assert set(sidecar["paper_vine"]) == {"orders"}
+  assert {"table_s1b_onedir", "table_s1c", "table_s1d"} <= set(sidecar["table"])
+  manifest = json.loads((orders / "manifest.json").read_text())
+  assert manifest["paper_vine"] == {"named": "orders", "read": "orders"}
+  levels = pd.read_csv(orders / "figure_s1a.csv")
+  assert {ONEDIR, ORDERS} <= set(levels["arm"])
+
+
+def test_the_vines_table_sets_every_version_side_by_side(
+  tmp_path: Path,
+) -> None:
+  """The supplement compares the averaged vine, both densities and the
+  chain in one table, pooled over processes and n by learner and d, each
+  less the paper's vine; a version no cell holds must have a row saying so
+  rather than no row, so the table never reads as complete without it."""
+  out = _s1(tmp_path, "--arm", ONEDIR, "--arm", REFIT)
+  table = pd.read_csv(out / "table_s1_vines.csv")
+  kl = table[(table["metric"] == "kl") & (table["d"] == 3)]
+  tabpfn = kl[kl["backend"] == TABPFN].set_index("vine_version")
+  assert set(tabpfn.index) == set(simulation.VINE_VERSIONS)
+  assert tabpfn.loc["orders", "units"] == 0
+  assert tabpfn.loc["orders", "note"] == simulation.NOT_HELD
+  assert tabpfn.loc["onedir", "diff_mean"] == pytest.approx(0.0)
+  assert bool(tabpfn.loc["onedir", "paper"])
+  # Three replicates, each the mean of its four cells (two DGPs, two n).
+  assert tabpfn.loc["chain", "units"] == 3
+  assert tabpfn.loc["chain", "cells"] == 12
+  both = _s1(tmp_path, "--arm", ONEDIR, "--arm", ORDERS)
+  table = pd.read_csv(both / "table_s1_vines.csv")
+  held = table[(table["metric"] == "kl") & (table["vine_version"] == "orders")]
+  assert set(held["units"]) == {3}
+
+
+def _gain_cells(root: Path) -> list[np.ndarray]:
+  """Two replicates whose chain and one-direction vine hold five members."""
+  rng = np.random.default_rng(7)
+  members = []
+  for rep in range(2):
+    arms = iid_arms(rng, TABPFN, 0.0, constants=False)
+    onedir = -(0.3 + 0.2 * rng.standard_normal((5, 16)))
+    arms[(ONEDIR, TABPFN)] = (onedir, onedir / 2)
+    members.append(onedir)
+    write_cell(root, arms, d=3, n=500, rep=rep)
+  return members
+
+
+def test_the_averaging_gain_reads_the_stored_members_in_order(
+  tmp_path: Path,
+) -> None:
+  """table_s4b_s1 reads Figure S4-b's curve in S1's own cells: at k = 5 it
+  must be the stored mixture the per-arm tables read, at k = 1 the first
+  member alone, and k = 1 less k = 5 must be paired within a replicate,
+  its error the paired one; any other reading would mix an order of the
+  members or a replicate's spread into the gain."""
+  members = _gain_cells(tmp_path / "runs")
+  collected = collect(
+    [tmp_path / "runs"], arms=(ONEDIR,), adopt=[Adopted(TRAINING)]
+  )
+  tables = simulation.s1_tables(collected)
+  gain = tables["table_s4b_s1"].set_index("arm")
+  levels = tables["figure_s1a"]
+  stored = levels[(levels["arm"] == ONEDIR) & (levels["metric"] == "kl")]
+  assert gain.loc[ONEDIR, "kl_k5"] == pytest.approx(stored["mean"].item())
+
+  def kl(ratios: np.ndarray) -> float:
+    top = ratios.max(axis=0)
+    mixed = top + np.log(np.exp(ratios - top).mean(axis=0))
+    return float(-mixed.mean())
+
+  first = [kl(m[:1]) for m in members]
+  every = [kl(m) for m in members]
+  assert gain.loc[ONEDIR, "kl_k1"] == pytest.approx(np.mean(first))
+  diff = np.subtract(first, every)
+  assert gain.loc[ONEDIR, "kl_k1_k5"] == pytest.approx(diff.mean())
+  assert gain.loc[ONEDIR, "kl_k1_k5_se"] == pytest.approx(
+    diff.std(ddof=1) / np.sqrt(2)
+  )
+  assert gain.loc[ONEDIR, "kl_k1_k5_units"] == 2
+  assert set(gain.index) == {"chain", ONEDIR}
+  assert set(gain["paper_vine"]) == {"onedir"}
+
+
+def _failing(root: Path, *, failing: tuple[str, int, int]) -> str:
+  """S1's runs with one rebuild failing its check; its key."""
+  write_s1(root, d=(3,))
+  dgp, n, rep = failing
+  key = f"iid__{dgp}__d3__n{n}__{TABPFN}__pf5__r{rep}"
+  write_rebuild_checks(root, key, "fail")
+  return key
+
+
+def test_a_failed_rebuild_loses_its_arms_in_every_s1_table(
+  tmp_path: Path,
+) -> None:
+  """A rebuild that fails its check leaves all three of its arms in
+  doubt, so they must leave every table -- the mass rows and the per-arm
+  tables too, not only the one-direction ones -- while the chain, the
+  stored vine and the references stay; each drop must be listed with its
+  reason, and the entry must show the replicates it lost."""
+  runs = tmp_path / "runs"
+  key = _failing(runs, failing=("vine", 500, 1))
+  out = tmp_path / "out"
+  argv = ["s1", "--in", str(runs), "--adopt", TRAINING, "--arm", ONEDIR]
+  assert cli.main([*argv, "--arm", REFIT, "--out", str(out)]) == 0
+  dropped = pd.read_csv(out / "dropped_arms.csv")
+  assert set(dropped["cell"]) == {key}
+  # The order mixture is held but not asked for, so it is never read.
+  assert set(dropped["arm"]) == {ONEDIR, REFIT}
+  assert dropped["reason"].str.startswith("rebuild check failed on").all()
+  levels = pd.read_csv(out / "figure_s1a.csv")
+  entry = (
+    (levels["dgp"] == "vine")
+    & (levels["n"] == 500)
+    & (levels["backend"] == TABPFN)
+    & (levels["metric"] == "kl")
+  )
+  units = levels[entry].set_index("arm")["units"]
+  assert units[ONEDIR] == 2
+  assert units["chain"] == units["vine"] == 3
+  mass = pd.read_csv(out / "mass_units.csv")
+  assert key not in set(mass.loc[mass["arm"] == ONEDIR, "cell"])
+  assert key in set(mass.loc[mass["arm"] == "vine", "cell"])
+  onedir = pd.read_csv(out / "table_s1b_onedir.csv")
+  row = onedir[
+    (onedir["dgp"] == "vine")
+    & (onedir["n"] == 500)
+    & (onedir["backend"] == TABPFN)
+    & (onedir["metric"] == "kl")
+  ].iloc[0]
+  assert row["units"] == 2
+  assert row["refit_failed"] == 1
+  clean = tmp_path / "clean"
+  shutil.copytree(runs, clean)
+  write_rebuild_checks(clean, key, "pass")
+  again = tmp_path / "again"
+  argv[2] = str(clean)
+  assert cli.main([*argv, "--arm", REFIT, "--out", str(again)]) == 0
+  pd.testing.assert_frame_equal(
+    pd.read_csv(out / "table_s1b.csv"), pd.read_csv(again / "table_s1b.csv")
+  )
+  gain = [pd.read_csv(f / "table_s1c_gain.csv") for f in (out, again)]
+  chain = [g[g["arm"] == "chain"].reset_index(drop=True) for g in gain]
+  pd.testing.assert_frame_equal(*chain)
+
+
+def test_a_failed_rebuild_in_s3_leaves_its_densities_out(
+  tmp_path: Path,
+) -> None:
+  """S3's overlay leaves the refit behind, so its check is read off the
+  density's own arms row; a failed one must leave S3's tables like S1's,
+  listed, the series' chain and vine kept."""
+  runs = tmp_path / "runs"
+  write_s3(runs)
+  key = "forecasting__seasonal__d3__n1460__timesfm__L365__native__r1"
+  write_rebuild_checks(runs, key, "fail")
+  out = tmp_path / "out"
+  argv = ["s3", "--in", str(runs), "--arm", "vine-onedir", "--out", str(out)]
+  assert cli.main(argv) == 0
+  dropped = pd.read_csv(out / "dropped_arms.csv")
+  assert set(dropped["cell"]) == {key}
+  # Only the arms read are listed: the refit and orders are not asked for.
+  assert set(dropped["arm"]) == {"vine-onedir"}
+  table = pd.read_csv(out / "table_s3a.csv")
+  entry = (
+    (table["backend"] == "timesfm")
+    & (table["context_length"] == 365)
+    & (table["metric"] == "kl")
+  )
+  units = table[entry].set_index("arm")["units"]
+  assert units["vine-onedir"] == 3
+  assert units["chain"] == units["vine"] == 4
+
+
+def test_the_independence_references_enter_every_d(tmp_path: Path) -> None:
+  """Table S1-d sets the constant copulas beside the chain and the paper's
+  vine; the independence copula less each must be there too at every d,
+  including one without constant copulas, so the paper reads both
+  references from one table."""
+  runs = tmp_path / "runs"
+  write_s1(runs, d=(3,))
+  rng = np.random.default_rng(3)
+  for rep in range(3):
+    arms = iid_arms(rng, TABPFN, 0.0, constants=False)
+    key = write_cell(runs, arms, d=20, n=1000, rep=rep)
+    write_rebuild_checks(runs, key)
+  out = _s1(tmp_path, "--arm", ONEDIR)
+  s1d = pd.read_csv(out / "table_s1d.csv")
+  rows = s1d[(s1d["arm"] == "independence") & (s1d["metric"] == "kl")]
+  assert set(rows["d"]) == {3, 20}
+  assert set(rows["versus"]) == {"chain", "onedir"}
+  at20 = rows[(rows["d"] == 20) & (rows["versus"] == "chain")].iloc[0]
+  assert at20["units"] == 3
+  assert at20["mean"] == pytest.approx(0.30, abs=0.05)
+
+
+def test_reps_by_d_restricts_every_arm_at_that_d_alone(
+  tmp_path: Path,
+) -> None:
+  """At d = 20 S1 may read replicates 5-9 for every estimator; each arm,
+  the constant copulas, the mass rows and the paper's vine tables must
+  then read the same replicates, and every other d all of its own."""
+  runs = tmp_path / "runs"
+  rng = np.random.default_rng(11)
+  for d in (3, 5):
+    for rep in range(10):
+      key = write_cell(runs, iid_arms(rng, TABPFN, 0.0), d=d, rep=rep)
+      write_rebuild_checks(runs, key)
+  out = _s1(tmp_path, "--arm", ONEDIR, "--reps", "5=5-9")
+  levels = pd.read_csv(out / "figure_s1a.csv")
+  units = levels.groupby("d")["units"].agg(set)
+  assert units[5] == {5}
+  assert units[3] == {10}
+  s1d = pd.read_csv(out / "table_s1d.csv")
+  assert set(s1d.loc[s1d["d"] == 5, "units"]) == {5}
+  mass = pd.read_csv(out / "mass_units.csv")
+  assert set(mass.loc[mass["d"] == 5, "rep"]) == set(range(5, 10))
+  gain = pd.read_csv(out / "table_s4b_s1.csv")
+  assert set(gain.loc[gain["d"] == 5, "units"]) == {5}
+  manifest = json.loads((out / "manifest.json").read_text())
+  assert manifest["reps"] == [{"d": 5, "reps": [5, 6, 7, 8, 9]}]
+
+
+@pytest.mark.parametrize(
+  ("text", "parsed"),
+  [
+    ("3-12", {None: tuple(range(3, 13))}),
+    ("20=5-9", {20: (5, 6, 7, 8, 9)}),
+    ("20=5-9,10=0-1,3", {20: (5, 6, 7, 8, 9), 10: (0, 1, 3)}),
+  ],
+)
+def test_reps_reads_every_d_or_one(
+  text: str, parsed: dict[int | None, tuple[int, ...]]
+) -> None:
+  """``--reps 3-12`` must keep its meaning for every d, and a ``D=`` token
+  must start that d's replicates, a bare one after it extending them."""
+  assert cli._dim_reps(text) == parsed
+
+
+def test_a_d_named_twice_in_reps_is_refused(tmp_path: Path) -> None:
+  """Two restrictions of one d would silently intersect; refuse them."""
+  runs = tmp_path / "runs"
+  write_cell(runs, iid_arms(np.random.default_rng(0), TABPFN, 0.0), rep=0)
+  argv = ["s1", "--in", str(runs), "--out", str(tmp_path / "out")]
+  with pytest.raises(SystemExit):
+    cli.main([*argv, "--reps", "3=0", "--reps", "3=1"])
+
+
+def test_added_rows_replace_the_cells_own(tmp_path: Path) -> None:
+  """A root arms were added into holds only those arms' rows: they must
+  be read beside the cell, in place of its rows of the same labels, every
+  other arm read from the cell, and each copy listed."""
+  runs, added = tmp_path / "runs", tmp_path / "added"
+  rng = np.random.default_rng(5)
+  arms = iid_arms(rng, TABPFN, 0.0, constants=False)
+  key = write_cell(runs, arms, rep=0)
+  later = {(ONEDIR, TABPFN): arms[(ONEDIR, TABPFN)]}
+  later[(ONEDIR, TABPFN)] = (np.full((1, 16), -0.9), np.full((1, 16), -0.4))
+  write_cell(added, later, rep=0)
+  out = tmp_path / "out"
+  argv = ["s1", "--in", str(runs), "--added", str(added), "--arm", ONEDIR]
+  assert cli.main([*argv, "--adopt", TRAINING, "--out", str(out)]) == 0
+  levels = pd.read_csv(out / "figure_s1a.csv")
+  kl = levels[levels["metric"] == "kl"].set_index("arm")["mean"]
+  assert kl[ONEDIR] == pytest.approx(0.9)
+  assert kl["chain"] == pytest.approx(0.30, abs=0.05)
+  listed = pd.read_csv(out / "added_arms.csv")
+  assert listed["cell"].tolist() == [key]
+  assert listed["status"].tolist() == ["read"]
+
+
+def test_s1c_by_n_reads_the_cells_holding_the_paper_vine(
+  tmp_path: Path,
+) -> None:
+  """Where the paper's vine was run at one n alone, Table S1-c by n must
+  read it there, list the cells that lack it, and never take the other
+  density in its place."""
+  runs = tmp_path / "runs"
+  write_s1(runs, d=(3,))
+  for path in (runs / "cells").iterdir():
+    if "__n500__" not in path.name:
+      continue
+    for name in ("scores", "pointwise"):
+      table = pd.read_parquet(path / f"{name}.parquet")
+      table = table[table["decomposition"] != ORDERS]
+      table.to_parquet(path / f"{name}.parquet", index=False)
+  out = _s1(
+    tmp_path, "--arm", ONEDIR, "--arm", ORDERS, "--paper-vine", "orders"
+  )
+  by_n = pd.read_csv(out / "table_s1c_n.csv")
+  rows = by_n[
+    (by_n["dgp"] == "all")
+    & (by_n["arm"] == "chain")
+    & (by_n["backend"] == NORI)
+    & (by_n["metric"] == "kl")
+    & (by_n["reference"] == "orders")
+  ].set_index("n")
+  assert list(rows.index) == [1000]
+  missing = pd.read_csv(out / "paper_vine_missing.csv")
+  assert set(missing["n"]) == {500}
+  assert len(missing) == 12
+  assert set(missing["paper_vine"]) == {"orders"}
+
+
+def test_figure_s4b_reads_every_k_from_the_slice(tmp_path: Path) -> None:
+  """S1's members and the slice's agree only where both ran on one card
+  type, so a curve joining them at k = 5 would mix a card change into the
+  step to k = 6; every k must come from the K = 10 slice."""
+  commands = write_runs(tmp_path / "runs")
+  out = tmp_path / "out"
+  assert cli.main([*commands["s4"], "--out", str(out)]) == 0
+  curve = pd.read_csv(out / "figure_s4b.csv")
+  vine = curve[
+    (curve["arm"] == "vine")
+    & (curve["metric"] == "kl")
+    & (curve["backend"] == TABPFN)
+  ].set_index("k")
+  assert list(vine.index) == list(range(1, 11))
+  k = collect([tmp_path / "runs" / "s4-k"], adopt=[Adopted(TRAINING)]).tables[
+    "scores"
+  ]
+  top = k[
+    (k["decomposition"] == "vine")
+    & (k["metric"] == "kl")
+    & (k["backend"] == TABPFN)
+    & (k["n_test"] == k["n_test"].max())
+  ]
+  means = top.groupby("k")["value"].mean()
+  assert vine["mean"].to_numpy() == pytest.approx(means.to_numpy())
+
+
+def _fallback_runs(root: Path) -> list[str]:
+  """S1 and S4-a's two runs where Nori's S1 cells lack the order mixture.
+
+  Returns the s4 command's arguments but ``--out``.
+  """
+  rng = np.random.default_rng(13)
+  for backend in (TABPFN, NORI):
+    for rep in range(2):
+      arms = iid_arms(rng, backend, 0.01 * rep, constants=False)
+      if backend == NORI:
+        del arms[(ORDERS, backend)]
+      write_cell(root / "s1", arms, d=5, n=500, backend=backend, rep=rep)
+      for part, folds in (("pit", 1), ("pit5", 5)):
+        own = iid_arms(rng, backend, 0.02, vine="vine", constants=False)
+        write_cell(
+          root / part,
+          own,
+          pit_folds=folds,
+          d=5,
+          n=500,
+          backend=backend,
+          rep=rep,
+        )
+  return [
+    "s4",
+    *(a for p in ("s1", "pit", "pit5") for a in ("--in", f"{p}={root / p}")),
+    "--adopt",
+    f"s1:{TRAINING}",
+    *(a for arm in (ONEDIR, ORDERS) for a in ("--arm", arm)),
+    *(a for arm in ("vine-onedir", "vine-orders") for a in ("--arm", arm)),
+  ]
+
+
+def test_a_declared_fallback_reads_one_vine_per_unit_in_s4a(
+  tmp_path: Path,
+) -> None:
+  """Where S1's cells hold the order mixture for some learners alone, S4-a
+  may read the one-direction vine for the others, but only as a declared
+  choice, per unit and in all three trainings alike -- a comparison of the
+  order mixture with the one-direction vine would measure the vines, not
+  the trainings -- each table saying which vine its rows read and the
+  units that fell back listed."""
+  argv = _fallback_runs(tmp_path / "runs")
+  out = tmp_path / "fallback"
+  extra = ["--paper-vine", "orders", "--paper-vine-fallback", "s4a=onedir"]
+  assert cli.main([*argv, *extra, "--out", str(out)]) == 0
+  table = pd.read_csv(out / "table_s4a.csv")
+  vine = table[table["decomposition"] == "vine"]
+  kinds = vine.groupby("backend")["vine_kind"].agg(set)
+  assert kinds[TABPFN] == {"orders"}
+  assert kinds[NORI] == {"onedir"}
+  assert table.loc[table["decomposition"] == "chain", "vine_kind"].isna().all()
+  fell = pd.read_csv(out / "paper_vine_fallback.csv")
+  assert set(fell["backend"]) == {NORI}
+  assert len(fell) == 2
+  assert set(fell["trainings"]) == {"folds10,folds5,insample"}
+  manifest = json.loads((out / "manifest.json").read_text())
+  assert manifest["paper_vine_fallback"] == {"s4a": "onedir"}
+  key = ["decomposition", "backend", "comparison", "metric"]
+  for vine_name, backend in (("onedir", NORI), ("orders", TABPFN)):
+    plain = tmp_path / vine_name
+    assert (
+      cli.main([*argv, "--paper-vine", vine_name, "--out", str(plain)]) == 0
+    )
+    alone = pd.read_csv(plain / "table_s4a.csv")
+    mine = vine[vine["backend"] == backend].set_index(key)["mean"]
+    theirs = alone[
+      (alone["decomposition"] == "vine") & (alone["backend"] == backend)
+    ].set_index(key)["mean"]
+    assert mine.to_numpy() == pytest.approx(theirs.loc[mine.index].to_numpy())
+
+
+def test_a_fallback_is_refused_where_it_cannot_be_a_choice(
+  tmp_path: Path,
+) -> None:
+  """A fallback to the paper's own vine, or outside S4, would be no
+  declared choice at all; both are refused."""
+  argv = _fallback_runs(tmp_path / "runs")
+  with pytest.raises(SystemExit):
+    cli.main(
+      [
+        *argv,
+        "--paper-vine-fallback",
+        "s4a=onedir",
+        "--out",
+        str(tmp_path / "a"),
+      ]
+    )
+  runs = tmp_path / "runs" / "s1"
+  with pytest.raises(SystemExit):
+    cli.main(
+      [
+        "s1",
+        "--in",
+        str(runs),
+        "--paper-vine",
+        "orders",
+        "--paper-vine-fallback",
+        "s4a=onedir",
+        "--out",
+        str(tmp_path / "b"),
+      ]
+    )

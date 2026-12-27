@@ -31,7 +31,7 @@ come from the density the log score evaluates.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import torch
@@ -112,6 +112,9 @@ SAMPLED = ("vine-mixture", "chain-mixture", "independence")
 RECAL = "recal"
 #: How far inside the unit interval a common uniform is kept.
 _LEVEL_EPS = 1e-10
+#: The fourth seed entry of a day's order choices, which sets their stream
+#: apart from the common uniforms' of the same day.
+_ORDER_STREAM = 1
 
 
 def _torch(values: np.ndarray, device: str | torch.device) -> torch.Tensor:
@@ -481,6 +484,37 @@ def common_uniforms(
   return choices, np.clip(levels, _LEVEL_EPS, 1.0 - _LEVEL_EPS)
 
 
+def order_choices(series: DailySeries, rows: np.ndarray) -> np.ndarray:
+  """Each draw's uniform choice of a drawing order, at the given issues.
+
+  The vine mixture's draws read them when its members draw along an order
+  of their own (``vine_draws = "orders"``), through :func:`member_index`
+  against a member's number of orders. A day's choices come from a
+  generator of their own, seeded like :func:`common_uniforms`'s with a
+  fourth entry, so they leave the shared numbers as they are and depend on
+  the base seed, the station and the day only.
+
+  Parameters
+  ----------
+  series : DailySeries
+      The station.
+  rows : numpy.ndarray of int
+      The issues' rows.
+
+  Returns
+  -------
+  numpy.ndarray, shape (n, n_draws)
+      Uniform choices in ``[0, 1)``.
+  """
+  cfg = series.cfg
+  days = series.issue[rows].astype("datetime64[D]").astype(np.int64)
+  out = np.empty((len(rows), cfg.n_draws))
+  for i, day in enumerate(days):
+    seed = [cfg.base_seed, series.station, int(day), _ORDER_STREAM]
+    out[i] = np.random.default_rng(seed).random(cfg.n_draws)
+  return out
+
+
 def member_index(choices: np.ndarray, k: int) -> np.ndarray:
   """The member of a ``k``-member equal-weight mixture each choice picks.
 
@@ -510,8 +544,14 @@ def _invert(
   levels: np.ndarray,
   rows: torch.Tensor,
   x: torch.Tensor,
+  orders: np.ndarray | None = None,
 ) -> np.ndarray:
-  """Each point's inverse Rosenblatt transform under its own member."""
+  """Each point's inverse Rosenblatt transform under its own member.
+
+  With ``orders``, each point's uniform choice of a drawing order, a vine
+  member draws every point along the order the choice picks among its own
+  (:meth:`~npcc.RosenblattVinecop.order_inverse_rosenblatt`).
+  """
   out = np.empty_like(levels)
   members = member_index(choices, len(mixture.members))
   for j, member in enumerate(mixture.members):
@@ -520,8 +560,15 @@ def _invert(
       continue
     # Each point forecasts its own issue's row.
     at = rows[torch.as_tensor(pick)]
+    w = _torch(levels[pick], x.device)
     with forecast_at(at):
-      u = member.inverse_rosenblatt(_torch(levels[pick], x.device), x=x[at])
+      if orders is None:
+        u = member.inverse_rosenblatt(w, x=x[at])
+      else:
+        vine = cast("RosenblattVinecop", member)
+        k = len(vine.removal_orders())
+        which = torch.as_tensor(member_index(orders[pick], k))
+        u = vine.order_inverse_rosenblatt(w, orders=which, x=x[at])
     out[pick] = to_numpy(u)
   return out
 
@@ -540,6 +587,9 @@ def simulate(
   independence arm's draws are the uniforms themselves, and each mixture's
   draw is its chosen member's inverse Rosenblatt transform of them, read
   inside :func:`~npcc.forecast_at` from its issue's own one-step forecasts.
+  Under ``vine_draws = "orders"`` a vine member inverts them along the
+  order :func:`order_choices` picks for the draw; the chain mixture's draws
+  are the same under either setting.
 
   Parameters
   ----------
@@ -569,11 +619,13 @@ def simulate(
   m = cfg.n_draws
   x = _torch(series.features(), device)
   choices, levels = common_uniforms(series, rows)
+  orders = order_choices(series, rows) if cfg.vine_draws == "orders" else None
   out = {"independence": levels}
   # A block of issues per call keeps the cascade's tables bounded.
   block = max(1, 4096 // m)
   for name in SAMPLED[:-1]:
     draws = np.empty_like(levels)
+    along = orders if name == "vine-mixture" else None
     with timer.step("sample", decomposition=name.removesuffix("-mixture")):
       for start in range(0, len(rows), block):
         span = slice(start, start + block)
@@ -584,6 +636,7 @@ def simulate(
           levels[span].reshape(-1, _D),
           at,
           x,
+          None if along is None else along[span].reshape(-1),
         ).reshape(-1, m, _D)
     if not ((draws >= 0) & (draws <= 1)).all():
       raise ValueError(f"The {name} arm must draw in the unit cube")

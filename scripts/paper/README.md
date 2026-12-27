@@ -100,6 +100,65 @@ control-variate-corrected KL beside its raw one (`cv_units`, `cv_mean`,
 | `progress.csv` | finished against configured replicates (with `--config`) |
 | `cell_commits.csv` | per part x backend x d x n, the commits that computed the cells read (`source = cell`) and that added arms to them (`added`), with cell counts and arm labels, from the cells' `arms` tables |
 | `manifest.json` | inputs, configs, cell count, npcc commit of the summary, and `commits`: `cell_commits.csv` per part x backend x d x n |
+| `paper_vine.csv` | the tables that read the paper's vine, with the vine named (`paper_vine`) and the vine read (`vine`); see *The paper's vine* |
+| `table_<study>_vines.csv` | the averaged vine (raw and CV-corrected), both vine densities and the chain side by side, pooled over processes and n, by learner and d |
+| `paper_vine_missing.csv` | cells holding a vine density but not the paper's vine, left out of its tables (written only when some cell is) |
+| `dropped_arms.csv` | the arms of a failed rebuild left out of every table: `part`, `cell`, `arm`, `reason` |
+| `added_arms.csv` | each cell's copy read from an `--added` root, with its `status` (with `--added`) |
+
+### The paper's vine (`--paper-vine`)
+
+Every `npcc-summary` command takes `--paper-vine onedir|orders`, default
+`onedir`. It names the vine the paper reads: the one-direction vine
+(`*-onedir`) or the order mixture (`*-orders`), the mean of the
+one-direction densities over every order, read off the same fit. Every
+table that read the one-direction vine as the paper's reads the named one
+instead, under the same file name: S1-b's one-direction tables, S1-c's
+reference (`reference = orders`), S1-d's role (`versus = orders`) and
+its S2 control, S2's and S3's tables, S4-a to S4-c (where the paper's vine
+is asked for), S4-d, A1-a and the paired A1 tables. The vine's arms must
+be asked for (`--arm vine-folds10-orders`, `--arm vine-orders` in S3). The
+other vines stay arms of their own, so `table_<study>_vines.csv` sets the
+averaged vine, `onedir`, `orders` and the chain side by side; a version
+no cell holds has a row saying so (`note`). The tables keep their columns,
+so a reader of the committed files reads either version: `paper_vine.csv`
+and the manifest's `paper_vine` say which vine each table read, and the
+labels in the tables (`arm`, `versus_arm`, `quantity`) name it per row.
+A cell holding the other density but not the paper's vine (a pass run at
+some n alone) is left out of every table of the paper's vine and listed in
+`paper_vine_missing.csv`; its entries show the units they lost, and the
+other density is never read in its place.
+
+Options shared by the simulation studies (s1, s2, s3, s4, s4d):
+
+- **Failed rebuilds.** A vine rebuilt from its stored fit gives three
+  arms, `-refit`, `-onedir` and `-orders`, and its `arms` row records each
+  one's `rebuild_check`. Where any of them failed, all three leave every
+  table (the mass rows, the per-arm tables and figures, the pointwise
+  reads), listed in `dropped_arms.csv` with the reason; the chain, the
+  stored vine, the references and the constant copulas stay, and the
+  entries show the units they lost. `--accept-refit KEY` (repeatable,
+  never a default) reads the named cell's rebuild all the same.
+- **Replicates by d.** `--reps 3-12` keeps those replicates at every d;
+  `--reps 20=5-9` restricts d = 20 alone, every arm alike (repeat, or
+  comma-separate, `20=5-9,10=0-4`, for several d). A cell is dropped
+  whole, so every row reads the same replicates; `units` says how many.
+- **Added arms.** `--added [LABEL=]DIR` reads a root arms were added into
+  (`npcc-study --add-arm ... --into DIR`): its rows of the added arms are
+  read beside the cell the `--in` folders give, in place of the cell's
+  rows of the same labels, and `added_arms.csv` lists each copy.
+- **Independence references.** `table_s1d.csv`, `table_s2_constant.csv`
+  and `table_s3a_constant.csv` hold, after the constant copulas' rows, the
+  independence copula (and recal where the cells hold it) less the chain
+  and less the paper's vine, at every d (`arm = independence`, `versus`
+  `chain` or the paper's vine; S3's `quantity` `independence - chain` and
+  `independence - vine-onedir`). S4-d's table holds every pair already.
+- **Order of rows.** `check_units.csv` and `s4b_agreement.csv` are sorted
+  by their key columns, so two runs on the same cells write the same file.
+
+The default leaves every table written before the option as it was, apart
+from the rows and files above; `tests/experiments/test_paper_vine.py`
+checks it against the summaries the code wrote before the change.
 
 Baobab paths below: `R=/srv/beegfs/scratch/users/v/vattert/npcc-runs`. Run
 `npcc-summary` with `uv run --no-sync` from a checkout of the commit to
@@ -238,7 +297,11 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   DGPs and n as `dgp = all`, per DGP (pooled over n) for the supplement;
   the gain over independence is `table_s1c_gain.csv`, pooled alike. A
   replicate without the reference (a failed refit, or a one-direction
-  vine still to add) has no difference.
+  vine still to add) has no difference. Those rows carry `reference =
+  onedir`; the rows with `reference = chain` set each backend's chain
+  against the chain with TabPFN, pooled and with SEs alike, for the
+  learner table's same-decomposition differences, so a reader of
+  `table_s1c.csv` picks its rows by `reference` as well as by `arm`.
 - **Table S1-d** (the constant copulas, read with `--arm constant`):
   `table_s1d.csv`, by DGP x d x n x backend, metric (`kl`, `copula_kl` for
   the supplement) and constant copula (`arm`: `constant-vine`,
@@ -282,7 +345,10 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   `vine-folds20-onedir`, read off one Rosenblatt direction of the vine, and
   `vine-folds10-refit`, the averaged vine of a cell whose vine was rebuilt
   to read it. Each is asked for with `--arm` (one flag per label; not asked
-  for, it is left out) and is its own arm in every per-arm table. The
+  for, it is left out). The one-direction vine is its own arm in every
+  per-arm table; the refit is a rebuild's check, held by the rebuilt cells
+  alone, so it is no row of any per-arm table or figure (it stays in
+  `check_table.csv`) and is read only as the averaged side below. The
   one-direction vine is a density, so it is never corrected for mass; the
   refit, a vine, is corrected by its own. A cell holding a one-direction
   vine but not its adopted vine is refused, as any other training is.
@@ -294,12 +360,13 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   the other corrected tables. In a rebuilt cell both sides come from the
   rebuild: the averaged side is `vine-folds10-refit`, never the stored
   `vine-folds10` (`rebuilt` counts those units). A cell whose refit has
-  `rebuild_check = fail` in the `arms` table is left out of both tables,
-  with a warning, and counted in each as `refit_failed`; its chain -
-  one-direction entry then falls short of ten replicates and shows no mean.
-  `--accept-refit KEY` (repeatable, never a default) reads the named cell's
-  failed refit all the same, in both tables, and `manifest.json` records
-  each accepted key under `accept_refit`. The own-sampler mass
+  `rebuild_check = fail` in the `arms` table loses the rebuild's three
+  arms in every table (see *The paper's vine*), with a warning, and is
+  counted in both tables as `refit_failed`; its chain - one-direction
+  entry then falls short of ten replicates and shows no mean.
+  `--accept-refit KEY` (repeatable, never a default) reads the named
+  cell's rebuild all the same, and `manifest.json` records each accepted
+  key under `accept_refit`. The own-sampler mass
   (`sampler_mass`) enters no table.
 - **Which vine is the estimator** (first S1 read): the one-direction vine
   less the averaged vine CV-corrected, paired within a replicate; positive
@@ -727,6 +794,204 @@ between probit and identity.
 - **S3 reports on reps 3-12**: reps 0-2 chose the feature transform (and
   TS-ICL's test-time augmentation), so S3's summaries leave them out.
 
+## S3's copula step with a tabular learner: the pilot (supplement)
+
+`scripts/paper/pilot_s3_tabular/pilot.py` refits S3's copula step at d = 3
+with TabPFN-3 (`tabpfn-quantiles`, S1's settings, probit features) on every
+training day, on S3's stored PITs. It fits no margin and no forecaster.
+
+- **Inputs**: `$R/s3-d3-onedir-1b69cf6` (PITs, stored recalibration),
+  `$R/s3-d3-onedir-overlay-20261227` and `$R/constant-s3-d3-20261227/s3`
+  (truth, stored arms, orders, structures), reps 3-12, all six learner x L
+  cells. The covariates are drawn again from each cell's series and checked
+  against the stored ones (`pilot.py check`).
+- **Versions**: chain rule, K = 5, the cell's own orders; (a) fitted PITs
+  given Z; (b) as (a) plus the PITs of the previous 7 days; (c) no Z; (d)
+  recalibrated PITs given Z and (e) without Z, on the stored recalibration
+  and on TabPFN-3's, each times its recalibrated independence. On
+  TabPFN-3's recalibration, the constant vine (the stored constant
+  recalibrated vine's structures) and the Gaussian copula as well.
+- **Job**: `sbatch --export=ALL,SHA=<sha> scripts/paper/pilot_s3_tabular/job.sbatch`,
+  then
+  ```bash
+  python scripts/paper/pilot_s3_tabular/pilot.py table \
+    --overlay $R/s3-d3-onedir-overlay-20261227 \
+    --constant $R/constant-s3-d3-20261227/s3 --out $R/pilot-s3-tabular-20261227
+  ```
+  `table.csv` pairs each version with each reference within a series, by
+  learner and L and pooled over L, as `table_s3a_constant_pooled.csv`;
+  `decision.txt` states the rule fixed before the run: (a) beats the stored
+  chain rule and the constant vine on both recalibrations by more than
+  2 SE, TimesFM, pooled over L, joint KL.
+- **Run**: job 15441465, from 70029a3, 60 cells, 43 GPU-minutes; the
+  rule fails. Version (a) beats the stored chain rule and the constant
+  vine on the stored recalibration, but not the constant vine on
+  TabPFN-3's (-0.004, SE 0.010).
+- **Details** (joint KL, pooled over L): the lagged PITs add almost
+  nothing, but with TimesFM's margins (b) - (a) is small and beyond 2 SE,
+  -0.009 (0.003). Without Z, (c) is not the constant vine everywhere:
+  with Timestral it is better by 0.008 (0.003), beyond 2 SE.
+- **Recomputed**: Experiments recomputed every score and all 936 rows of
+  `table.csv`, and the decision line, from the cells' `factors.csv` and
+  the stored `pointwise` files; they agree to 4e-16.
+- **d = 5 test of version (d)**: `job_d5.sbatch`, reading
+  `$R/s3-d5-20261224-probit` (PITs, stored recalibration and arms) and
+  `$R/constant-s3-d5-20261227/s3`, into `$R/pilot-s3-tabular-d5-20261227`.
+  It adds two versions on S1's controls unchanged, whose chains read the
+  conditioning scores untransformed: `d-tabpfn-raw` and `e-tabpfn-raw`,
+  d-tabpfn and e-tabpfn otherwise (the recalibration and its constant
+  copulas have no copula score among their features, so they are shared).
+  At d = 3 the two raw versions run alone (`--versions`) into
+  `$R/pilot-s3-tabular-d3-raw-20261227`, refitting the recalibration and
+  its constant copulas on each cell's first card type, which must give the
+  first run's values; `table --add` joins their arms to the first run's.
+- **Table and decision lines**: the table adds d - e on each
+  recalibration (the chain given Z less the same without it, stored,
+  TabPFN-3's and raw). `decision.txt` holds two lines fixed before the
+  run, TimesFM, pooled over L, joint KL: `decides`, d-tabpfn-raw below the
+  stored chain rule and the constant vine and Gaussian copula on
+  TabPFN-3's V by more than 2 SE; `varying dependence`, the same three and
+  e-tabpfn-raw. `structures.csv` lists each cell's constant recalibrated
+  vine structures, as matrices and edge lists, at the table's folder and
+  per cell. The d = 3 table is recomputed into a new folder with
+  `--table-out`, beside the first one.
+
+## S3 and A1 on corrected PITs (prepared, not run)
+
+If pilot 1's version (d) is adopted, S3 and A1 are refitted with every
+copula estimator on the same corrected margins.
+
+- **The correction.** TabPFN-3's recalibrated independence copula
+  (`tabpfn-quantiles`, S1's controls) corrects the stored PITs given Z, out
+  of fold on the training days. Its out-of-fold values `V` are the inputs
+  of every copula estimator.
+- **Arms.** All arms are fitted on `V`:
+  - `chain`: K = 5 orders from the cell's chain seed;
+  - `chain-noz`;
+  - `vine-onedir` and `vine-orders`, with h-functions over ten folds;
+  - `constant-vine` and `constant-gaussian`;
+  - `independence` on the corrected margins.
+
+  `independence-uncorrected` is the copula on the margins' own PITs.
+- **Shared fits and members.** Structures are selected and drawn on the
+  training `V` (Dissmann's first), from the cell's vine seed, and shared by
+  the vine and the constant vine. Every member is kept, so K = 1 to 5, a
+  single order and a single structure can each be read afterwards.
+- **Settings.** S1's controls are used unchanged, so the copula features
+  are untransformed (`identity`) whatever the S3 or A1 configuration
+  names. The pipeline does not call `RosenblattVinecop.select`.
+- **Folds.** The folds are random: `fold_assignment` deals one seeded
+  permutation of the rows into folds by position. The correction uses 5
+  folds (`--correction-folds`) and the vine's h-functions 10
+  (`--hfunc-folds`), drawn from the same permutation. So the 10 folds split
+  the 5 exactly when the rows are the same, in the same order, with no
+  duplicate. Every fit checks this on its own rows, records the result in
+  `check.json`, and refuses a cell where the folds do not nest.
+- **Reproduction rule.** On the same card type, a refit must match the run
+  it is checked against within 1e-6 at every point. Another card type has
+  no tolerance of its own; what it gives is measured below. There `d` is a
+  refit less the run per test day, and |mean d| is the absolute mean of
+  `d` over a cell's test days, because that difference is what enters a
+  score. It is not the mean of the absolute differences.
+- **What a refit on another card gives.** All 120 S3 cells were compared
+  with the pilot's refits of the same cells (`card_effect.py`; output in
+  `$R/corrected-s3-test-20261227/card-effect/`). The arms compared are the
+  constant Gaussian copula at d = 3 and 5, and the chain against the
+  pilot's `d-tabpfn-raw` at d = 5.
+  - **Same card type:** all 40 comparisons agree to about 1e-17 or exactly,
+    A100-40 against A100-80 included.
+  - **Another card type:** 32 of the 140 comparisons have |mean d| above
+    0.001, and the largest is 0.0027 (the d = 5 chain, A100-40 against RTX
+    PRO 4500 Blackwell). Within a cell, the SE of `d` over the test days
+    has a median of 0.0003 to 0.0012 across the card pairs.
+  - **Averaged over a card pair's cells,** the mean of `d` stays within
+    about 3.5 of its SE: from -0.0003 (SE 0.0002) to +0.0005 (SE 0.0001).
+  - **Against the tables' SEs:** the smallest SE in S3's paired tables
+    (`summaries/s3_corrected_2026-12-27/orders/`) is 4e-5, for `vine-averaged -
+    vine-orders` (two read-outs of one fit, which share their card). Between
+    different fits it is 0.0011 (`vine-averaged - chain`, d = 3, TS-ICL,
+    pooled). A single cell refit on another card can thus move by up to
+    about 2.5 times the smallest SE between fits. Each S3 cell ran all its
+    arms on one card in one task (checked on all 120), so a paired quantity
+    never mixes cards within a cell.
+- **Checks against the pilot.** All three ran my code at d6e33d0 (one cell each: timesfm, L = 730, rep 12).
+  - **d = 5, same card** (RTX PRO 4500 Blackwell, job 15442054):
+    - The correction and the constant Gaussian copula agree to 2e-15.
+    - The chain is bit-identical to the pilot's `d-tabpfn-raw`.
+    - The constant vine is a different model by design: its structures are
+      reselected on `V`, while the pilot's are the stored ones.
+  - **d = 3, on an A100-40** (job 15442108), against:
+    - the pilot's 2080 Ti cell: |mean d| is at most 0.0006 per arm;
+    - the pilot's cell rerun from 4705097 on an A100-40 (job 15442172, into
+      `$R/corrected-pilot-d3-a100-20261227`): the correction, the chain,
+      the constant vine and the constant Gaussian agree to 1e-15.
+- **Plan.** `SHA=<sha> S3_OUT=... A1_OUT=... bash scripts/paper/corrected/plan.sh`
+  runs on the login node. It prints both job scripts' resources and each
+  command's `--dry-run` list of cells, and checks the inputs by file name.
+  It fits nothing and writes nothing.
+- **S3.** One task per d, learner and L, reps 3-12:
+  ```bash
+  sbatch --export=ALL,SHA=<sha>,OUT=$R/s3-corrected-<date> scripts/paper/corrected/s3.sbatch
+  python -m npcc.experiments.study.corrected table --out $R/s3-corrected-<date>/d3 \
+    --times summaries/s3_2026-12-24/a1_backend.csv
+  ```
+  - `kl` is read at the fitted PITs: margins, then correction, then the
+    copula at `V`.
+  - `copula_kl` is the copula factor alone, at the true PITs, with no
+    correction term, for the constant copulas too.
+  - `table` writes `table_s3a`, `table_s3a_pooled`, `table_s3a_constant`
+    and `table_s3a_constant_pooled` under the arm names above. The
+    quantities read `X - chain` and `X - vine-orders`, and `--paper-vine
+    onedir` switches the second reference. `ref_*` and `cv_*` stay blank.
+  - `table` also writes the rule for A1's learner on this estimator,
+    `a1_backend_onedir.csv` and `a1_backend_orders.csv`, one per vine, in
+    `a1_backend.csv`'s columns with `vine` and `note`. The rule is
+    unchanged. A unit's joint KL is the mean of the chain and that vine at
+    d = 3, and each learner is paired with the best over the ten series.
+    The time columns are copied from the first version's file given by
+    `--times`. The margins are the same and were not recomputed, and the
+    `note` column says so. Without `--times` the verdict is withheld.
+  - Each cell also writes:
+    - `factors.csv`, in the pilot's format;
+    - `corrected_pits.csv`, the SD of the corrected and uncorrected PITs
+      per variable on the training and test days.
+- **A1.** The stage runs from the finished TimesFM cells' stored PITs,
+  quantiles and draws, and rebuilds Z from the station data:
+  ```bash
+  sbatch --array=0-<n-1> --export=ALL,SHA=<sha>,SHARDS=<n>,LENGTHS="730 365",NOZ=1,OUT=$R/a1-corrected-<date> scripts/paper/corrected/a1.sbatch
+  python -m npcc.experiments.application.corrected collect \
+    --config $R/a1-prepared/application_a1.toml --out $R/a1-corrected-<date>
+  ```
+  - **Interpreter.** A1 reads TimesFM's knot levels, so its job needs the
+    timesfm package, which S3's does not. `a1.sbatch` runs a copy of S3's
+    venv with `timesfm==3.0.2` added and nothing else changed. Each shard
+    builds TabPFN-3 and TimesFM on the CPU before its first cell, so a
+    missing package stops it in seconds.
+  - **Log score**, per test day: the stored margins, then the correction,
+    then the copula at `V`.
+  - **Draws.** They are made on the run's scored days from its common
+    random numbers. Each one goes from the copula to `V`, through the
+    correction's inverse given Z to `U`, then through TimesFM's quantile
+    function, rebuilt from the stored quantiles, to `Y`.
+  - **Round-trip check.** Every cell checks that the correction gives back
+    each draw. A draw whose inverse stops at the margins' clamp is counted
+    and left out of that check.
+  - **Scores.** The draws are scored as the run scores them, and again on
+    the corrected independence copula's margins (`margins =
+    independence`).
+  - `collect` writes `a1_paired.csv` and `table_a1a.csv` in today's
+    columns, every arm less `chain` and less each vine output, and
+    `a1_structures.csv`, the stations with fewer than K structures.
+  - It also writes `a1_station_scores.csv`, each station's mean over its
+    days (`score`, `context_length`, `station`, `arm`, `value`). It covers
+    the log score and every draw score on the arm's own margins, for
+    chain, chain-noz (log score only), both vine outputs, both constant
+    copulas and both independence copulas. It replaces the first version's
+    `a1_added_after_l365_station_scores.csv` and
+    `a1_added_after_l365_station_nll.csv`.
+  - With `--learner timesfm`, the same code refits A1's own copula step on
+    TimesFM's PITs, with no correction.
+
 ## S4, ablations (supplement)
 
 S4's four runs rerun S1's cells under S1's keys and seeds (configs
@@ -783,12 +1048,21 @@ it, once S1 is complete.
   every unit some training lacks, `held` / `missing` / `not run` in each.
   `table_s4a_pit_sd.csv`: the spread of each margin's training transforms
   by pit_folds (uniform: 0.289).
-- **Figure S4-b**: `figure_s4b.csv`, KL against the mixture size `k`: k = 1
-  to 5 from S1's stored members, 6 to 10 from the K = 10 slice, both over
-  the replicates S1 and the slice share, so one curve averages one set.
+- **Figure S4-b**: `figure_s4b.csv`, KL against the mixture size `k`, every
+  k from 1 to 10 from the K = 10 slice, so no step of the curve changes the
+  card a member was fitted on.
   `s4b_agreement.csv` is `npcc.experiments.study.compare.member_agreement`
   of the slice's members 1-5 against S1's, the largest |difference| of the
-  stored log ratios per cell and arm.
+  stored log ratios per cell and arm. Its differences come from the card
+  type: the slice's first five members equal S1's in the cells that ran on
+  S1's card type, and differ elsewhere.
+- **The averaging gain in S1's cells**: `table_s4b_s1.csv`, written by S1's
+  command, per DGP x d x n x backend and arm (the chain and the paper's
+  vine): KL and copula KL of the mixture of the first k stored members,
+  k = 1 to 5 (`kl_k1` to `kl_k5`), as Figure S4-b reads its curve, and
+  k = 1 less k = 5 paired within a replicate (`kl_k1_k5`, its `_se` and
+  `_units`). A one-direction member is its own one-direction density, an
+  order-mixture member its structure's mean over orders.
 - **Table S4-c** (non-simplified - simplified vine): `table_s4c.csv`, S1's
   vine less the simplified vine, paired per replicate, and
   `table_s4c_mass_corrected.csv` and `table_s4c_mass_cv_corrected.csv`
@@ -823,6 +1097,56 @@ it, once S1 is complete.
     the replicate's six cells are done; each key is appended to
     `~/recal-vm2.done`). Mixture, d = 5, replicate 0 was refit (move
     -5.5e-18); the others hold their copula data.
+
+**The one-direction and orders pass.** vm2 adds `-refit`, `-onedir` and
+`-orders` to every cell of S4's four parts from 5499f38
+(`~/s4onedir/s4onedir-run.sh`, status in `~/s4onedir/status-<part>.txt`,
+`~/s4onedir/s4-onedir.finished` at the end), into
+`~/rx/npcc/results/s4-onedir-5499f38/<part>`, one root per part
+(`s4-svine`, `s4-pit`, `s4-pit5`, `s4-k`), each holding the added arms'
+rows alone. `scripts/paper/s4_onedir_copy.sh` (run on vm2) copies each
+finished part to `$R/s4-onedir-5499f38/<part>`, checks every file by MD5
+on both sides, and only then deletes that part's two copies on vm2 (the
+pass's output and `~/rx/npcc/results/<part>`, a duplicate of Baobab's
+`$R/<part>`); it never deletes on Baobab. S4's command reads the roots
+with `--added`, S1's part with the recal fill as S1 reads it:
+
+```bash
+npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
+  --in s1=$R/s1-vm2 --in s1=$R/s1-vm2moved-nori-d10 \
+  --in s1=$R/s1-vm2-folds10-rerun --in s1=$R/s1-recal-fill-20261227 \
+  --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+  --supersede $R/s1-folds10-rerun=$R/s1-recal-fill-20261227 \
+  --supersede $R/s1-vm2-folds10-rerun=$R/s1-recal-fill-20261227 \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun --in k=$R/s4-k \
+  --in svine=$R/s4-svine --in pit=$R/s4-pit --in pit5=$R/s4-pit5 \
+  --added k=$R/s4-onedir-5499f38/s4-k \
+  --added svine=$R/s4-onedir-5499f38/s4-svine \
+  --added pit=$R/s4-onedir-5499f38/s4-pit \
+  --added pit5=$R/s4-onedir-5499f38/s4-pit5 \
+  --adopt s1:vine-folds10 --adopt s1:20=vine-folds20 \
+  --adopt k:vine-folds10 --adopt svine:svine-folds10 \
+  --arm vine-folds10-onedir --arm vine-folds10-orders \
+  --arm svine-folds10-onedir --arm svine-folds10-orders \
+  --arm vine-onedir --arm vine-orders --paper-vine onedir \
+  --out summaries/s4
+```
+
+With the vine densities asked for, S4-a reads each training's paper vine
+(S1's `vine-folds10-<vine>`, the in-sample and 5-fold parts'
+`vine-<vine>`), S4-b's curve and S4-c the same, and
+`table_s4_vines.csv` sets the versions side by side per part.
+
+S1's cells hold the order mixture only where its pass reran them, so with
+`--paper-vine orders` S4-a's 10-fold training may lack it for some
+learners. `--paper-vine-fallback s4a=onedir` (S4-a alone, never a
+default, refused with the paper's own vine) reads each unit's order
+mixture where it holds it in every training, and its one-direction vine
+in all three trainings otherwise, never one beside the other; each S4-a
+table then says which vine its rows read (`vine_kind`), and
+`paper_vine_fallback.csv` lists the units that fell back. Every other
+table keeps the rule: a missing paper vine is listed, never replaced.
 
 ## S4-d, constant dependence (supplement)
 
@@ -897,6 +1221,28 @@ npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   fitted on the CPU from each cell's stored training pseudo-observations
   (`s4d_vm2.sh`, above); their rows enter the comparisons as arms of their
   own, by label, once they are in the cells' scores.
+
+## The chain without covariates (S1, S4-d)
+
+`chain-noz` is the cell's chain with the covariates left out of its
+factors alone: the same orders, seeds, margins and stored transforms
+(`--add-arm chain:noz`, docs/running-the-study.md). It is added to finished
+TabPFN cells on their `copula_data.npz`, without refitting a margin, each
+cell from the root S1's summary reads it from (its `--supersede` pairs
+decide), into a new folder per root: `$R/chain-noz-s1-<date>/<root>` for
+S1 at d = 5 and 10, `$R/chain-noz-s4d-<date>/s4d` for S4-d, and
+`$R/chain-noz-s1d20-<date>/<root>` for S1 at d = 20. Each folder's
+`manifest.json` names its root.
+
+`scripts/paper/chain_noz.py --into <folder> [--into ...] --out <new>`
+pairs every cell of the folders with the chain of the same key in its
+root and writes `chain_noz.csv`: chain-noz less chain, joint (`kl`) and
+copula (`copula_kl`) KL, paired within a replicate, by DGP, d, n and
+backend in Table S1-d's columns, then pooled over n and the DGPs by d
+(`dgp = n = all`), then over d as well; a positive value says the
+covariates help the chain. `cells.csv` lists the cells and their roots.
+The script prints counts alone, so a table of cells not yet read is
+written unseen.
 
 ## The vine's h-function folds: the screen (supplement)
 
@@ -1258,9 +1604,14 @@ finished cells, from `predictions.npz` and `draws.npz`, writing only into
   These pair the constant copulas with the vine mixture the cells stored,
   which is the AVERAGED vine (`vine-mixture-averaged`) once the
   one-direction pass is read, so they are not the main comparison and are
-  not cited for it. The constant copulas less the one-direction vine
-  mixture are `table_a1a_supplement.csv` (every test day) and
-  `table_a1a_rh_lt100.csv` (without the days at 100% relative humidity).
+  not cited for it. Read through the one-direction pass, `npcc-summary a1`
+  appends to `a1_added_after_l365_constant_paired.csv`, after those rows,
+  each constant copula's log score less the one-direction vine mixture
+  (`subtrahend = vine-mixture`, own margins, every test day, the same
+  date-block interval), at the L the pass reached (L = 730). The constant
+  copulas less the one-direction vine mixture are also in
+  `table_a1a_supplement.csv` (every test day) and `table_a1a_rh_lt100.csv`
+  (without the days at 100% relative humidity).
   The checks' `training_days_with_pseudo_obs` is the training days with
   pseudo-observations, the days the constant copulas are fitted to: every
   training day but each station's first 65 (`min_history` 64 and one
@@ -1495,10 +1846,13 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
     independence, under `primary` and `reference`). `n_cases` counts the
     days kept and `n_cases_all` every test day, so their difference is
     `test_rh100` of the case counts. Collected with `--onedir`, the vine
-    mixture is the one-direction vine. It holds the run's arms alone; every
-    arm, the constant copulas included, less the chain mixture and less the
-    one-direction vine on these days is `npcc-summary a1`'s
-    `table_a1a_rh_lt100`.
+    mixture is the one-direction vine. Collect writes the run's arms
+    alone; `npcc-summary a1` appends, after those rows, each constant
+    copula less the one-direction vine mixture (where the pass reached)
+    and less the chain mixture (every L), on the same days, with
+    `mirrors = added_after_l365_constant_paired`. Every arm less the chain
+    mixture and less the one-direction vine on these days is also
+    `npcc-summary a1`'s `table_a1a_rh_lt100`.
   - `saturated_days`: the station-days the published humidity puts at 100,
     which `npcc-summary a1` leaves out for `table_a1a_rh_lt100`.
   - `checks`: per L, the energy score's largest change under centering,
