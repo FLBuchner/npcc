@@ -700,3 +700,94 @@ def test_a_configuration_without_history_keeps_its_echo(stored: Path) -> None:
   selection = cfg.echo()["selection"]
   assert isinstance(selection, dict)
   assert "history" not in selection
+
+
+def test_other_seeds_keep_the_estimates_and_the_first_seeds_intervals(
+  confirmed: Path,
+) -> None:
+  """The seeds table must give a1_paired's intervals at its own seed.
+
+  The claims' intervals are also reported with seeds 1 and 2; the first
+  seed's columns must be a1_paired's exactly, and the others must differ,
+  or the table would not show what another seed gives.
+  """
+  key = "s000_L8"
+  result = _corrected(
+    confirmed / "stored.toml", confirmed / "run" / "cells" / key
+  )
+  checks = pd.DataFrame(
+    {"station": [0], "context_length": [8], "structures": [3]}
+  )
+  boot = Bootstrap(n_boot=200)
+  paired = app_corrected.summarize(
+    result.log_scores, result.draw_scores, checks, 3, boot=boot
+  )["a1_paired"]
+  paired = paired[paired["score"] == "joint_nll"].set_index(
+    ["primary", "reference"]
+  )
+  seeds = app_corrected.seeds_table(result.log_scores, [2026, 1, 2], boot)
+  seeds = seeds.set_index(["primary", "reference"]).loc[paired.index]
+  np.testing.assert_array_equal(
+    seeds["low_seed2026"].to_numpy(), paired["low"].to_numpy()
+  )
+  np.testing.assert_array_equal(
+    seeds["high_seed2026"].to_numpy(), paired["high"].to_numpy()
+  )
+  assert not np.array_equal(seeds["low_seed1"], seeds["low_seed2026"])
+
+
+def test_every_nth_day_blocks_count_dates_not_days(confirmed: Path) -> None:
+  """On every n-th day, a block of b days must hold b / n dates.
+
+  The plan reports 28-day blocks in the every-seventh-day tables as 4
+  dates; a block counted in dates of the strided series would otherwise
+  span seven times as many days. The rule's columns stay those of the
+  every-n-th-day table.
+  """
+  key = "s000_L8"
+  result = _corrected(
+    confirmed / "stored.toml", confirmed / "run" / "cells" / key
+  )
+  checks = pd.DataFrame(
+    {"station": [0], "context_length": [8], "structures": [3]}
+  )
+  tables = app_corrected.summarize(
+    result.log_scores,
+    result.draw_scores,
+    checks,
+    3,
+    boot=Bootstrap(n_boot=100),
+    every=4,
+    extra_block=8,
+  )
+  blocks = tables["a1_paired_every4_blocks8"]
+  assert set(blocks["block_8"]) == {2}
+  every = tables["a1_paired_every4"].set_index(
+    ["score", "primary", "reference"]
+  )
+  mine = blocks.set_index(["score", "primary", "reference"]).loc[every.index]
+  np.testing.assert_array_equal(mine["low_rule"], every["low"])
+  assert set(blocks["note"]) == {"blocks of 8 days (2 dates) do not decide"}
+
+
+def test_collect_reads_only_the_days_of_its_window(corrected_run: Path) -> None:
+  """A window of dates must leave the other test days out of every table.
+
+  January to September 2021 is reported beside 2022; a table that kept the
+  other months would compare unequal periods.
+  """
+  root = corrected_run / "window"
+  (root).mkdir()
+  (root / "cells").symlink_to(corrected_run / "corrected" / "cells")
+  argv = ["collect", "--config", str(corrected_run / "stored.toml")]
+  argv += ["--n-boot", "50", "--extra-seeds", "1", "2"]
+  argv += ["--between", "2021-01-01", "2021-01-10", "--out", str(root)]
+  assert app_corrected.main(argv) == 0
+  paired = pd.read_csv(root / "a1_paired.csv")
+  full = pd.read_csv(root / "log_scores.csv")
+  logs = paired[paired["score"] == "joint_nll"]
+  assert logs["n_cases"].max() == 10
+  assert pd.to_datetime(full["issue"]).max() > pd.Timestamp("2021-01-10")
+  seeds = pd.read_csv(root / "a1_paired_seeds.csv")
+  assert {"low_seed2026", "low_seed1", "low_seed2"} <= set(seeds.columns)
+  assert seeds["n_cases"].max() == 10

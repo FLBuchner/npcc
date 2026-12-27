@@ -62,7 +62,7 @@ import json
 import logging
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -724,6 +724,7 @@ def summarize(
   spread: pd.DataFrame | None = None,
   boot: Bootstrap | None = None,
   every: int | None = None,
+  extra_block: int | None = None,
 ) -> dict[str, pd.DataFrame]:
   """The thin tables: levels, differences from the chain, and counts.
 
@@ -748,6 +749,9 @@ def summarize(
       Also the draw scores' tables on every ``every``-th test day of a
       station, counted from its first, with the suffix ``_every<every>``:
       the days a run drawing at that stride scores.
+  extra_block : int, optional
+      With ``every``, also the every-``every``-th-day pairs with blocks of
+      ``extra_block`` days beside the rule's (not deciding).
 
   Returns
   -------
@@ -838,8 +842,91 @@ def summarize(
   if humidity is not None:
     out["a1_paired_rh_lt100"] = _unsaturated(frame, humidity, paired, boot)
   if every is not None:
-    out.update(_every_tables(log_scores, draw_scores, every, boot))
+    out.update(_every_tables(log_scores, draw_scores, every, boot, extra_block))
   return out
+
+
+def variants_table(
+  long: pd.DataFrame,
+  variants: Sequence[tuple[str, Bootstrap]],
+  pairs: Sequence[tuple[str, str]] | None = None,
+) -> pd.DataFrame:
+  """Paired differences with their intervals under several bootstraps.
+
+  Each pair is ``a1_paired``'s: the same cases and estimate. Every variant
+  draws its own replicates from its own seed, restarted for each pair, so
+  one variant's intervals do not depend on which others are computed.
+
+  Parameters
+  ----------
+  long : pandas.DataFrame
+      One row per station, ``L``, issue, arm and score, with ``value``.
+  variants : sequence of (str, Bootstrap)
+      Each variant's label and settings.
+  pairs : sequence of (str, str), optional
+      The pairs; ``a1_paired``'s by default.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per ``L``, score and pair: ``primary_minus_reference``,
+      ``n_cases``, ``n_dates``, and per variant ``low_<label>``,
+      ``high_<label>``, ``se_<label>`` and ``block_<label>``, the block
+      length in dates.
+  """
+  rows: list[dict[str, object]] = []
+  for (length, score), group in long.groupby(["context_length", "score"]):
+    wide = group.pivot_table(
+      index=["station", "issue"], columns="arm", values="value"
+    )
+    arms = list(wide.columns)
+    wanted = pairs
+    if wanted is None:
+      wanted = _pairs(arms, (REFERENCE, *_VINES), (CORRECTION_PAIR, *NOZ_PAIRS))
+    for arm, reference in wanted:
+      if arm not in wide.columns or reference not in wide.columns:
+        continue
+      both = wide[[arm, reference]].dropna()
+      if both.empty:
+        continue
+      stations = both.index.get_level_values("station").to_numpy()
+      issues = both.index.get_level_values("issue").to_numpy()
+      diff = (both[arm] - both[reference]).to_numpy(dtype=np.float64)
+      n_dates = len(np.unique(issues))
+      row: dict[str, object] = {
+        "context_length": int(cast("int", length)),
+        "score": score,
+        "primary": arm,
+        "reference": reference,
+        "n_cases": len(diff),
+        "n_dates": n_dates,
+      }
+      for label, boot in variants:
+        mean, low, high, se = date_block_summary(
+          stations,
+          issues,
+          diff,
+          seed=boot.seed,
+          n_boot=boot.n_boot,
+          block=boot.block,
+        )
+        row["primary_minus_reference"] = mean
+        row[f"block_{label}"] = boot.block or max(
+          1, round(n_dates ** (1.0 / 3.0))
+        )
+        row.update({f"low_{label}": low, f"high_{label}": high})
+        row[f"se_{label}"] = se
+      rows.append(row)
+  return pd.DataFrame(rows)
+
+
+def _logs_long(log_scores: pd.DataFrame) -> pd.DataFrame:
+  """The log scores as ``variants_table`` reads them."""
+  return log_scores.assign(
+    issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]"),
+    score="joint_nll",
+    value=log_scores["joint_nll"],
+  )[_LONG]
 
 
 def blocks_table(
@@ -870,49 +957,42 @@ def blocks_table(
       ``se_<block>`` and ``note``.
   """
   boot = boot or Bootstrap()
-  logs = log_scores.assign(
-    issue=pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]"),
-    value=log_scores["joint_nll"],
+  table = variants_table(
+    _logs_long(log_scores),
+    [("rule", boot), (str(block), replace(boot, block=block))],
   )
-  rows: list[dict[str, object]] = []
-  for length, group in logs.groupby("context_length"):
-    wide = group.pivot_table(
-      index=["station", "issue"], columns="arm", values="value"
-    )
-    arms = list(wide.columns)
-    pairs = _pairs(arms, (REFERENCE, *_VINES), (CORRECTION_PAIR, *NOZ_PAIRS))
-    for arm, reference in pairs:
-      both = wide[[arm, reference]].dropna()
-      if both.empty:
-        continue
-      stations = both.index.get_level_values("station").to_numpy()
-      issues = both.index.get_level_values("issue").to_numpy()
-      diff = (both[arm] - both[reference]).to_numpy(dtype=np.float64)
-      n_dates = len(np.unique(issues))
-      rule = boot.block or max(1, round(n_dates ** (1.0 / 3.0)))
-      row: dict[str, object] = {
-        "context_length": int(cast("int", length)),
-        "score": "joint_nll",
-        "primary": arm,
-        "reference": reference,
-        "n_cases": len(diff),
-        "rule_block": rule,
-      }
-      for label, size in (("rule", boot.block), (str(block), block)):
-        mean, low, high, se = date_block_summary(
-          stations,
-          issues,
-          diff,
-          seed=boot.seed,
-          n_boot=boot.n_boot,
-          block=size,
-        )
-        row["primary_minus_reference"] = mean
-        row.update({f"low_{label}": low, f"high_{label}": high})
-        row[f"se_{label}"] = se
-      row["note"] = f"blocks of {block} days do not decide"
-      rows.append(row)
-  return pd.DataFrame(rows)
+  table = table.rename(columns={"block_rule": "rule_block"}).drop(
+    columns=[f"block_{block}", "n_dates"]
+  )
+  table["note"] = f"blocks of {block} days do not decide"
+  return table
+
+
+def seeds_table(
+  log_scores: pd.DataFrame, seeds: Sequence[int], boot: Bootstrap | None = None
+) -> pd.DataFrame:
+  """``a1_paired``'s log-score pairs with their intervals under other seeds.
+
+  Parameters
+  ----------
+  log_scores : pandas.DataFrame
+      The collected cells' rows.
+  seeds : sequence of int
+      The seeds, ``boot``'s first.
+  boot : Bootstrap, optional
+      The replicates and block length.
+
+  Returns
+  -------
+  pandas.DataFrame
+      :func:`variants_table`'s columns, one variant per seed, labeled
+      ``seed<seed>``.
+  """
+  boot = boot or Bootstrap()
+  return variants_table(
+    _logs_long(log_scores),
+    [(f"seed{seed}", replace(boot, seed=seed)) for seed in seeds],
+  )
 
 
 def _every_tables(
@@ -920,8 +1000,13 @@ def _every_tables(
   draw_scores: pd.DataFrame,
   every: int,
   boot: Bootstrap | None,
+  extra_block: int | None = None,
 ) -> dict[str, pd.DataFrame]:
-  """The draw scores' tables on every ``every``-th test day of a station."""
+  """The draw scores' tables on every ``every``-th test day of a station.
+
+  With ``extra_block`` (in days), also their pairs with blocks of
+  ``extra_block // every`` dates beside the rule's, which do not decide.
+  """
   keys = ["station", "context_length"]
   issue = pd.to_datetime(log_scores["issue"]).astype("datetime64[ns]")
   first = issue.groupby([log_scores[k] for k in keys]).min().rename("first")
@@ -940,6 +1025,24 @@ def _every_tables(
   out = {f"a1_paired{suffix}": pd.DataFrame(paired)}
   for name, table in _diagnostics(kept, boot).items():
     out[name + suffix] = table
+  if extra_block is not None:
+    base = boot or Bootstrap()
+    dates = max(1, extra_block // every)
+    long = pd.concat(
+      [
+        own.assign(score=score, value=own[score])[_LONG]
+        for score in DRAW_SCORES
+        if score in own.columns
+      ],
+      ignore_index=True,
+    )
+    table = variants_table(
+      long, [("rule", base), (str(extra_block), replace(base, block=dates))]
+    )
+    table["note"] = (
+      f"blocks of {extra_block} days ({dates} dates) do not decide"
+    )
+    out[f"a1_paired{suffix}_blocks{extra_block}"] = table
   return out
 
 
@@ -1260,6 +1363,11 @@ def collect(args: argparse.Namespace) -> int:
       [read(p / f"{name}.{args.format}") for p in done], ignore_index=True
     )
   check_dates(frames["log_scores"]["issue"], "collect")
+  if args.between is not None:
+    first, last = (np.datetime64(d, "D") for d in args.between)
+    for name in ("log_scores", "draw_scores", "members"):
+      day = pd.to_datetime(frames[name]["issue"]).to_numpy("datetime64[D]")
+      frames[name] = frames[name][(day >= first) & (day <= last)]
   checks = pd.json_normalize(
     [json.loads((p / "check.json").read_text()) for p in done]
   )
@@ -1288,7 +1396,14 @@ def collect(args: argparse.Namespace) -> int:
     spread=frames["corrected_pits"],
     boot=Bootstrap(n_boot=args.n_boot, seed=args.seed, block=args.block),
     every=args.every,
+    extra_block=args.extra_block,
   )
+  if args.extra_seeds:
+    tables["a1_paired_seeds"] = seeds_table(
+      frames["log_scores"],
+      [args.seed, *args.extra_seeds],
+      Bootstrap(n_boot=args.n_boot, seed=args.seed, block=args.block),
+    )
   if args.extra_block is not None:
     tables[f"a1_paired_blocks{args.extra_block}"] = blocks_table(
       frames["log_scores"],
@@ -1360,6 +1475,18 @@ def main(argv: Sequence[str] | None = None) -> int:
   )
   c.add_argument(
     "--every", type=int, help="also the draw scores on every n-th test day"
+  )
+  c.add_argument(
+    "--extra-seeds",
+    type=int,
+    nargs="*",
+    default=[],
+    help="also the log-score pairs' intervals with these seeds",
+  )
+  c.add_argument(
+    "--between",
+    nargs=2,
+    help="only the test days from the first date to the second, inclusive",
   )
   c.add_argument(
     "--extra-block",
