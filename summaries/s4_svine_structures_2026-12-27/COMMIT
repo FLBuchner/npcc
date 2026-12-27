@@ -1,0 +1,6 @@
+HEAD df5d8779501293310d69426fe43fef84c48973d0
+script scripts/paper/s4_svine_structures.py at that commit, from a git archive on Baobab ($R/suppout-src-df5d8779501293310d69426fe43fef84c48973d0), run in shared-cpu job 15441125 (cpu290, 2 cores, $R/suppout-s4svine-20261227/run.sbatch) with the venv npcc-prepared-gpu-venv-a763113, NPCC_COMMIT set and HF_HUB_OFFLINE=1, 2026-12-27
+s4 $R/s4-svine (S4's simplified vines, configs/study_s4_svine.toml at a57fe91; 20 cells, TabPFN, d = 10, n = 1000, vine and nsvine, reps 0-9), part svine, adopting svine-folds10
+s1 $R/s1, $R/s1-folds10-rerun, $R/s1-vm2, $R/s1-vm2moved-nori-d10, $R/s1-vm2-folds10-rerun, part s1, with the --supersede pairs of the S4 summary ($R/s1=$R/s1-folds10-rerun, $R/s1-vm2=$R/s1-vm2moved-nori-d10, $R/s1-vm2=$R/s1-vm2-folds10-rerun), adopting vine-folds10 (vine-folds20 at d = 20); the compared copies are read from $R/s1 (reps 5-9) and $R/s1-vm2 (reps 0-4)
+structures.csv the stored structures of svine-folds10 against S1's vine-folds10, one row per cell and member
+table_s4c_same_structures.csv table_s4c of npcc.experiments.summary.simulation.s4_tables on the 17 cells whose members all agree (the vine process at reps 4, 6 and 7 left out); the job's log notes the 53 S1 cells the adoption leaves out, as npcc-summary s4 does, none of them a compared copy

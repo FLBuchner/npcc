@@ -1,0 +1,5 @@
+HEAD ca4e52cc296c88d7ad0d1e09c8413c92c9cf93e5
+script scripts/qt_ab/nori_probe.py at that commit, QT_AB_RESULTS=results/nori_probe_probit_2026-11-11, run from a clean detached worktree at ca4e52c on text-analytics-vm2 (GPU: GRID A100D-20C) with ~/npcc/.venv's interpreter (torch 2.11.0+cu130) and PYTHONPATH on the worktree's src, launched by results/rerun_2026-11-10/scripts/nori_after_e6_w.sh, 2026-11-11 04:10
+inputs none: the script draws E1's cell clayton/linear, rep 0, at n = 200 and 2000 (base_seed 317) and fits Nori on it under logit and probit
+source text-analytics-vm2:~/npcc/results/nori_probe_probit_2026-11-11/nori_probe.csv (COMMIT there: ca4e52c, clean; every row commit ca4e52c, dirty False), copied unchanged on 2026-12-27
+check 2026-12-27: not rerun (it needs a GPU, and vm2's is reserved); the columns and their order are those of the script's writer (probe's row, then commit, dirty, torch, device, peak_reserved_gib), and the file equals the copy in ~/npcc-results-backup/cited_2026-11-12

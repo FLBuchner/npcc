@@ -794,6 +794,30 @@ it, once S1 is complete.
   `table_s4c_mass_corrected.csv` and `table_s4c_mass_cv_corrected.csv`
   (the simplified-vine run has no chain, so its control-variate entries are
   empty); `mass.csv` gives the simplified vines' masses.
+- **Same structures** (supplement, "Simplifying assumption"):
+  `summaries/s4_svine_structures_2026-12-27/` (`structures.csv`,
+  `table_s4c_same_structures.csv`, `COMMIT`). The simplified run selects
+  and draws its structures on margins of its own, so
+  `scripts/paper/s4_svine_structures.py` compares, member by member, the
+  structures its `svine-folds10` stored with those of S1's `vine-folds10`,
+  in the copy of S1's cell this summary reads. `structures.csv` has one row
+  per cell and member, `agree`, and each cell's `agreeing` count: every
+  selected structure (member 0) agrees, and three drawn members of the
+  simplified process differ (reps 4, 6 and 7). `table_s4c_same_structures.csv`
+  is Table S4-c again, by `s4_tables` with the adoptions and pairs above,
+  on the 17 cells whose members all agree: seven replicates on the
+  simplified process, ten on the other. S4's other parts enter no entry of
+  Table S4-c and are not read. Run on Baobab, CPU, about two minutes:
+
+  ```bash
+  python scripts/paper/s4_svine_structures.py --s4 $R/s4-svine \
+    --s1 $R/s1 --s1 $R/s1-folds10-rerun --s1 $R/s1-vm2 \
+    --s1 $R/s1-vm2moved-nori-d10 --s1 $R/s1-vm2-folds10-rerun \
+    --supersede $R/s1=$R/s1-folds10-rerun \
+    --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+    --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+    --out summaries/s4_svine_structures_2026-12-27
+  ```
 - **Recalibrated independence in S1** (supplement): `table_s4_recal.csv`,
   from S1's cells, by DGP, d, n, backend and metric: recal's KL and,
   paired by replicate, `recal - independence`, `chain - recal` and `vine -
@@ -1585,6 +1609,147 @@ structures (S1, S3), and by `constant_samplers_at` per station (A1, on
 
 Every script takes `--dry-run`, which checks the inputs and prints the
 cost projected from the stored cell's timing, and fits nothing.
+
+## Supplement outputs from the November runs (supplement A and B)
+
+Supplements A and B cite outputs of November runs that came before the
+studies above. Their scripts are committed here as they were at the commit
+that ran them: `scripts/qt_ab/` and `scripts/paper/e10/`. They import
+modules the current package no longer has (`npcc.experiments.runner`,
+`scenarios`, `config`, `vine_runner`, ...), so they run only from a checkout
+of that commit, with its environment, and from the repository root: `git
+checkout <commit>`, then the command. `make check` lints only `src`, `tests`
+and `notebooks`, and reads these scripts for prose alone. Each output is
+under `summaries/<folder>/`, copied unchanged from the run's folder, with a
+`COMMIT` naming the commit, the inputs, the date and how it was checked.
+
+### Choice of the read-out (supplement B, `app:readout-choice`)
+
+`summaries/qt_ab_probit_2026-11/` (`readout_choice.csv`,
+`report_relative_selection.txt`, `COMMIT`): the paired comparison of the
+read-outs on E1's bivariate cells, probit only, at ca4e52c, on 2026-11-10.
+`ab.py` fits each learner once per cell and sample and records every raw
+quantile row the scoring asks for; each arm of `readouts.py` (no smoothing
+`ma0`, the seven-cell average `ma2`, the weighted smoother `wh0.65`) is
+scored by replaying those rows, so arms differ only in the read-out.
+`report.py --relative-selection` applies the rule fixed before reps 0-4
+were read and prints the selection (the paragraph before the table);
+`readout_choice.py` writes `tab:readout-choice`, each arm against `ma0` on
+reps 5-9. Run at
+ca4e52c (`_common.py` refuses another checkout's package; `PYTHONPATH=src`
+if the interpreter is not this checkout's):
+
+```bash
+git checkout ca4e52c
+O=results/qt_ab_probit_2026-11
+A=('ma0|current' 'ma2|current' 'wh0.65|current')
+uv run --no-sync python scripts/qt_ab/check_readouts.py
+OMP_NUM_THREADS=1 uv run --no-sync python scripts/qt_ab/ab.py \
+  --out $O/gb --workers 4 --grids m21 --arms "${A[@]}" \
+  --estimators lightgbm-probit xgboost-probit catboost-probit
+uv run --no-sync python scripts/qt_ab/ab.py --out $O/tabpfn --device cuda \
+  --n 200 2000 --grids m21 --arms "${A[@]}" \
+  --estimators tabpfn-quantiles-v3-probit
+uv run --no-sync python scripts/qt_ab/ab.py --out $O/icl --device cuda \
+  --n 200 2000 --grids m21 --arms "${A[@]}" \
+  --estimators tabicl-probit nori-probit
+uv run --no-sync python scripts/qt_ab/report.py --out $O/gb $O/tabpfn $O/icl \
+  --baseline 'm21:ma0|current' \
+  --arms 'm21:ma2|current' 'm21:wh0.65|current' --relative-selection \
+  > $O/report_relative_selection.txt
+uv run --no-sync python scripts/qt_ab/readout_choice.py \
+  --runs $O/gb $O/tabpfn $O/icl --baseline 'm21:ma0|current' \
+  --arms 'm21:ma2|current' 'm21:wh0.65|current' --csv $O/readout_choice.csv
+```
+
+The inputs of the last two commands, `ab.py`'s 280 parquet files (9 MB),
+are not committed; they are in `text-analytics-vm2:~/npcc/results/
+qt_ab_probit_2026-11/{gb,tabpfn,icl}`, and both commands, run again on them
+at ca4e52c on 2026-12-27, wrote both files bit-identical. `check_readouts.py`
+checks that the `ma` arms are E1's read-out and `wh0.65` the library's, bit
+for bit.
+
+`summaries/qt_ab_2026-11/exact_readout_bias.csv`: the paragraph after the
+table, the bias each smoother adds on exact Clayton and Gaussian
+conditional quantiles (`iae_weighted0.65_f0.2` against `iae_s2_f0.2`, the
+seven-cell average; probit rows). CPU, seconds; it was run at cb04041 on
+2026-11-09 and again on 2026-12-27, bit-identical:
+
+```bash
+git checkout cb04041
+QT_AB_RESULTS=results/qt_ab_2026-11 \
+  uv run --no-sync python scripts/qt_ab/exact_readout_bias.py
+```
+
+### Interpolation of the table (supplement A, "Interior")
+
+`summaries/qt_ab_2026-11/exact_interpolation.csv`: the integrated absolute
+error of the interpolated density on exact Clayton and Gaussian conditional
+quantiles (Kendall's tau 0.5 or 0.7, u = 0.05 or 0.5), linear in the normal
+score on 21 levels (`lin_t_m21_L3.25`, the library's), on 19 and 41 levels,
+and linear in alpha on 21 (`lin_alpha_m21_L3.25`); the supplement cites
+the probit rows. No learner and no smoothing; CPU, seconds. It was run at
+cb04041 on 2026-11-09 and again on 2026-12-27, bit-identical; it imports
+the true quantiles from `exact_readout_bias.py`:
+
+```bash
+git checkout cb04041
+QT_AB_RESULTS=results/qt_ab_2026-11 \
+  uv run --no-sync python scripts/qt_ab/exact_interpolation.py
+```
+
+### Nori's outermost cells (supplement A, "Learners")
+
+`summaries/nori_probe_probit_2026-11-11/` (`nori_probe.csv`, `COMMIT`): on
+E1's cell clayton/linear, rep 0, at n = 200 and 2000, under logit and
+probit, the dtype of Nori's quantile head (`output_dtypes`, float16 in all
+eight pipelines), ties and crossings among the 21 levels (`tie_share`,
+`crossing_share`, `distinct_per_row`), the width of the outermost cell over
+its neighbor's before the read-out (`outer_cell_ratio_lo`, `_hi`), the
+same ratio of the smoothed slopes and the density excess on the outermost
+cells after it (`outer_slope_ratio_after_*`, `outer_density_excess_*`), and
+their probability (`outer_cell_mass`). The supplement cites the probit
+rows. One GPU process of about 15 s, run at ca4e52c on text-analytics-vm2
+on 2026-11-11; not rerun:
+
+```bash
+git checkout ca4e52c
+QT_AB_RESULTS=results/nori_probe_probit_2026-11-11 PYTHONPATH=src \
+  uv run --no-sync python scripts/qt_ab/nori_probe.py
+```
+
+### Reusing quantile tables (supplement A, "Reusing quantile tables")
+
+`scripts/paper/e10/check_table_reuse.py` (at 444ea50) fits a TabPFN vine
+once and evaluates it three times, with the reuse of quantile tables off,
+on and off, each pass starting with no table kept; `check.json` gives the
+seconds of each pass, the speed-up (the mean of the two passes without
+reuse over the pass with it) and, per density, whether the passes are
+bitwise equal. It imports `scripts/paper/e3/e3_common.py` and `e3_npcc.py`
+at its commit. The supplement cites two folders, at d = 5 and d = 10. An
+earlier run of the check, before 444ea50, is superseded and void.
+
+- `summaries/e10_table_reuse_e3d_2026-11-11/check.json`: E3d's `decay`,
+  d = 5, seed 101, random non-simplified vine, 20,000 points; 93.2, 61.0
+  and 95.0 s, 1.54x. Run at d9dc80e (the same script as 444ea50) on
+  text-analytics-vm2 on 2026-11-12.
+- `summaries/e10_table_reuse_gpu053_2026-11-11/check.json`: the same at
+  d = 10, 2,000 points, on Baobab's gpu053; 37.3, 23.5 and 37.2 s, 1.58x.
+  Run at d9dc80e on 2026-11-11.
+
+Every density is bitwise equal with and without reuse. None was rerun: each
+needs a GPU. The commands, from the repository root at the commit named in
+each `COMMIT`:
+
+```bash
+uv run --no-sync python scripts/paper/e10/check_table_reuse.py \
+  --out results/e10_table_reuse_e3d_2026-11-11 --device cuda --skip-e2 \
+  --e3d-folder results/e3d_unknown_structure
+uv run --no-sync python scripts/paper/e10/check_table_reuse.py \
+  --out results/e10_table_reuse_gpu053_2026-11-11 --device cuda --skip-e2 \
+  --e3d-folder results/e3d_unknown_structure --e3d-key decay_d10_s101 \
+  --n-test 2000
+```
 
 ## Earlier results kept here
 

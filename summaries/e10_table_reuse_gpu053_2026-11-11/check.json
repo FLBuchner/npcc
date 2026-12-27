@@ -1,0 +1,17 @@
+{
+  "e3d_decay_d10_s101_random_ns": {
+    "n_test": 2000,
+    "seconds_off_on_off": [
+      37.26105947700853,
+      23.50151238500257,
+      37.20149628299987
+    ],
+    "speedup": 1.584207742466959,
+    "logpdf": {
+      "off_off_bitwise": true,
+      "on_off_bitwise": true,
+      "max_abs_on_off": 0.0,
+      "n": 2000
+    }
+  }
+}

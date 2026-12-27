@@ -1,0 +1,5 @@
+HEAD ca4e52cc296c88d7ad0d1e09c8413c92c9cf93e5
+script scripts/qt_ab/report.py (--relative-selection, stdout to report_relative_selection.txt) and scripts/qt_ab/readout_choice.py (--csv readout_choice.csv) at that commit, run from a clean worktree at ca4e52c on text-analytics-vm2 with ~/npcc/.venv and PYTHONPATH on the worktree's src, 2026-11-10 12:04 (events.log)
+inputs text-analytics-vm2:~/npcc/results/qt_ab_probit_2026-11/{gb,tabpfn,icl}, the parquets of scripts/qt_ab/ab.py (arms from readouts.py) at ca4e52c, 2026-11-10 11:22-12:04, every row ca4e52c and clean; three icl cells written while the worktree was being edited were moved to icl_misstamped/ and rerun from ca4e52c before both scripts ran
+source text-analytics-vm2:~/npcc/results/qt_ab_probit_2026-11/readout_choice.csv and report_relative_selection.txt (COMMIT there: ca4e52c, clean), copied unchanged on 2026-12-27
+check 2026-12-27: both scripts at ca4e52c, run again on the same parquets (a clone at ca4e52c, ~/npcc-e7a/.venv, CPU), write both files bit-identical
