@@ -270,8 +270,8 @@ def test_order_mixture_reads_the_covariates_at_d5(
   """With covariates, the mixture must still be the mean over the orders.
 
   The directions it combines are each pair's conditional densities given
-  the covariates; a mixture that evaluated the pairs without ``x`` would be
-  a density of another model and differ from the brute force.
+  the covariates; a mixture that dropped ``x`` or read another row's would
+  be the density of another model, and must move with the covariates.
   """
   vine, _ = vine5
   points = gaussian_copula_sample(48, 5, 0.3, seed=30)
@@ -281,7 +281,8 @@ def test_order_mixture_reads_the_covariates_at_d5(
   assert n_orders == 16
   mixture = vine.order_mixture_logpdf(points, x=x)
   torch.testing.assert_close(mixture, expected, atol=1e-10, rtol=1e-10)
-  assert (mixture - vine.order_mixture_logpdf(points)).abs().max() > 1e-3
+  moved = vine.order_mixture_logpdf(points, x=1.0 - x)
+  assert (mixture - moved).abs().max() > 1e-3
 
 
 def test_order_mixture_has_mass_one_at_d3(vine3: RosenblattVinecop) -> None:
