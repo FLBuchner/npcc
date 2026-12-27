@@ -36,8 +36,8 @@ md5:
   e2c41845999b177663394ac369454391  plan.tsv (= E/plan.tsv)
   083de00d5e0c048ef45753de72b98c95  E/orders_table.py (as run)
   862245a7430be81d8fd39b6738f267a3  orders_table.py (formatted copy)
-  dd3ba294f5f0d312a7b2af544720261d  table_by_d.py
-  adb1651a2fffaf6cdc939e06de9ceb08  table_by_d.csv
+  39972a077a20b991c5b22498d8ef40c7  table_by_d.py
+  47cac0bb7b8bcbbe7d70e63cb8ffd2ef  table_by_d.csv
   674f47bc0507e1301f15a7b0a573dbde  E/eval-pack.sbatch
   0ff20c1a2fa3d8bcb60664dcdb9b131f  E/eval-cell.sh
   45b8c8dcbb35ed1257336c18b730c795  E/pack-0.tsv
