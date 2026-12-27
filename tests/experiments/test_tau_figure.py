@@ -12,7 +12,7 @@ import math
 import shutil
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NoReturn, cast
 
 import numpy as np
 import pandas as pd
@@ -535,3 +535,114 @@ def test_backends_are_created_on_the_cpu_before_anything_is_fitted(
   finally:
     registry._REGISTRY.pop("absent", None)
     registry._REGISTRY.pop("pathed", None)
+
+
+class FlatLaw(SeriesLaw):
+  """A law whose pair (1, 2) keeps one rho on every day."""
+
+  def __init__(self, days: int, rho: float) -> None:
+    super().__init__(days)
+    self.rho = rho
+
+  def sample(
+    self, generator: torch.Generator, t: int | None = None, n: int = 1
+  ) -> torch.Tensor:
+    assert t is not None
+    w = torch.rand((n, 3), generator=generator, dtype=torch.float64)
+    return _gaussian(w, torch.full((n,), self.rho, dtype=torch.float64), (0, 1))
+
+
+def test_the_truth_given_the_covariates_reads_the_truths_uniforms() -> None:
+  """The second truth line must draw every day from the truth's uniforms.
+
+  Drawn from the truth's own law it must give the truth's taus exactly; any
+  other uniforms would add noise between the two lines that no difference
+  of the laws explains. It is drawn on every test day, on the pair the
+  truth chose, and left out unless asked for.
+  """
+  first, steps = 50, 10
+  x = torch.zeros(first + steps, 1, dtype=torch.float64)
+  law = SeriesLaw(first + steps)
+  common = {"x": x, "test_rows": np.arange(first, first + steps)}
+  same = tau_figure.panel_s3(
+    law, {}, {}, n_truth=500, covariate_law=law, **common
+  ).frame
+  truth = same[same["estimator"] == "truth"]
+  given = same[same["estimator"] == tau_figure.TRUTH_COVARIATES]
+  assert given["day"].tolist() == list(range(steps))
+  np.testing.assert_array_equal(given["tau"], truth["tau"])
+  assert set(given["pair"]) == set(truth["pair"])
+  flat = tau_figure.panel_s3(
+    law, {}, {}, n_truth=2000, covariate_law=FlatLaw(60, 0.5), **common
+  ).frame
+  level = flat[flat["estimator"] == tau_figure.TRUTH_COVARIATES]["tau"]
+  # Kendall's tau of a Gaussian copula at rho = 0.5 is 1/3.
+  assert level.to_numpy() == pytest.approx(1.0 / 3.0, abs=0.03)
+  alone = tau_figure.panel_s3(law, {}, {}, n_truth=500, **common).frame
+  assert tau_figure.TRUTH_COVARIATES not in set(alone["estimator"])
+
+
+class Refit:
+  """A refitted cell's arms: one two-member chain, one arm without truth."""
+
+  def __init__(self, joint: np.ndarray, copula: np.ndarray) -> None:
+    self.joint, self.copula = joint, copula
+
+  def arms(self) -> list[tuple[str, str, np.ndarray, np.ndarray | None]]:
+    zeros = np.zeros((1, self.joint.shape[1]))
+    return [
+      ("chain", "tabpfn-quantiles", self.joint, self.copula),
+      ("independence", "none", zeros, None),
+    ]
+
+
+def _pointwise(joint: np.ndarray, copula: np.ndarray) -> pd.DataFrame:
+  k, n = joint.shape
+  chain = pd.DataFrame(
+    {
+      "decomposition": "chain",
+      "copula_backend": "tabpfn-quantiles",
+      "member": np.repeat(np.arange(k), n),
+      "test_index": np.tile(np.arange(n), k),
+      "log_ratio": joint.reshape(-1),
+      "copula_log_ratio": copula.reshape(-1),
+    }
+  )
+  independence = pd.DataFrame(
+    {
+      "decomposition": "independence",
+      "copula_backend": "none",
+      "member": 0,
+      "test_index": np.arange(n),
+      "log_ratio": 0.0,
+      "copula_log_ratio": np.nan,
+    }
+  )
+  # The stored table's rows need not be in member order.
+  return pd.concat([independence, chain]).sample(frac=1.0, random_state=1)
+
+
+def test_a_refit_is_drawn_from_only_if_every_arm_reproduces() -> None:
+  """A refit off by more than the tolerance anywhere must fail its arm.
+
+  The panel draws from the refitted copulas as if they were the stored
+  ones, so a single point off by more than the tolerance, in the joint or
+  the copula log ratio, fails the arm even where the means agree; an arm
+  the stored table lacks fails too, rather than being skipped.
+  """
+  rng = np.random.default_rng(0)
+  joint, copula = rng.normal(size=(2, 30)), rng.normal(size=(2, 30))
+  stored = _pointwise(joint, copula)
+  gaps = tau_figure.refit_gaps(cast("Any", Refit(joint + 1e-5, copula)), stored)
+  assert gaps["passed"].all()
+  assert gaps.set_index("decomposition").loc["chain", "members"] == 2
+  off = copula.copy()
+  off[1, 3] += 0.01
+  off[1, 4] -= 0.01
+  failed = tau_figure.refit_gaps(cast("Any", Refit(joint, off)), stored)
+  chain = failed.set_index("decomposition").loc["chain"]
+  assert chain["member_mean_gap"] == pytest.approx(0.0, abs=1e-12)
+  assert not chain["passed"]
+  lacking = stored[stored["decomposition"] != "chain"]
+  missing = tau_figure.refit_gaps(cast("Any", Refit(joint, copula)), lacking)
+  assert not missing.set_index("decomposition").loc["chain", "passed"]

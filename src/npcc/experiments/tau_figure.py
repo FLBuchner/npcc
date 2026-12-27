@@ -13,7 +13,12 @@ scale.
   curves move with ``s`` and not with the draws.
 - **(b) S3** (:func:`panel_s3`): a series' test days, the estimators on
   every ``stride``-th day from the first, as A1 draws, and the truth on
-  every day.
+  every day. On corrected PITs (``s3-corrected``), the cell's copula step
+  is refitted from its stored PITs and drawn only if it reproduces the
+  stored log ratios (:func:`refit_gaps`); the draws are of the corrected
+  PITs, whose tau given Z is the margins' PITs', the correction being
+  increasing in each variable given Z. Beside the truth given the past, the
+  truth given the covariates alone, which an estimator given Z can reach.
 - **(c) A1** (:func:`panel_a1`): temperature and relative humidity by month,
   from the draws the application stored. A tau is computed within a station
   and day, then averaged over the days of the month and over the stations;
@@ -63,6 +68,8 @@ Every panel is a tidy table of :data:`TAU_COLUMNS`. Run as::
       --out OUT
     python -m npcc.experiments.tau_figure s3 --config C --in RUN --cell KEY \\
       --out OUT --fmt csv
+    python -m npcc.experiments.tau_figure s3-corrected --config C \\
+      --stored STORED --corrected RUN --s1-config S1 --cell KEY --out OUT
     python -m npcc.experiments.tau_figure a1 --in RUN --context-length 365 \\
       --out OUT
 """
@@ -92,10 +99,12 @@ from npcc.experiments.application.derived import (
 )
 from npcc.experiments.application.forecast import member_index
 from npcc.experiments.application.series import MODELED
+from npcc.experiments.constant import log_mean_exp
 
 if TYPE_CHECKING:
   from pyvinecopulib import RVineStructure
 
+  from npcc.experiments.study.corrected import CorrectedCell
   from npcc.experiments.study.runner import RebuiltCell
 
 __all__ = [
@@ -106,6 +115,7 @@ __all__ = [
   "CONSTANT_ARMS",
   "S_GRID",
   "TAU_COLUMNS",
+  "TRUTH_COVARIATES",
   "A1ConstantSource",
   "ConstantCopula",
   "ConstantFactory",
@@ -125,6 +135,7 @@ __all__ = [
   "panel_a1",
   "panel_s1",
   "panel_s3",
+  "refit_gaps",
   "s1_path",
 ]
 
@@ -152,6 +163,9 @@ S_GRID: np.ndarray = np.round(np.arange(1, 20) * 0.05, 2)
 
 #: The constant copulas' estimator names, as the figure labels them.
 CONSTANT_ARMS: tuple[str, ...] = ("constant-vine", "constant-gaussian")
+
+#: The estimator name of panel (b)'s truth given the covariates alone.
+TRUTH_COVARIATES = "truth-covariates"
 
 #: A1's stored arms the figure reads, by the estimator they show: both
 #: mixtures draw from their members' samplers, so the vine's draws are the
@@ -625,6 +639,7 @@ def panel_s3(
   n_draws: int = 500,
   n_truth: int = 20000,
   seed: int = 0,
+  covariate_law: OneStepSampler | None = None,
 ) -> TauPanel:
   """Panel (b): every estimator's tau on a series' test days.
 
@@ -632,7 +647,10 @@ def panel_s3(
   most variable over them. Every mixture draws ``n_draws`` times on the
   first test day and every ``stride``-th day after it, each draw read as
   the one-step forecast of its day (:func:`~npcc.forecast_at`). Every day
-  draws from the same uniforms, the truth's and the mixtures' alike.
+  draws from the same uniforms, the truth's and the mixtures' alike. A
+  ``covariate_law`` adds the truth given the covariates alone,
+  ``truth-covariates``, on every day from the truth's uniforms, on the pair
+  the truth chose.
 
   Parameters
   ----------
@@ -654,6 +672,10 @@ def panel_s3(
       Draws per day of the truth, and of each constant copula.
   seed : int, default=0
       Seeds every uniform.
+  covariate_law : OneStepSampler, optional
+      The laws whose copula is the truth's given the covariates alone
+      (:meth:`~npcc.experiments.dgps.OneStepLaw.copula_given_covariates`);
+      ``None`` leaves that line out.
 
   Returns
   -------
@@ -692,6 +714,20 @@ def panel_s3(
     }
     for t, tau in zip(rows, truth_taus[:, index], strict=True)
   ]
+  if covariate_law is not None:
+    for t in rows:
+      generator = torch.Generator().manual_seed(seed)
+      draws = covariate_law.sample(generator, t=int(t), n=n_truth).numpy()
+      records.append(
+        {
+          "estimator": TRUTH_COVARIATES,
+          "pair": label,
+          "day": int(t) - first,
+          "tau": kendall_tau(draws[:, pair[0]], draws[:, pair[1]]),
+          "n_draws": n_truth,
+          "units": 1,
+        }
+      )
   drawn = rows[(rows - first) % stride == 0]
   at = torch.as_tensor(drawn)
   levels = _uniforms(seed, 1, (n_draws, d))
@@ -999,6 +1035,70 @@ def panel_a1(
   return TauPanel(_rows("c", records), pair, pd.DataFrame())
 
 
+def refit_gaps(
+  result: CorrectedCell, stored: pd.DataFrame, tolerance: float = 1e-3
+) -> pd.DataFrame:
+  """How far a refitted corrected cell is from its stored log ratios, per arm.
+
+  Each arm's members' joint log ratios at the fitted PITs and copula log
+  ratios at the true ones are compared with the stored ``pointwise`` table
+  of the cell. An arm reproduces the stored one when the largest gap at a
+  point, the largest gap in a member's mean over the test days and the gap
+  in the mixture's mean are each at most ``tolerance``.
+
+  Parameters
+  ----------
+  result : CorrectedCell
+      The refit (:func:`~npcc.experiments.study.corrected.refit_cell`).
+  stored : pandas.DataFrame
+      The cell's stored ``pointwise`` table.
+  tolerance : float, default=1e-3
+      The largest gap allowed.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per arm: ``decomposition``, ``copula_backend``,
+      ``members``, ``pointwise_gap``, ``member_mean_gap``,
+      ``mixture_mean_gap`` and ``passed``.
+  """
+  records: list[dict[str, object]] = []
+  for decomposition, backend, joint, copula in result.arms():
+    mine = stored[
+      (stored["decomposition"] == decomposition)
+      & (stored["copula_backend"] == backend)
+    ]
+    gaps = {"pointwise_gap": np.inf, "member_mean_gap": np.inf}
+    gaps["mixture_mean_gap"] = np.inf
+    if not mine.empty:
+      wide = mine.pivot(index="member", columns="test_index")
+      ref = wide["log_ratio"].sort_index().to_numpy()
+      if ref.shape == joint.shape:
+        point = np.abs(joint - ref).max()
+        if copula is not None:
+          ref_copula = wide["copula_log_ratio"].sort_index().to_numpy()
+          point = max(point, np.abs(copula - ref_copula).max())
+        gaps = {
+          "pointwise_gap": float(point),
+          "member_mean_gap": float(
+            np.abs(joint.mean(axis=1) - ref.mean(axis=1)).max()
+          ),
+          "mixture_mean_gap": float(
+            abs(log_mean_exp(joint).mean() - log_mean_exp(ref).mean())
+          ),
+        }
+    records.append(
+      {
+        "decomposition": decomposition,
+        "copula_backend": backend,
+        "members": int(joint.shape[0]),
+        **gaps,
+        "passed": all(g <= tolerance for g in gaps.values()),
+      }
+    )
+  return pd.DataFrame(records)
+
+
 # -- command line -------------------------------------------------------------
 
 
@@ -1203,6 +1303,115 @@ def _run_series(args: argparse.Namespace, out: Path) -> int:
   return 0
 
 
+def _run_corrected(args: argparse.Namespace, out: Path) -> int:
+  """Panel (b) on corrected PITs: refit the cell, check it, then draw."""
+  from npcc.experiments.constant import SAMPLER_NAMES, ConstantSampler
+  from npcc.experiments.corrected import (
+    CHAIN,
+    CorrectedSettings,
+    tabular_controls,
+  )
+  from npcc.experiments.dgps import OneStepLaw
+  from npcc.experiments.study import load_study
+  from npcc.experiments.study.corrected import refit_cell
+  from npcc.experiments.study.runner import resolve_cells
+
+  config = load_study(args.config)
+  matches = [
+    c for c in resolve_cells(config, args.base_seed) if c.key == args.cell
+  ]
+  if not matches:
+    raise ValueError(
+      f"--cell must name a cell of {args.config}; got {args.cell}"
+    )
+  cell = matches[0]
+  stored_dir = args.stored / "cells" / args.cell
+  run_dir = args.corrected / "cells" / args.cell
+  settings_path = args.corrected / "corrected.json"
+  inputs = [
+    stored_dir / "copula_data.npz",
+    run_dir / "pointwise.csv",
+    settings_path,
+  ]
+  missing = [str(p) for p in inputs if not p.exists()]
+  if missing:
+    raise ValueError(f"the refit's inputs must exist; got none at {missing}")
+  run_settings = json.loads(settings_path.read_text())
+  if args.dry_run:
+    print(f"cell {args.cell}: refit with {run_settings}")
+    timing = pd.read_csv(run_dir / "timing.csv")
+    devices = sorted(set(timing["device_name"].dropna().astype(str)))
+    minutes = timing["seconds"].sum() / 60
+    print(f"  stored fit: {minutes:.1f} min on {devices}")
+    return 0
+  device = torch.device(
+    args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+  )
+  settings = CorrectedSettings(
+    controls=tabular_controls(
+      args.s1_config, str(run_settings["copula_backend"]), device
+    ),
+    correction_folds=int(run_settings["correction_folds"]),
+    hfunc_folds=int(run_settings["hfunc_folds"]),
+    arms=tuple(run_settings["arms"]),
+  )
+  refit = refit_cell(
+    config,
+    cell,
+    args.base_seed,
+    stored_dir,
+    settings=settings,
+    device=device,
+    points_dir=run_dir,
+  )
+  gaps = refit_gaps(
+    refit.result, pd.read_csv(run_dir / "pointwise.csv"), args.tolerance
+  )
+  gaps.to_csv(out / "checks.csv", index=False)
+  if not gaps["passed"].all():
+    logger.error("the refit fails the refit rule; see %s", out / "checks.csv")
+    return 3
+  law = refit.truth.one_step_law(refit.y, refit.known)
+  if not isinstance(law, OneStepLaw):
+    raise TypeError(f"cell {args.cell} must have a OneStepLaw truth")
+  fit = refit.fit
+  constants: dict[str, ConstantCopula] = {}
+  if not args.no_constants and fit.constant is not None:
+    constants = {
+      name: ConstantSampler(fit.constant, arm)
+      for arm, name in SAMPLER_NAMES.items()
+    }
+  start = time.perf_counter()
+  panel = panel_s3(
+    law,
+    {"chain": fit.members[CHAIN]},
+    constants,
+    x=torch.as_tensor(fit.data.x, dtype=torch.float64),
+    test_rows=refit.stored["test_rows"].astype(np.int64),
+    stride=args.stride,
+    n_draws=args.n_draws,
+    n_truth=args.n_truth,
+    seed=args.seed,
+    covariate_law=law.copula_given_covariates(),
+  )
+  meta: dict[str, object] = {
+    "cell": args.cell,
+    "pipeline": "corrected",
+    "settings": run_settings,
+    "device": str(device),
+    "device_name": refit.timer.device_name,
+    "seed": args.seed,
+    "stride": args.stride,
+    "n_draws": args.n_draws,
+    "n_truth": args.n_truth,
+    "constants": sorted(constants),
+    "refit_seconds": time.perf_counter() - refit.start,
+    "draw_seconds": time.perf_counter() - start,
+  }
+  _write(out, panel, meta)
+  return 0
+
+
 def _run_a1(args: argparse.Namespace, out: Path) -> int:
   suffix = f"_L{args.context_length}"
   # Nothing under a run is listed before the summary allows its L.
@@ -1259,6 +1468,22 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--n-draws", type=int, default=draws)
     p.add_argument("--stride", type=int, default=7)
     p.add_argument("--fmt", default="parquet", choices=("parquet", "csv"))
+  c = sub.add_parser(
+    "s3-corrected",
+    help="panel (b) on corrected PITs: a stored S3 cell, its copula refitted",
+  )
+  c.add_argument("--config", type=Path, required=True)
+  c.add_argument(
+    "--stored", type=Path, required=True, help="the cells' copula data"
+  )
+  c.add_argument(
+    "--corrected", type=Path, required=True, help="the corrected S3 run"
+  )
+  c.add_argument("--s1-config", type=Path, required=True)
+  c.add_argument("--cell", required=True, help="the cell's key")
+  c.add_argument("--n-draws", type=int, default=500)
+  c.add_argument("--stride", type=int, default=7)
+  c.add_argument("--tolerance", type=float, default=1e-3)
   a1 = sub.add_parser("a1", help="panel (c): A1's stored draws by month")
   a1.add_argument(
     "--in", dest="input", type=Path, action="append", required=True
@@ -1312,6 +1537,8 @@ def main(argv: list[str] | None = None) -> int:
     _fresh(out)
   if args.study == "a1":
     return _run_a1(args, out)
+  if args.study == "s3-corrected":
+    return _run_corrected(args, out)
   return _run_series(args, out)
 
 

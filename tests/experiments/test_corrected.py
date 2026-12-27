@@ -48,7 +48,14 @@ from npcc.experiments.study.config import (
   ForecastingSpec,
   StudyConfig,
 )
-from npcc.experiments.study.corrected import S3A_COLUMNS, CorrectedCell
+from npcc.experiments.study.corrected import (
+  S3A_COLUMNS,
+  TRUTH_COVARIATES,
+  CorrectedCell,
+  check_truth,
+  covariate_truth,
+  truth_scores,
+)
 from npcc.experiments.study.corrected import main as corrected_main
 from npcc.experiments.study.corrected import tables as study_tables
 from npcc.experiments.study.runner import (
@@ -734,3 +741,178 @@ def test_the_s3_tables_pair_within_a_series_with_the_new_sign() -> None:
   levels = out["table_s3a_pooled"].set_index("arm")
   # Each series averages its two L: rep 0 gives 1.5475, rep 1 2.5475.
   assert levels.loc["chain", "mean"] == pytest.approx(2.0475)
+
+
+@pytest.mark.parametrize("d", [3, 5])
+def test_the_truth_arm_reads_the_series_copula_given_the_covariates(
+  d: int,
+) -> None:
+  """The truth arm must score ``log c(u | x) - log c(u | past)`` at true PITs.
+
+  It is drawn again from the cell's seeds, so it must give the run's own
+  copula given the past, and its covariate copula must mix the regimes at
+  the stationary law at each test day. Its ``copula_kl`` is the negated
+  mean log ratio, as every arm's; the opposite sign would read the truth as
+  worse than the estimators it bounds.
+  """
+  config = _config(d)
+  cell = _cell(d)
+  frame = covariate_truth(config, cell, 317)
+  seeds = cell_seeds(cell, config, 317)
+  truth, _, _, rows, test = _series_design(
+    cell, config, seeds, StepTimer(CPU, {}), DGPS
+  )
+  np.testing.assert_array_equal(frame["row"], rows.numpy())
+  np.testing.assert_allclose(
+    frame["true_copula_logpdf"], test.true_copula_logpdf.numpy()
+  )
+  u = test.u_true.numpy()
+  days = rows.numpy()
+  series = cast("Any", truth)
+  comp = np.column_stack(
+    [
+      series.innovation_logpdf(u, days, k) + np.log(series.stationary[k])
+      for k in (0, 1)
+    ]
+  )
+  given = np.logaddexp(comp[:, 0], comp[:, 1])
+  np.testing.assert_allclose(frame["covariate_copula_logpdf"], given)
+  scores = truth_scores(frame)
+  assert len(scores) == 1
+  row = scores.iloc[0]
+  assert row["decomposition"] == TRUTH_COVARIATES
+  assert row["metric"] == "copula_kl"
+  gap = test.true_copula_logpdf.numpy() - given
+  assert row["value"] == pytest.approx(gap.mean())
+  assert row["se"] == pytest.approx(gap.std(ddof=1) / np.sqrt(len(gap)))
+
+
+def test_the_truth_is_checked_against_the_stored_points_alone() -> None:
+  """A drawn truth that differs from the run's must be refused.
+
+  A configuration or base seed other than the run's draws another series,
+  whose truth arm would be compared with estimators fitted on a different
+  one. Only the truth's columns are compared, so a table holding nothing
+  else is enough.
+  """
+  frame = covariate_truth(_config(3), _cell(3), 317)
+  columns = ["test_index", "true_copula_logpdf", "u_true_0", "u_true_1"]
+  points = frame[[*columns, "u_true_2"]].sample(frac=1.0, random_state=0)
+  gaps = check_truth(frame, points)
+  assert gaps["true_copula_logpdf"] == 0.0
+  shifted = points.assign(u_true_1=points["u_true_1"] + 1e-6)
+  with pytest.raises(ValueError, match="must match the stored points"):
+    check_truth(frame, shifted)
+
+
+def test_the_truth_command_writes_each_series_once(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """The command must give one row per series, checked where points exist.
+
+  The truth depends on the series alone: two cells of one series (two
+  backends here) must give one row, not a duplicate that would double its
+  weight in the mean. Where ``--points`` holds a cell of the series, the
+  check is recorded.
+  """
+  config = replace(_config(3), backends=("timesfm", "tsicl"), reps=2)
+  monkeypatch.setattr(
+    "npcc.experiments.study.corrected.load_study", lambda _: config
+  )
+  cells = resolve_cells(config, 317)
+  assert len(cells) == 4
+  first = covariate_truth(config, cells[0], 317)
+  dest = tmp_path / "points" / "cells" / cells[0].key
+  dest.mkdir(parents=True)
+  first.to_csv(dest / "points.csv", index=False)
+  out = tmp_path / "truth"
+  status = corrected_main(
+    [
+      "truth-covariates",
+      "--config",
+      str(tmp_path / "s3.toml"),
+      "--base-seed",
+      "317",
+      "--d",
+      "3",
+      "--reps",
+      "0-1",
+      "--points",
+      str(tmp_path / "points"),
+      "--out",
+      str(out),
+    ]
+  )
+  assert status == 0
+  scores = pd.read_csv(out / "truth_covariates.csv")
+  assert sorted(scores["rep"]) == [0, 1]
+  record = json.loads((out / "truth_covariates.json").read_text())
+  assert list(record["checks"]) == [f"d3-r{cells[0].rep}"]
+  summary = pd.read_csv(out / "truth_covariates_summary.csv")
+  assert summary["units"].tolist() == [2]
+  assert summary["mean"].iloc[0] == pytest.approx(scores["value"].mean())
+
+
+def test_the_truth_arm_joins_every_entry_of_its_series() -> None:
+  """The truth arm must stand in every ``copula_kl`` entry of its series.
+
+  It depends on the series alone, so each ``L`` and backend of the series
+  reads the same value, and ``kl`` never holds it: the truth given the
+  covariates has no margins of its own. ``X - truth-covariates`` must be
+  the arm less the truth within a series, and a series the truth lacks
+  must be refused rather than averaged over fewer series.
+  """
+  rows = []
+  for rep in (0, 1):
+    for length in (365, 730):
+      for metric in ("kl", "copula_kl"):
+        for decomposition, value in (("chain", 1.0), ("recal", 4.0)):
+          rows.append(
+            {
+              "cell": f"c{rep}{length}",
+              "setting": "forecasting",
+              "dgp": "seasonal",
+              "d": 3,
+              "n": 1460,
+              "rep": rep,
+              "backend": "timesfm",
+              "context_length": length,
+              "native_levels": "native",
+              "decomposition": decomposition,
+              "copula_backend": "tabpfn-quantiles",
+              "k": 1,
+              "metric": metric,
+              "value": value + rep,
+            }
+          )
+  truth = pd.DataFrame(
+    {
+      "setting": "forecasting",
+      "dgp": "seasonal",
+      "d": 3,
+      "n": 1460,
+      "rep": [0, 1],
+      "decomposition": TRUTH_COVARIATES,
+      "copula_backend": "none",
+      "k": 1,
+      "metric": "copula_kl",
+      "n_test": 365,
+      "value": [0.25, 0.75],
+      "se": 0.01,
+    }
+  )
+  out = study_tables(pd.DataFrame(rows), truth=truth)
+  s3a = out["table_s3a"].set_index(["context_length", "arm", "metric"])
+  entry = s3a.loc[(365, TRUTH_COVARIATES, "copula_kl")]
+  assert entry["mean"] == pytest.approx(0.5)
+  assert entry["units"] == 2
+  assert (TRUTH_COVARIATES, "kl") not in {(a, m) for _, a, m in s3a.index}
+  paired = out["table_s3a_constant"].set_index(
+    ["context_length", "metric", "quantity"]
+  )
+  chain = paired.loc[(730, "copula_kl", f"chain - {TRUTH_COVARIATES}")]
+  # Per series 1 + rep - truth: 0.75 and 1.25.
+  assert chain["mean"] == pytest.approx(1.0)
+  assert chain["units"] == 2
+  with pytest.raises(ValueError, match="every series"):
+    study_tables(pd.DataFrame(rows), truth=truth[truth["rep"] == 0])

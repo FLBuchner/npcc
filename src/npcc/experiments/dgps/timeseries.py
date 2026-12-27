@@ -46,12 +46,23 @@ from the Hamilton filter: the innovations' PITs ``v_s`` are known for
 ``P(S_s = k | F_{s-1}) c_k(v_s; a_s)``, and one transition step predicts the
 next day. The margins do not depend on the regime and cancel from the
 update, so the filter and hence the one-step density are exact.
+
+**Given the covariates alone.** The true PITs ``U_t = F(Y_t | F_{t-1})``
+are the innovations' PITs ``V_t``, since the margins do not depend on the
+regime. The regime is drawn independently of the covariates and starts
+from its stationary law, so it has that law on every day whatever the
+covariates are: given ``x_t`` alone, ``U_t`` has the copula
+``sum_k pi_k c_k(. ; a_t)``, ``pi`` the stationary law
+(:meth:`OneStepLaw.copula_given_covariates`). A copula estimator that
+conditions on the covariates and not on the series' past can at best reach
+it; the expected log ratio of the one-step copula to it is the information
+the past holds about ``U_t`` beyond ``x_t``, never negative.
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pyvinecopulib as pv
@@ -443,13 +454,36 @@ class OneStepLaw:
   sd: np.ndarray
   regime_probs: np.ndarray
 
-  def _rows(self, t: int | None, m: int) -> np.ndarray:
+  def copula_given_covariates(self) -> OneStepLaw:
+    """The same margins, the copula given the covariates alone.
+
+    Every day's regime probabilities become the stationary law, so the
+    copula of row ``t`` is ``sum_k pi_k c_k(. ; a_t)``: the law of the true
+    PITs given ``x_t`` and not the series' past (see the module docstring).
+    The margins are kept, so a draw is a draw of ``Y_t`` whose PITs have
+    that copula; its Kendall's tau is the tau given the covariates.
+
+    Returns
+    -------
+    OneStepLaw
+        The laws with the stationary regime probabilities on every row.
+    """
+    probs = np.broadcast_to(self.series.stationary, self.regime_probs.shape)
+    return replace(self, regime_probs=probs.copy())
+
+  def _rows(self, t: int | np.ndarray | None, m: int) -> np.ndarray:
     if t is None:
       return np.arange(len(self.days))
+    if isinstance(t, np.ndarray):
+      if t.shape != (m,):
+        raise ValueError(
+          f"t must hold one day per point, ({m},); got {t.shape}"
+        )
+      return t.astype(np.int64)
     return np.full(m, t, dtype=np.int64)
 
   def copula_logpdf(
-    self, u: torch.Tensor, t: int | None = None
+    self, u: torch.Tensor, t: int | np.ndarray | None = None
   ) -> torch.Tensor:
     """``log sum_k P(S_t = k | F_{t-1}) c_k(u; a_t)``.
 
@@ -457,9 +491,9 @@ class OneStepLaw:
     ----------
     u : torch.Tensor
         Copula-scale points, ``(m, d)``.
-    t : int, optional
-        The day every row is evaluated at; ``None`` evaluates row ``i`` at
-        day ``i`` (then ``m = T``).
+    t : int or numpy.ndarray, optional
+        The day every row is evaluated at, or each row's own day, ``(m,)``;
+        ``None`` evaluates row ``i`` at day ``i`` (then ``m = T``).
 
     Returns
     -------
@@ -477,14 +511,16 @@ class OneStepLaw:
     )
     return torch.from_numpy(special.logsumexp(comp, axis=1))
 
-  def margin_cdf(self, y: torch.Tensor, t: int | None = None) -> torch.Tensor:
+  def margin_cdf(
+    self, y: torch.Tensor, t: int | np.ndarray | None = None
+  ) -> torch.Tensor:
     """True one-step PITs ``F_j(y_j | F_{t-1})``.
 
     Parameters
     ----------
     y : torch.Tensor
         Points, ``(m, d)``.
-    t : int, optional
+    t : int or numpy.ndarray, optional
         As in :meth:`copula_logpdf`.
 
     Returns
@@ -498,7 +534,7 @@ class OneStepLaw:
     return torch.from_numpy(clip_open(special.ndtr(z)))
 
   def margin_logpdf(
-    self, y: torch.Tensor, t: int | None = None
+    self, y: torch.Tensor, t: int | np.ndarray | None = None
   ) -> torch.Tensor:
     """The exact one-step marginal log densities ``log f_j(y_j | F_{t-1})``.
 
@@ -506,7 +542,7 @@ class OneStepLaw:
     ----------
     y : torch.Tensor
         Points, ``(m, d)``.
-    t : int, optional
+    t : int or numpy.ndarray, optional
         As in :meth:`copula_logpdf`.
 
     Returns
@@ -521,14 +557,16 @@ class OneStepLaw:
       -0.5 * z * z - _HALF_LOG_2PI - np.log(self.sd[rows])
     )
 
-  def logpdf(self, y: torch.Tensor, t: int | None = None) -> torch.Tensor:
+  def logpdf(
+    self, y: torch.Tensor, t: int | np.ndarray | None = None
+  ) -> torch.Tensor:
     """``log f(y | F_{t-1})``, the exact one-step log density.
 
     Parameters
     ----------
     y : torch.Tensor
         Points, ``(m, d)``.
-    t : int, optional
+    t : int or numpy.ndarray, optional
         As in :meth:`copula_logpdf`.
 
     Returns
