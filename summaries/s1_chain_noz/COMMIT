@@ -1,0 +1,5 @@
+HEAD 0e7eb3221ca213c198cb0b514b36f8189a6324cb
+script scripts/paper/chain_noz.py at that commit, from a git archive on Baobab ($R/chain-noz-src-0e7eb3221ca213c198cb0b514b36f8189a6324cb), run on the login node with the venv npcc-prepared-gpu-venv-a763113, 2026-12-27
+into $R/chain-noz-s1-20261227/{s1,s1-vm2,s1-folds10-rerun,s1-vm2-folds10-rerun,s1-rebuild-samecard}: chain-noz added by jobs 15441463 and 15441707 (--add-arm chain:noz --into, stored margins), plan $R/chain-noz-prepared-0e7eb32/s1-plan.tsv
+cells S1's TabPFN cells at d = 5 and 10, 180, each from the root S1's summary reads it from (its --supersede pairs)
+cards chain-noz on Baobab shared-gpu cards (>= 24 GB); the chain it is paired with on the card its cell was computed on, vm2's A100D-20C for s1-vm2
