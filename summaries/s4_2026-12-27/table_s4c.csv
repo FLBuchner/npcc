@@ -1,0 +1,5 @@
+dgp,d,n,backend,metric,units,mean,se,vine_training
+nsvine,10,1000,tabpfn-quantiles,copula_kl,10,-0.12497206723735958,0.010123350041706189,folds10
+nsvine,10,1000,tabpfn-quantiles,kl,10,-0.13142160009859433,0.011023034420227784,folds10
+vine,10,1000,tabpfn-quantiles,copula_kl,10,-0.10284857705726203,0.006240615601180274,folds10
+vine,10,1000,tabpfn-quantiles,kl,10,-0.10860158063145615,0.007358009801080674,folds10

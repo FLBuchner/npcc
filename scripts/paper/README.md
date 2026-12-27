@@ -808,6 +808,18 @@ goes on with the replicates both hold; `s4_reps.csv` and the manifest's
 on fewer replicates without saying so. Run the committed summary without
 it, once S1 is complete.
 
+**Committed:** `summaries/s4_2026-12-27/`, the command above with `--out
+summaries/s4_2026-12-27`, as the program wrote it, run read-only on Baobab
+(`shared-cpu`, job 15441215) from 5e742ce; its `COMMIT` names the source,
+the inputs and their signatures. `check_units.csv` is left out and stays in
+`$R/summaries-5e742ce-20261227/s4/`. The chain rule's part (Table S4-a,
+Figure S4-b) and the recalibration arm are final, apart from a pending
+recal fill of about 15 minutes. Every vine row is the averaged vine (the
+mixture) and will be replaced after vm2's one-direction and all-orders
+pass (driver `~/s4onedir` on text-analytics-vm2, ending about January
+1-3). The later S4 summary supersedes this folder, and the commit that adds
+it removes this one (`git rm`), so S4 has one folder again at the end.
+
 - **Table S4-a**: three trainings at k = 1 of the vine and of the chain
   (`decomposition`), each complete, margins and copula alike. "In-sample"
   is 1 fold for both (`insample`, the `pit` cells' own vine or chain,
