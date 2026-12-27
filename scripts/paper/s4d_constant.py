@@ -65,6 +65,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -237,6 +238,59 @@ def read_noz(noz: Path, key: str, chain: pd.DataFrame) -> pd.DataFrame:
   return frame[frame["arm"] == NOZ]
 
 
+def shared_pairs(
+  truth: VineDGP,
+  structures: Mapping[int, pv.RVineStructure],
+  pairs: pd.DataFrame,
+) -> pd.DataFrame:
+  """Every pair each fitted vine shares with the true one, fitted and true.
+
+  ``structures`` gives each member's structure and ``pairs`` the members'
+  stored pair copulas, by ``member``, ``tree`` and ``edge``.
+  """
+  true_pairs = pairs_of(truth.structure)
+  out: list[dict[str, object]] = []
+  for member, structure in sorted(structures.items()):
+    mine = pairs_of(structure)
+    rows = pairs[pairs["member"] == member]
+    stored = rows.set_index(["tree", "edge"])
+    for pair, (tree, edge, a, b) in true_pairs.items():
+      if pair not in mine:
+        continue
+      my_tree, my_edge, my_a, _ = mine[pair]
+      row = stored.loc[(my_tree, my_edge)]
+      spec = truth.edges[tree][edge]
+      size = true_tau(truth, tree, edge)
+      bicop, family = stored_copula(row), str(row["family"])
+      tau = float("nan") if bicop is None else float(bicop.tau)
+      rotation = None if pd.isna(row["rotation"]) else int(row["rotation"])
+      if rotation is not None and my_a != a:
+        rotation = turned(rotation)
+      same = family == spec.family
+      agrees = (
+        bool(np.sign(tau) == np.sign(size))
+        if family in ROTATIONLESS
+        else rotation == spec.rotation
+      )
+      out.append(
+        {
+          "member": member,
+          "tree": tree + 1,
+          "variables": f"{a},{b}",
+          "given": ",".join(str(v) for v in sorted(pair[1])),
+          "true_family": spec.family,
+          "true_rotation": spec.rotation,
+          "true_tau": size,
+          "family": family,
+          "rotation": rotation,
+          "tau": tau,
+          "family_same": same,
+          "rotation_same": agrees if same else None,
+        }
+      )
+  return pd.DataFrame(out)
+
+
 class CellRead:
   """One cell's stored tables and its truth, drawn again.
 
@@ -335,47 +389,7 @@ class CellRead:
 
   def edges(self) -> pd.DataFrame:
     """Every pair a member shares with the true vine, fitted against true."""
-    true_pairs = pairs_of(self.truth.structure)
-    out: list[dict[str, object]] = []
-    for member, structure in sorted(self.structures.items()):
-      mine = pairs_of(structure)
-      rows = self.pairs[self.pairs["member"] == member]
-      stored = rows.set_index(["tree", "edge"])
-      for pair, (tree, edge, a, b) in true_pairs.items():
-        if pair not in mine:
-          continue
-        my_tree, my_edge, my_a, _ = mine[pair]
-        row = stored.loc[(my_tree, my_edge)]
-        spec = self.truth.edges[tree][edge]
-        size = true_tau(self.truth, tree, edge)
-        bicop, family = stored_copula(row), str(row["family"])
-        tau = float("nan") if bicop is None else float(bicop.tau)
-        rotation = None if pd.isna(row["rotation"]) else int(row["rotation"])
-        if rotation is not None and my_a != a:
-          rotation = turned(rotation)
-        same = family == spec.family
-        agrees = (
-          bool(np.sign(tau) == np.sign(size))
-          if family in ROTATIONLESS
-          else rotation == spec.rotation
-        )
-        out.append(
-          {
-            "member": member,
-            "tree": tree + 1,
-            "variables": f"{a},{b}",
-            "given": ",".join(str(v) for v in sorted(pair[1])),
-            "true_family": spec.family,
-            "true_rotation": spec.rotation,
-            "true_tau": size,
-            "family": family,
-            "rotation": rotation,
-            "tau": tau,
-            "family_same": same,
-            "rotation_same": agrees if same else None,
-          }
-        )
-    return pd.DataFrame(out)
+    return shared_pairs(self.truth, self.structures, self.pairs)
 
   def members(self, edges: pd.DataFrame) -> pd.DataFrame:
     """Each member's agreement with the true vine, and its divergences."""
@@ -474,30 +488,49 @@ def read_cell(
   return out
 
 
-def paired(units: pd.DataFrame) -> pd.DataFrame:
-  """Each constant copula less the chain, over the replicates."""
+def paired(
+  units: pd.DataFrame, comparisons: Sequence[tuple[str, str]]
+) -> pd.DataFrame:
+  """Each arm less the one it is read against, over the replicates."""
   wide = units.pivot(
     index=["d", "metric", "cell"], columns="arm", values="value"
   )
-  arms = [*CONSTANTS, f"{MEMBER}0"]
+  arms = sorted({arm for pair in comparisons for arm in pair})
+  lacking = [arm for arm in arms if arm not in wide or wide[arm].isna().any()]
+  if lacking:
+    raise SystemExit(
+      f"every cell must hold {arms}; got some that lack {lacking}"
+    )
   frames = [
-    (wide[arm] - wide[VERSUS])
+    (wide[arm] - wide[versus])
     .rename("diff")
     .reset_index()
-    .assign(arm=arm, versus=VERSUS)
-    for arm in arms
+    .assign(arm=arm, versus=versus)
+    for arm, versus in comparisons
   ]
   rows = pd.concat(frames, ignore_index=True)
-  if rows["diff"].isna().any():
-    raise SystemExit(
-      f"every cell must hold {[*arms, VERSUS]}; got one that lacks an arm"
-    )
   by = ["d", "metric", "arm", "versus"]
   table = describe(rows, by, "diff")
   table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
   closer = rows.assign(versus_closer=rows["diff"] > 0.0)
   counts = closer.groupby(by, as_index=False)["versus_closer"].sum()
   return table.merge(counts, on=by, validate="one_to_one")
+
+
+def finished_cells(
+  constant: Path, config_path: Path, base_seed: int
+) -> tuple[StudyConfig, list[tuple[Path, Cell]]]:
+  """The study, and each finished cell's folder with the cell itself."""
+  config = load_study(config_path)
+  cells = {c.key: c for c in resolve_cells(config, base_seed)}
+  done = sorted(p.parent for p in (constant / "cells").glob("*/DONE"))
+  unknown = [p.name for p in done if p.name not in cells]
+  if not done or unknown:
+    raise SystemExit(
+      f"--constant must hold finished cells of {config_path}; got "
+      f"{len(done)}, of which not its own: {unknown}"
+    )
+  return config, [(p, cells[p.name]) for p in done]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -515,17 +548,10 @@ def main(argv: list[str] | None = None) -> int:
       f"--out must not hold a levels.csv already; got {target}. Write into a "
       "new folder."
     )
-  config = load_study(args.config)
-  cells = {c.key: c for c in resolve_cells(config, args.base_seed)}
-  done = sorted(p.parent for p in (args.constant / "cells").glob("*/DONE"))
-  unknown = [p.name for p in done if p.name not in cells]
-  if not done or unknown:
-    raise SystemExit(
-      f"--constant must hold finished cells of {args.config}; got "
-      f"{len(done)}, of which not its own: {unknown}"
-    )
+  config, done = finished_cells(args.constant, args.config, args.base_seed)
   parts = [
-    read_cell(p, args.noz, config, cells[p.name], args.base_seed) for p in done
+    read_cell(folder, args.noz, config, cell, args.base_seed)
+    for folder, cell in done
   ]
   tables = {
     name: pd.concat(
@@ -534,7 +560,9 @@ def main(argv: list[str] | None = None) -> int:
     for name in parts[0]
   }
   tables["levels"] = describe(tables["units"], ["d", "metric", "arm"])
-  tables["paired"] = paired(tables["units"])
+  tables["paired"] = paired(
+    tables["units"], [(arm, VERSUS) for arm in (*CONSTANTS, f"{MEMBER}0")]
+  )
   args.out.mkdir(parents=True, exist_ok=True)
   for name, table in tables.items():
     table.to_csv(args.out / f"{name}.csv", index=False)

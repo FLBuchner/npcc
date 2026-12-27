@@ -929,6 +929,51 @@ python scripts/paper/s4d_constant.py --constant $R/constant-s4d-<date> \
   the stored densities, the true vine through the same recursion, and the
   test points the clamp moves.
 
+**A reference that knows the true structure.** The arm
+`constant-vine-true-structure` is no competitor and no estimator: in each
+S4-d cell it is one simplified vine fitted on the TRUE structure, which
+nothing fitted to data knows. Everything else is the constant vine's: the
+stored cross-fitted training transforms, the candidate families, AIC and
+the clamp; there is no mixture. Its divergence says what a conditional
+estimator loses to a well-specified constant copula fitted on the same
+transforms. `s4d_true_structure.py fit` fits it into a new folder, on the
+machine of the constant pass: it first refits Dissmann's member and stops
+unless that gives the stored one bit for bit. `table` then writes
+`true_structure_levels.csv`, `true_structure_paired.csv` (the reference
+less the chain, less `chain-noz` and less `constant-vine`, paired within a
+replicate), `true_structure_units.csv` and `true_structure_edges.csv` (its
+pair copulas against the true ones):
+
+```bash
+python scripts/paper/s4d_true_structure.py fit \
+  --constant ~/rx/npcc/results/constant-s4d-<date> --run ~/rx/npcc/results/s4d \
+  --config configs/study_s4d.toml --base-seed 317 \
+  --out ~/rx/npcc/results/constant-s4d-true-structure-<date>
+python scripts/paper/s4d_true_structure.py table \
+  --fit $R/constant-s4d-true-structure-<date> \
+  --units summaries/s4d_constant/units.csv --out summaries/s4d_constant
+```
+
+**The contrast with S1.** `contrast.csv` gives each constant copula less
+the chain on S1's simplified vine at n = 1000, on S4-d, and the first less
+the second within a replicate (`quantity` `s1`, `s4d` and `s1 - s4d`), as
+Table S4-d does (`s4d_tables`, which refuses a pair whose recorded truth,
+training or test seed differs):
+
+```bash
+python scripts/paper/s4d_contrast.py --s4d $R/s4d \
+  --s4d-constant $R/constant-s4d-<date> \
+  --s1 $R/s1 --s1 $R/s1-folds10-rerun --s1 $R/s1-vm2 \
+  --s1 $R/s1-vm2-folds10-rerun --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+  --s1-constant $R/constant-20261226/s1 \
+  --s1-constant $R/constant-20261226-s1vm2 \
+  --s1-constant $R/constant-20261226-s1vm2-b \
+  --s4d-config configs/study_s4d.toml \
+  --s1-config configs/study_s1_tabpfn_nori.toml --base-seed 317 \
+  --out summaries/s4d_constant
+```
+
 ## The chain without covariates (S1, S4-d)
 
 `chain-noz` is the cell's chain with the covariates left out of its
