@@ -121,9 +121,7 @@ def _cell(
 ) -> app_corrected.A1Cell:
   cfg = load_config(config)
   cell = application_cells(cfg)[0]
-  controls = app_corrected.learner_controls(
-    cfg, cell, learner, CPU, S1_CONFIG
-  )
+  controls = app_corrected.learner_controls(cfg, cell, learner, CPU, S1_CONFIG)
   settings = CorrectedSettings(
     controls=controls, correct=learner == "linear-gaussian", arms=arms
   )
@@ -240,7 +238,10 @@ def test_the_chronological_branch_is_the_runs_own_copula_step(
     logs.loc["vine-averaged", "copula_logpdf"], vine_run[tests], rtol=1e-10
   )
   with np.load(cell_dir / "draws.npz") as stored:
-    for mine, theirs in ((CHAIN, "chain-mixture"), ("vine-onedir", "vine-mixture")):
+    for mine, theirs in (
+      (CHAIN, "chain-mixture"),
+      ("vine-onedir", "vine-mixture"),
+    ):
       run = stored[theirs][..., :3].astype(np.float64)
       gap = np.abs(result.draws[mine] - run)
       assert (gap <= STORED_TOLERANCE * (1.0 + np.abs(run))).all()

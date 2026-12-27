@@ -284,7 +284,12 @@ def a1_cell(
   start = time.perf_counter()
   read = _readout(cfg, cell, cell_dir, knots)
   _refuse(cell, read.gaps)
-  series, logpdf, tests, scored = read.series, read.logpdf, read.tests, read.scored
+  series, logpdf, tests, scored = (
+    read.series,
+    read.logpdf,
+    read.tests,
+    read.scored,
+  )
   d = len(MODELED)
   u = copula_data(read.pits)
   data = CopulaData(
@@ -484,7 +489,9 @@ def _draw_scores(
     frame.insert(0, "margins", "own")
     frame.insert(0, "arm", name)
     frames.append(frame)
-    ranked = measured if name == INDEPENDENCE else same_margins(measured, reference)
+    ranked = (
+      measured if name == INDEPENDENCE else same_margins(measured, reference)
+    )
     same = pd.DataFrame(triple_scores(ranked, observed, mean3, scale3))
     same.insert(0, "margins", INDEPENDENCE)
     same.insert(0, "arm", name)
@@ -753,9 +760,7 @@ def collect(args: argparse.Namespace) -> int:
   for name, frame in frames.items():
     write_table(frame, out / name, args.format)
   cfg = load_config(args.config)
-  tables = summarize(
-    frames["log_scores"], frames["draw_scores"], checks, cfg.k
-  )
+  tables = summarize(frames["log_scores"], frames["draw_scores"], checks, cfg.k)
   for name, frame in tables.items():
     frame.to_csv(out / f"{name}.csv", index=False)
   logger.info("%d cells collected under %s", len(done), out)
