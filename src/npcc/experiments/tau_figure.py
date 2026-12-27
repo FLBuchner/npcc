@@ -82,6 +82,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
@@ -121,6 +122,7 @@ __all__ = [
   "ConstantFactory",
   "InverseRosenblatt",
   "OneStepSampler",
+  "OrderedInverseRosenblatt",
   "TauPanel",
   "TruthSampler",
   "a1_day_taus",
@@ -201,6 +203,25 @@ class InverseRosenblatt(Protocol):
     self, w: torch.Tensor, /, *, x: torch.Tensor | None = None
   ) -> torch.Tensor:
     """Map independent uniforms ``(m, d)`` to copula-scale draws ``(m, d)``."""
+    ...
+
+
+class OrderedInverseRosenblatt(InverseRosenblatt, Protocol):
+  """A fitted vine member that also draws along any of its removal orders."""
+
+  def removal_orders(self) -> list[list[int]]:
+    """Every order in which the variables can be removed."""
+    ...
+
+  def order_inverse_rosenblatt(
+    self,
+    w: torch.Tensor,
+    /,
+    *,
+    orders: torch.Tensor,
+    x: torch.Tensor | None = None,
+  ) -> torch.Tensor:
+    """Map uniforms ``(m, d)`` to draws, point ``i`` along ``orders[i]``."""
     ...
 
 
@@ -363,13 +384,17 @@ def mixture_draws(
   choices: np.ndarray,
   x: torch.Tensor | None = None,
   rows: torch.Tensor | None = None,
+  orders: np.ndarray | None = None,
 ) -> torch.Tensor:
   """Draws from an equal-weight mixture, from given random numbers.
 
   Draw ``i`` is the inverse Rosenblatt transform of ``levels[i]`` through
   the member ``choices[i]`` picks (:func:`~npcc.experiments.application.
   forecast.member_index`), at covariates ``x[i]``, and, for a member of
-  one-step forecasters, as the forecast of fitted row ``rows[i]``.
+  one-step forecasters, as the forecast of fitted row ``rows[i]``. With
+  ``orders``, each member is a vine drawn along the removal order
+  ``orders[i]`` picks among its own, ``floor(k v)`` of ``k``, as A1's vine
+  mixture draws: the draws then have the density averaged over the orders.
 
   Parameters
   ----------
@@ -383,6 +408,9 @@ def mixture_draws(
       Each draw's covariates; ``None`` unconditionally.
   rows : torch.Tensor, shape (m,), or None, optional
       Each draw's fitted row, read under :func:`~npcc.forecast_at`.
+  orders : numpy.ndarray, shape (m,), or None, optional
+      Each draw's uniform choice of a removal order, in ``[0, 1)``; the
+      members must then be :class:`OrderedInverseRosenblatt`.
 
   Returns
   -------
@@ -398,6 +426,8 @@ def mixture_draws(
   if not members:
     raise ValueError("mixture_draws must be given at least one member; got 0")
   sizes = {"choices": len(choices)}
+  if orders is not None:
+    sizes["orders"] = len(orders)
   if x is not None:
     sizes["x"] = int(x.shape[0])
   if rows is not None:
@@ -414,12 +444,16 @@ def mixture_draws(
     if chosen.numel() == 0:
       continue
     at = None if x is None else x[chosen]
-    with torch.no_grad():
-      if rows is None:
+    block = nullcontext() if rows is None else forecast_at(rows[chosen])
+    with torch.no_grad(), block:
+      if orders is None:
         u = member.inverse_rosenblatt(levels[chosen], x=at)
       else:
-        with forecast_at(rows[chosen]):
-          u = member.inverse_rosenblatt(levels[chosen], x=at)
+        vine = cast("OrderedInverseRosenblatt", member)
+        k = len(vine.removal_orders())
+        picked = np.minimum((orders[chosen.numpy()] * k).astype(int), k - 1)
+        which = torch.as_tensor(picked, dtype=torch.long)
+        u = vine.order_inverse_rosenblatt(levels[chosen], orders=which, x=at)
     out[chosen] = u.detach().to("cpu", torch.float64)
   return out
 
@@ -437,6 +471,7 @@ def _point_draws(
   x: torch.Tensor | None,
   rows: torch.Tensor | None,
   n_points: int,
+  orders: np.ndarray | None = None,
 ) -> np.ndarray:
   """Draws at every point from the same levels and choices, ``(P, m, d)``.
 
@@ -456,6 +491,7 @@ def _point_draws(
       np.tile(choices, k),
       x=None if x is None else x[index],
       rows=None if rows is None else rows[index],
+      orders=None if orders is None else np.tile(orders, k),
     )
     out[start : start + k] = draws.numpy().reshape(k, m, d)
   return out
@@ -536,6 +572,20 @@ def s1_path(s: np.ndarray = S_GRID) -> torch.Tensor:
   return torch.stack([half, s_t, s_t, half], dim=1)
 
 
+def _drawn(
+  mixtures: Mapping[str, Sequence[InverseRosenblatt]],
+  ordered: Mapping[str, Sequence[OrderedInverseRosenblatt]] | None,
+  orders: np.ndarray,
+) -> list[tuple[str, Sequence[InverseRosenblatt], np.ndarray | None]]:
+  """Every mixture to draw, with the order choices of those drawn along one."""
+  drawn: list[tuple[str, Sequence[InverseRosenblatt], np.ndarray | None]]
+  drawn = [(name, members, None) for name, members in mixtures.items()]
+  drawn += [
+    (name, members, orders) for name, members in (ordered or {}).items()
+  ]
+  return drawn
+
+
 def panel_s1(
   truth: TruthSampler,
   mixtures: Mapping[str, Sequence[InverseRosenblatt]],
@@ -545,6 +595,7 @@ def panel_s1(
   n_draws: int = 1000,
   n_truth: int = 20000,
   seed: int = 0,
+  ordered: Mapping[str, Sequence[OrderedInverseRosenblatt]] | None = None,
 ) -> TauPanel:
   """Panel (a): every estimator's tau along S1's covariate path.
 
@@ -570,6 +621,9 @@ def panel_s1(
       Draws per point of the truth, and of each constant copula.
   seed : int, default=0
       Seeds every uniform.
+  ordered : mapping of str to sequence of OrderedInverseRosenblatt, optional
+      Vine mixtures drawn along a removal order each draw picks uniformly
+      (:func:`mixture_draws`), by estimator name, such as ``vine-orders``.
 
   Returns
   -------
@@ -611,8 +665,9 @@ def panel_s1(
   ]
   levels = _uniforms(seed, 1, (n_draws, d))
   choices = _uniforms(seed, 2, (n_draws,))
-  for name, members in mixtures.items():
-    draws = _point_draws(members, levels, choices, x, None, len(s))
+  orders = _uniforms(seed, 3, (n_draws,))
+  for name, members, along in _drawn(mixtures, ordered, orders):
+    draws = _point_draws(members, levels, choices, x, None, len(s), along)
     for z, at in zip(s, draws, strict=True):
       records.append(
         {
@@ -640,6 +695,7 @@ def panel_s3(
   n_truth: int = 20000,
   seed: int = 0,
   covariate_law: OneStepSampler | None = None,
+  ordered: Mapping[str, Sequence[OrderedInverseRosenblatt]] | None = None,
 ) -> TauPanel:
   """Panel (b): every estimator's tau on a series' test days.
 
@@ -676,6 +732,9 @@ def panel_s3(
       The laws whose copula is the truth's given the covariates alone
       (:meth:`~npcc.experiments.dgps.OneStepLaw.copula_given_covariates`);
       ``None`` leaves that line out.
+  ordered : mapping of str to sequence of OrderedInverseRosenblatt, optional
+      Vine mixtures drawn along a removal order each draw picks uniformly
+      (:func:`mixture_draws`), by estimator name, such as ``vine-orders``.
 
   Returns
   -------
@@ -732,8 +791,9 @@ def panel_s3(
   at = torch.as_tensor(drawn)
   levels = _uniforms(seed, 1, (n_draws, d))
   choices = _uniforms(seed, 2, (n_draws,))
-  for name, members in mixtures.items():
-    draws = _point_draws(members, levels, choices, x[at], at, len(drawn))
+  orders = _uniforms(seed, 3, (n_draws,))
+  for name, members, along in _drawn(mixtures, ordered, orders):
+    draws = _point_draws(members, levels, choices, x[at], at, len(drawn), along)
     for t, day in zip(drawn, draws, strict=True):
       records.append(
         {
@@ -1240,11 +1300,32 @@ def _run_series(args: argparse.Namespace, out: Path) -> int:
       "the rebuild fails the refit rule; see %s", out / "checks.json"
     )
     return 3
-  fitted = rebuilt.fitted
-  mixtures = {
-    "chain": rebuilt.arms[args.chain][0].members,
-    "vine": rebuilt.arms[args.vine][0].members,
+  gaps = {
+    label: float(cast("float", arms[0].rebuild["rebuild_max_abs_diff"]))
+    for label, arms in rebuilt.arms.items()
+    if arms[0].rebuild is not None
   }
+  if args.max_gap is not None and not all(
+    gap <= args.max_gap for gap in gaps.values()
+  ):
+    logger.error(
+      "the rebuild must reproduce every point within %g; got %s",
+      args.max_gap,
+      gaps,
+    )
+    return 3
+  fitted = rebuilt.fitted
+  vines = rebuilt.arms[args.vine][0].members
+  mixtures: dict[str, Sequence[InverseRosenblatt]] = {
+    "chain": rebuilt.arms[args.chain][0].members
+  }
+  ordered: dict[str, Sequence[OrderedInverseRosenblatt]] = {}
+  if args.vine_output == "orders":
+    ordered["vine-orders"] = [
+      cast("OrderedInverseRosenblatt", m) for m in vines
+    ]
+  else:
+    mixtures["vine"] = vines
   start = time.perf_counter()
   factory = _factory(args)
   meta: dict[str, object] = {
@@ -1257,6 +1338,8 @@ def _run_series(args: argparse.Namespace, out: Path) -> int:
     "n_draws": args.n_draws,
     "n_truth": args.n_truth,
     "constants": not args.no_constants,
+    "vine_output": args.vine_output,
+    "rebuild_max_abs_diff": gaps,
   }
   if args.study == "s1":
     u_train = fitted.u.detach().cpu().numpy()
@@ -1268,6 +1351,7 @@ def _run_series(args: argparse.Namespace, out: Path) -> int:
       n_draws=args.n_draws,
       n_truth=args.n_truth,
       seed=args.seed,
+      ordered=ordered,
     )
   else:
     from npcc.experiments.dgps import SeasonalRegimeSeries
@@ -1296,6 +1380,7 @@ def _run_series(args: argparse.Namespace, out: Path) -> int:
       n_draws=args.n_draws,
       n_truth=args.n_truth,
       seed=args.seed,
+      ordered=ordered,
     )
     meta["stride"] = args.stride
   meta["draw_seconds"] = time.perf_counter() - start
@@ -1310,6 +1395,7 @@ def _run_corrected(args: argparse.Namespace, out: Path) -> int:
     CHAIN,
     CorrectedSettings,
     tabular_controls,
+    vine_label,
   )
   from npcc.experiments.dgps import OneStepLaw
   from npcc.experiments.study import load_study
@@ -1381,10 +1467,23 @@ def _run_corrected(args: argparse.Namespace, out: Path) -> int:
       name: ConstantSampler(fit.constant, arm)
       for arm, name in SAMPLER_NAMES.items()
     }
+  mixtures: dict[str, Sequence[InverseRosenblatt]] = {
+    "chain": fit.members[CHAIN]
+  }
+  ordered: dict[str, Sequence[OrderedInverseRosenblatt]] = {}
+  if args.vine != "none":
+    vines = [
+      cast("OrderedInverseRosenblatt", m)
+      for m in fit.members[vine_label(settings.hfunc_folds)]
+    ]
+    if args.vine == "orders":
+      ordered["vine-orders"] = vines
+    else:
+      mixtures["vine-onedir"] = vines
   start = time.perf_counter()
   panel = panel_s3(
     law,
-    {"chain": fit.members[CHAIN]},
+    mixtures,
     constants,
     x=torch.as_tensor(fit.data.x, dtype=torch.float64),
     test_rows=refit.stored["test_rows"].astype(np.int64),
@@ -1393,10 +1492,12 @@ def _run_corrected(args: argparse.Namespace, out: Path) -> int:
     n_truth=args.n_truth,
     seed=args.seed,
     covariate_law=law.copula_given_covariates(),
+    ordered=ordered,
   )
   meta: dict[str, object] = {
     "cell": args.cell,
     "pipeline": "corrected",
+    "vine": args.vine,
     "settings": run_settings,
     "device": str(device),
     "device_name": refit.timer.device_name,
@@ -1468,6 +1569,18 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--n-draws", type=int, default=draws)
     p.add_argument("--stride", type=int, default=7)
     p.add_argument("--fmt", default="parquet", choices=("parquet", "csv"))
+    p.add_argument(
+      "--vine-output",
+      default="onedir",
+      choices=("onedir", "orders"),
+      help="draw the vine along one direction or every removal order",
+    )
+    p.add_argument(
+      "--max-gap",
+      type=float,
+      default=None,
+      help="the largest change at any point a rebuilt arm may make",
+    )
   c = sub.add_parser(
     "s3-corrected",
     help="panel (b) on corrected PITs: a stored S3 cell, its copula refitted",
@@ -1484,6 +1597,12 @@ def _parser() -> argparse.ArgumentParser:
   c.add_argument("--n-draws", type=int, default=500)
   c.add_argument("--stride", type=int, default=7)
   c.add_argument("--tolerance", type=float, default=1e-3)
+  c.add_argument(
+    "--vine",
+    default="none",
+    choices=("none", "onedir", "orders"),
+    help="draw the vine too, along one direction or every removal order",
+  )
   a1 = sub.add_parser("a1", help="panel (c): A1's stored draws by month")
   a1.add_argument(
     "--in", dest="input", type=Path, action="append", required=True

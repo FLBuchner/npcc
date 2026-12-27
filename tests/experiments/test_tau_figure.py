@@ -654,3 +654,68 @@ def test_a_refit_is_drawn_from_only_if_every_arm_reproduces() -> None:
   lacking = stored[stored["decomposition"] != "chain"]
   missing = tau_figure.refit_gaps(cast("Any", Refit(joint, copula)), lacking)
   assert not missing.set_index("decomposition").loc["chain", "passed"]
+
+
+class OrderedMember(Member):
+  """A vine member with four removal orders; order ``j`` shifts rho by j."""
+
+  def __init__(self, pair: tuple[int, int]) -> None:
+    super().__init__(pair, rho=0.0)
+    self.picked: list[torch.Tensor] = []
+
+  def removal_orders(self) -> list[list[int]]:
+    return [[1, 2, 3]] * 4
+
+  def order_inverse_rosenblatt(
+    self,
+    w: torch.Tensor,
+    /,
+    *,
+    orders: torch.Tensor,
+    x: torch.Tensor | None = None,
+  ) -> torch.Tensor:
+    self.picked.append(orders.clone())
+    return _gaussian(w, 0.2 * orders.to(torch.float64), self.pair)
+
+
+def test_a_vine_drawn_along_its_orders_picks_one_per_draw() -> None:
+  """Each draw must take the order ``floor(k v)`` of its own uniform ``v``.
+
+  The draws have the density averaged over the orders only if each order is
+  picked with probability ``1 / k``, independently of the member; reading
+  the sampler's order alone would give the one-direction vine's draws
+  under the averaged vine's name.
+  """
+  member = OrderedMember((0, 1))
+  levels = torch.full((4, 3), 0.5, dtype=torch.float64)
+  orders = np.array([0.0, 0.3, 0.6, 0.99])
+  tau_figure.mixture_draws([member], levels, np.zeros(4), orders=orders)
+  torch.testing.assert_close(member.picked[0], torch.tensor([0, 1, 2, 3]))
+  assert not member.seen
+  with pytest.raises(ValueError, match="one row per draw"):
+    tau_figure.mixture_draws([member], levels, np.zeros(4), orders=orders[:2])
+
+
+def test_the_series_panel_draws_an_ordered_vine_on_the_mixtures_days() -> None:
+  """The vine along its orders must be drawn on the mixtures' days.
+
+  It is read beside the chain day by day, so it must be drawn on the same
+  days, from the same levels, under its own name; every order must be
+  reached over the draws.
+  """
+  first, steps = 100, 15
+  x = torch.arange(first + steps, dtype=torch.float64).reshape(-1, 1)
+  member = OrderedMember((0, 1))
+  panel = tau_figure.panel_s3(
+    SeriesLaw(first + steps),
+    {},
+    {},
+    x=x,
+    test_rows=np.arange(first, first + steps),
+    n_draws=200,
+    n_truth=500,
+    ordered={"vine-orders": [member]},
+  )
+  vine = panel.frame[panel.frame["estimator"] == "vine-orders"]
+  assert vine["day"].tolist() == [0, 7, 14]
+  assert set(torch.cat(member.picked).tolist()) == {0, 1, 2, 3}
