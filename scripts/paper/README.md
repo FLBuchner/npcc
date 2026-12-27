@@ -794,7 +794,12 @@ training day, on S3's stored PITs. It fits no margin and no forecaster.
   table and decision line of job 15441465 (`d3/`) and the d = 5 table,
   decision lines and structures of job 15442003 (`d5/`), copied byte for
   byte from the run folders; `COMMIT` gives each one's source, job,
-  inputs, conventions and md5.
+  inputs, conventions and md5. `d3_raw/` adds the d = 3 table with the
+  raw versions (jobs 15442004-7, from 4705097, each pinned to the first
+  run's card type), its decision lines and structures, and
+  `refit_check.csv`: the refitted recalibration and constant copulas equal
+  the first run's in every cell (max abs diff 0). Both lines hold at
+  d = 3 too.
 
 ## S4, ablations (supplement)
 

@@ -12,8 +12,28 @@ d3/  table.csv, decision.txt: d = 3, seven versions (a, b, c, d-stored,
      run     $R/pilot-s3-tabular-20261227, job 15441465 (array 0-5), 60 cells
      inputs  $R/s3-d3-onedir-1b69cf6, $R/s3-d3-onedir-overlay-20261227,
              $R/constant-s3-d3-20261227/s3, config $R/s3-d3-20261223-probit.toml
-     The d - e rows and the raw versions come with the d = 3 raw run
-     ($R/pilot-s3-tabular-d3-raw-20261227), added later in d3_raw/.
+     The d - e rows and the raw versions are in d3_raw/.
+
+d3_raw/  table.csv, decision.txt, structures.csv: d = 3, nine versions, 1242
+     rows; the seven versions' cells of job 15441465 joined with the raw run's
+     arms (pilot.py table --out $R/pilot-s3-tabular-20261227 --add
+     $R/pilot-s3-tabular-d3-raw-20261227 --table-out <table folder>). Its 936
+     rows shared with d3/table.csv are equal (mean, se and flags).
+     source  4705097c9574a5b954692761c3e5f1da0ad2d5a9 (raw cells and table)
+     run     $R/pilot-s3-tabular-d3-raw-20261227, d-tabpfn-raw and e-tabpfn-raw
+             only (--versions), 60 cells; table in
+             table-4705097c9574a5b954692761c3e5f1da0ad2d5a9/
+     jobs    one per card type, each pinned (--gres) to the type the first run's
+             cells used: 15442004 tasks 0-1 TimesFM on RTX 2080 Ti (gpu011,
+             gpu013), 15442005 tasks 2-3 TS-ICL on A100-PCIE-40GB (gpu020),
+             15442006 task 4 Timestral L = 365 on RTX A6000 (gpu048), 15442007
+             task 5 Timestral L = 730 on A100 80GB PCIe (gpu053)
+     refit   refit_check.csv: the run refits TabPFN-3's recalibration and its
+             constant vine and Gaussian copula; their days.csv, factors.csv and
+             scores.csv rows equal the first run's in all 60 cells (max abs
+             diff 0, no unmatched row, same device name). Script
+             $R/pilot-s3-tabular-d3-raw-20261227/refit_check.py
+             (md5 98446cc4a42a1a21dd90625c2da1c844)
 
 d5/  table.csv, decision.txt, structures.csv: d = 5, nine versions (the seven
      plus d-tabpfn-raw and e-tabpfn-raw), 1242 rows; decision.txt holds the
@@ -37,3 +57,7 @@ md5
 273032d9fa90bf5445d4073a7c36ba16  d5/table.csv
 320910ba7359146e23a27fc314bcdefb  d5/decision.txt
 75444ddd75eb1229bb5720304ec2da94  d5/structures.csv
+7cdb2b5a263c275ecf9cf28c624f909c  d3_raw/table.csv
+eb6a19780fbb6e05a285c4196e1e215b  d3_raw/decision.txt
+a55c8bf4c61c4db5b9029ddea22f8958  d3_raw/structures.csv
+4523afd5e0d94e564907f69951e609eb  d3_raw/refit_check.csv
