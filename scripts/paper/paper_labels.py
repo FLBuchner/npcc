@@ -1,0 +1,40 @@
+"""The paper's names for the processes, the learners and the estimators.
+
+``figures.py`` and ``tables.py`` read them here, so that a name changes in
+both at once. The keys are those of npcc's summary tables, except for the
+estimators, whose arms carry their training (``vine-folds10-onedir``).
+"""
+
+from __future__ import annotations
+
+#: The processes of the i.i.d. simulations.
+PROCESSES: dict[str, str] = {
+  "mixture": "Mixture",
+  "vine": "Simplified vine",
+  "nsvine": "Non-simplified vine",
+}
+
+#: The tabular learners.
+LEARNERS: dict[str, str] = {
+  "tabpfn-quantiles": "TabPFN-3",
+  "tabicl": "TabICLv2",
+  "nori": "Nori",
+}
+
+#: The time series learners.
+SERIES_LEARNERS: dict[str, str] = {
+  "timesfm": "TimesFM-3",
+  "tsicl": "TS-ICL v2",
+  "timestral": "Timestral",
+}
+
+#: The estimators, as a legend names them.
+ESTIMATORS: dict[str, str] = {
+  "chain": "chain rule",
+  "onedir": "one-direction vine",
+  "averaged": "RCBicop vine",
+  "constant-vine": "constant vine",
+  "constant-gaussian": "constant Gaussian",
+  "recal": "recalibrated independence",
+  "independence": "independence",
+}

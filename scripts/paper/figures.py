@@ -33,6 +33,7 @@ mpl.use("Agg")
 import matplotlib.pyplot as plt
 import pandas as pd
 from matplotlib.ticker import FuncFormatter, LogLocator, NullLocator
+from paper_labels import ESTIMATORS, LEARNERS, PROCESSES
 
 if TYPE_CHECKING:
   from matplotlib.axes import Axes
@@ -45,55 +46,40 @@ WIDTH = 6.4
 STYLE: dict[str, dict[str, object]] = {
   "chain": {
     "color": "#257de0",
-    "label": "chain rule",
+    "label": ESTIMATORS["chain"],
     "linestyle": "-",
     "marker": "o",
   },
   "onedir": {
     "color": "#f47230",
-    "label": "one-direction vine",
+    "label": ESTIMATORS["onedir"],
     "linestyle": "-",
     "marker": "s",
   },
   "averaged": {
     "color": "#f47230",
-    "label": "RCBicop vine",
+    "label": ESTIMATORS["averaged"],
     "linestyle": "--",
     "marker": "s",
   },
   "constant-vine": {
     "color": "#00b894",
-    "label": "constant vine",
+    "label": ESTIMATORS["constant-vine"],
     "linestyle": "--",
     "marker": "^",
   },
   "constant-gaussian": {
     "color": "#6a4ce2",
-    "label": "constant Gaussian",
+    "label": ESTIMATORS["constant-gaussian"],
     "linestyle": ":",
     "marker": "v",
   },
   "independence": {
     "color": "#767676",
-    "label": "independence",
+    "label": ESTIMATORS["independence"],
     "linestyle": "-.",
     "marker": "",
   },
-}
-
-#: The processes of the i.i.d. simulations, as the tables and the paper name
-#: them.
-PROCESSES: dict[str, str] = {
-  "mixture": "Mixture",
-  "vine": "Simplified vine",
-  "nsvine": "Non-simplified vine",
-}
-
-#: The tabular learners, as the tables and the paper name them.
-LEARNERS: dict[str, str] = {
-  "tabpfn-quantiles": "TabPFN-3",
-  "tabicl": "TabICLv2",
-  "nori": "Nori",
 }
 
 

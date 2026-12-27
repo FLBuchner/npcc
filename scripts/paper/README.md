@@ -1568,6 +1568,44 @@ tau below. It reads a table and fits nothing.
   station's gain in log score over recalibrated independence, the chain
   rule's against the constant vine's and the one-direction vine's.
 
+## The paper's tables
+
+`scripts/paper/tables.py` writes them from the committed summary tables, one
+LaTeX `tabular` per file, for the paper to `\input` inside a `table` that has
+the caption (LaTeX refuses booktabs' rules around a file of rows alone). It
+fits nothing and computes no standard error. Every difference is an
+estimator's score less the chain rule's, so that a positive one favors the
+chain rule, and is checked against the two levels it comes from. A row that
+the summary lacks, an entry with fewer than ten repetitions (`--units`) and a
+folder that differs from its last commit stop the script. Each file starts
+with its folder, that commit and the command. All take `--summary <folder>
+--out <dir>`:
+
+- **I.i.d.** (main text): `tables.py iid`, for TabPFN-3 at n = 1000
+  (`--learner`, `--n`), process by dimension: the chain rule's divergence and
+  the paired differences of the vine, both constant copulas and independence.
+  `--metric copula_kl` is the version at the true PITs. Once d = 20 is
+  complete: `--d 5 10 20 --vine-arm vine-folds10-onedir vine-folds20-onedir`.
+- **I.i.d., every learner and n** (supplement): `tables.py iid-all`, the same
+  columns. Its 54 rows are too tall for a page at `\footnotesize`; `--learner
+  tabicl nori` leaves TabPFN-3 for a table of its own.
+- **Learners** (main text): `tables.py learners`, Table S1-c pooled over the
+  processes and n: TabPFN-3's level, and TabICLv2 and Nori less TabPFN-3 with
+  the same decomposition.
+- **Forecasting** (main text): `tables.py forecasting --d 3`, on S3's summary,
+  learner by context length.
+- **Application** (main text): `tables.py application --context-length 730`,
+  on the folder `a1` of A1's summary, estimator by score, with 95% intervals.
+
+The summary of 2026-12-27 lacks two sets of standard errors: of independence
+less the chain rule at d = 5 (`s1_high_d.csv` starts at d = 10), and of the
+learners' differences with the chain rule (the one reference of
+`table_s1c.csv` is the vine). Until a summary holds them, `--allow-missing`
+takes the difference of the levels and writes `\se{TODO}`. For another vine,
+give its label (`--vine-arm`), its name in the paper (`--vine-name`) and, if
+it is not in `table_s1b_onedir.csv`, the table of the chain rule less this
+vine (`--vine-table`).
+
 ## Figure: Kendall's tau against Z (main text)
 
 The plan's "Figure: Kendall's tau against Z": for the truth, the chain, the
