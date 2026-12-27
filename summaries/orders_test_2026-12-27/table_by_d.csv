@@ -1,0 +1,13 @@
+d,comparison,metric,mean,se,n
+5,orders - averaged,copula_kl,0.006520,0.000516,5
+5,orders - averaged,joint_kl,0.015403,0.001824,5
+5,orders - chain,copula_kl,0.024536,0.002752,5
+5,orders - chain,joint_kl,0.015742,0.002805,5
+5,orders - onedir,copula_kl,-0.007878,0.000716,5
+5,orders - onedir,joint_kl,-0.005581,0.001508,5
+10,orders - averaged,copula_kl,0.026737,0.001463,5
+10,orders - averaged,joint_kl,0.045211,0.001654,5
+10,orders - chain,copula_kl,0.124367,0.009836,5
+10,orders - chain,joint_kl,0.087451,0.011421,5
+10,orders - onedir,copula_kl,-0.006821,0.000970,5
+10,orders - onedir,joint_kl,-0.006237,0.001517,5

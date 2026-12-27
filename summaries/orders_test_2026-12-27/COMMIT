@@ -1,0 +1,45 @@
+Sources, jobs and cards of the 30-cell orders test (Baobab, 2026-12-27).
+S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs, E=$R/ws-orders-eval-20261227.
+
+Source: npcc 5499f38e320146e9023b166a2d59a3ebd0d9d3ca (branch vine-orders, PR #162),
+  as a git archive at $R/ws-orders-src-5499f38e320146e9023b166a2d59a3ebd0d9d3ca
+  (COMMIT file, NPCC_COMMIT), PYTHONPATH=<archive>/src, HF_HUB_OFFLINE=1.
+Python: $S/npcc-prepared-gpu-venv-a763113 (check_venv.py passed on the CPU).
+
+Cells: S1's TabPFN-3 cells at d = 5 and 10, n = 1000, processes iid mixture,
+  nsvine and vine, repetitions 5-9 (plan.tsv). Each is read where S1's summary
+  reads it, in supersede order: 27 from $R/s1, 2 from $R/s1-folds10-rerun, 1 from
+  $R/s1-rebuild-samecard. Those roots are only read.
+Command per cell (E/eval-cell.sh, run by E/eval-pack.sbatch from the archive):
+  python -m npcc.experiments.study.cli --config configs/<config> --out $R/<root> \
+    --reps <rep> --shard <pos>/<count> --device cuda --skip-arms vine \
+    --add-arm vine:folds10:onedir --add-arm vine:folds10:orders --into $E/into-<root>
+  One fit per fold gives vine-folds10-refit (the averaged vine), -onedir and
+  -orders; the refit is compared with the stored vine-folds10 (rebuild_* columns).
+Jobs: three packs of 10 cells (5 at d = 10, then 5 at d = 5), 5 cells at a time,
+  each on one NVIDIA A100 80GB PCIe of gpu053 (private-ruch-gpu, 15 CPUs, 64 GB):
+  15441721  2026-12-27 13:22 - 16:19  E/pack-0.tsv
+  15441722  2026-12-27 13:27 - 16:24  E/pack-1.tsv
+  15441723  2026-12-27 15:43 - 18:44  E/pack-2.tsv
+  (15441576-15441605, one job per cell, were cancelled before any started.)
+  8.9 GPU-hours, 357 billing units.
+Cards: every refit on an NVIDIA A100 80GB PCIe. The stored vine-folds10 was
+  fitted on another card type in every cell: RTX 3090 10, A100-PCIE-40GB 6,
+  RTX A6000 5, RTX A5000 4, RTX A5500 3, RTX 5000 Ada 2 (plan.tsv, column card).
+Table: orders_table.py (ruff-formatted copy of E/orders_table.py) wrote cells.csv:
+  cd <archive> && PYTHONPATH=src $S/npcc-prepared-gpu-venv-a763113/bin/python \
+    $E/orders_table.py $E/plan.tsv $E $E/table
+  table_by_d.py makes table_by_d.csv from cells.csv alone.
+
+md5:
+  a714f28bb4b4f230a69561f5400bd0f9  cells.csv (= E/table/cells.csv)
+  e2c41845999b177663394ac369454391  plan.tsv (= E/plan.tsv)
+  083de00d5e0c048ef45753de72b98c95  E/orders_table.py (as run)
+  862245a7430be81d8fd39b6738f267a3  orders_table.py (formatted copy)
+  dd3ba294f5f0d312a7b2af544720261d  table_by_d.py
+  adb1651a2fffaf6cdc939e06de9ceb08  table_by_d.csv
+  674f47bc0507e1301f15a7b0a573dbde  E/eval-pack.sbatch
+  0ff20c1a2fa3d8bcb60664dcdb9b131f  E/eval-cell.sh
+  45b8c8dcbb35ed1257336c18b730c795  E/pack-0.tsv
+  f845f4d0674f039fb33f4bef2b1647a4  E/pack-1.tsv
+  bb5b108ab4c5916e33398e9b71b16a93  E/pack-2.tsv
