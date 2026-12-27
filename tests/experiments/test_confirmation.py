@@ -502,15 +502,23 @@ def test_a_cell_off_the_training_list_is_refused(corrected_run: Path) -> None:
     cfg, cell, "linear-gaussian", CPU, S1_CONFIG
   )
   settings = CorrectedSettings(controls=controls, correct=True, arms=(CHAIN,))
-  kwargs = {
-    "settings": settings,
-    "device": CPU,
-    "knots": knot_levels(cfg, cell.context_length),
-  }
+  knots = knot_levels(cfg, cell.context_length)
   source = stored / "margins" / "cells" / key
-  app_corrected.a1_cell(cfg, cell, source, train_issue=days, **kwargs)
+
+  def fit(train: np.ndarray) -> None:
+    app_corrected.a1_cell(
+      cfg,
+      cell,
+      source,
+      settings=settings,
+      device=CPU,
+      knots=knots,
+      train_issue=train,
+    )
+
+  fit(days)
   with pytest.raises(ValueError, match="given training days"):
-    app_corrected.a1_cell(cfg, cell, source, train_issue=days[1:], **kwargs)
+    fit(days[1:])
 
 
 def test_drawing_every_day_keeps_each_scored_days_draws(
