@@ -690,7 +690,7 @@ def pit_spread(v: np.ndarray) -> list[dict[str, float]]:
 
 
 def spread_summary(
-  spread: pd.DataFrame, by: Sequence[str], unit: str
+  spread: pd.DataFrame, by: Sequence[str], count: str
 ) -> pd.DataFrame:
   """The PITs' SD before and after the correction, over the units.
 
@@ -701,15 +701,15 @@ def spread_summary(
       margins' own), ``split``, ``variable`` and ``sd``, beside ``by``.
   by : sequence of str
       The entries besides ``source``, ``split`` and ``variable``.
-  unit : str
-      What a row of ``spread`` belongs to (``station`` or ``series``), the
-      name of the count column.
+  count : str
+      The name of the column counting the units a row of ``spread``
+      belongs to (``stations`` or ``series``).
 
   Returns
   -------
   pandas.DataFrame
       One row per entry of ``by``, ``split``, ``variable`` and ``source``:
-      the units counted (``<unit>s``) and the mean, least and largest SD
+      the units counted (``count``) and the mean, least and largest SD
       over them (``sd_mean``, ``sd_min``, ``sd_max``). A uniform's SD is
       ``1 / sqrt(12)``, about 0.289.
   """
@@ -717,7 +717,7 @@ def spread_summary(
   return cast(
     "pd.DataFrame",
     spread.groupby(keys, as_index=False, sort=True).agg(
-      **{f"{unit}s": ("sd", "size")},
+      **{count: ("sd", "size")},
       sd_mean=("sd", "mean"),
       sd_min=("sd", "min"),
       sd_max=("sd", "max"),

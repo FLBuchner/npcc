@@ -801,7 +801,7 @@ def summarize(
   if members is not None:
     out["a1_members"] = members_table(log_scores, members)
   if spread is not None:
-    out["pit_spread"] = spread_summary(spread, ["context_length"], "station")
+    out["pit_spread"] = spread_summary(spread, ["context_length"], "stations")
   out.update(_diagnostics(draw_scores))
   out["a1_station_scores"] = station_scores(log_scores, draw_scores)
   if humidity is not None:
@@ -841,7 +841,7 @@ def members_table(
     rows = rows.assign(
       issue=pd.to_datetime(rows["issue"]).astype("datetime64[ns]")
     )
-    return rows.set_index(keys)[column]
+    return cast("pd.Series", rows.set_index(keys)[column])
 
   base = indexed(log_scores[log_scores["arm"] == INDEPENDENCE], "joint_nll")
   out: list[dict[str, object]] = []
