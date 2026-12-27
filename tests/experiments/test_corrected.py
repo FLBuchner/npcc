@@ -24,6 +24,7 @@ from npcc.core import (
   forecast_at,
   registry,
 )
+from npcc.core._crossfit import fold_assignment
 from npcc.core.margin import MarginOptions
 from npcc.experiments.constant import log_mean_exp, structure_json
 from npcc.experiments.corrected import (
@@ -138,7 +139,7 @@ def _data(
 def _settings(d: int, **kwargs: Any) -> CorrectedSettings:
   orders = tuple(tuple(o) for o in draw_orders(d, list(range(5))))
   return CorrectedSettings(
-    controls=kwargs.pop("controls", _controls()),
+    controls=kwargs.pop("controls", None) or _controls(),
     orders=orders,
     structure_seed=7,
     **kwargs,
@@ -196,8 +197,14 @@ def test_the_ten_folds_split_the_five(n: int) -> None:
   duplicated[5] = duplicated[3]
   broken = fold_nesting(duplicated, other, 5, 10)
   assert broken["outer_duplicates"] == 1 and not broken["nested"]
-  shuffled = other[gen.permutation(n)]
-  assert not fold_nesting(rows, shuffled, 5, 10)["nested"]
+  # The vine's rows in another order: each day's fold is then dealt by its
+  # new position, so read back by day the partition no longer nests.
+  order = gen.permutation(n)
+  dealt = fold_assignment(torch.as_tensor(other[order]), 10).numpy()
+  by_day = np.empty(n, dtype=np.int64)
+  by_day[order] = dealt
+  outer = fold_assignment(torch.as_tensor(rows), 5).numpy()
+  assert any(np.unique(outer[by_day == f]).size > 1 for f in range(10))
 
 
 def test_the_fit_checks_the_nesting_on_its_own_rows() -> None:
