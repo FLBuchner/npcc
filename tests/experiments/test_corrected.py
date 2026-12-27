@@ -48,8 +48,9 @@ from npcc.experiments.study.config import (
   ForecastingSpec,
   StudyConfig,
 )
-from npcc.experiments.study.corrected import CorrectedCell
+from npcc.experiments.study.corrected import S3A_COLUMNS, CorrectedCell
 from npcc.experiments.study.corrected import main as corrected_main
+from npcc.experiments.study.corrected import tables as study_tables
 from npcc.experiments.study.runner import (
   DGPS,
   _draw_structures,
@@ -652,3 +653,73 @@ def test_the_s3_command_writes_cells_the_summary_reads(
   assert (dest / "scores.csv").stat().st_mtime_ns == before
   collected = collect([out], fmt="csv", arms=["vine-folds10"])
   assert cell.key in set(collected.tables["scores"]["cell"])
+  assert corrected_main(["table", "--out", str(out)]) == 0
+  s3a = pd.read_csv(out / "table_s3a.csv")
+  assert list(s3a.columns) == list(S3A_COLUMNS)
+  assert set(s3a["arm"]) == set(TABLE_ARMS)
+  paired = pd.read_csv(out / "table_s3a_constant.csv")
+  assert {"vine-orders - chain", "constant-vine - vine-orders"} <= set(
+    paired["quantity"]
+  )
+  for name in ("table_s3a_pooled", "table_s3a_constant_pooled"):
+    assert (out / f"{name}.csv").exists()
+
+
+#: The arms of the S3 tables on corrected PITs.
+TABLE_ARMS = (
+  "chain",
+  "chain-noz",
+  "vine-averaged",
+  "vine-onedir",
+  "vine-orders",
+  "constant-vine",
+  "constant-gaussian",
+  "independence",
+  "independence-uncorrected",
+)
+
+
+def test_the_s3_tables_pair_within_a_series_with_the_new_sign() -> None:
+  """Each quantity must be the arm less its reference, within one series.
+
+  The paper reads ``vine-orders - chain``, positive where the chain is the
+  closer to the truth; the opposite sign, or a pairing across series or
+  ``L``, would flip or blur every comparison. The gain over the corrected
+  independence copula must be independence less the arm, and the
+  uncorrected independence copula must keep a name of its own.
+  """
+  rows = []
+  values = {"chain": 1.0, "vine-folds10-orders": 3.0, "recal": 6.0}
+  for rep in (0, 1):
+    for length in (365, 730):
+      for decomposition, value in values.items():
+        rows.append(
+          {
+            "cell": f"c{rep}{length}",
+            "setting": "forecasting",
+            "dgp": "seasonal",
+            "d": 3,
+            "n": 1460,
+            "rep": rep,
+            "backend": "timesfm",
+            "context_length": length,
+            "native_levels": "native",
+            "decomposition": decomposition,
+            "copula_backend": "tabpfn-quantiles",
+            "k": 1,
+            "metric": "kl",
+            "value": value + rep + length / 1000,
+          }
+        )
+      rows.append({**rows[-1], "decomposition": "independence", "value": 9.0})
+  out = study_tables(pd.DataFrame(rows))
+  s3a = out["table_s3a"].set_index(["context_length", "arm"])
+  assert s3a.loc[(365, "vine-orders"), "gain_mean"] == pytest.approx(6.0 - 3.0)
+  assert s3a.loc[(365, "independence-uncorrected"), "mean"] == 9.0
+  paired = out["table_s3a_constant"].set_index(["context_length", "quantity"])
+  entry = paired.loc[(730, "vine-orders - chain")]
+  assert entry["mean"] == pytest.approx(2.0)
+  assert entry["se"] == pytest.approx(0.0)
+  assert entry["units"] == 2
+  pooled = out["table_s3a_constant_pooled"].set_index("quantity")
+  assert pooled.loc["chain - vine-orders", "mean"] == pytest.approx(-2.0)

@@ -44,6 +44,10 @@ the first ``k`` members for every ``k``.
 chain member's factor log densities at the corrected and the true PITs;
 ``corrected_pits``, the SD of the corrected and uncorrected PITs per
 variable on the training and the test days; ``check.json``; ``DONE`` last.
+
+``python -m npcc.experiments.study.corrected table --out OUT`` writes the
+S3 tables of the finished cells at ``OUT`` (:func:`tables`), the arms under
+the names of the paper's tables (:func:`arm_name`).
 """
 
 from __future__ import annotations
@@ -65,6 +69,7 @@ import torch
 from npcc.core import draw_orders
 from npcc.experiments._study import (
   code_provenance,
+  read_table,
   replace_text,
   write_table,
 )
@@ -74,6 +79,8 @@ from npcc.experiments.corrected import (
   CONSTANT_GAUSSIAN,
   CONSTANT_VINE,
   NOZ_CHAIN,
+  OUTPUTS,
+  VINE_ARM,
   CopulaData,
   CorrectedFit,
   CorrectedSettings,
@@ -98,6 +105,7 @@ from npcc.experiments.study.runner import (
   member_seed,
   resolve_cells,
 )
+from npcc.experiments.summary.simulation import describe
 
 if TYPE_CHECKING:
   from collections.abc import Sequence
@@ -105,12 +113,16 @@ if TYPE_CHECKING:
   from npcc.experiments.study.config import Cell, StudyConfig
 
 __all__ = [
+  "UNCORRECTED",
   "CorrectedCell",
+  "arm_name",
   "check_design",
   "corrected_cell",
   "main",
   "read_stored",
   "run",
+  "table",
+  "tables",
 ]
 
 logger = logging.getLogger(__name__)
@@ -812,6 +824,210 @@ def run(args: argparse.Namespace) -> int:
   return 0
 
 
+#: The independence copula on the margins' own PITs, beside a correction.
+UNCORRECTED = "independence-uncorrected"
+#: The series an S3 table averages over.
+SERIES: tuple[str, ...] = ("setting", "dgp", "d", "n", "rep")
+#: Every entry of an S3 table besides the arm or quantity.
+ENTRY: tuple[str, ...] = ("d", "context_length", "native_levels", "backend")
+#: The vines the paired tables read as the paper's.
+PAPER_VINES: tuple[str, ...] = ("onedir", "orders")
+#: ``table_s3a``'s columns, those of today's S3 table; ``ref_*`` and
+#: ``cv_*`` are left blank here.
+S3A_COLUMNS: tuple[str, ...] = (
+  "d",
+  "context_length",
+  "native_levels",
+  "backend",
+  "arm",
+  "metric",
+  "units",
+  "mean",
+  "se",
+  "gain_units",
+  "gain_mean",
+  "gain_se",
+  "ref_units",
+  "ref_mean",
+  "ref_se",
+  "cv_units",
+  "cv_mean",
+  "cv_se",
+)
+
+
+def arm_name(decomposition: str, copula_backend: str, corrected: bool) -> str:
+  """An arm's name in the tables, from its ``scores`` row.
+
+  Parameters
+  ----------
+  decomposition, copula_backend : str
+      The row's columns.
+  corrected : bool
+      Whether the cell's copulas are on corrected PITs; there the
+      recalibrated independence copula is ``independence`` and the
+      margins' own is ``independence-uncorrected``.
+
+  Returns
+  -------
+  str
+      One of ``chain``, ``chain-noz``, ``vine-averaged``, ``vine-onedir``,
+      ``vine-orders``, ``constant-vine``, ``constant-gaussian``,
+      ``independence`` and ``independence-uncorrected``.
+  """
+  if decomposition == "constant":
+    return "constant-" + copula_backend.removeprefix("recal-")
+  if decomposition == RECAL:
+    return INDEPENDENCE
+  if decomposition == INDEPENDENCE:
+    return UNCORRECTED if corrected else INDEPENDENCE
+  if decomposition.startswith(VINE_ARM):
+    for output in OUTPUTS:
+      if decomposition.endswith(f"-{output}"):
+        return f"vine-{output}"
+    return "vine-averaged"
+  return decomposition
+
+
+def _pooled(long: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
+  """Each series' values averaged over ``L``, kept with every ``L``."""
+  groups = [*SERIES, *(b for b in by if b not in SERIES)]
+  lengths = long.groupby(groups)["context_length"].transform("nunique")
+  complete = long[lengths == long["context_length"].nunique()]
+  return complete.groupby(groups, as_index=False)["value"].mean()
+
+
+def _beyond(table: pd.DataFrame) -> pd.DataFrame:
+  table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
+  return table
+
+
+def tables(
+  scores: pd.DataFrame, paper_vine: str = "orders"
+) -> dict[str, pd.DataFrame]:
+  """S3's tables on corrected PITs, in today's columns.
+
+  Each arm is read as its whole mixture (its largest ``k``) on every
+  native level.
+
+  Parameters
+  ----------
+  scores : pandas.DataFrame
+      The cells' ``scores`` rows.
+  paper_vine : {"orders", "onedir"}, default="orders"
+      The vine the paired quantities read as the paper's.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      ``table_s3a``: each arm's divergence by ``d``, ``L``, native levels,
+      backend and metric (``kl`` at the fitted PITs, ``copula_kl`` at the
+      true ones), with its gain over ``independence`` (on corrected PITs,
+      paired within a series); ``table_s3a_pooled``: the same with each
+      series averaging its ``L``; ``table_s3a_constant``: every arm less
+      ``chain`` and less the paper's vine, as ``quantity`` (``X - chain``),
+      paired within a series, with ``beyond_2se``;
+      ``table_s3a_constant_pooled``: the same averaged over ``L``.
+
+  Raises
+  ------
+  ValueError
+      If ``paper_vine`` is neither vine output.
+  """
+  if paper_vine not in PAPER_VINES:
+    raise ValueError(
+      f"paper_vine must be one of {list(PAPER_VINES)}; got {paper_vine!r}"
+    )
+  frame = scores[scores["native_levels"] == "native"].copy()
+  corrected = frame.groupby("cell")["decomposition"].transform(
+    lambda c: (c == RECAL).any()
+  )
+  frame["arm"] = [
+    arm_name(d, b, bool(c))
+    for d, b, c in zip(
+      frame["decomposition"], frame["copula_backend"], corrected, strict=True
+    )
+  ]
+  keys = [*SERIES, *ENTRY, "metric"]
+  largest = frame.groupby([*keys, "arm"])["k"].transform("max")
+  frame = frame[frame["k"] == largest]
+  by = [*ENTRY, "arm", "metric"]
+  levels = describe(frame, by)
+  wide = frame.pivot_table(index=keys, columns="arm", values="value")
+  gains = []
+  if INDEPENDENCE in wide.columns:
+    gain = wide.rsub(wide[INDEPENDENCE], axis=0).drop(columns=INDEPENDENCE)
+    gains = [gain.stack().rename("value").reset_index()]
+  gain_table = (
+    describe(gains[0], by).rename(
+      columns={"units": "gain_units", "mean": "gain_mean", "se": "gain_se"}
+    )
+    if gains
+    else pd.DataFrame(columns=[*by, "gain_units", "gain_mean", "gain_se"])
+  )
+  table = levels.merge(gain_table, on=by, how="left")
+  for column in S3A_COLUMNS:
+    if column not in table.columns:
+      table[column] = np.nan
+  out = {"table_s3a": table[list(S3A_COLUMNS)]}
+  long = frame[[*keys, "arm", "value"]]
+  pooled = _pooled(long, [*ENTRY, "arm", "metric"])
+  out["table_s3a_pooled"] = describe(
+    pooled, [b for b in by if b != "context_length"]
+  )
+  vine = f"vine-{paper_vine}"
+  quantities = []
+  for reference in (CHAIN, vine):
+    if reference not in wide.columns:
+      continue
+    diff = wide.sub(wide[reference], axis=0).drop(columns=reference)
+    diff.columns = pd.Index(
+      [f"{arm} - {reference}" for arm in diff.columns], name="quantity"
+    )
+    quantities.append(diff.stack().rename("value").reset_index())
+  if quantities:
+    paired = pd.concat(quantities, ignore_index=True)
+    q_by = [*ENTRY, "metric", "quantity"]
+    out["table_s3a_constant"] = _beyond(describe(paired, q_by))
+    out["table_s3a_constant_pooled"] = _beyond(
+      describe(
+        _pooled(paired, q_by), [b for b in q_by if b != "context_length"]
+      )
+    )
+  return out
+
+
+def table(args: argparse.Namespace) -> int:
+  """Write :func:`tables` at ``--out`` from its finished cells.
+
+  Parameters
+  ----------
+  args : argparse.Namespace
+      The parsed command line.
+
+  Returns
+  -------
+  int
+      The exit status.
+
+  Raises
+  ------
+  ValueError
+      If ``--out`` holds no finished cell.
+  """
+  out = cast("Path", args.out)
+  done = sorted(p.parent for p in (out / "cells").glob("*/DONE"))
+  if not done:
+    raise ValueError(f"--out must hold finished cells; got none in {out}")
+  scores = pd.concat(
+    [read_table(p / "scores", args.format) for p in done], ignore_index=True
+  )
+  for name, frame in tables(scores, args.paper_vine).items():
+    frame.to_csv(out / f"{name}.csv", index=False)
+  logger.info("%d cells tabulated under %s", len(done), out)
+  return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
   """Run the command line.
 
@@ -852,12 +1068,16 @@ def main(argv: Sequence[str] | None = None) -> int:
   p.add_argument("--limit", type=int)
   p.add_argument("--format", default="csv", choices=["csv", "parquet"])
   p.add_argument("--out", type=Path, required=True)
+  t = sub.add_parser("table", help="write the S3 tables of the done cells")
+  t.add_argument("--paper-vine", default="orders", choices=PAPER_VINES)
+  t.add_argument("--format", default="csv", choices=["csv", "parquet"])
+  t.add_argument("--out", type=Path, required=True)
   args = parser.parse_args(argv)
   logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s"
   )
   try:
-    return run(args)
+    return {"run": run, "table": table}[args.command](args)
   except ValueError as error:
     parser.error(str(error))
   return 2
