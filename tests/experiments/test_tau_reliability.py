@@ -56,6 +56,7 @@ def _cells(root: Path, *, follow: bool, stations: int = 30) -> Path:
     early = pd.date_range("2020-12-01", periods=3)
     np.savez(
       cell / "draws.npz",
+      allow_pickle=False,
       v_test=np.concatenate([rng.uniform(size=(3, 3)), v]),
       test_issue=early.append(DAYS).to_numpy(),
       pit_variables=np.array(VARIABLES),
@@ -81,7 +82,9 @@ def _run(
 def _row(table: pd.DataFrame, arm: str, pair: str) -> pd.Series:
   rows = table[(table["estimator"] == arm) & (table["pair"] == pair)]
   assert len(rows) == 1
-  return rows.iloc[0]
+  row = rows.iloc[0]
+  assert isinstance(row, pd.Series)
+  return row
 
 
 def test_tau_is_kendalls(script: dict[str, Any]) -> None:
