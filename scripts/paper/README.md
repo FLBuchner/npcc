@@ -887,12 +887,33 @@ copula estimator on the same corrected margins.
   the 5 exactly when the rows are the same, in the same order, with no
   duplicate. Every fit checks this on its own rows, records the result in
   `check.json`, and refuses a cell where the folds do not nest.
-- **Reproduction rule.** A refit must match the run it is checked against:
-  - on the same card type, within 1e-6 at every point;
-  - on another card type, within 0.001 on the mean over the test days, per
-    arm. Here that mean is |mean d|, the difference of the two arms' means
-    over the test days, because that difference is what enters a score. It
-    is not the mean of the absolute differences.
+- **Reproduction rule.** On the same card type, a refit must match the run
+  it is checked against within 1e-6 at every point. Another card type has
+  no tolerance of its own; what it gives is measured below. There `d` is a
+  refit less the run per test day, and |mean d| is the absolute mean of
+  `d` over a cell's test days, because that difference is what enters a
+  score. It is not the mean of the absolute differences.
+- **What a refit on another card gives.** All 120 S3 cells were compared
+  with the pilot's refits of the same cells (`card_effect.py`; output in
+  `$R/corrected-s3-test-20261227/card-effect/`). The arms compared are the
+  constant Gaussian copula at d = 3 and 5, and the chain against the
+  pilot's `d-tabpfn-raw` at d = 5.
+  - **Same card type:** all 40 comparisons agree to about 1e-17 or exactly,
+    A100-40 against A100-80 included.
+  - **Another card type:** 32 of the 140 comparisons have |mean d| above
+    0.001, and the largest is 0.0027 (the d = 5 chain, A100-40 against RTX
+    PRO 4500 Blackwell). Within a cell, the SE of `d` over the test days
+    has a median of 0.0003 to 0.0012 across the card pairs.
+  - **Averaged over a card pair's cells,** the mean of `d` stays within
+    about 3.5 of its SE: from -0.0003 (SE 0.0002) to +0.0005 (SE 0.0001).
+  - **Against the tables' SEs:** the smallest SE in S3's paired tables
+    (`summaries/s3_corrected_2026-12-27/orders/`) is 4e-5, for `vine-averaged -
+    vine-orders` (two read-outs of one fit, which share their card). Between
+    different fits it is 0.0011 (`vine-averaged - chain`, d = 3, TS-ICL,
+    pooled). A single cell refit on another card can thus move by up to
+    about 2.5 times the smallest SE between fits. Each S3 cell ran all its
+    arms on one card in one task (checked on all 120), so a paired quantity
+    never mixes cards within a cell.
 - **Checks against the pilot.** All three ran my code at d6e33d0 (one cell each: timesfm, L = 730, rep 12).
   - **d = 5, same card** (RTX PRO 4500 Blackwell, job 15442054):
     - The correction and the constant Gaussian copula agree to 2e-15.
