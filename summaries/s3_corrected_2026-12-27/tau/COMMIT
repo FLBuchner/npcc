@@ -1,0 +1,52 @@
+Panel (b) of the figure of Kendall's tau against Z, on corrected PITs: S3,
+d = 3, series 3, TimesFM, L = 730, pair Y1-Y3. S=/srv/beegfs/scratch/users/v/vattert,
+R=$S/npcc-runs.
+
+Job: 15443676 on Baobab, gpu017, NVIDIA GeForce RTX 3090 (the card the
+corrected run fitted this cell on), 4 min 31 s (refit 161 s, draws 102 s):
+  sbatch scripts/paper/tau_figure/s3_corrected.sbatch \
+    $R/truthcov-src-93791bcdebcc214427e585423fe6707455dd1aee \
+    $R/tau-s3-corrected-20261227/orders \
+    93791bcdebcc214427e585423fe6707455dd1aee --vine orders
+npcc 93791bcdebcc214427e585423fe6707455dd1aee (#170), venv
+npcc-prepared-gpu-venv-a763113. Inputs, only read: config
+$R/s3-d3-20261223-probit.toml, stored PITs $R/s3-d3-onedir-1b69cf6, corrected
+cell $R/s3-corrected-20261227/d3 (its corrected.json: npcc 088add9,
+tabpfn-quantiles, correction folds 5, h-function folds 10, identity
+features, vine-folds10), cell
+forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timesfm__L730__native__r3.
+
+Refit check (checks.csv): the copula step fitted again from the stored PITs,
+every arm against the run's stored pointwise log ratios, at every point,
+every member's mean and the mixture's mean, within 0.001. All nine arms
+pass; the largest gap at a point is 8.9e-16.
+
+Draws: 500 joint draws per test day, every 7th day (53 days) for the chain
+and the vine averaged over its orders (each draw's order picked from one
+uniform, floor(k v), k = 4 orders at d = 3); both constant copulas once
+(one tau each); the truth given the past and the truth given the covariates
+alone on every day from 20000 draws, on the same uniforms. Tau is invariant
+under the monotone correction, so the draws are on the copula scale (V).
+The pair is the one whose truth varies most over the days
+(panel_b_pairs.csv).
+
+  estimator           days  tau min  max    mean
+  truth               365   0.111    0.627  0.302
+  truth-covariates    365   0.117    0.500  0.308
+  chain               53    0.039    0.401  0.268
+  vine-orders         53    0.027    0.395  0.265
+  constant-gaussian   1     0.291
+  constant-vine       1     0.284
+
+An earlier job (15442438, $R/tau-s3-corrected-20261227/, without the vine)
+gave the same tau, byte for byte, for every row both hold.
+
+figure_tau_b.pdf: python scripts/paper/tau_figure/plot.py --b panel_b.csv
+--out figure_tau_b.pdf (vm2, CPU).
+
+Files copied byte for byte from $R/tau-s3-corrected-20261227/orders/.
+md5:
+9489bd6978589dad5d8482183c06c794  checks.csv
+6e0c9cf79c55b0967c21fbe0f48956e9  panel_b.csv
+8e5b7f94f5bb08fb9eacb6fef13167fb  panel_b.json
+289e784fdae5635922f300e7647b5f77  panel_b_pairs.csv

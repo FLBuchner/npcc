@@ -1,0 +1,40 @@
+{
+  "cell": "forecasting__seasonal-be4641fb.a490bb81__d3__n1460__timesfm__L730__native__r3",
+  "pipeline": "corrected",
+  "vine": "orders",
+  "settings": {
+    "config": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s3-d3-20261223-probit.toml",
+    "s1_config": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/corrected-src-088add94caaacf88d879c50d96eb3f1b115bb9d4/configs/study_s1.toml",
+    "copula_backend": "tabpfn-quantiles",
+    "correction_folds": 5,
+    "hfunc_folds": 10,
+    "feature_transform": "identity",
+    "arms": [
+      "chain",
+      "chain-noz",
+      "vine",
+      "constant-vine",
+      "constant-gaussian"
+    ],
+    "vine": "vine-folds10",
+    "commit": "088add94caaacf88d879c50d96eb3f1b115bb9d4"
+  },
+  "device": "cuda",
+  "device_name": "NVIDIA GeForce RTX 3090",
+  "seed": 0,
+  "stride": 7,
+  "n_draws": 500,
+  "n_truth": 20000,
+  "constants": [
+    "constant-gaussian",
+    "constant-vine"
+  ],
+  "refit_seconds": 161.35410545300692,
+  "draw_seconds": 102.25383582303766,
+  "pair": [
+    0,
+    2
+  ],
+  "npcc_commit": "93791bcdebcc214427e585423fe6707455dd1aee",
+  "uncommitted": null
+}

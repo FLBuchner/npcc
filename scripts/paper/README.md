@@ -1925,6 +1925,14 @@ structures (S1, S3), and by `constant_samplers_at` per station (A1, on
   its margins are fitted again and must match the stored test log densities
   within 0.001 on the mean, per margin and summed, before the chain and the
   vine are rebuilt under the same check.
+  On corrected PITs (the main text's), `sbatch
+  scripts/paper/tau_figure/s3_corrected.sbatch SRC OUT COMMIT --vine orders`
+  on an RTX 3090, the card of the corrected run's cell: its copula step is
+  fitted again from the stored PITs with the run's own settings, and nothing
+  is drawn unless every arm reproduces the stored pointwise log ratios within
+  0.001 at every point. It draws the chain, the vine averaged over its orders
+  and both constant copulas, beside the truth given the past and the truth
+  given the covariates alone. Result: `summaries/s3_corrected_2026-12-27/tau/`.
 - **(c)** `scripts/paper/tau_figure/a1.sh SRC OUT L [SUMMARY]`, CPU only,
   from the draws `$R/a1-timesfm-20261224` stored. L = 365 runs at any time;
   L = 730 is refused until the final A1 summary (`npcc-summary a1`'s

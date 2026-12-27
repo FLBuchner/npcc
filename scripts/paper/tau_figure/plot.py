@@ -157,16 +157,22 @@ def main() -> None:
       if label not in labels:
         handles.append(handle)
         labels.append(label)
+  # About two legend entries fit beside each other under one panel; the
+  # legend wraps onto more rows, and the figure grows to hold them.
+  ncol = min(len(labels), 2 * len(tables))
+  rows = -(-len(labels) // ncol)
+  legend_height = 0.2 + 0.15 * rows
+  fig.set_figheight(2.6 + legend_height)
   fig.legend(
     handles,
     labels,
     loc="lower center",
-    ncol=len(labels),
+    ncol=ncol,
     fontsize=7,
     frameon=False,
   )
-  fig.tight_layout(rect=(0.0, 0.1, 1.0, 1.0))
-  fig.savefig(args.out)
+  fig.tight_layout(rect=(0.0, legend_height / (2.6 + legend_height), 1, 1))
+  fig.savefig(args.out, bbox_inches="tight")
 
 
 if __name__ == "__main__":
