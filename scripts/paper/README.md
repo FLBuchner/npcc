@@ -1614,6 +1614,15 @@ from a station's first day in it. A day from
 Kendall's tau had shown that the monthly means of the predicted tau vary
 little: it asks the same question for single days.
 
+The paper's `<TAU>` is `summaries/a1_tau_reliability_b10000_2026-12-27/`, with
+these defaults. `summaries/a1_tau_reliability_2026-12-27/` is the same
+comparison with 500 replicates and is superseded: with so few, the seed
+decided on which side of zero some intervals end. Everything but the intervals
+is equal in both. `boot_seeds.csv` lists the comparisons whose interval lies
+above zero, below zero or around it depending on the seed (2026, 1 or 2, 10,000
+replicates each); the paper calls them not clear.
+`scripts/paper/boot_seeds.py` writes it, from one run per `--seed`.
+
 ## The paper's tables
 
 `scripts/paper/tables.py` writes them from the committed summary tables, one

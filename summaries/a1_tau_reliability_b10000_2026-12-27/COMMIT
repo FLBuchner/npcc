@@ -1,0 +1,64 @@
+The Kendall's tau that the corrected application predicts for each day,
+against that of the observations on the same days, with intervals of 10,000
+bootstrap replicates, seed 2026.
+
+It supersedes summaries/a1_tau_reliability_2026-12-27/ (last changed at
+167472c24f25d36b2d78942a80fe78af8608b786), whose intervals have 500
+replicates: with so few, the seed decided on which side of zero some intervals
+end. Only the columns low and high of change.csv, fifths.csv and checks.csv
+differ between the two; every other column is the same text. spread.csv, which
+has no interval, is byte-identical. checks.csv keeps its 200 simulations with
+their seed 2026.
+
+  python scripts/paper/tau_reliability.py --cells <run>/cells --out <here> \
+    --workers 8
+
+npcc 3d99743e0cbb834c9650352b6df200a748c2d642 (#160), whose defaults are these
+settings, from the git archive
+/srv/beegfs/scratch/users/v/vattert/npcc-runs/boot-src-3d99743e0cbb834c9650352b6df200a748c2d642,
+venv npcc-prepared-gpu-venv-a763113, CPU only: job array 15445085 of
+2026-12-27, script job.sbatch (which adds --config and --data-dir, for the
+observations of 2021). The tables are task 0's, copied byte for byte from
+/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-tau-reliability-b10000-20261227/b10000-seed2026.
+Task 3 (b500-seed2026) repeated the 500 replicates with this code and gave the
+four tables of the superseded folder byte for byte.
+Experiments' own intervals of change.csv and checks.csv, with 10,000 replicates
+and the seeds 2026, 1 and 2, agree with these to 1e-15.
+
+Input, read only: the 262 cells of
+/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-corrected-20261227/cells
+(131 stations at L = 730 and 365; see
+summaries/a1_corrected_b10000_2026-12-27 on #170), their draws.npz (100 draws
+per scored day and estimator, and the observations' corrected PITs) and the
+scored days of draw_scores.csv: 6,804 station-days at each L.
+
+  - fifths.csv: per fifth of a station's days, ordered by the predicted tau
+    (one half of the draws orders the days, the other gives their tau, both
+    ways averaged): the predicted and the observed tau, averaged over the
+    stations, with the 95% interval of the latter.
+  - change.csv: the last less the first fifth.
+  - spread.csv: the mean of the predicted tau, its standard deviation within
+    a station without the noise of the draws, and the share of the months in
+    that variance. The constant copulas have their mean alone.
+  - checks.csv: the change of tau under four checks, described at the top of
+    the script: the days ordered within their months, the PITs under the
+    estimator's own margins, and observations simulated from a constant copula
+    or from the estimator (means over 200 simulations).
+  - boot_seeds.csv: the comparisons whose interval lies above zero, below zero
+    or around it depending on the seed, with their intervals under the seeds
+    2026, 1 and 2 (tasks 0 to 2, 10,000 replicates each). The paper calls them
+    not clear. Of the 96 intervals of the three tables, 3 do. Written by
+
+      python scripts/paper/boot_seeds.py --out boot_seeds.csv --summary \
+        2026=b10000-seed2026 1=b10000-seed1 2=b10000-seed2
+
+    which found no difference outside the intervals. The simulated rows of
+    checks.csv have no interval; the seed moves them, and they are not in it.
+
+md5:
+ef781bb05f2200ccca632427214f2753  change.csv
+84bbc3c69d9926ab1cd0b87e3632835b  fifths.csv
+a1f0a738c65ce2dc1138055129eb9109  spread.csv
+152d21a936a9eda516725e7a2c8e32a9  checks.csv
+13819d2a0e28e1717af49bed1268ae77  boot_seeds.csv
+901b64f7fd6eea99a19e1ca6e3217e90  job.sbatch
