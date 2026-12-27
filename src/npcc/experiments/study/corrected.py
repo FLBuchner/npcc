@@ -58,6 +58,18 @@ CPU and from the truth alone, the copula of the true PITs given ``Z``
 --truth OUT/truth_covariates.csv`` adds it to the ``copula_kl`` tables as
 ``truth-covariates``, and as the reference of ``X - truth-covariates``,
 never negative in expectation for an estimator given ``Z`` alone.
+
+**The limits of that check.** It bounds an estimator from below at the
+true PITs alone (``copula_kl``), not in the joint divergence (``kl``). It
+holds only for a copula of mass one: the chain, the one-direction and the
+all-orders vine, the constant copulas and independence; the averaged vine
+is not a density and can fall below it with no error. It is read as arm
+less reference, paired within a series, on the mean over the series, and
+flagged where that mean is below minus twice its standard error
+(``below_2se``): one series can fall below it by chance, since the regime
+path of a single test year is far from its stationary law (at ``d = 5``
+the strong regime's probability averages 0.17 to 0.55 over the test
+year).
 """
 
 from __future__ import annotations
@@ -1079,6 +1091,8 @@ def _pooled(long: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:
 
 def _beyond(table: pd.DataFrame) -> pd.DataFrame:
   table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
+  # An arm less a lower limit, ``X - truth-covariates``, is read here.
+  table["below_2se"] = table["mean"] < -2.0 * table["se"]
   return table
 
 
@@ -1102,7 +1116,8 @@ def tables(
       The truth given the covariates alone (:func:`truth_scores`), one row
       per series: the arm ``truth-covariates`` of every entry of its series,
       in ``copula_kl`` alone, and a reference of the paired quantities
-      (``X - truth-covariates``).
+      (``X - truth-covariates``), a lower limit in expectation for the
+      copulas of mass one given ``Z`` (see the module docstring).
 
   Returns
   -------
@@ -1114,7 +1129,7 @@ def tables(
       series averaging its ``L``; ``table_s3a_constant``: every arm less
       ``chain`` and less the paper's vine, as ``quantity`` (``X - chain``),
       paired within a series, and the correction's worth, ``independence -
-      independence-uncorrected``, with ``beyond_2se``;
+      independence-uncorrected``, with ``beyond_2se`` and ``below_2se``;
       ``table_s3a_constant_pooled``: the same averaged over ``L``.
 
   Raises
@@ -1283,7 +1298,10 @@ def truth_scores(pointwise: pd.DataFrame) -> pd.DataFrame:
   Its log ratio to the truth at test day ``t`` is ``log c(u_t | x_t) - log
   c(u_t | past)``, and its ``copula_kl`` the negated mean over the test days,
   as every arm's: never negative in expectation, it is the information the
-  series' past holds about the true PITs beyond the covariates.
+  series' past holds about the true PITs beyond the covariates. It is a
+  lower limit for a copula of mass one given the covariates alone, at the
+  true PITs and in expectation; see the module docstring for how it is
+  read.
 
   Parameters
   ----------
@@ -1320,7 +1338,8 @@ def check_truth(
   """Check a series' drawn truth against a stored ``points`` table.
 
   Only the truth's columns are read: the copula log density given the past
-  and the true PITs, never an estimator's.
+  and, where the table holds them, the true PITs (the corrected run's do,
+  the first S3 run's do not), never an estimator's.
 
   Parameters
   ----------
@@ -1328,12 +1347,12 @@ def check_truth(
       One series' rows of :func:`covariate_truth`.
   points : pandas.DataFrame
       A cell's ``points`` table of that series, holding ``test_index``,
-      ``true_copula_logpdf`` and ``u_true_0``, ...
+      ``true_copula_logpdf`` and possibly ``u_true_0``, ...
 
   Returns
   -------
   dict of str to float
-      The gaps.
+      The gaps: ``true_copula_logpdf``, and ``u_true`` where checked.
 
   Raises
   ------
@@ -1343,16 +1362,19 @@ def check_truth(
   """
   points = points.sort_values("test_index").reset_index(drop=True)
   drawn = pointwise.sort_values("test_index").reset_index(drop=True)
-  columns = [c for c in drawn.columns if c.startswith("u_true_")]
   gaps = {
     "true_copula_logpdf": _gap(
       drawn["true_copula_logpdf"].to_numpy(),
       points["true_copula_logpdf"].to_numpy(),
       True,
-    ),
-    "u_true": _gap(drawn[columns].to_numpy(), points[columns].to_numpy()),
+    )
   }
-  if not (gaps["true_copula_logpdf"] <= REL_TOL and gaps["u_true"] <= ABS_TOL):
+  columns = [c for c in drawn.columns if c.startswith("u_true_")]
+  if set(columns) <= set(points.columns):
+    gaps["u_true"] = _gap(drawn[columns].to_numpy(), points[columns].to_numpy())
+  if not (
+    gaps["true_copula_logpdf"] <= REL_TOL and gaps.get("u_true", 0.0) <= ABS_TOL
+  ):
     raise ValueError(
       "the drawn truth must match the stored points; got gaps "
       f"{gaps}. Pass the configuration and base seed the run used."
@@ -1362,13 +1384,19 @@ def check_truth(
 
 def _truth_points(root: Path, key: str, d: int) -> pd.DataFrame | None:
   """A cell's stored ``points``, its truth's columns alone, if it has any."""
-  columns = ["test_index", "true_copula_logpdf"]
-  columns += [f"u_true_{j}" for j in range(d)]
+  wanted = ["test_index", "true_copula_logpdf"]
+  wanted += [f"u_true_{j}" for j in range(d)]
   cell_dir = root / "cells" / key
   if (cell_dir / "points.csv").exists():
-    return pd.read_csv(cell_dir / "points.csv", usecols=columns)
+    path = cell_dir / "points.csv"
+    header = pd.read_csv(path, nrows=0).columns
+    return pd.read_csv(path, usecols=[c for c in wanted if c in header])
   if (cell_dir / "points.parquet").exists():
-    return pd.read_parquet(cell_dir / "points.parquet", columns=columns)
+    import pyarrow.parquet as pq
+
+    path = cell_dir / "points.parquet"
+    header = pq.read_schema(path).names
+    return pd.read_parquet(path, columns=[c for c in wanted if c in header])
   return None
 
 

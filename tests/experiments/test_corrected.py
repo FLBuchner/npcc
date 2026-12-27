@@ -803,6 +803,14 @@ def test_the_truth_is_checked_against_the_stored_points_alone() -> None:
   shifted = points.assign(u_true_1=points["u_true_1"] + 1e-6)
   with pytest.raises(ValueError, match="must match the stored points"):
     check_truth(frame, shifted)
+  # The first S3 run stored no true PITs: the log density alone is checked.
+  first_run = points[["test_index", "true_copula_logpdf"]]
+  assert set(check_truth(frame, first_run)) == {"true_copula_logpdf"}
+  moved = first_run.assign(
+    true_copula_logpdf=first_run["true_copula_logpdf"] + 1e-3
+  )
+  with pytest.raises(ValueError, match="must match the stored points"):
+    check_truth(frame, moved)
 
 
 def test_the_truth_command_writes_each_series_once(
@@ -914,5 +922,6 @@ def test_the_truth_arm_joins_every_entry_of_its_series() -> None:
   # Per series 1 + rep - truth: 0.75 and 1.25.
   assert chain["mean"] == pytest.approx(1.0)
   assert chain["units"] == 2
+  assert not chain["below_2se"]
   with pytest.raises(ValueError, match="every series"):
     study_tables(pd.DataFrame(rows), truth=truth[truth["rep"] == 0])
