@@ -32,6 +32,7 @@ def _summary(
       "high": [0.5, 0.6, None],
       "se": se,
       "note": "",
+      "source": str(folder),
     }
   ).to_csv(folder / "a1" / "paired.csv", index=False)
   pd.DataFrame({"value": [mean]}).to_csv(folder / "levels.csv", index=False)
@@ -47,7 +48,8 @@ def test_a_reading_that_one_seed_changes_is_listed(tmp_path: Path) -> None:
   """A comparison must be listed as soon as one summary reads it differently.
 
   The paper calls the listed comparisons not clear. One that only the last
-  seed changes, or one in a subfolder, would otherwise be stated as clear.
+  seed changes, or one in a subfolder, would otherwise be stated as clear. The
+  folder in ``source``, another for each summary, must not get in the way.
   """
   folders = [
     _summary(tmp_path / label, lows)
