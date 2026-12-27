@@ -1,0 +1,9 @@
+dgp,d,n,backend,pit_folds,context_length,native_levels,chain_units,chain_estimable,chain_reported,chain_cv_estimable,chain_cv_reported,independence_units,independence_estimable,independence_reported,independence_cv_estimable,independence_cv_reported,recal_units,recal_estimable,recal_reported,recal_cv_estimable,recal_cv_reported,vine_units,vine_estimable,vine_reported,vine_cv_estimable,vine_cv_reported,vine-onedir_units,vine-onedir_estimable,vine-onedir_reported,vine-onedir_cv_estimable,vine-onedir_cv_reported
+seasonal,3,1460,timesfm,5,365,native,10.0,10.0,True,10.0,True,10.0,10.0,True,10.0,True,10.0,10.0,True,10.0,True,10.0,10.0,True,10.0,True,10.0,10.0,True,10.0,True
+seasonal,3,1460,timesfm,5,730,native,10.0,10.0,True,10.0,True,10.0,10.0,True,10.0,True,10.0,9.0,True,9.0,True,10.0,10.0,True,10.0,True,10.0,9.0,True,9.0,True
+seasonal,3,1460,timestral,5,365,native,10.0,10.0,True,10.0,True,10.0,10.0,True,10.0,True,10.0,9.0,True,9.0,True,10.0,10.0,True,10.0,True,10.0,9.0,True,9.0,True
+seasonal,3,1460,timestral,5,730,native,10.0,10.0,True,10.0,True,10.0,10.0,True,10.0,True,10.0,8.0,True,8.0,True,10.0,9.0,True,9.0,True,10.0,8.0,True,8.0,True
+seasonal,3,1460,tsicl,5,365,native,10.0,10.0,True,10.0,True,10.0,10.0,True,10.0,True,10.0,9.0,True,9.0,True,10.0,10.0,True,10.0,True,10.0,10.0,True,10.0,True
+seasonal,3,1460,tsicl,5,730,native,10.0,10.0,True,10.0,True,10.0,10.0,True,10.0,True,10.0,9.0,True,9.0,True,10.0,10.0,True,10.0,True,10.0,10.0,True,10.0,True
+seasonal,3,1460,tsicl,5,730,timesfm9,10.0,10.0,True,10.0,True,10.0,10.0,True,10.0,True,,,,,,10.0,10.0,True,10.0,True,,,,,
+seasonal,3,1460,tsicl,5,730,timestral21,10.0,10.0,True,10.0,True,10.0,10.0,True,10.0,True,,,,,,10.0,10.0,True,10.0,True,,,,,

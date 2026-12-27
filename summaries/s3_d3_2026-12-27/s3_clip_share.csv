@@ -1,0 +1,9 @@
+study,d,context_length,native_levels,backend,cells,points,clipped_fitted,share_fitted,true_cells,true_points,clipped_true,share_true
+s3,3,365,native,timesfm,10,3650,0,0.0,10,3650.0,0.0,0.0
+s3,3,365,native,timestral,10,3650,0,0.0,10,3650.0,0.0,0.0
+s3,3,365,native,tsicl,10,3650,0,0.0,10,3650.0,0.0,0.0
+s3,3,730,native,timesfm,10,3650,0,0.0,10,3650.0,0.0,0.0
+s3,3,730,native,timestral,10,3650,0,0.0,10,3650.0,0.0,0.0
+s3,3,730,native,tsicl,10,3650,0,0.0,10,3650.0,0.0,0.0
+s3,3,730,timesfm9,tsicl,10,3650,0,0.0,0,,,
+s3,3,730,timestral21,tsicl,10,3650,0,0.0,0,,,

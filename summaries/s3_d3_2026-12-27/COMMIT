@@ -1,0 +1,57 @@
+S3, forecasting, at d = 3, with the constant copulas and the one-direction vine
+(Baobab, 2026-12-27). S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
+Copied byte for byte (md5 checked on both sides) from $R/s3-summary-d3-20261227:
+its 34 tables and manifest.json. This COMMIT replaces the folder's own
+(md5 e058575b6d765bb25c55cf3ba90a0272: the source, the inputs, the constant
+folder and the arms, all restated here).
+
+Summary code: npcc 8e38a691857dfb4629c62c165803609d54095ed5, frozen at
+$R/s3const-src-8e38a69 (git archive; its 289 files match the commit by sha256);
+venv $S/rx/npcc/wt-s3-run-ff03b9e/src/.venv (the S3 d = 5 task tree's, read
+only; 5e742ce's pyproject and uv.lock match it), PYTHONPATH=<source>/src,
+HF_HUB_OFFLINE=1, CPU. Package $R/s3-constant-package (common.sh, submit.sh,
+submitted.txt). Slurm job 15441022 (shared-cpu, cpu202, d3-summary.sbatch),
+afterok on the constants job 15441021 (shared-cpu, cpu264, d3-constant.sbatch),
+from the source's root, read-only on every input. Earlier attempts: 15440718
+FAILED at TaskProlog on cpu290 (an empty CUDA_VISIBLE_DEVICES exported by the
+package), and 15440719, its summary, was cancelled.
+
+  npcc-summary s3 --in $R/s3-d3-20261223-probit \
+    --in $R/s3-d3-onedir-overlay-20261227 \
+    --supersede $R/s3-d3-20261223-probit=$R/s3-d3-onedir-overlay-20261227 \
+    --in $R/s3b-20261223-probit --constant $R/constant-s3-d3-20261227/s3 \
+    --arm vine-onedir --arm constant --out <this folder> \
+    --config configs/study_s3.toml --reps 3-12 --format csv
+
+(the script runs python -m npcc.experiments.summary.cli with these arguments.)
+
+Inputs (manifest.json's signature of each output directory):
+  $R/s3-d3-20261223-probit         RUN, 60 cells, config $R/s3-d3-20261223-probit.toml
+                                   (md5 48c8c2d6223330b6c918f7a146b6a56e), signature
+                                   08235324a4006418135fcf432dbc615571728c2cfce5ec6110af411491b2395d
+  $R/s3-d3-onedir-overlay-20261227 the overlay, superseding RUN in all 60 cells: RUN's
+                                   cells with vine-onedir, recal, recal_pits.npz and
+                                   copula_data.npz taken from INTO $R/s3-d3-onedir-1b69cf6
+                                   (overlay.json; the recal rows replace RUN's). It holds
+                                   no manifest of its own; INTO's signature is RUN's,
+                                   08235324a4006418135fcf432dbc615571728c2cfce5ec6110af411491b2395d
+  $R/s3b-20261223-probit           S3b, 20 cells, config $R/s3b-20261223-probit.toml
+                                   (md5 33fa230e3805f8ebe5af6756bb0bdff1), signature
+                                   91600bc7f020d4ca036307694808854dd5f86ce251e0f21160136333f78659fe
+Constant copulas: $R/constant-s3-d3-20261227/s3 (job 15441021, 60 cells, 60 read
+by the summary), fitted on the fitted and the recalibrated transforms with
+python -m npcc.experiments.study.constant --in RUN --in overlay --supersede
+RUN=overlay --d 3 --config $R/s3-d3-20261223-probit.toml --base-seed 317.
+Pair lists: $R/constant-s3-d3-20261227-pairs (pairs_s3.py; 757 distinct
+parametric pair copulas over the fitted and the recalibrated constant vines).
+
+Checks:
+  check_inputs.py: 60 of 60 cells pass (the overlay's transforms held to RUN's
+    u_<j> at 1e-9); rebuild_check passes for vine-onedir, vine-refit and recal.
+  The recal arm's largest mean difference between INTO and RUN: 1.55e-05.
+  The 9 TimesFM cells at L = 730 (the 622dc5d resume) were refit on their stored
+    margins, so they hold no margin_refit.csv; their copula_data.npz is byte for
+    byte RUN's, and u_test is held to RUN's at 1e-9.
+  Experiments' independent comparison agreed, 2026-12-27: every compared table
+    within 4e-16, the same series counts and the same backend chosen; the 757
+    constant pair copulas with 0 errors.

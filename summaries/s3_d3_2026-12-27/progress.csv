@@ -1,0 +1,15 @@
+setting,dgp,d,n,backend,pit_folds,context_length,native_levels,expected,done,partial
+forecasting,seasonal,3,1460,timesfm,5,365,native,10,10,0
+forecasting,seasonal,3,1460,timesfm,5,730,native,10,10,0
+forecasting,seasonal,3,1460,timestral,5,365,native,10,10,0
+forecasting,seasonal,3,1460,timestral,5,730,native,10,10,0
+forecasting,seasonal,3,1460,tsicl,5,365,native,10,10,0
+forecasting,seasonal,3,1460,tsicl,5,730,native,10,10,0
+forecasting,seasonal,5,1460,timesfm,5,365,native,10,0,0
+forecasting,seasonal,5,1460,timesfm,5,730,native,10,0,0
+forecasting,seasonal,5,1460,timestral,5,365,native,10,0,0
+forecasting,seasonal,5,1460,timestral,5,730,native,10,0,0
+forecasting,seasonal,5,1460,tsicl,5,365,native,10,0,0
+forecasting,seasonal,5,1460,tsicl,5,730,native,10,0,0
+forecasting,seasonal,3,1460,tsicl,5,730,timesfm9,0,10,0
+forecasting,seasonal,3,1460,tsicl,5,730,timestral21,0,10,0
