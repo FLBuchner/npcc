@@ -1374,9 +1374,11 @@ summaries/tabicl_repro_2026-12-24`.
 cards, source, venv, launcher, CPUs, thread variables, `HF_HUB_OFFLINE`,
 learners and evidence; `cpu_test.csv`, one S1 cell refitted under other
 settings, and `cpu_test_d10.csv`, one at d = 10 (`cpu_test_d10.py`);
-`d20_vine_cpus.csv`, the CPUs of each d = 20 vine of replicates 5-9; `COMMIT`,
-their sources. Baobab's CPUs are those Slurm allocated; on vm2 (16 shared
-cores) the drivers cap the threads instead.
+`d20_vine_cpus.csv`, the CPUs of each d = 20 vine of replicates 5-9;
+`insample_refits.csv`, refits of S4's in-sample cells (`insample_refits.py`),
+and `hash_column_test.csv`, a test of the learners' hash column
+(`hash_column_test.py`); `COMMIT`, their sources. Baobab's CPUs are those Slurm
+allocated; on vm2 (16 shared cores) the drivers cap the threads instead.
 
 | run | CPUs |
 |---|---|
@@ -1440,6 +1442,34 @@ Nori pin had ended (at 22:58 on December 27; the rule at 23:02).
 
 The stored card type and CPU count were thus enough for an exact refit in every
 check of TabPFN and in Nori's one; for TabICL they were not always.
+
+**S4's in-sample cells** (`pit_folds = 1`, vine process, Nori), refitted from
+5499f38; `insample_refits.csv` has one row per refit.
+
+- **Chain**, margins and copula from scratch in one run on another card type,
+  replicate 0 of three conditions, all 8,192 test points. The mean joint and
+  copula scores move by +1.0e-4 and +1.0e-8 at d = 5, n = 2000, by -2.3e-4 and
+  -1.8e-3 at d = 10, n = 500, and by +2.2e-5 and -4.2e-6 at d = 10, n = 2000;
+  single points move by up to 1.70 in the joint score.
+- **Vine**, d = 5, n = 500. Replicate 1 on its stored card type (RTX 3090) is
+  exact at all 8,192 points with the stored 2 CPUs, and within 1e-13 with 4. All
+  ten replicates on an RTX 3090 with 2 CPUs, first 1,024 points: the mean joint
+  score of the four stored on that card type moves by at most 3.4e-4, that of
+  the six others by -0.150 to +0.128 (mean +0.010, SD 0.108). Changing every
+  training transform by a relative 1e-7 moves the ten by -0.123 to +0.150 from
+  the unchanged refits (mean +0.012, SD 0.094).
+
+`hash_column_test.csv`: Nori and TabPFN-3 both append a hash of each row to the
+features. In one regression per learner (d = 5, n = 500, first tree, on the
+CPU), two changes of the inputs by a relative 1e-7 move the pseudo-observations
+of the fitted rows by these medians; no result was fitted without the column.
+
+| learner | read | with the hash column | without |
+|---|---|---|---|
+| Nori | in sample | 0.0125, 0.0175 | 3.2e-7, 4.9e-7 |
+| Nori | out of 5 folds | 0.0029, 0.0024 | 1.1e-7, 9.2e-8 |
+| TabPFN | in sample | 0.0041, 0.0048 | 4.2e-7, 2.7e-7 |
+| TabPFN | out of 5 folds | 0.0053, 0.0047 | 4.0e-7, 3.2e-7 |
 
 **Comparisons that mix CPU counts**, each with its smallest standard error in
 the committed tables:

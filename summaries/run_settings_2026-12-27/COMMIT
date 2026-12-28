@@ -80,12 +80,51 @@ The seven S1 vines fitted with 8 CPUs and rebuilt with 2 on the same card type
 15415244_2, 15415244_3, 15423643_0, 15424454_0, 15415244_4, 15415244_5 and
 15415245_3.
 
+insample_refits.csv: insample_refits.py STORED REFITS, run on vm2 on 2026-12-28.
+STORED is $R/s4-pit (vm2's copy, ~/rx/npcc/results/s4-pit): chains by 24982f4
+(15411329, TabICL 15411330; 8 CPUs), vines by a763113 (15414744, 2 CPUs; TabICL
+15414745, 8), checked against sacct. REFITS is ~/noripf1-20261228 on vm2, with
+the Baobab outputs of $R/noripf1-20261228 copied in; sources are git archives of
+the commits, venvs $S/npcc-prepared-gpu-venv-a763113 and vm2's npcc-vm2next.
+  15448686 (RTX 3090, 4 CPUs allocated, 2 by taskset where refit_cpus is 2):
+    replicate 1's vine and the chains at d=5, n=2000 and d=10, n=500
+  15449077 (RTX 3090, 2 CPUs): the ten vines at d=5, n=500, each as stored and
+    once with its transforms changed
+  vm2's virtual A100 (GRID A100D-20C), gpu1.sh and gpu2.sh: the chain at d=10,
+    n=2000 and the other rows of that card, except the two vines on 8,192
+    points, which are ~/vm2next/noricheck-20261228 (linked into REFITS)
+  vm2's CPU (refit_card none), 2 threads: run1.sh, run3.sh, run4.sh
+The replicate of the three chains from scratch, 0, was fixed before any of them
+ran: the lowest of each condition. Refits on fewer than 8,192 points read the
+test points in other batches than the stored run, which changes last digits.
+
+hash_column_test.csv: hash_column_test.py SRC ROWS, vm2's CPU, 2 threads,
+2026-12-28; SRC is 5499f38, ROWS ~/noripf1-20261228/out. The two .npz files hold
+the vines' training rows as refitted on vm2's card; the first tree's are the
+cell's stored transforms. The notices Nori prints were removed from the table;
+the script has since kept them out itself. The columns: synthefy_nori 0.12.0,
+inference/preprocess.py, FingerprintFeatureEncoder (line 1222); tabpfn 9.2.0,
+preprocessing/steps/add_fingerprint_features_step.py, AddFingerprintFeaturesStep
+(line 34), on by default (inference_config.py, line 195).
+
+Not in a table, 15449552 (RTX 3090, column_cpus_v2.py): member 0 of the averaged
+vine of cpu_test.csv's cell, first 1,024 points, 3 CPUs against 2, joint score.
+With TabPFN's hash column the median absolute difference is 0.0131 and the mean
+shift +0.0045; without it 1.5e-4 and +1.7e-5. The refit with the column and 2
+CPUs is not the stored member (median 0.026): it read 1,024 points, not 8,192,
+and fitted one member; which of the two matters was not checked. The stored
+files give 0.0140 and +0.0052 for the same member and points.
+
 md5:
   12cd7707b1e758efff57ec4909a924ae  settings.csv
   7db449500f8494b8dd0678d1a1f8c695  cpu_test.csv (= compare2.csv)
   1c49dc9e850d8c267feb9c92ba8a5d72  cpu_test_d10.csv
   680683408d43b6465634ea5c18d74f17  cpu_test_d10.py
   a6c181aa2876abc2df3fbbd60f7fa3a5  d20_vine_cpus.csv
+  7da85750baab34c1105b58e23d25d2a4  insample_refits.csv
+  84e3e4e4466eacd8ab2579359c70c616  insample_refits.py
+  bc993fe80d7190d9ea0f245477800e26  hash_column_test.csv
+  b4024b4faad485d6dfaac4a098a2cbef  hash_column_test.py
   127a370edb16d13fb7f1cf562475f1a1  compare2.py (as run)
   de5d053516c62f21a3261db190b2c7a9  job.sbatch (15443805)
   a4691ab04a74ac0c5265e05c5930d4ea  diag2.sbatch (15443916)
@@ -93,3 +132,8 @@ md5:
   e939aa07a1c09cefb75d993d2404d81c  orders-wave1/stored_cpus.tsv
   0d73e1eed3c3527568c05dbb76f3149e  orders-wave1/pincheck.py (first rule)
   b29b276df23ed2f9ff83c94d56f15634  orders-wave1/pincheck2.py (mean shift)
+  bb33bd5ec69dd224e68c958b37f8bc13  noripf1-20261228/job2.sbatch (15448686)
+  0bd3a15513f6814f5fa98a19ffd4a1b8  noripf1-20261228/job3.sbatch (15449077)
+  bf726f2cedd8bf96b5f72b8595eeca25  noripf1-20261228/probe_v3.py
+  74e105aa9483d4c0da4634b1a5cfca4d  noripf1-20261228/many.py
+  111b249da644c83e31abb20076a8a896  noripf1-20261228/run_study.py
