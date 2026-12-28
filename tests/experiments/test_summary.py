@@ -3186,6 +3186,50 @@ def test_s1d_sets_s1_beside_s2_with_combined_errors(tmp_path: Path) -> None:
   )
 
 
+def test_clear_is_the_t_interval_and_beyond_2se_stays_two_se(
+  tmp_path: Path,
+) -> None:
+  """Two standard errors are a 95% interval for many replicates only: at ten
+  the t quantile is 2.26, so a mean at 2.1 standard errors is beyond two
+  and its interval holds zero. Read off ``beyond_2se`` alone, it would
+  count as clear; ``beyond_2se`` itself must keep the two-error rule the
+  committed tables were written with. An entry of one replicate has no
+  error, so neither may say it is away from zero."""
+  sign = [1.0, -1.0] * 5
+  for rep, z in enumerate(sign):
+    # The error is a tenth over three, so 0.07 is 2.1 of them, 0.08 is 2.4.
+    arms = {
+      ("chain", TABPFN): (_const(0.3), _const(0.1)),
+      ("constant", "vine"): (_const(0.37 + 0.1 * z), _const(0.2)),
+      ("constant", "gaussian"): (_const(0.38 + 0.1 * z), _const(0.2)),
+      ("independence", "none"): (_const(0.36 + 0.1 * z), _const(0.4)),
+    }
+    write_cell(tmp_path, arms, setting="unconditional", d=5, rep=rep)
+    if rep == 0:
+      write_cell(tmp_path, arms, setting="unconditional", d=5, n=2000, rep=0)
+  read = collect([tmp_path], arms=["constant"])
+  table = simulation.s2_tables(read)["table_s2_constant"]
+  chain = table[(table["metric"] == "kl") & (table["versus"] == "chain")]
+  ten = chain[chain["units"] == 10].set_index("arm")
+  ratio = ten["mean"] / ten["se"]
+  assert ratio["constant-vine"] == pytest.approx(2.1)
+  assert ratio["constant-gaussian"] == pytest.approx(2.4)
+  assert ratio["independence"] == pytest.approx(1.8)
+  assert ten["beyond_2se"].to_dict() == {
+    "constant-vine": True,
+    "constant-gaussian": True,
+    "independence": False,
+  }
+  assert ten["clear"].to_dict() == {
+    "constant-vine": False,
+    "constant-gaussian": True,
+    "independence": False,
+  }
+  one = chain[chain["units"] == 1]
+  assert len(one) == 3
+  assert not one[["beyond_2se", "clear"]].to_numpy(dtype=bool).any()
+
+
 def test_constant_copulas_are_read_beside_the_cell_never_in_its_place(
   tmp_path: Path,
 ) -> None:

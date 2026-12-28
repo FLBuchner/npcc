@@ -35,6 +35,7 @@ from typing import cast
 
 import numpy as np
 import pandas as pd
+from scipy import special
 
 from npcc.experiments._study import read_table
 from npcc.experiments.study.compare import member_agreement
@@ -388,6 +389,23 @@ def describe(
   )
   out["se"] = out["sd"] / np.sqrt(out["units"])
   return out.drop(columns="sd")
+
+
+def _with_rules(table: pd.DataFrame) -> pd.DataFrame:
+  """``table`` with ``beyond_2se`` and ``clear`` from its ``units``.
+
+  ``beyond_2se`` says whether the mean is more than two standard errors
+  from zero, ``clear`` whether its 95% t interval, on ``units - 1``
+  degrees of freedom, leaves zero out. At ten units the interval is 2.26
+  standard errors wide on each side, at five 2.78, so a mean can be beyond
+  two standard errors and not clear. Both are false without an error.
+  """
+  units = table["units"].to_numpy(dtype=float)
+  size = table["mean"].abs()
+  quantile = special.stdtrit(units - 1.0, 0.975)
+  return table.assign(
+    beyond_2se=size > 2.0 * table["se"], clear=size > quantile * table["se"]
+  )
 
 
 def against(
@@ -1388,15 +1406,17 @@ def constant_table(
       other arm's, paired within a replicate on the same margins, so that
       a positive value says the conditional arm is the closer to the
       truth; ``all_units``, the replicates holding both arms as scored,
-      and ``beyond_2se``, whether the mean is more than two of its
-      standard errors from zero. A constant copula is a density and is
-      read as scored; an ``averaged_cv`` entry is on the replicates whose
-      vine mass is estimable with its control, and withheld below
-      :data:`MIN_REPORTED_SHARE` of ``all_units``.
+      ``beyond_2se``, whether the mean is more than two of its standard
+      errors from zero, and ``clear``, whether its 95% t interval on
+      ``units - 1`` degrees of freedom leaves zero out. A constant copula
+      is a density and is read as scored; an ``averaged_cv`` entry is on
+      the replicates whose vine mass is estimable with its control, and
+      withheld below :data:`MIN_REPORTED_SHARE` of ``all_units``.
   """
   columns = [*_present(scores, _CONSTANT_BY), "units", "mean", "se"]
+  rules = ["all_units", "beyond_2se", "clear"]
   if scores.empty:
-    return pd.DataFrame(columns=[*columns, "all_units", "beyond_2se"])
+    return pd.DataFrame(columns=[*columns, *rules])
   constant = scores[_constant(scores["decomposition"]).to_numpy(dtype=bool)]
   tables = []
   for role in versus if not constant.empty else ():
@@ -1428,13 +1448,12 @@ def constant_table(
       )
       tables.append(raw.assign(all_units=raw["units"]))
   if not tables:
-    return pd.DataFrame(columns=[*columns, "all_units", "beyond_2se"])
+    return pd.DataFrame(columns=[*columns, *rules])
   table = pd.concat(tables, ignore_index=True)
   # A withheld entry's blanks come back from the merge as objects.
   for column in ("mean", "se", "units", "all_units"):
     table[column] = pd.to_numeric(table[column], errors="coerce")
-  table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
-  return table
+  return _with_rules(table)
 
 
 #: S2's role each role of S1's constant comparisons is set against in the
@@ -4222,10 +4241,12 @@ def s4d_tables(
       ``d``, ``n``, backend, metric and arm. ``table_s4d``: by ``d``,
       ``n``, backend, metric and ``comparison``, the ``quantity`` ``s4d``,
       ``s1`` and ``s1 - s4d``, each with ``units``, ``mean`` and ``se``,
-      and ``beyond_2se``, whether the mean is more than two of its
-      standard errors from zero. ``table_s4d_unclipped``: ``table_s4d``
-      again without each cell's clipped test points, the same for every
-      arm of a cell (:func:`unclipped_scores`), its rows under ``table``;
+      ``beyond_2se``, whether the mean is more than two of its standard
+      errors from zero, and ``clear``, whether its 95% t interval on
+      ``units - 1`` degrees of freedom leaves zero out.
+      ``table_s4d_unclipped``: ``table_s4d`` again without each cell's
+      clipped test points, the same for every arm of a cell
+      (:func:`unclipped_scores`), its rows under ``table``;
       ``s4d_clip_share``: the share of those points per ``study``
       (``s4d``, ``s1``), ``d`` and backend (:func:`clip_share`), over the
       cells paired. ``table_s4d_vines``: per part, over the cells paired,
@@ -4354,8 +4375,7 @@ def _s4d_comparisons(
     pd.concat(rows, ignore_index=True),
     ("d", "n", "backend", "metric", "comparison", "quantity"),
   )
-  table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
-  out["table_s4d"] = table
+  out["table_s4d"] = _with_rules(table)
   return out
 
 

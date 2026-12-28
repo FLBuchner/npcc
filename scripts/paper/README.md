@@ -325,10 +325,12 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   control-variate mass, on the replicates where that mass is estimable
   with its control. Columns: `units`, `mean`, `se`, `all_units` (the
   replicates holding both arms as scored; an `averaged_cv` entry is
-  withheld below 80% of them), and `beyond_2se`, whether the mean is more
-  than 2 SE from zero. Positive means the conditional arm is the closer to
-  the truth. The constant copulas are densities, read as scored. The main
-  text takes n = 1000.
+  withheld below 80% of them), `beyond_2se`, whether the mean is more
+  than 2 SE from zero, and `clear`, whether its 95% t interval (`units - 1`
+  degrees of freedom: 2.26 SE at ten units, 2.78 at five) leaves zero out.
+  Positive means the conditional arm is the closer to the truth. The
+  constant copulas are densities, read as scored. The main text takes
+  n = 1000.
   `table_s1d_s2.csv` (with `--s2-summary`): at S2's d = 5 and n = 500 and
   2000, S1's difference less S2's (`table_s2_constant.csv`), by DGP,
   backend, metric and constant copula, each role against the same role in
@@ -1018,8 +1020,10 @@ npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   is `s4d` and `s1`, the comparison paired within a replicate in each
   study, and `s1 - s4d`, its difference across the two paired by
   replicate. `beyond_2se` says whether the mean is more than two SE from
-  zero: on `s1 - s4d` rows of a constant copula less a conditional arm,
-  the plan's condition for putting S1's gain down to the covariates.
+  zero, `clear` whether its 95% t interval leaves zero out (see S1-d):
+  `beyond_2se` is, on `s1 - s4d` rows of a constant copula less a
+  conditional arm, the plan's condition for putting S1's gain down to the
+  covariates.
   `table_s4d_arms.csv`: each arm's divergence in each study on the units
   both hold. The averaged vine is read raw, with no mass correction.
 - `s4d_reps.csv` gives S4-d's replicates, those S1 lacks (the summary

@@ -43,6 +43,9 @@ ADDED_FILES: frozenset[str] = frozenset(
     "dropped_arms",
   }
 )
+#: Columns the t interval adds beside ``beyond_2se`` in the tables written
+#: before it.
+ADDED_COLUMNS: tuple[str, ...] = ("clear",)
 #: Quantities and arms of the rows the independence references add.
 REFERENCE_QUANTITIES: frozenset[str] = frozenset(
   f"{reference} - {arm}"
@@ -95,9 +98,10 @@ def test_the_default_writes_every_table_as_before(
   """The paper's vine is the one-direction vine by default, so a summary
   written without the option must equal the one the code wrote before it:
   every table the same rows, the only differences the files added beside
-  them, the independence references' rows, the two tables sorted by key
-  and Figure S4-b read from the slice alone. The expected files were
-  written by the code before the change, from these runs."""
+  them, the independence references' rows, the t interval's column, the
+  two tables sorted by key and Figure S4-b read from the slice alone. The
+  expected files were written by the code before the change, from these
+  runs."""
   commands = write_runs(tmp_path / "runs")
   out = tmp_path / "out"
   assert cli.main([*commands[study], "--out", str(out)]) == 0
@@ -113,6 +117,8 @@ def test_the_default_writes_every_table_as_before(
       continue
     old = pd.read_csv(path)
     new = _read(written[name], runs)
+    assert not set(ADDED_COLUMNS) & set(old.columns), name
+    new = new.drop(columns=list(ADDED_COLUMNS), errors="ignore")
     if name in UNORDERED:
       old, new = _by_key(old), _by_key(new)
     added = _reference_rows(new)
