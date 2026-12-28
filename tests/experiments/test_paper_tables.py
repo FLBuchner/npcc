@@ -610,6 +610,70 @@ def test_the_worth_of_the_covariates_is_shown_by_process(
     _run(main, "covariates", [whole, other], tmp_path)
 
 
+def _fixed() -> dict[str, pd.DataFrame]:
+  """The tables of the simulations with fixed covariates, before writing."""
+  arms = {
+    "chain": 0.1,
+    "vine-folds10-orders": 0.08,
+    ONEDIR: 0.13,
+    "constant-vine": 0.2,
+    "constant-gaussian": 0.3,
+    "constant-tll-vine": 0.4,
+  }
+  levels = pd.DataFrame(
+    [
+      {
+        "dgp": process,
+        "d": 5,
+        "n": n,
+        "backend": learner,
+        "metric": metric,
+        "arm": arm,
+        "units": 10,
+        "mean": mean + (metric == "copula_kl"),
+      }
+      for process in PROCESSES
+      for n in (500, 2000)
+      for learner in (TABPFN, "tabicl", "nori")
+      for metric in ("kl", "copula_kl")
+      for arm, mean in arms.items()
+    ]
+  )
+  chain = levels["mean"].where(levels["arm"] == "chain").ffill()
+  paired = levels.assign(mean=levels["mean"] - chain, se=0.01)
+  vine = paired["arm"].str.startswith("vine")
+  return {
+    "table_s2": levels,
+    # The chain rule less the vine, as the summary takes it.
+    "chain_vine_densities": paired[vine]
+    .assign(mean=-paired["mean"])
+    .rename(columns={"arm": "vine"}),
+    "table_s2_constant": paired[~vine].assign(versus="chain"),
+  }
+
+
+def test_the_unconditional_table_reads_both_vines_the_other_way_around(
+  main: Main, tmp_path: Path
+) -> None:
+  """The summary takes the chain rule less the vines, the table the reverse."""
+  tables = _fixed()
+  text = _run(
+    main, "unconditional", _write(tmp_path / "whole", tables), tmp_path
+  )
+  values = ["-0.020", "0.030", "0.100", "0.200", "0.300"]
+  cells = " & ".join(rf"${value}$ \se{{0.010}}" for value in values)
+  assert text.count(rf"  Mixture & $500$ & $0.100$ & {cells} \\") == 3
+  assert text.count(rf"   & $2000$ & $0.100$ & {cells} \\") == 9
+
+  turned = tables["chain_vine_densities"]
+  turned = turned.assign(mean=-turned["mean"])
+  folder = _write(
+    tmp_path / "turned", {**tables, "chain_vine_densities": turned}
+  )
+  with pytest.raises(SystemExit, match=r"difference is 0\.02 with"):
+    _run(main, "unconditional", folder, tmp_path)
+
+
 def test_the_worth_of_the_covariates_names_the_d_with_fewer_repetitions(
   main: Main, tmp_path: Path
 ) -> None:

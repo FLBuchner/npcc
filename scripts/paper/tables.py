@@ -8,6 +8,7 @@ paper to ``\input`` inside a ``table`` that has the caption::
     python scripts/paper/tables.py iid-all --summary S1 --out TABLES
     python scripts/paper/tables.py learners --summary S1 --out TABLES
     python scripts/paper/tables.py covariates --summary NOZ --out TABLES
+    python scripts/paper/tables.py unconditional --summary S2 --out TABLES
     python scripts/paper/tables.py corrected --summary S3/d3 S3/d5 --out TABLES
     python scripts/paper/tables.py versions --summary P/d3 P/d5 --out TABLES
     python scripts/paper/tables.py forecasting --summary S3 --out TABLES
@@ -19,7 +20,8 @@ paper to ``\input`` inside a ``table`` that has the caption::
 ``iid`` compares the estimators of the i.i.d. simulations for one learner
 and one ``n``, ``iid-all`` for all of them; ``learners`` compares the
 learners, and ``covariates`` the chain rule without covariates with the one
-that has them. ``corrected`` is the table of the simulated series, and
+that has them. ``unconditional`` is the table of the simulations whose
+covariates are fixed. ``corrected`` is the table of the simulated series, and
 ``application`` that of the weather stations, where ``same-margins`` compares
 the copulas on the same draws of each variable, ``tau-change`` the change of
 Kendall's tau that they predict between days with the change observed, and
@@ -738,6 +740,62 @@ def learners(args: argparse.Namespace) -> Tabular:
   )
 
 
+def unconditional(args: argparse.Namespace) -> Tabular:
+  """Process by ``n``, one block per learner, in the unconditional setting.
+
+  The constant copulas and the nonparametric vine estimate the target itself
+  there. The table has the paper's vine and its one-direction version.
+  """
+  levels = load(args.summary, "table_s2.csv")
+  vines = load(args.summary, "chain_vine_densities.csv")
+  constant = load(args.summary, "table_s2_constant.csv")
+  references = ("constant-vine", "constant-gaussian", "constant-tll-vine")
+  names = [
+    ESTIMATORS["chain"],
+    *VINES.values(),
+    *(ESTIMATORS[arm] for arm in references),
+  ]
+  lines = [
+    *spanning("Difference from the chain rule", 4, 3 + len(names) - 1),
+    *stacked(["Process", "$n$", *map(upper, names)]),
+  ]
+  for learner, title in LEARNERS.items():
+    rows = []
+    for process, name in PROCESSES.items():
+      for n in args.n:
+        key = {
+          "dgp": process,
+          "d": 5,
+          "n": n,
+          "backend": learner,
+          "metric": args.metric,
+        }
+        found = []
+        for end in VINES:
+          arm = f"{args.vine_arm}-{end}"
+          # The summary takes the chain rule less the vine.
+          mean, se, units = vines.read("mean", "se", "units", **key, vine=arm)
+          found.append(Difference(arm, -mean, se, units))
+        for arm in references:
+          at = {**key, "arm": arm, "versus": "chain"}
+          read = constant.read("mean", "se", "units", **at)
+          found.append(Difference(arm, *read))
+        chain = level(args, levels, "mean", **key, arm="chain")
+        cells = differences(args, levels, key, found)
+        rows.append([name, f"${n}$", number(chain), *cells])
+    lines += [
+      r"\midrule",
+      block(title, 2 + len(names)),
+      *body(rows, 1, r"\addlinespace[2pt]"),
+    ]
+  return Tabular(
+    f"unconditional_{args.metric}",
+    "@{}l" + "r" * (1 + len(names)) + "@{}",
+    lines,
+    iid_note(args),
+  )
+
+
 def covariates(args: argparse.Namespace) -> Tabular:
   """The chain rule without covariates less the one with them.
 
@@ -1332,6 +1390,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], Tabular]] = {
   "iid-all": iid_all,
   "learners": learners,
   "covariates": covariates,
+  "unconditional": unconditional,
   "corrected": corrected,
   "versions": versions,
   "forecasting": forecasting,
@@ -1469,6 +1528,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     "iid-all": "i.i.d. simulations, every learner and n",
     "learners": "the learners of the i.i.d. simulations",
     "covariates": "the chain rule without covariates, i.i.d. simulations",
+    "unconditional": "simulations with fixed covariates",
     "corrected": "forecasting simulations, on corrected margins",
     "versions": "the versions of the copula step in forecasting",
     "forecasting": "forecasting simulations, first version, one dimension",
@@ -1486,6 +1546,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
   weather, second = made["application"], made["corrected"]
   same = made["same-margins"]
   pilot, without = made["versions"], made["covariates"]
+  fixed = made["unconditional"]
   iid_ones = (single, some, learner)
 
   for command in made.values():
@@ -1504,7 +1565,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
       required=True,
       help="the folder to write the table into",
     )
-    if command not in (pilot, without):
+    if command not in (pilot, without, fixed):
       command.add_argument(
         *flags("vine_name"),
         help="the paper's name of the vine (default: by its label)",
@@ -1523,6 +1584,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     command.add_argument(
       *flags("n"), type=int, nargs="+", default=[500, 1000, 2000]
     )
+  fixed.add_argument(*flags("n"), type=int, nargs="+", default=[500, 2000])
   for command in (single, some):
     command.add_argument(
       *flags("vine_table"),
@@ -1559,6 +1621,11 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
       action="store_true",
       help="write TODO for a standard error that no table holds",
     )
+  fixed.add_argument(
+    *flags("vine_arm"),
+    default="vine-folds10",
+    help="the training of the two vines, that is, their labels without the end",
+  )
   series.add_argument(*flags("d"), type=int, default=3)
   series.add_argument(
     *flags("context_length"), type=int, nargs="+", default=[365, 730]
@@ -1584,14 +1651,14 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     default=[],
     help="the versions that were not run at a d by design: VERSION:D",
   )
-  for command in (*iid_ones, series):
+  for command in (*iid_ones, series, fixed):
     command.add_argument(
       *flags("metric"),
       choices=list(METRICS),
       default="kl",
       help="at the fitted PITs (kl) or at the true ones (copula_kl)",
     )
-  for command in (*iid_ones, series, second, pilot, without):
+  for command in (*iid_ones, series, second, pilot, without, fixed):
     command.add_argument(
       *flags("units"),
       type=units,
@@ -1643,7 +1710,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     args.structure_arm = args.structure_arm or (
       "vine" if first else f"{args.vine_arm}-first"
     )
-  if "vine_arm" in args and args.vine_name is None:
+  if "vine_name" in args and args.vine_name is None:
     args.vine_name = vine_name(args)
     if args.vine_name is None:
       parser.error("--vine-arm has no name of its own: give --vine-name")

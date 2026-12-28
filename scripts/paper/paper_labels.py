@@ -39,6 +39,7 @@ ESTIMATORS: dict[str, str] = {
   "averaged": "pair-averaged vine",
   "constant-vine": "constant vine",
   "constant-gaussian": "constant Gaussian",
+  "constant-tll-vine": "nonparametric vine",
   "recal": "independence, corrected margins",
   "independence": "independence",
   "chain-noz": "chain rule without covariates",

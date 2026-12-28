@@ -1658,6 +1658,12 @@ and `versions` take several folders:
   covariates less the one with them, process by dimension, by n, for both
   divergences. S4-d's folder beside it adds the rows of the design with
   constant dependence, which has n = 1000 only.
+- **Unconditional setting** (supplement): `tables.py unconditional --summary
+  <S2>`, process by n, one block per learner: the chain rule's divergence and
+  the paired differences of the vine, its one-direction version, both constant
+  copulas and the nonparametric vine. It reads the vines from
+  `chain_vine_densities.csv`, since `chain_vine.csv` has an earlier vine.
+  `--metric copula_kl` is the version at the true PITs.
 - **Forecasting** (main text): `tables.py corrected --summary <S3>/d3
   <S3>/d5`, on the tables of the run on corrected PITs: the chain rule's
   divergence and every other estimator's difference from it, by dimension and
