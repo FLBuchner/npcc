@@ -412,7 +412,9 @@ from 5415dab (#169), whose `npcc-summary` has the options `--paper-vine
 orders`, `--added` and `--accept-refit`; its `COMMIT` gives the exact command,
 the inputs and their signatures, the cards and CPUs of the stored fits and of
 the refits, and the checks. `check_units.csv` and `mass_units.csv` stay in
-`$R/summaries-5415dab-20261228/s2/`. Beside the files above it holds:
+`$R/summaries-5415dab-20261228/s2/`. `summaries/s2_2026-12-29/` (below) holds
+the same numbers under file names that say which vine each reads: read that
+one, and give it to S1. Beside the files above this folder holds:
 
 - `chain_vine_densities.csv` (`orders_tables.py`, in the folder): the chain
   less each of the two vines, per process, n, learner and metric, paired
@@ -524,6 +526,27 @@ one positive: `mixture`, 2000, Nori, joint; `vine`, 500, Nori, joint; `nsvine`,
 | `vine`, 2000, Nori, copula | +0.0068 (0.0017) | clear | -0.0037 (0.0018) | 2 SE | changes |
 | `vine`, 2000, TabICL, copula | +0.0078 (0.0011) | clear | -0.0030 (0.0014) | 2 SE | changes |
 | `vine`, 2000, TabPFN, copula | +0.0038 (0.0009) | clear | -0.0027 (0.0008) | clear | changes |
+
+**Committed, with the paper's vine in `chain_vine.csv`:**
+`summaries/s2_2026-12-29/`, the same cells, arms and options summarized again
+on Baobab (`shared-cpu`, job 15455275) from 2d3c188 (#169). Every number of
+`summaries/s2_2026-12-28/` is here, equal but for the last digit of 34 standard
+errors of `chain_vine_densities.csv` (at most 9e-19). What changes is which
+file holds what:
+
+| file | `s2_2026-12-28` | `s2_2026-12-29` |
+|---|---|---|
+| `chain_vine.csv` | chain less the stored averaged vine | chain less the paper's vine, `vine-folds10-orders`, named in `vine` |
+| `chain_vine_mass_corrected.csv`, `chain_vine_mass_cv_corrected.csv` | the same, mass-corrected | none: the paper's vine is a density |
+| `chain_stored_vine.csv`, `chain_stored_vine_mass_corrected.csv`, `chain_stored_vine_mass_cv_corrected.csv` | none | chain less the stored averaged vine: the earlier folder's three `chain_vine*.csv` |
+| `chain_vine_densities.csv` | from `orders_tables.py` | from `npcc-summary` itself |
+| `table_s2_unclipped.csv` | no row for the two densities | rows for `chain_vine` and `chain_vine_densities` |
+
+The last row is why S1's command takes this folder as its `--s2-summary`: S1's
+check without the clipped points reads those rows. `refit_shifts_*.csv` are the
+same files. `check_units.csv` and `mass_units.csv` stay in
+`$R/summaries-2d3c188-20261229/s2/`. Its `COMMIT` gives the command, the inputs
+and the comparison with the earlier folder.
 
 ## Pseudo-observations for the constant copulas (S1, S2)
 

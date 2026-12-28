@@ -1,0 +1,4 @@
+study,d,backend,cells,points,clipped_fitted,share_fitted,true_cells,true_points,clipped_true,share_true,vine_training
+s2,5,nori,60,491520,969,0.001971435546875,60,491520.0,6.0,1.220703125e-05,folds10
+s2,5,tabicl,60,491520,784,0.0015950520833333333,60,491520.0,6.0,1.220703125e-05,folds10
+s2,5,tabpfn-quantiles,60,491520,980,0.0019938151041666665,60,491520.0,6.0,1.220703125e-05,folds10
