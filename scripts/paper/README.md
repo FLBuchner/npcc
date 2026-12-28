@@ -928,6 +928,7 @@ npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun --in s4d=$R/s4d \
   --constant s1=$R/constant-20261226/s1 \
   --constant s1=$R/constant-20261226-s1vm2 \
+  --constant s1=$R/constant-20261226-s1vm2-b \
   --constant s4d=$R/constant-s4d-<date> \
   --adopt vine-folds10 --arm vine-folds10-onedir --arm constant \
   --out summaries/s4d --config configs/study_s4d.toml
@@ -1408,12 +1409,32 @@ rows back (job 15444138); 2 CPUs do not (15443995): the mean absolute
 difference is 4.1e-4 for the averaged vine and 5.4e-4 for the one-direction
 vine, the largest 0.112.
 
-**Refitting.** On the same card type, the stored CPU count has given an exact
-match in every pair tested, but for TabICL runs that started with different
-free GPU memory (see "TabICL's reproducibility on one card"). Other counts
-may match (1 and 2 above; 8 and 2 in seven S1 vines, `COMMIT`) or may not (3
-and 4 above; 2 against 3 for TabICL). An exact refit therefore needs the
-stored CPU count, the card type and, for TabICL, similar free GPU memory.
+**Refitting.** What was checked on the stored card type, by learner (`COMMIT`
+lists the jobs; a pin is a cell of `$R/orders-wave1` tied to that card type):
+
+- **TabPFN**: with the stored CPU count, exact in every check: the pins at
+  d = 5, 10 and 20, ten more cells of that run and the test above. Of other
+  counts, 1 against 2 (above) and 2 against 8 (four S1 vines) are exact, 3 and
+  4 against 2 (above) are not.
+- **Nori**: with the stored count, exact in the one cell checked (d = 5,
+  15444030_0). 2 against 8 is exact too, in three S1 vines at d = 10 and the
+  averaged vine of the d = 5 pin; that pin's one-direction vine was stored from
+  another card type and differs (mean shift +4.6e-4).
+- **TabICL**: with the stored count, the d = 5 pin is exact and the d = 10 pin
+  (15444139) is not: every row of the joint score moves, by 2.6e-3 (averaged
+  vine) and 3.3e-3 (one-direction) in mean absolute difference and at most
+  0.122, with a mean shift of -5.0e-5 (averaged). Neither fit logged the free
+  GPU memory (see "TabICL's reproducibility on one card"). Seven earlier S1
+  refits, 3 CPUs against 8 and six of them on the stored card type, are not
+  exact either: in the density averaged over the members, the largest
+  difference per cell is 0.002 to 0.047 and the mean shift at most 4.5e-5.
+
+After the TabICL d = 10 pin had failed its limit, a mean absolute difference of
+1e-4, the limit for all later pins was changed to 2e-4 on the cell's mean
+shift, before the TabPFN pins at d = 10 and 20 and the Nori pin had ended.
+
+The stored card type and CPU count were thus enough for an exact refit in every
+check of TabPFN and in Nori's one; for TabICL they were not always.
 
 **Comparisons that mix CPU counts**, each with its smallest standard error in
 the committed tables:

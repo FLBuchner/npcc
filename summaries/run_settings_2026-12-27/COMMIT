@@ -2,10 +2,11 @@ CPUs, launcher and offline flag of the runs, and a test of the CPU count
 (2026-12-27). S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
 
 settings.csv: one row per run part and setting, for the jobs submitted up to
-2026-12-27 20:43. Written by hand from sacct (allocated CPUs, cards, tasks), the
-job and driver scripts (launcher, thread variables, HF_HUB_OFFLINE), the runs'
-logs and provenance.jsonl (source); counts and cards checked against sacct by
-job id. Slurm stored no batch scripts. "unset" and "none" are what the script
+2026-12-27 20:43 and the pins of orders wave 1, submitted 20:52-21:14. Written
+by hand from sacct (allocated CPUs, cards, tasks), the job and driver scripts
+(launcher, thread variables, HF_HUB_OFFLINE), the runs' logs and
+provenance.jsonl (source); counts and cards checked against sacct by job id.
+Slurm stored no batch scripts. "unset" and "none" are what the script
 sets: a variable in the submitting shell is not excluded, and only the Nori
 cells' hub requests show a run online. A setting that could not be established
 is "unknown".
@@ -32,14 +33,40 @@ iid__vine-b30df83c.e91cc737__d5__n2000__tabicl__pf5__r1, stored by 15415193_59
 with 3 CPUs on an A100-PCIE-40GB; refits at 5499f38 on gpu022, 15443995 (2 CPUs,
 check 15444090) and 15444138 (3 CPUs, check 15444140), in $R/orders-wave1.
 
+The pins of orders wave 1 (cells tied to the card type of their stored vine):
+$R/orders-wave1/README.txt (edited 2026-12-28 00:54), submitted.txt,
+stored_cpus.tsv and the verdicts in pins/ and pins2/, checked against sacct and
+the cells' pointwise tables, 40,960 rows per vine. Until 21:59 on 2026-12-27 a
+pin passed within 1e-6 at every point, or, for TabICL, with a mean absolute
+difference of at most 1e-4 per vine. 15444139 failed that at 21:52 (15444141);
+from 21:59 a pin passes when the cell's mean shift is at most 2e-4 in both
+scores, for each vine. 15443996 (ended 22:58), 15444096 (00:27) and 15443993
+(00:52) ended after that. 15443996's one-direction vine is over the new limit;
+from 23:02 a vine stored from another card type is reported but does not decide.
+
+Other refits of wave 1 on the stored card type with the stored CPU count (2),
+finished by 2026-12-28 00:55, both vines exact at every row and both scores:
+  TabPFN  15443997_0, _1, _4, _5, _8, _9; 15443998_0, _1; 15443999_4, _7
+  Nori    15444030_0 (d=5, nsvine n=500 rep 8, RTX A6000; stored by 15415195_66)
+
+Seven earlier TabICL refits of S1 vines: stored by 15414741_0 to _6 with 8 CPUs
+on an A100 80GB, refitted by 15415224_0 to _6 with 3, _0 on an RTX 3090 and the
+others on an A100 80GB; differences from the rebuild_* columns of the
+vine-folds10-refit rows in $R/s1/cells/*/arms.parquet, on the density averaged
+over the members.
+
 The seven S1 vines fitted with 8 CPUs and rebuilt with 2 on the same card type
 (max difference 0): 15414742_0, _1, _2, _3, _4, _5 and 15414752_3, rebuilt by
 15415244_2, 15415244_3, 15423643_0, 15424454_0, 15415244_4, 15415244_5 and
 15415245_3.
 
 md5:
-  a9eca26728be6df5b607bfd3041d3689  settings.csv
+  cfa05455716b50a4bef9d397c87765eb  settings.csv
   7db449500f8494b8dd0678d1a1f8c695  cpu_test.csv (= compare2.csv)
   127a370edb16d13fb7f1cf562475f1a1  compare2.py (as run)
   de5d053516c62f21a3261db190b2c7a9  job.sbatch (15443805)
   a4691ab04a74ac0c5265e05c5930d4ea  diag2.sbatch (15443916)
+  49491cb25361a1adf4fa464d2dd015ac  orders-wave1/wave1.sbatch
+  e939aa07a1c09cefb75d993d2404d81c  orders-wave1/stored_cpus.tsv
+  0d73e1eed3c3527568c05dbb76f3149e  orders-wave1/pincheck.py (first rule)
+  b29b276df23ed2f9ff83c94d56f15634  orders-wave1/pincheck2.py (mean shift)
