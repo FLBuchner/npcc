@@ -27,8 +27,9 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import cast
@@ -147,8 +148,9 @@ PAPER_VINE = "onedir"
 #: ``vine-folds10-refit``: the averaged vine of a rebuilt cell, read against
 #: its one-direction vine in place of the stored one.
 REFIT_SUFFIX = "-refit"
-#: The replicates S1 runs in every cell; an entry of chain less the
-#: one-direction vine is shown only with all of them.
+#: The replicates S1 runs at every ``d`` whose replicates ``--reps`` does not
+#: name; an entry of the chain less a vine density is shown only on those
+#: asked for (:func:`_asked_reps`).
 S1_REPS: tuple[int, ...] = tuple(range(10))
 
 #: Which vine a row is (column ``vine_kind``, see :func:`_with_vine_kind`):
@@ -981,7 +983,55 @@ def _stored_vine_tables(
 _DENSITY_BY: tuple[str, ...] = ("dgp", "d", "n", "backend", "metric", "vine")
 
 
-def chain_vine_densities(scores: pd.DataFrame) -> pd.DataFrame:
+def _asked_reps(
+  reps: Mapping[int | None, Collection[int]] | None, d: int
+) -> frozenset[int]:
+  """The replicates S1 asks for at ``d``.
+
+  ``reps`` is ``--reps``: the replicates by ``d``, ``None`` those of every
+  ``d``. Where it says nothing, they are :data:`S1_REPS`.
+  """
+  given = [kept for at, kept in (reps or {}).items() if at in (None, d)]
+  first, *others = given or [S1_REPS]
+  return frozenset(first).intersection(*others)
+
+
+def _on_asked_reps(
+  table: pd.DataFrame,
+  paired: pd.DataFrame,
+  by: Sequence[str],
+  asked: Callable[[int], Collection[int]],
+) -> pd.DataFrame:
+  """``table`` with ``reps`` and ``complete``, a partial entry withheld.
+
+  ``table`` is :func:`describe`'s of ``paired`` by ``by``. ``reps`` names
+  the replicates an entry holds, and ``complete`` says whether they are
+  those ``asked`` gives for its ``d``, each of them and no other; ``mean``
+  and ``se`` are blank elsewhere, so a partial entry cannot read as a
+  finished one.
+  """
+  if paired.empty:
+    return table.assign(reps="", complete=False)
+  keys = _present(paired, by)
+  held = paired.groupby(keys, dropna=False)["rep"]
+  reps = held.agg(lambda r: _rep_ranges(r.astype(int).tolist())).rename("reps")
+  table = table.merge(reps.reset_index(), on=keys, how="left")
+  complete = np.array(
+    [
+      got == _rep_ranges(asked(int(d)))
+      for got, d in zip(table["reps"], table["d"], strict=True)
+    ],
+    dtype=bool,
+  )
+  table.loc[~complete, ["mean", "se"]] = math.nan
+  return table.assign(complete=complete)
+
+
+def chain_vine_densities(
+  scores: pd.DataFrame,
+  by: Sequence[str] = _DENSITY_BY,
+  asked: Callable[[int], Collection[int]] | None = None,
+) -> pd.DataFrame:
   """The chain less each vine density of its cell, paired within a replicate.
 
   The densities are the one-direction vine and the order mixture
@@ -994,15 +1044,23 @@ def chain_vine_densities(scores: pd.DataFrame) -> pd.DataFrame:
   scores : pandas.DataFrame
       :func:`full_scores` of the cells, with ``vine_kind``
       (:func:`_with_vine_kind`).
+  by : sequence of str
+      The entries, ``vine`` among them. The default is S1's and S2's.
+  asked : callable or None, default=None
+      The replicates an entry must hold, from its ``d``. ``None`` shows
+      every entry on the units it has.
 
   Returns
   -------
   pandas.DataFrame
-      By DGP, ``d``, ``n``, backend, metric and ``vine``, the density's
-      label, such as ``vine-folds10-orders``: ``units``, ``mean`` and
-      ``se`` of the chain's divergence less the vine's, so that a negative
-      value says the chain is the closer to the truth, ``beyond_2se`` and
-      ``clear`` (:func:`_with_rules`). Empty where no cell holds a density.
+      By ``by``, with ``vine`` the density's label, such as
+      ``vine-folds10-orders``: ``units``, ``mean`` and ``se`` of the
+      chain's divergence less the vine's, so that a negative value says
+      the chain is the closer to the truth, ``beyond_2se`` and ``clear``
+      (:func:`_with_rules`). With ``asked``, then ``reps`` and
+      ``complete``, the ``mean`` and ``se`` of an entry that is not
+      complete withheld and both rules false. Empty where no cell holds a
+      density.
   """
   keys = _present(scores, _pairing(*_ARM_PAIRING))
   chain = scores.loc[scores["decomposition"] == "chain", [*keys, "value"]]
@@ -1016,18 +1074,27 @@ def chain_vine_densities(scores: pd.DataFrame) -> pd.DataFrame:
   paired = paired.assign(
     diff=paired["chain"] - paired["value"], vine=paired["decomposition"]
   )
-  return _with_rules(describe(paired, _DENSITY_BY, "diff"))
+  table = describe(paired, by, "diff")
+  if asked is None:
+    return _with_rules(table)
+  held = _on_asked_reps(table, paired, by, asked)
+  ruled = _with_rules(held.drop(columns=["reps", "complete"]))
+  return ruled.assign(reps=held["reps"], complete=held["complete"])
 
 
 def _chain_vine(
-  scores: pd.DataFrame, paper_vine: str
+  scores: pd.DataFrame,
+  paper_vine: str,
+  by: Sequence[str] = _DENSITY_BY,
+  asked: Callable[[int], Collection[int]] | None = None,
 ) -> dict[str, pd.DataFrame]:
   """``chain_vine_densities`` and ``chain_vine``, its rows of the paper's vine.
 
   Each is left out where no cell holds a vine it reads, so neither ever
-  stands on another vine.
+  stands on another vine. ``by`` and ``asked`` are
+  :func:`chain_vine_densities`'.
   """
-  densities = chain_vine_densities(scores)
+  densities = chain_vine_densities(scores, by, asked)
   paper = densities[_paper(densities["vine"], paper_vine)]
   tables = {
     "chain_vine_densities": densities,
@@ -1041,12 +1108,13 @@ def s1_tables(
   *,
   s2: Mapping[str, pd.DataFrame] | None = None,
   paper_vine: str = PAPER_VINE,
+  reps: Mapping[int | None, Collection[int]] | None = None,
 ) -> dict[str, pd.DataFrame]:
   """S1, the conditional i.i.d. study: Figure S1-a and Tables S1-b to S1-d.
 
   Every table that reads the one-direction vine as the paper's reads the
   vine ``paper_vine`` names instead, under the same file names:
-  ``chain_vine``, Table S1-b's one-direction tables, Table S1-c's
+  ``chain_vine``, the ``paper_vine`` tables of S1-b, Table S1-c's
   reference, Table S1-d's role ``onedir`` (then ``orders``) and the
   controls of S1-b and S1-d. Every other vine read stays an arm of its own.
 
@@ -1061,6 +1129,11 @@ def s1_tables(
       its ``table_s2_unclipped``. ``None`` writes no control.
   paper_vine : str, default=PAPER_VINE
       The paper's vine, one of :data:`PAPER_VINES`.
+  reps : mapping of int or None to collection of int, or None, default=None
+      The replicates asked for, by ``d``, ``None`` those of every ``d``, as
+      ``--reps`` reads them; :data:`S1_REPS` where it says nothing. An
+      entry of the chain less a vine density is complete, and shown, on
+      exactly those.
 
   Returns
   -------
@@ -1073,10 +1146,13 @@ def s1_tables(
       control-variate mass beside it (``cv_units``, ``cv_mean``,
       ``cv_se``), withheld as in the mass tables and raw for an arm in
       :data:`NORMALIZED`.
-      ``chain_vine``: chain less the paper's vine, paired, by DGP, ``d``,
-      ``n``, backend and metric, ``vine`` naming the vine
-      (:func:`chain_vine_densities`), every entry with the ``units`` it
-      has; left out where no cell holds that vine. ``table_s1b_stored_vine``:
+      ``chain_vine_densities``: chain less each vine density the cells
+      hold, paired, by DGP, ``d``, ``n``, backend, metric and ``vine``, the
+      density's label (:func:`chain_vine_densities`), with ``reps`` and
+      ``complete``, whether they are exactly the replicates asked for;
+      ``mean`` and ``se`` are withheld otherwise. ``chain_vine``: its rows
+      of the paper's vine; left out where no cell holds that vine.
+      ``table_s1b_stored_vine``:
       chain less the averaged vine the runs stored, alike.
       ``table_s1c``: each arm less the reference
       (:data:`REFERENCES`: the one-direction vine with TabPFN), paired, by
@@ -1108,22 +1184,24 @@ def s1_tables(
       and metric, each arm's divergence beside independence's, and its
       paired gain over independence on ``gain_units`` replicates, with
       ``gain_lo`` and ``gain_hi`` at two standard errors over them.
-      Where the cells hold the paper's vine (``paper_vine``, the
-      one-direction vine below unless it names the order mixture):
-      ``table_s1b_onedir``, chain less the one-direction vine (``arm``),
+      Where the cells hold the paper's vine, the one ``paper_vine`` names
+      (``arm``): ``table_s1b_paper_vine``, chain less the paper's vine,
       both normalized and read as scored, paired, by DGP, ``d``, ``n``,
-      backend and metric, with ``reps`` and ``complete``, whether they are
-      all of :data:`S1_REPS`; ``mean`` and ``se`` are withheld otherwise.
-      ``table_s1b_onedir_vine``: the one-direction vine less the averaged
+      backend and metric, with ``reps`` and ``complete`` as in
+      ``chain_vine_densities``; ``mean`` and ``se`` are withheld where not
+      complete.
+      ``table_s1b_paper_vine_averaged``: the paper's vine less the averaged
       vine, raw and with the averaged vine corrected by its
       control-variate mass (``version`` ``raw`` or ``cv``), withheld as in
       the mass tables; a cell holding a refit-averaged vine
       (:data:`REFIT_SUFFIX`) is read against it, never against its stored
       vine, ``rebuilt`` counting those units. A cell whose rebuild failed
       its check has none of the rebuild's arms (:attr:`Collected.dropped`)
-      and is counted in both one-direction tables as ``refit_failed``. ``table_s1_onedir_cv`` and
-      ``table_s1_onedir_cv_pooled``: the corrected comparison by entry and
-      pooled by backend and ``d``, see :func:`onedir_cv_tables`.
+      and is counted in both tables as ``refit_failed``.
+      ``table_s1_paper_vine_averaged_cv`` and
+      ``table_s1_paper_vine_averaged_cv_pooled``: the corrected comparison
+      by entry and pooled by backend and ``d``, see
+      :func:`onedir_cv_tables`.
       ``table_s1d``, Table S1-d, each constant copula less the chain, the
       one-direction vine and the averaged vine, then the independence
       copula (and recal where held) less the chain and less the paper's
@@ -1142,7 +1220,7 @@ def s1_tables(
       A refit-averaged vine (:data:`REFIT_SUFFIX`) is a rebuild's check,
       held by the rebuilt cells alone: it is no row of any table with an
       ``arm`` column, and enters only as the averaged side of the
-      one-direction tables in a rebuilt cell.
+      ``paper_vine_averaged`` tables in a rebuilt cell.
   """
   scores, failed = _s1_scores(collected)
   if scores.empty:
@@ -1159,8 +1237,10 @@ def s1_tables(
     out["mass_units"] = masses["mass_units"]
     out["mass_side"] = masses["mass_side"]
     out["mass_reporting"] = s1_mass_reporting(masses["mass"])
-  out.update(_s1_comparisons(scores, masses, failed, paper_vine))
-  out.update(_unclipped("s1", collected, scores, masses, failed, paper_vine))
+  out.update(_s1_comparisons(scores, masses, failed, paper_vine, reps))
+  out.update(
+    _unclipped("s1", collected, scores, masses, failed, paper_vine, reps)
+  )
   if s2 is not None and "table_s1d" in out:
     out["table_s1d_s2"] = s2_control(
       out["table_s1d"], s2.get("table_s2_constant", pd.DataFrame())
@@ -1328,16 +1408,20 @@ def _s1_comparisons(
   masses: Mapping[str, pd.DataFrame],
   failed: pd.DataFrame,
   paper_vine: str = PAPER_VINE,
+  reps: Mapping[int | None, Collection[int]] | None = None,
 ) -> dict[str, pd.DataFrame]:
   """S1's paired comparisons of ``scores``: see :func:`s1_tables`."""
+  asked = partial(_asked_reps, reps)
   out: dict[str, pd.DataFrame] = {}
   by_s1b = ("dgp", "d", "n", "backend", "copula_backend", "metric")
   out.update(
     _stored_vine_tables("table_s1b_stored_vine", scores, masses, by_s1b)
   )
   if _paper(scores["decomposition"], paper_vine).any():
-    out["table_s1b_onedir"] = _s1b_onedir(scores, failed, paper_vine)
-    out["table_s1b_onedir_vine"] = _onedir_vine(
+    out["table_s1b_paper_vine"] = _s1b_paper_vine(
+      scores, failed, paper_vine, asked
+    )
+    out["table_s1b_paper_vine_averaged"] = _onedir_vine(
       scores, masses, failed, paper_vine
     )
     out.update(onedir_cv_tables(scores, masses, failed, paper_vine))
@@ -1375,9 +1459,7 @@ def _s1_comparisons(
       _constant_versus(paper_vine),
       _reference_versus(paper_vine),
     )
-  chain_vine = _chain_vine(scores, paper_vine)
-  if "chain_vine" in chain_vine:
-    out["chain_vine"] = chain_vine["chain_vine"]
+  out.update(_chain_vine(scores, paper_vine, asked=asked))
   return out
 
 
@@ -1827,6 +1909,7 @@ def _unclipped(
   masses: Mapping[str, pd.DataFrame],
   failed: pd.DataFrame,
   paper_vine: str = PAPER_VINE,
+  reps: Mapping[int | None, Collection[int]] | None = None,
 ) -> dict[str, pd.DataFrame]:
   """The sensitivity check without the clipped points, and the clip share.
 
@@ -1834,7 +1917,8 @@ def _unclipped(
   divergence that the study's main tables hold, computed again on
   :func:`unclipped_scores`, its rows under ``table``, the main table they
   repeat; a mass-corrected comparison keeps each density's mass, which
-  does not depend on the points scored. ``<study>_clip_share`` is
+  does not depend on the points scored. ``reps`` is :func:`s1_tables`',
+  which S1 alone reads. ``<study>_clip_share`` is
   :func:`clip_share`. Both are empty without the transforms.
   """
   trimmed = unclipped_scores(collected, scores)
@@ -1847,7 +1931,7 @@ def _unclipped(
   if units is not None and not units.empty:
     corrected = _corrections(trimmed, units)
   if study == "s1":
-    tables = _s1_comparisons(trimmed, corrected, failed, paper_vine)
+    tables = _s1_comparisons(trimmed, corrected, failed, paper_vine, reps)
   else:
     tables = _s2_comparisons(trimmed, corrected, paper_vine)
   frames = [
@@ -1871,7 +1955,7 @@ _ARM_PAIRING: tuple[str, ...] = (
   "native_levels",
   "copula_backend",
 )
-#: The entries of the one-direction tables.
+#: The entries of S1-b's tables of the paper's vine.
 _ONEDIR_BY: tuple[str, ...] = (
   "dgp",
   "d",
@@ -1883,43 +1967,35 @@ _ONEDIR_BY: tuple[str, ...] = (
 )
 
 
-def _s1b_onedir(
-  scores: pd.DataFrame, failed: pd.DataFrame, paper_vine: str = PAPER_VINE
+def _s1b_paper_vine(
+  scores: pd.DataFrame,
+  failed: pd.DataFrame,
+  paper_vine: str,
+  asked: Callable[[int], Collection[int]],
 ) -> pd.DataFrame:
-  """Chain less the paper's vine, shown only on every replicate.
+  """Chain less the paper's vine, shown only on the replicates asked for.
 
   The paper's vine is the one-direction vine unless ``paper_vine`` names
   the order mixture. Both are densities, so neither is corrected for mass.
-  A cell in
-  ``failed`` (:func:`_failed_refits`) is left out, its one-direction vine
-  being of the failed rebuild. An entry whose replicates are not all of
-  :data:`S1_REPS` keeps its ``units`` and ``reps`` but withholds ``mean``
-  and ``se``, so a partial entry cannot read as the main comparison.
+  A cell in ``failed`` (:func:`_failed_refits`) is left out, its paper's
+  vine being of the failed rebuild. An entry whose replicates are not
+  exactly those ``asked`` gives for its ``d`` keeps its ``units`` and
+  ``reps`` but withholds ``mean`` and ``se`` (:func:`_on_asked_reps`).
   """
   keys = _present(scores, _pairing(*_ARM_PAIRING))
   chain = scores[scores["decomposition"] == "chain"]
-  onedir = scores[_paper(scores["decomposition"], paper_vine)]
-  onedir = onedir[~onedir["cell"].isin(set(failed["cell"]))]
-  paired = onedir.merge(
+  paper = scores[_paper(scores["decomposition"], paper_vine)]
+  paper = paper[~paper["cell"].isin(set(failed["cell"]))]
+  paired = paper.merge(
     chain[[*keys, "value"]].rename(columns={"value": "chain"}),
     on=keys,
     how="inner",
   )
   paired["diff"] = paired["chain"] - paired["value"]
   table = describe(paired, _ONEDIR_BY, "diff")
+  table = _on_asked_reps(table, paired, _ONEDIR_BY, asked)
   if paired.empty:
-    return table.assign(reps="", complete=False)
-  groups = _present(paired, _ONEDIR_BY)
-  held = paired.groupby(groups, dropna=False)["rep"]
-  reps = pd.concat(
-    [
-      held.agg(lambda r: _rep_ranges(r.astype(int).tolist())).rename("reps"),
-      held.agg(lambda r: set(r.astype(int)) == set(S1_REPS)).rename("complete"),
-    ],
-    axis=1,
-  ).reset_index()
-  table = table.merge(reps, on=groups, how="left")
-  table.loc[~table["complete"].astype(bool), ["mean", "se"]] = math.nan
+    return table
   return _count_failed(table, failed, paper_vine)
 
 
@@ -2038,8 +2114,8 @@ def _onedir_vine(
   return _withhold(table, _ONEDIR_BY)
 
 
-#: The entries of the one-direction against corrected vine comparison,
-#: pooled over DGPs and ``n`` in ``table_s1_onedir_cv_pooled``.
+#: The entries of the paper's vine against the corrected averaged vine,
+#: pooled over DGPs and ``n`` in ``table_s1_paper_vine_averaged_cv_pooled``.
 _ONEDIR_POOLED_BY: tuple[str, ...] = (
   "backend",
   "copula_backend",
@@ -2082,11 +2158,11 @@ def onedir_cv_tables(
   Returns
   -------
   dict of str to pandas.DataFrame
-      ``table_s1_onedir_cv``: per entry and metric, ``units``, the
+      ``table_s1_paper_vine_averaged_cv``: per entry and metric, ``units``, the
       replicates that have the pair, ``all_units``, those with the raw
       pair, ``passes``, the mass rule, and ``mean`` and ``se`` over the
-      ``units``, withheld where the rule fails. ``table_s1_onedir_cv_pooled``:
-      per backend, ``d`` and metric, one row per DGP with an entry that
+      ``units``, withheld where the rule fails.
+      ``table_s1_paper_vine_averaged_cv_pooled``: per backend, ``d`` and metric, one row per DGP with an entry that
       passes -- in each replicate the mean over the values of ``n`` that
       pass, then its ``mean`` and ``se`` over the replicates (``reps``),
       ``ns`` naming those values -- and one with ``dgp = "all"``, the mean
@@ -2147,8 +2223,8 @@ def onedir_cv_tables(
     )
   pooled = pd.concat([per_dgp, pd.DataFrame(rows)], ignore_index=True)
   return {
-    "table_s1_onedir_cv": table,
-    "table_s1_onedir_cv_pooled": pooled,
+    "table_s1_paper_vine_averaged_cv": table,
+    "table_s1_paper_vine_averaged_cv_pooled": pooled,
   }
 
 
@@ -2585,7 +2661,8 @@ def s3_tables(
       the divergence on the density renormalized by the control-variate
       mass (``cv_units``, ``cv_mean``, ``cv_se``; raw for an arm in
       :data:`NORMALIZED`, withheld as in the mass tables).
-      ``table_s3a_chain_vine``: chain less vine.
+      ``table_s3a_chain_stored_vine``: chain less the averaged vine the
+      runs stored.
       ``table_s3b_margins``: the margins' summed divergence per backend,
       ``d`` and ``L``; with ``variable``, per variable where the cells
       stored it, and the spread of the training and test transforms.
@@ -2621,8 +2698,8 @@ def s3_tables(
       comparison of ``table_s3a_constant``; ``kl`` reads at the fitted transforms, ``copula_kl`` at the
       true ones. ``table_s3a_backends_pooled``: the same with each series
       averaging its two ``L``.
-      ``table_s3a_vine_mass``: the vine against each other arm, raw and
-      on its renormalized density (``version`` ``raw`` or ``cv``, and
+      ``table_s3a_stored_vine_mass``: the averaged vine the runs stored
+      against each other arm, raw and on its renormalized density (``version`` ``raw`` or ``cv``, and
       ``plain`` for ``chain - vine``, both arms corrected), by ``d``,
       ``L``, backend and metric: ``vine``, ``vine - recal`` (at the ``d``
       the recal tables keep), ``chain - vine`` and
@@ -2630,7 +2707,7 @@ def s3_tables(
       within a series; a corrected entry is on the series whose masses are
       estimable (:func:`mass_tables`), ``all_units`` the raw entry's, and
       withheld below :data:`MIN_REPORTED_SHARE` of them.
-      ``table_s3a_vine_mass_pooled``: the same with each series averaging
+      ``table_s3a_stored_vine_mass_pooled``: the same with each series averaging
       its ``L``, over the series that have every one.
       ``table_s3_length``: the longest ``L`` less the shortest
       (``long_length``, ``short_length``), paired within a series, by
@@ -2639,11 +2716,14 @@ def s3_tables(
       summed divergence (``margins``); ``negative`` counts the series whose
       difference is below zero.
       ``a1_backend``: see :func:`a1_backend_choice`. ``mass``,
-      ``mass_units``: as in S1. ``chain_vine``,
-      ``chain_vine_mass_corrected`` and ``chain_vine_mass_cv_corrected``:
-      the chain less the averaged vine the runs stored, whatever
-      ``paper_vine`` names, raw and with each mass correction; the chain
-      less the paper's vine is in ``table_s3a_constant``.
+      ``mass_units``: as in S1. ``chain_vine_densities``: the chain less
+      each vine density the cells hold, by ``d``, ``L``, native levels,
+      backend, metric and ``vine``, the density's label
+      (:func:`chain_vine_densities`); ``chain_vine``: its rows of the
+      paper's vine, left out where no cell holds that one.
+      ``chain_stored_vine``, ``chain_stored_vine_mass_corrected`` and
+      ``chain_stored_vine_mass_cv_corrected``: the chain less the averaged
+      vine the runs stored, raw and with each mass correction.
       ``table_s3_vines``: the averaged vine, both vine densities and
       the chain side by side, by ``L`` (:func:`vine_versions`).
   """
@@ -2712,11 +2792,11 @@ def _s3_comparisons(
   )
   keys = _present(gain, by)
   out = {"table_s3a": gain.merge(ref, on=keys, how="outer")}
-  out["table_s3a_chain_vine"] = describe(
+  out["table_s3a_chain_stored_vine"] = describe(
     _chain_minus_vine(native), (*_S3_BY, "metric"), "diff"
   )
   by_vine = (*_S3_BY, "copula_backend", "metric")
-  out.update(_stored_vine_tables("chain_vine", native, masses, by_vine))
+  out.update(_stored_vine_tables("chain_stored_vine", native, masses, by_vine))
   grid = against(
     scores[scores["decomposition"] != INDEPENDENCE],
     {"native_levels": "native"},
@@ -2735,6 +2815,7 @@ def _s3_comparisons(
   out.update(_s3_backends(units))
   out.update(_s3_vine_mass(_s3_mass_units(native, masses, kept)))
   out["table_s3_length"] = _s3_length(native, masses)
+  out.update(_chain_vine(native, paper_vine, (*_S3_BY, "metric", "vine")))
   return out
 
 
@@ -3021,8 +3102,10 @@ def _s3_vine_mass(units: pd.DataFrame) -> dict[str, pd.DataFrame]:
   pooled_by = [b for b in by if b != "context_length"]
   pooled = _pool_lengths(units, ("backend", "quantity", "version"))
   return {
-    "table_s3a_vine_mass": _withhold(describe(units, (*by, "version")), by),
-    "table_s3a_vine_mass_pooled": _withhold(
+    "table_s3a_stored_vine_mass": _withhold(
+      describe(units, (*by, "version")), by
+    ),
+    "table_s3a_stored_vine_mass_pooled": _withhold(
       describe(pooled, (*pooled_by, "version")), pooled_by
     ),
   }
@@ -4560,7 +4643,9 @@ def _s4_recal(s1: Collected) -> pd.DataFrame:
   Its divergence and, paired within a replicate, ``recal - independence``,
   ``chain - recal`` and ``vine - recal`` (the vine read as the study's, so
   the adopted ``vine-folds10`` where the summary adopts it), as
-  ``quantity``, by DGP, ``d``, ``n``, backend and metric. A group enters
+  ``quantity``, by DGP, ``d``, ``n``, backend and metric. ``vine`` names
+  that vine by its own label in the rows of ``vine - recal``, the only ones
+  that read it, and is blank in the others. A group enters
   where every one of its cells holds recal, so that recal's entries rest on
   the replicates the other arms' do; a group where only some do is left
   out, with a warning.
@@ -4603,9 +4688,36 @@ def _s4_recal(s1: Collected) -> pd.DataFrame:
     ],
     ignore_index=True,
   )
-  return describe(
+  table = describe(
     long, ("dgp", "d", "n", "backend", "pit_folds", "metric", "quantity")
   )
+  labels = _stored_labels(s1, frame[frame["arm"] == "vine"], group)
+  table = table.merge(labels, on=group, how="left")
+  reads = table["quantity"] == "vine - recal"
+  return table.assign(vine=table["vine"].where(reads, ""))
+
+
+def _stored_labels(
+  collected: Collected, vines: pd.DataFrame, by: Sequence[str]
+) -> pd.DataFrame:
+  """The label under which the cells hold the vine read as the study's.
+
+  ``vines`` are the rows read as ``vine``: the training adopted at their
+  ``d`` and part, such as ``vine-folds10``, or the study's own.
+  """
+  adopted = collected.expected_labels()
+  parts = (
+    vines["part"].astype(str)
+    if "part" in vines.columns
+    else pd.Series("", index=vines.index)
+  )
+  read = [
+    adopted.get((part, cell), {}).get("vine", "vine")
+    for part, cell in zip(parts, vines["cell"].astype(str), strict=True)
+  ]
+  named = vines.assign(vine=read).groupby(list(by), dropna=False)["vine"]
+  joined = named.agg(lambda v: ",".join(sorted(set(v))))
+  return cast("pd.DataFrame", joined.reset_index())
 
 
 def _vine_less_svine(scores: pd.DataFrame, by: Sequence[str]) -> pd.DataFrame:

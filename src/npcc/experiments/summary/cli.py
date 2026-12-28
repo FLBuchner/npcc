@@ -19,8 +19,8 @@ or ``orders``: every table that reads the paper's vine reads that one,
 under the same file name, and ``paper_vine.csv`` lists those tables with
 the vine each read, so a reader tells the two versions apart without a
 column in the tables themselves. The other vines stay arms of their own.
-In S1 and S2 ``chain_vine.csv`` is the chain less that vine, its label in
-the column ``vine``; the tables of the chain less the averaged vine the
+In S1, S2 and S3 ``chain_vine.csv`` is the chain less that vine, its label
+in the column ``vine``; the tables of the chain less the averaged vine the
 runs stored have ``stored_vine`` in their names.
 
 S1 holds back a ``d`` whose cells are not all in: a ``d`` some cell of
@@ -99,10 +99,10 @@ PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
   "s1": (
     "chain_vine",
     "table_s1b_s2",
-    "table_s1b_onedir",
-    "table_s1b_onedir_vine",
-    "table_s1_onedir_cv",
-    "table_s1_onedir_cv_pooled",
+    "table_s1b_paper_vine",
+    "table_s1b_paper_vine_averaged",
+    "table_s1_paper_vine_averaged_cv",
+    "table_s1_paper_vine_averaged_cv_pooled",
     "table_s1c",
     "table_s1c_n",
     "table_s1d",
@@ -121,6 +121,7 @@ PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
     "paper_vine_missing",
   ),
   "s3": (
+    "chain_vine",
     "table_s3a",
     "table_s3a_constant",
     "table_s3a_constant_pooled",
@@ -635,7 +636,8 @@ def main(argv: list[str] | None = None) -> int:
       "replicates chose one of its settings is scored on the others. "
       "D= restricts that d alone, every arm alike, such as 20=5-9; repeat "
       "or comma-separate for several d (20=5-9,10=0-4). Restricts "
-      "progress.csv the same way. Not for a1."
+      "progress.csv the same way; s1 shows chain less vine only where an "
+      "entry holds exactly these, 0-9 where a d has none named. Not for a1."
     ),
   )
   parser.add_argument(
@@ -658,7 +660,8 @@ def main(argv: list[str] | None = None) -> int:
       "The vine the paper reads: onedir, the one-direction vine (the "
       "default), or orders, the order mixture. Every table that reads the "
       "paper's vine reads this one, under the same file name, "
-      "chain_vine.csv of s1 and s2 among them; paper_vine.csv lists them. "
+      "chain_vine.csv of s1, s2 and s3 among them; paper_vine.csv lists "
+      "them. "
       "Ask for the arms with --arm."
     ),
   )
@@ -935,7 +938,7 @@ def main(argv: list[str] | None = None) -> int:
         paper_vine=args.paper_vine,
       )
     elif args.study == "s1":
-      tables = s1_tables(scored, s2=s2, paper_vine=args.paper_vine)
+      tables = s1_tables(scored, s2=s2, paper_vine=args.paper_vine, reps=reps)
     elif args.study == "s2":
       tables = s2_tables(collected, paper_vine=args.paper_vine)
     elif args.study == "s3":

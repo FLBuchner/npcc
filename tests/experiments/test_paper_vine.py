@@ -46,14 +46,27 @@ ADDED_FILES: frozenset[str] = frozenset(
     "dropped_arms",
   }
 )
-#: Tables of the chain less the stored averaged vine, whose names now say so.
+#: The tables whose names now say that they read the stored averaged vine or
+#: the paper's vine, by study and earlier name.
 RENAMED: dict[tuple[str, str], str] = {
-  (study, f"{old}{version}"): f"{new}{version}"
-  for study, old, new in (
-    ("s1", "table_s1b", "table_s1b_stored_vine"),
-    ("s2", "chain_vine", "chain_stored_vine"),
-  )
-  for version in ("", "_mass_corrected", "_mass_cv_corrected")
+  **{
+    (study, f"{old}{version}"): f"{new}{version}"
+    for study, old, new in (
+      ("s1", "table_s1b", "table_s1b_stored_vine"),
+      ("s2", "chain_vine", "chain_stored_vine"),
+      ("s3", "chain_vine", "chain_stored_vine"),
+    )
+    for version in ("", "_mass_corrected", "_mass_cv_corrected")
+  },
+  ("s1", "table_s1b_onedir"): "table_s1b_paper_vine",
+  ("s1", "table_s1b_onedir_vine"): "table_s1b_paper_vine_averaged",
+  ("s1", "table_s1_onedir_cv"): "table_s1_paper_vine_averaged_cv",
+  ("s1", "table_s1_onedir_cv_pooled"): (
+    "table_s1_paper_vine_averaged_cv_pooled"
+  ),
+  ("s3", "table_s3a_chain_vine"): "table_s3a_chain_stored_vine",
+  ("s3", "table_s3a_vine_mass"): "table_s3a_stored_vine_mass",
+  ("s3", "table_s3a_vine_mass_pooled"): "table_s3a_stored_vine_mass_pooled",
 }
 #: Columns the t interval adds beside ``beyond_2se`` in the tables written
 #: before it.
@@ -112,8 +125,8 @@ def test_the_default_writes_every_table_as_before(
   every table the same rows, the only differences the files added beside
   them, the independence references' rows, the t interval's column, the
   two tables sorted by key, Figure S4-b read from the slice alone and the
-  names of the tables that read the stored averaged vine. The
-  expected files were written by the code before the change, from these
+  names of the tables that read the stored averaged vine or the paper's.
+  The expected files were written by the code before the change, from these
   runs."""
   commands = write_runs(tmp_path / "runs")
   out = tmp_path / "out"
@@ -163,9 +176,11 @@ def test_orders_is_read_wherever_the_one_direction_vine_was(
   asked = ["--arm", ONEDIR, "--arm", ORDERS, "--arm", REFIT]
   onedir = _s1(tmp_path, *asked)
   orders = _s1(tmp_path, *asked, "--paper-vine", "orders")
-  table = pd.read_csv(orders / "table_s1b_onedir.csv")
+  table = pd.read_csv(orders / "table_s1b_paper_vine.csv")
   assert set(table["arm"]) == {ORDERS}
-  assert set(pd.read_csv(onedir / "table_s1b_onedir.csv")["arm"]) == {ONEDIR}
+  assert set(pd.read_csv(onedir / "table_s1b_paper_vine.csv")["arm"]) == {
+    ONEDIR
+  }
   s1c = pd.read_csv(orders / "table_s1c.csv")
   assert set(s1c["reference"]) == {"orders", "chain"}
   s1d = pd.read_csv(orders / "table_s1d.csv")
@@ -174,7 +189,9 @@ def test_orders_is_read_wherever_the_one_direction_vine_was(
   assert set(s1d.loc[s1d["versus"] == "orders", "versus_arm"]) == {ORDERS}
   sidecar = pd.read_csv(orders / "paper_vine.csv")
   assert set(sidecar["paper_vine"]) == {"orders"}
-  assert {"table_s1b_onedir", "table_s1c", "table_s1d"} <= set(sidecar["table"])
+  assert {"table_s1b_paper_vine", "table_s1c", "table_s1d"} <= set(
+    sidecar["table"]
+  )
   manifest = json.loads((orders / "manifest.json").read_text())
   assert manifest["paper_vine"] == {"named": "orders", "read": "orders"}
   levels = pd.read_csv(orders / "figure_s1a.csv")
@@ -296,7 +313,7 @@ def test_a_failed_rebuild_loses_its_arms_in_every_s1_table(
   mass = pd.read_csv(out / "mass_units.csv")
   assert key not in set(mass.loc[mass["arm"] == ONEDIR, "cell"])
   assert key in set(mass.loc[mass["arm"] == "vine", "cell"])
-  onedir = pd.read_csv(out / "table_s1b_onedir.csv")
+  onedir = pd.read_csv(out / "table_s1b_paper_vine.csv")
   row = onedir[
     (onedir["dgp"] == "vine")
     & (onedir["n"] == 500)
@@ -619,7 +636,7 @@ def test_a_fallback_is_refused_where_it_cannot_be_a_choice(
     )
 
 
-@pytest.mark.parametrize("study", ["s1", "s2"])
+@pytest.mark.parametrize("study", ["s1", "s2", "s3"])
 def test_chain_vine_is_the_chain_less_the_paper_vine(
   tmp_path: Path, study: str
 ) -> None:
@@ -629,21 +646,30 @@ def test_chain_vine_is_the_chain_less_the_paper_vine(
   vine's differences and name it in every row, while the tables of the
   stored vine, under names that say so, do not move."""
   command = write_runs(tmp_path / "runs")[study]
-  scores = collect(
+  vine = "vine" if study == "s3" else TRAINING
+  labels = {name: f"{vine}-{name}" for name in ("onedir", "orders")}
+  collected = collect(
     [tmp_path / "runs" / study],
-    arms=(ONEDIR, ORDERS),
-    adopt=[Adopted(TRAINING)],
-  ).tables["scores"]
+    arms=tuple(labels.values()),
+    adopt=[Adopted(TRAINING)] if study != "s3" else [],
+  )
   unit = ["dgp", "d", "n", "backend", "metric", "rep"]
+  if study == "s1":
+    command = [*command, "--reps", "0-2"]
+  if study == "s3":
+    # Its command leaves replicate 0 out.
+    collected = collected.restrict((1, 2, 3))
+    unit = ["d", "context_length", "native_levels", "backend", "metric", "rep"]
+  scores = collected.tables["scores"]
   # An arm is read at its full mixture, on every test point.
   full = scores.sort_values(["n_test", "k"])
   full = full.groupby([*unit, "decomposition"]).last()
   wide = full["value"].unstack("decomposition")
   stored = "table_s1b_stored_vine" if study == "s1" else "chain_stored_vine"
   written = {}
-  for name, label in (("onedir", ONEDIR), ("orders", ORDERS)):
+  for name, label in labels.items():
     out = tmp_path / name
-    argv = [*command, "--arm", ORDERS, "--paper-vine", name]
+    argv = [*command, "--arm", labels["orders"], "--paper-vine", name]
     assert cli.main([*argv, "--out", str(out)]) == 0
     table = pd.read_csv(out / "chain_vine.csv")
     assert set(table["vine"]) == {label}
@@ -662,14 +688,16 @@ def test_chain_vine_is_the_chain_less_the_paper_vine(
     assert f"chain_vine{version}" not in orders or not version
 
 
-@pytest.mark.parametrize("study", ["s1", "s2", "s4", "s4d"])
+@pytest.mark.parametrize("study", ["s1", "s2", "s3", "s4", "s4d"])
 def test_no_file_named_chain_vine_holds_another_vine(
   tmp_path: Path, study: str
 ) -> None:
   """A reader takes any ``chain_vine*`` file of these studies for the
   paper's vine; one that held another, or named none, would be read as it.
   ``chain_vine_densities`` sets both vine densities side by side, so each
-  of its rows must name its own, and never the averaged vine."""
+  of its rows must name its own, and never the averaged vine. No file or
+  row of the check may carry the one-direction vine's name either while
+  its numbers are the order mixture's."""
   command = write_runs(tmp_path / "runs")[study]
   labels = (ORDERS, "svine-folds10-orders", "vine-orders")
   asked = [a for label in labels for a in ("--arm", label)]
@@ -677,38 +705,97 @@ def test_no_file_named_chain_vine_holds_another_vine(
   argv = [*command, *asked, "--paper-vine", "orders", "--out", str(out)]
   assert cli.main(argv) == 0
   files = {p.stem: pd.read_csv(p) for p in out.glob("chain_vine*.csv")}
+  assert bool(files) == (study in ("s1", "s2", "s3"))
   densities = files.pop("chain_vine_densities", None)
+  vine = "vine" if study == "s3" else TRAINING
   for name, table in files.items():
-    assert set(table["vine"]) == {ORDERS}, name
+    assert set(table["vine"]) == {f"{vine}-orders"}, name
   if densities is not None:
-    assert set(densities["vine"]) == {ONEDIR, ORDERS}
+    assert set(densities["vine"]) == {f"{vine}-onedir", f"{vine}-orders"}
+  named = {p.stem for p in out.glob("*.csv")}
+  for path in out.glob("table_*_unclipped.csv"):
+    named |= set(pd.read_csv(path)["table"])
+  assert not [name for name in named if "onedir" in name]
 
 
-def test_chain_vine_densities_keeps_the_columns_its_reader_takes(
+def test_s3s_chain_vine_is_the_difference_its_constant_table_gives(
   tmp_path: Path,
+) -> None:
+  """The forecasting tables read the chain less the paper's vine from
+  ``table_s3a_constant.csv``; ``chain_vine.csv`` must give the same
+  numbers, or one comparison would have two values."""
+  command = write_runs(tmp_path / "runs")["s3"]
+  out = tmp_path / "out"
+  argv = [*command, "--arm", "vine-orders", "--paper-vine", "orders"]
+  assert cli.main([*argv, "--out", str(out)]) == 0
+  constant = pd.read_csv(out / "table_s3a_constant.csv")
+  entry = ["d", "context_length", "native_levels", "backend", "metric"]
+  values = ["units", "mean", "se", "beyond_2se"]
+  expected = constant[constant["quantity"] == "chain - vine-orders"]
+  pd.testing.assert_frame_equal(
+    pd.read_csv(out / "chain_vine.csv")[[*entry, *values]],
+    expected.sort_values(entry, ignore_index=True)[[*entry, *values]],
+  )
+
+
+@pytest.mark.parametrize("study", ["s1", "s2"])
+def test_chain_vine_densities_keeps_the_columns_its_reader_takes(
+  tmp_path: Path, study: str
 ) -> None:
   """The paper's table of the unconditional setting reads
   ``chain_vine_densities.csv`` by these columns, and picks a row by its
   ``vine``; ``chain_vine.csv`` must be its rows of the paper's vine, or
-  the two files would give two values for one entry."""
-  command = write_runs(tmp_path / "runs")["s2"]
+  the two files would give two values for one entry. What S1 adds, which
+  replicates an entry holds, must come after the shared columns."""
+  command = write_runs(tmp_path / "runs")[study]
   out = tmp_path / "out"
   argv = [*command, "--arm", ORDERS, "--paper-vine", "orders"]
+  if study == "s1":
+    argv += ["--reps", "0-2"]
   assert cli.main([*argv, "--out", str(out)]) == 0
   densities = pd.read_csv(out / "chain_vine_densities.csv")
   entry = ["dgp", "d", "n", "backend", "metric", "vine"]
   rules = ["units", "mean", "se", "beyond_2se", "clear"]
-  assert list(densities.columns) == [*entry, *rules]
+  held = ["reps", "complete"] if study == "s1" else []
+  assert list(densities.columns) == [*entry, *rules, *held]
   pd.testing.assert_frame_equal(
     densities, densities.sort_values(entry, ignore_index=True)
   )
-  # Two DGPs, two n, two backends, two metrics and two vines.
-  assert len(densities) == 32
+  # Two DGPs, two n, two backends, two metrics and two vines; S1 at two d.
+  assert len(densities) == (64 if study == "s1" else 32)
   assert set(densities["units"]) == {3}
   paper = pd.read_csv(out / "chain_vine.csv").drop(columns="vine_training")
   pd.testing.assert_frame_equal(
     paper, densities[densities["vine"] == ORDERS].reset_index(drop=True)
   )
+
+
+def test_reps_say_which_replicates_make_an_entry_complete(
+  tmp_path: Path,
+) -> None:
+  """S1 runs its order mixture at d = 20 on replicates 5-9 alone. Held to
+  0-9 at every d, those entries showed no mean though every cell asked for
+  was in; held to nothing, a partial entry would read as a finished one.
+  Each of the three files must follow ``--reps``, d by d, and 0-9 where a d
+  has none named."""
+  asked = ("--arm", ONEDIR, "--arm", ORDERS, "--paper-vine", "orders")
+  partly = _s1(tmp_path, *asked, "--reps", "3=1-2")
+  every = _s1(tmp_path, *asked, "--reps", "3=1-2,5=0-2")
+  for name in ("table_s1b_paper_vine", "chain_vine", "chain_vine_densities"):
+    for out, whole in ((partly, {3}), (every, {3, 5})):
+      table = pd.read_csv(out / f"{name}.csv", keep_default_na=False)
+      complete = table["complete"].astype(bool)
+      assert set(table.loc[complete, "d"]) == whole
+      assert set(table.loc[~complete, "d"]) == {3, 5} - whole
+      held = table.groupby("d")[["reps", "units"]].agg(set)
+      assert held["reps"].to_dict() == {3: {"1-2"}, 5: {"0-2"}}
+      assert held["units"].to_dict() == {3: {2}, 5: {3}}
+      for column in ("mean", "se"):
+        assert (table.loc[complete, column] != "").all()
+        assert (table.loc[~complete, column] == "").all()
+      if "clear" in table.columns:
+        rules = table.loc[~complete, ["beyond_2se", "clear"]]
+        assert not rules.astype(bool).any(axis=None)
 
 
 def test_chain_vine_is_left_out_where_no_cell_holds_the_paper_vine(
@@ -746,7 +833,7 @@ def test_s1_sets_its_chain_less_vine_beside_s2s(tmp_path: Path) -> None:
   dimension or the estimator into it."""
   asked = ("--arm", ONEDIR, "--arm", ORDERS, "--paper-vine", "orders")
   s2 = _s2_summary(tmp_path, "s2-orders", *asked)
-  out = _s1(tmp_path, *asked, "--s2-summary", str(s2))
+  out = _s1(tmp_path, *asked, "--reps", "0-2", "--s2-summary", str(s2))
   table = pd.read_csv(out / "table_s1b_s2.csv")
   assert set(table["vine"]) == {ORDERS}
   assert set(table["d"]) == {5}

@@ -1706,6 +1706,14 @@ def test_s4_recal_pairs_s1s_replicates_on_the_adopted_vine(
   assert set(table["d"]) == {5}
   assert "2 of its 3 cells" in caplog.text
   rows = table[table["metric"] == "kl"].set_index("quantity")
+  # The vine is the stored one whatever the paper reads, so its rows must
+  # name it, and no other row a vine it does not read.
+  assert rows["vine"].to_dict() == {
+    "recal": "",
+    "recal - independence": "",
+    "chain - recal": "",
+    "vine - recal": "vine-folds10",
+  }
   recal, chain, vine, indep = np.array([values[r] for r in range(3)]).T
   for quantity, diff in (
     ("recal", recal),
@@ -2189,11 +2197,11 @@ def test_s3_reads_the_vine_on_its_renormalized_density(tmp_path: Path) -> None:
       out.setdefault("independence - vine", []).append(indep - vine)
     return out
 
-  per_length = tables["table_s3a_vine_mass"]
+  per_length = tables["table_s3a_stored_vine_mass"]
   per_length = per_length[per_length["metric"] == "kl"].set_index(
     ["backend", "context_length", "quantity", "version"]
   )
-  pooled = tables["table_s3a_vine_mass_pooled"]
+  pooled = tables["table_s3a_stored_vine_mass_pooled"]
   pooled = pooled[pooled["metric"] == "kl"].set_index(
     ["backend", "quantity", "version"]
   )
@@ -2234,8 +2242,8 @@ def test_s3_reads_the_vine_on_its_renormalized_density(tmp_path: Path) -> None:
     np.mean(expected("timesfm", (730,), "cv")["vine"])
   )
   for name, version in (
-    ("chain_vine_mass_cv_corrected", "cv"),
-    ("chain_vine_mass_corrected", "plain"),
+    ("chain_stored_vine_mass_cv_corrected", "cv"),
+    ("chain_stored_vine_mass_corrected", "plain"),
   ):
     chain_vine = tables[name].set_index(["backend", "context_length", "metric"])
     entry = chain_vine.loc[("timesfm", 365, "kl")]
@@ -2353,7 +2361,7 @@ def test_one_direction_and_refit_vines_are_arms_of_their_own(
   }
   assert kl.loc["vine", "mean"] == pytest.approx(0.2)
   assert kl.loc["vine-folds10-onedir", "cv_mean"] == pytest.approx(0.3)
-  versus = tables["table_s1b_onedir_vine"]
+  versus = tables["table_s1b_paper_vine_averaged"]
   cv = versus[(versus["metric"] == "kl") & (versus["version"] == "cv")]
   assert cv["mean"].tolist() == pytest.approx([0.3 - (0.25 - 0.15)])
   s1b = tables["table_s1b_stored_vine"]
@@ -2401,12 +2409,12 @@ def test_refit_vines_are_no_row_of_a_per_arm_table(tmp_path: Path) -> None:
   for name in per_arm:
     frame = with_refit[name]
     assert not frame["arm"].astype(str).str.endswith("-refit").any(), name
-    if name.startswith(("table_s1b_onedir", "table_s1_onedir_cv")):
+    if name.startswith(("table_s1b_paper_vine", "table_s1_paper_vine")):
       continue
     if name == "table_s1_unclipped":
-      frame = frame[~frame["table"].str.startswith("table_s1b_onedir")]
+      frame = frame[~frame["table"].str.startswith("table_s1b_paper_vine")]
       other = without[name]
-      other = other[~other["table"].str.startswith("table_s1b_onedir")]
+      other = other[~other["table"].str.startswith("table_s1b_paper_vine")]
     else:
       other = without[name]
     pd.testing.assert_frame_equal(
@@ -2467,7 +2475,7 @@ def test_chain_less_onedir_is_shown_only_on_every_replicate(
     [tmp_path], arms=(ONEDIR,), adopt=[Adopted("vine-folds10")]
   )
   tables = simulation.s1_tables(collected)
-  table = tables["table_s1b_onedir"]
+  table = tables["table_s1b_paper_vine"]
   rows = table[table["metric"] == "kl"].set_index("n")
   assert set(rows["arm"]) == {ONEDIR}
   assert rows.loc[500, "units"] == 10
@@ -2480,6 +2488,41 @@ def test_chain_less_onedir_is_shown_only_on_every_replicate(
   assert np.isnan(rows.loc[2000, "mean"])
   copula = table[table["metric"] == "copula_kl"].set_index("n")
   assert copula.loc[500, "mean"] == pytest.approx(0.0 - 0.2)
+
+
+def test_an_entry_is_complete_on_exactly_the_replicates_asked_for(
+  tmp_path: Path,
+) -> None:
+  """An entry on more replicates than asked for is another comparison than
+  the one asked for, as one on fewer is, so neither may show a mean; a d
+  that ``--reps`` does not name keeps S1's 0-9. The check without the
+  clipped points repeats these tables and must follow the same rule."""
+  arms = _onedir_arms(chain=0.5, vine_folds10=0.2, vine_folds10_onedir=0.3)
+  for d, reps in ((5, range(10)), (20, range(5, 10))):
+    for rep in reps:
+      write_cell(tmp_path, arms, d=d, rep=rep, points=_clip_points(1))
+  collected = collect(
+    [tmp_path], arms=(ONEDIR,), adopt=[Adopted("vine-folds10")]
+  )
+  late = range(5, 10)
+  cases: tuple[tuple[dict[int | None, range] | None, set[int]], ...] = (
+    (None, {5}),
+    ({20: late}, {5, 20}),
+    ({None: range(10), 20: late}, {5, 20}),
+    ({20: range(5, 9)}, {5}),
+    ({20: range(4, 10)}, {5}),
+    ({None: late}, {20}),
+  )
+  for asked, whole in cases:
+    tables = simulation.s1_tables(collected, reps=asked)
+    unclipped = tables["table_s1_unclipped"]
+    for name in ("table_s1b_paper_vine", "chain_vine", "chain_vine_densities"):
+      for table in (tables[name], unclipped[unclipped["table"] == name]):
+        assert set(table["d"]) == {5, 20}
+        complete = table["complete"].astype(bool)
+        assert set(table.loc[complete, "d"]) == whole, (name, asked)
+        assert table.loc[complete, "mean"].notna().all()
+        assert table.loc[~complete, ["mean", "se"]].isna().all(axis=None)
 
 
 def test_onedir_reads_against_the_rebuilds_averaged_vine(
@@ -2513,11 +2556,11 @@ def test_onedir_reads_against_the_rebuilds_averaged_vine(
   with caplog.at_level("WARNING"):
     tables = simulation.s1_tables(collected)
   assert "failed their rebuild check" in caplog.text
-  onedir = tables["table_s1b_onedir"]
+  onedir = tables["table_s1b_paper_vine"]
   onedir = onedir[onedir["metric"] == "kl"].iloc[0]
   assert onedir["units"] == 2
   assert onedir["refit_failed"] == 1
-  table = tables["table_s1b_onedir_vine"]
+  table = tables["table_s1b_paper_vine_averaged"]
   rows = table[table["metric"] == "kl"].set_index("version")
   raw = rows.loc["raw"]
   assert raw["units"] == 2
@@ -2576,7 +2619,7 @@ def test_onedir_less_corrected_vine_pools_the_passing_entries(
     [tmp_path], arms=(ONEDIR,), adopt=[Adopted("vine-folds10")]
   )
   tables = simulation.s1_tables(collected)
-  entries = tables["table_s1_onedir_cv"]
+  entries = tables["table_s1_paper_vine_averaged_cv"]
   entries = entries[entries["metric"] == "kl"].set_index(["dgp", "n"])
   assert entries.loc[("vine", 2000), "units"] == 4
   assert entries.loc[("vine", 2000), "all_units"] == 5
@@ -2585,7 +2628,7 @@ def test_onedir_less_corrected_vine_pools_the_passing_entries(
   assert entries.loc[("mixture", 500), "units"] == 3
   assert not bool(entries.loc[("mixture", 500), "passes"])
   assert np.isnan(entries.loc[("mixture", 500), "mean"])
-  pooled = tables["table_s1_onedir_cv_pooled"]
+  pooled = tables["table_s1_paper_vine_averaged_cv_pooled"]
   kl = pooled[pooled["metric"] == "kl"].set_index("dgp")
   assert set(kl.index) == {"vine", "nsvine", "all"}
   vine = np.array([0.21, 0.22, 0.23, 0.24, 0.24])
@@ -2641,12 +2684,12 @@ def test_a_failed_refit_leaves_chain_less_onedir_incomplete(
     [tmp_path], arms=(ONEDIR, REFIT), adopt=[Adopted("vine-folds10")]
   )
   tables = simulation.s1_tables(collected)
-  for name in ("table_s1b_onedir", "table_s1b_onedir_vine"):
+  for name in ("table_s1b_paper_vine", "table_s1b_paper_vine_averaged"):
     table = tables[name]
     row = table[table["metric"] == "kl"].iloc[0]
     assert row["units"] == 9
     assert row["refit_failed"] == 1
-  onedir = tables["table_s1b_onedir"]
+  onedir = tables["table_s1b_paper_vine"]
   row = onedir[onedir["metric"] == "kl"].iloc[0]
   assert row["reps"] == "0-3,5-9"
   assert not bool(row["complete"])
@@ -2678,13 +2721,13 @@ def test_an_accepted_refit_enters_both_tables_and_the_manifest(
     REFIT,
   ]
   assert cli.main([*argv, "--accept-refit", failed]) == 0
-  onedir = pd.read_csv(out / "table_s1b_onedir.csv")
+  onedir = pd.read_csv(out / "table_s1b_paper_vine.csv")
   row = onedir[onedir["metric"] == "kl"].iloc[0]
   assert row["units"] == 10
   assert bool(row["complete"])
   assert row["refit_failed"] == 0
   assert row["mean"] == pytest.approx(0.5 - 0.3)
-  versus = pd.read_csv(out / "table_s1b_onedir_vine.csv")
+  versus = pd.read_csv(out / "table_s1b_paper_vine_averaged.csv")
   raw = versus[(versus["metric"] == "kl") & (versus["version"] == "raw")]
   assert raw["units"].tolist() == [10]
   manifest = json.loads((out / "manifest.json").read_text())
@@ -2692,7 +2735,7 @@ def test_an_accepted_refit_enters_both_tables_and_the_manifest(
   other = tmp_path / "other"
   argv[argv.index(str(out))] = str(other)
   assert cli.main([*argv, "--accept-refit", "no-such-cell"]) == 0
-  onedir = pd.read_csv(other / "table_s1b_onedir.csv")
+  onedir = pd.read_csv(other / "table_s1b_paper_vine.csv")
   assert onedir.loc[onedir["metric"] == "kl", "units"].tolist() == [9]
   with pytest.raises(SystemExit):
     cli.main(
@@ -2907,7 +2950,7 @@ def test_s1_repeats_every_joint_comparison_without_the_clipped_points(
     expected["constant"] - expected["onedir"]
   )
   onedir = unclipped[
-    (unclipped["table"] == "table_s1b_onedir_vine")
+    (unclipped["table"] == "table_s1b_paper_vine_averaged")
     & (unclipped["version"] == "raw")
   ]
   assert onedir["mean"].iloc[0] == pytest.approx(
@@ -3218,11 +3261,12 @@ def test_the_vine_control_is_repeated_without_the_clipped_points(
       tables["s2"] = simulation.s2_tables(read)
       continue
     s2 = tables["s2"]
-    tables["s1"] = simulation.s1_tables(read, s2=s2)
+    reps = {None: (0, 1)}
+    tables["s1"] = simulation.s1_tables(read, s2=s2, reps=reps)
     old = s2["table_s2_unclipped"]
     old = old[~old["table"].str.startswith("chain_vine")]
     tables["old"] = simulation.s1_tables(
-      read, s2={**s2, "table_s2_unclipped": old}
+      read, s2={**s2, "table_s2_unclipped": old}, reps=reps
     )
   unclipped = tables["s1"]["table_s1_unclipped"]
   rows = unclipped[unclipped["table"] == "table_s1b_s2"]
@@ -3395,13 +3439,13 @@ def test_s3_repeats_its_comparisons_without_the_clipped_points(
       )
   tables = simulation.s3_tables(collect([tmp_path]))
   every = np.ones(M, dtype=bool)
-  main = tables["table_s3a_chain_vine"]
+  main = tables["table_s3a_chain_stored_vine"]
   main = main[main["metric"] == "kl"]
   assert main["mean"].tolist() == pytest.approx(
     [_trimmed(_spiked(0.3, 3), every) - 0.2] * 2
   )
   unclipped = tables["table_s3_unclipped"]
-  trimmed = unclipped[unclipped["table"] == "table_s3a_chain_vine"]
+  trimmed = unclipped[unclipped["table"] == "table_s3a_chain_stored_vine"]
   assert trimmed["mean"].tolist() == pytest.approx([0.3 - 0.2] * 2)
   gain = unclipped[
     (unclipped["table"] == "table_s3a") & (unclipped["arm"] == "chain")
