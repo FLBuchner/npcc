@@ -1,0 +1,46 @@
+cell,job,cpus,card,state
+iid__mixture-4db11428.47b5eeb1__d20__n500__tabpfn-quantiles__pf5__r5,15415217_0,2,A100 80GB,done
+iid__mixture-4db11428.47b5eeb1__d20__n1000__tabpfn-quantiles__pf5__r5,15415217_1,2,A100 80GB,done
+iid__mixture-4db11428.47b5eeb1__d20__n2000__tabpfn-quantiles__pf5__r5,15415218_0,2,RTX PRO 4500 Blackwell,done
+iid__nsvine-37f2eb8c.0e47a1d3__d20__n500__tabpfn-quantiles__pf5__r5,15415217_4,2,A100 80GB,done
+iid__nsvine-37f2eb8c.0e47a1d3__d20__n1000__tabpfn-quantiles__pf5__r5,15415217_5,2,A100 80GB,done
+iid__nsvine-37f2eb8c.0e47a1d3__d20__n2000__tabpfn-quantiles__pf5__r5,15441415_2,3,A100 80GB,done
+iid__vine-b30df83c.02029421__d20__n500__tabpfn-quantiles__pf5__r5,15415217_2,2,A100 80GB,done
+iid__vine-b30df83c.02029421__d20__n1000__tabpfn-quantiles__pf5__r5,15415217_3,2,A100 80GB,done
+iid__vine-b30df83c.02029421__d20__n2000__tabpfn-quantiles__pf5__r5,15441415_1,3,A100 80GB,done
+iid__mixture-4db11428.6ffc73b6__d20__n500__tabpfn-quantiles__pf5__r6,15415217_6,2,A100 80GB,done
+iid__mixture-4db11428.6ffc73b6__d20__n1000__tabpfn-quantiles__pf5__r6,15415217_7,2,A100 80GB,done
+iid__mixture-4db11428.6ffc73b6__d20__n2000__tabpfn-quantiles__pf5__r6,15441415_3,,,to run with 2
+iid__nsvine-37f2eb8c.52cc98a3__d20__n500__tabpfn-quantiles__pf5__r6,15415217_10,2,A100 80GB,done
+iid__nsvine-37f2eb8c.52cc98a3__d20__n1000__tabpfn-quantiles__pf5__r6,15415217_11,2,RTX PRO 4500 Blackwell,done
+iid__nsvine-37f2eb8c.52cc98a3__d20__n2000__tabpfn-quantiles__pf5__r6,15441415_5,,,to run with 2
+iid__vine-b30df83c.9f597556__d20__n500__tabpfn-quantiles__pf5__r6,15415217_8,2,RTX PRO 4500 Blackwell,done
+iid__vine-b30df83c.9f597556__d20__n1000__tabpfn-quantiles__pf5__r6,15415217_9,2,A100 80GB,done
+iid__vine-b30df83c.9f597556__d20__n2000__tabpfn-quantiles__pf5__r6,15441415_4,,,to run with 2
+iid__mixture-4db11428.d67a0fa2__d20__n500__tabpfn-quantiles__pf5__r7,15441414_12,3,A100 80GB,done
+iid__mixture-4db11428.d67a0fa2__d20__n1000__tabpfn-quantiles__pf5__r7,15441414_13,3,A100 80GB,done
+iid__mixture-4db11428.d67a0fa2__d20__n2000__tabpfn-quantiles__pf5__r7,15441415_6,,,to run with 2
+iid__nsvine-37f2eb8c.e17ff1e2__d20__n500__tabpfn-quantiles__pf5__r7,15441414_16,3,A100 80GB,done
+iid__nsvine-37f2eb8c.e17ff1e2__d20__n1000__tabpfn-quantiles__pf5__r7,15441414_17,3,A100 80GB,done
+iid__nsvine-37f2eb8c.e17ff1e2__d20__n2000__tabpfn-quantiles__pf5__r7,15441415_8,,,to run with 2
+iid__vine-b30df83c.56509b47__d20__n500__tabpfn-quantiles__pf5__r7,15441414_14,3,A100 80GB,done
+iid__vine-b30df83c.56509b47__d20__n1000__tabpfn-quantiles__pf5__r7,15441414_15,3,A100 80GB,done
+iid__vine-b30df83c.56509b47__d20__n2000__tabpfn-quantiles__pf5__r7,15441415_7,,,to run with 2
+iid__mixture-4db11428.fc4e0e5e__d20__n500__tabpfn-quantiles__pf5__r8,15441414_18,3,A100 80GB,done
+iid__mixture-4db11428.fc4e0e5e__d20__n1000__tabpfn-quantiles__pf5__r8,15441414_19,3,A100 80GB,done
+iid__mixture-4db11428.fc4e0e5e__d20__n2000__tabpfn-quantiles__pf5__r8,15441415_9,,,to run with 2
+iid__nsvine-37f2eb8c.065515f7__d20__n500__tabpfn-quantiles__pf5__r8,15441414_22,,,to run with 2
+iid__nsvine-37f2eb8c.065515f7__d20__n1000__tabpfn-quantiles__pf5__r8,15441414_23,,,to run with 2
+iid__nsvine-37f2eb8c.065515f7__d20__n2000__tabpfn-quantiles__pf5__r8,15441415_11,,,to run with 2
+iid__vine-b30df83c.e3d8d3f3__d20__n500__tabpfn-quantiles__pf5__r8,15441414_20,,,to run with 2
+iid__vine-b30df83c.e3d8d3f3__d20__n1000__tabpfn-quantiles__pf5__r8,15441414_21,,,to run with 2
+iid__vine-b30df83c.e3d8d3f3__d20__n2000__tabpfn-quantiles__pf5__r8,15441415_10,,,to run with 2
+iid__mixture-4db11428.f737087c__d20__n500__tabpfn-quantiles__pf5__r9,15441414_24,,,to run with 2
+iid__mixture-4db11428.f737087c__d20__n1000__tabpfn-quantiles__pf5__r9,15441414_25,,,to run with 2
+iid__mixture-4db11428.f737087c__d20__n2000__tabpfn-quantiles__pf5__r9,15441415_12,,,to run with 2
+iid__nsvine-37f2eb8c.d3706866__d20__n500__tabpfn-quantiles__pf5__r9,15441414_28,,,to run with 2
+iid__nsvine-37f2eb8c.d3706866__d20__n1000__tabpfn-quantiles__pf5__r9,15441414_29,,,to run with 2
+iid__nsvine-37f2eb8c.d3706866__d20__n2000__tabpfn-quantiles__pf5__r9,15441415_14,,,to run with 2
+iid__vine-b30df83c.e62b6519__d20__n500__tabpfn-quantiles__pf5__r9,15441414_26,,,to run with 2
+iid__vine-b30df83c.e62b6519__d20__n1000__tabpfn-quantiles__pf5__r9,15441414_27,,,to run with 2
+iid__vine-b30df83c.e62b6519__d20__n2000__tabpfn-quantiles__pf5__r9,15441415_13,,,to run with 2

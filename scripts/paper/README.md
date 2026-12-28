@@ -1373,15 +1373,17 @@ summaries/tabicl_repro_2026-12-24`.
 `summaries/run_settings_2026-12-27/`: `settings.csv`, for every run its jobs,
 cards, source, venv, launcher, CPUs, thread variables, `HF_HUB_OFFLINE`,
 learners and evidence; `cpu_test.csv`, one S1 cell refitted under other
-settings; `COMMIT`, their sources. Baobab's CPUs are those Slurm allocated;
-on vm2 (16 shared cores) the drivers cap the threads instead.
+settings, and `cpu_test_d10.csv`, one at d = 10 (`cpu_test_d10.py`);
+`d20_vine_cpus.csv`, the CPUs of each d = 20 vine of replicates 5-9; `COMMIT`,
+their sources. Baobab's CPUs are those Slurm allocated; on vm2 (16 shared
+cores) the drivers cap the threads instead.
 
 | run | CPUs |
 |---|---|
 | S1, S2, S4: margins and chain | 8 (vm2: 8 threads) |
 | S1, S2, S4: vines at d <= 10, TabPFN and Nori | 2; 8 in the first tasks of S1 and S4's K = 10 slice; 3 for the simplified vine and one Nori cell; vm2: 8 threads, 4 from December 25, 14:35 |
 | S1, S2, S4: vines at d <= 10, TabICL | 3; 8 in the first tasks of S1 and S4's in-sample part |
-| S1: vines at d = 20 | 2; 3 for the rest of replicates 5-9 |
+| S1: vines at d = 20 | 2; 3 in 10 of the 45 cells of replicates 5-9 (22 of the 45 still to run, with 2) |
 | S4-d | 4 threads (vm2) |
 | chain-noz (S1, S4-d) | 3 |
 | all-orders test (30 cells) | 3 threads |
@@ -1414,8 +1416,9 @@ lists the jobs; a pin is a cell of `$R/orders-wave1` tied to that card type):
 
 - **TabPFN**: with the stored CPU count, exact in every check: the pins at
   d = 5, 10 and 20, ten more cells of that run and the test above. Of other
-  counts, 1 against 2 (above) and 2 against 8 (four S1 vines) are exact, 3 and
-  4 against 2 (above) are not.
+  counts, 1 against 2 (above) and 2 against 8 (four S1 vines) are exact, 3
+  against 2 (above and at d = 10, `cpu_test_d10.csv`) and 4 against 2 (above)
+  are not.
 - **Nori**: with the stored count, exact in the one cell checked (d = 5,
   15444030_0). 2 against 8 is exact too, in three S1 vines at d = 10 and the
   averaged vine of the d = 5 pin; that pin's one-direction vine was stored from
@@ -1431,7 +1434,9 @@ lists the jobs; a pin is a cell of `$R/orders-wave1` tied to that card type):
 
 After the TabICL d = 10 pin had failed its limit, a mean absolute difference of
 1e-4, the limit for all later pins was changed to 2e-4 on the cell's mean
-shift, before the TabPFN pins at d = 10 and 20 and the Nori pin had ended.
+shift, before the TabPFN pins at d = 10 and 20 and the Nori pin had ended. That
+a vine stored from another card type does not decide a pin was settled after the
+Nori pin had ended (at 22:58 on December 27; the rule at 23:02).
 
 The stored card type and CPU count were thus enough for an exact refit in every
 check of TabPFN and in Nori's one; for TabICL they were not always.
@@ -1458,16 +1463,25 @@ A1 reports intervals, not standard errors; its L = 365 cells ran with 4 or 2
 CPUs and their recalibration with 2. S1's d = 20 vines, not in the tables
 yet, mix 2 and 3.
 
-The mean shift in the test, 0.0005 to 0.0007 on one cell, is thus as large as
-the smallest of these standard errors, 0.00052: Nori's `folds10-folds5` on the
-vine process at d = 5, n = 2000 (`copula_kl`, mean 0.00049), where replicate 0
-sets 8 threads against 2 CPUs, replicates 1-4 set 4 threads against 2, and
-replicates 5-9 have 2 on both sides. The test is on TabPFN, whose smallest is
-0.00068, in the same table; Nori was compared at 8 and 2 CPUs alone, which
-match. An entry averages ten replicates, and
-what such shifts leave in that average has been measured for chain-noz on
-S4-d alone: with the chain refitted in the same job, its differences move by
-at most 4.4e-5 (`summaries/s4d_chain_noz`, #164).
+Another CPU count shifted the mean by 0.0005 to 0.0007 on one cell at d = 5 (the
+test above), and by 0.0032 in the joint and 0.0033 in the copula score on one
+cell at d = 10 (averaged vine, 3 CPUs against 2, `cpu_test_d10.csv`).
+
+The shift at d = 10 is above the six smallest of these standard errors, 0.00052
+to 0.0028. It is of the same order as a change of card: over the 15 cells at
+d = 10 of the all-orders test, refitted on another card type, the shift in joint
+KL has an SD of 0.00173 per cell (`summaries/orders_test_2026-12-27/README.txt`,
+#162), though those refits also ran with 3 threads against 2 or 8 CPUs.
+
+The shift at d = 5 is as large as the smallest, 0.00052: Nori's `folds10-folds5`
+on the vine process at d = 5, n = 2000 (`copula_kl`, mean 0.00049), where
+replicate 0 sets 8 threads against 2 CPUs, replicates 1-4 set 4 threads against
+2, and replicates 5-9 have 2 on both sides. Both cells are TabPFN's, whose
+smallest is 0.00068, in the same table; Nori was compared at 8 and 2 CPUs alone,
+which match. An entry averages ten replicates, and what such shifts leave in
+that average has been measured for chain-noz on S4-d alone: with the chain
+refitted in the same job, its differences move by at most 4.4e-5
+(`summaries/s4d_chain_noz`, #164).
 
 ## S5, cost (main text, Section 3)
 
