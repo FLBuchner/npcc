@@ -1646,7 +1646,11 @@ and `versions` take several folders:
   (`--learner`, `--n`), process by dimension: the chain rule's divergence and
   the paired differences of the vine, both constant copulas and independence.
   `--metric copula_kl` is the version at the true PITs. Once d = 20 is
-  complete: `--d 5 10 20 --vine-arm vine-folds10-onedir vine-folds20-onedir`.
+  complete: `--d 5 10 20 --units 10 20=5 --vine-arm vine-folds10-orders
+  vine-folds20-orders`. The vine's rows are in `table_s1b_paper_vine.csv`; in
+  the summary of 2026-12-27, whose vine is the one-direction one, they are in
+  another file: `--vine-table table_s1b_onedir.csv --vine-arm
+  vine-folds10-onedir`.
 - **I.i.d., every learner and n** (supplement): `tables.py iid-all`, the same
   columns. Its 54 rows are too tall for a page at `\footnotesize`; `--learner
   tabicl nori` leaves TabPFN-3 for a table of its own.

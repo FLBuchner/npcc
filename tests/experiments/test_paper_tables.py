@@ -24,10 +24,11 @@ SCRIPT = Path(__file__).resolve().parents[2] / "scripts/paper/tables.py"
 PROCESSES = ("mixture", "vine", "nsvine")
 TABPFN = "tabpfn-quantiles"
 ONEDIR = "vine-folds10-onedir"
+ORDERS = "vine-folds10-orders"
 #: Every arm's made-up divergence with TabPFN-3; the other learners add 0.05.
 LEVELS = {
   "chain": 0.2,
-  ONEDIR: 0.3,
+  ORDERS: 0.3,
   "constant-vine": 0.5,
   "constant-gaussian": 0.6,
   "independence": 1.2,
@@ -90,26 +91,26 @@ def _iid() -> dict[str, pd.DataFrame]:
   )
   chain = levels["mean"].where(levels["arm"] == "chain").ffill()
   paired = levels.assign(mean=levels["mean"] - chain, se=0.01)
-  vine = paired[paired["arm"] == ONEDIR]
+  vine = paired[paired["arm"] == ORDERS]
   s1c = pd.DataFrame(
     [
       {
         "dgp": "all",
         "backend": learner,
         "arm": arm,
-        "mean": LEVELS[arm] - LEVELS[ONEDIR] + 0.05 * (learner != TABPFN),
-        "se": 0.0 if (learner, arm) == (TABPFN, ONEDIR) else 0.004,
+        "mean": LEVELS[arm] - LEVELS[ORDERS] + 0.05 * (learner != TABPFN),
+        "se": 0.0 if (learner, arm) == (TABPFN, ORDERS) else 0.004,
         "cells": 30,
         **axes,
       }
       for learner in (TABPFN, "tabicl", "nori")
-      for arm in ("chain", ONEDIR)
+      for arm in ("chain", ORDERS)
     ]
   )
   return {
     "figure_s1a": levels,
     # The chain rule less the vine, as the summary takes it.
-    "table_s1b_onedir": vine.assign(mean=-vine["mean"]),
+    "table_s1b_paper_vine": vine.assign(mean=-vine["mean"]),
     "table_s1d": paired.assign(versus="chain"),
     # Another n comes first, with the same zeros for the reference itself.
     "table_s1c_n": pd.concat(
@@ -322,8 +323,8 @@ def test_a_difference_of_the_wrong_sign_stops_the_script(
 ) -> None:
   """A difference that its levels contradict must not reach the paper."""
   tables = _iid()
-  vine = tables["table_s1b_onedir"]
-  tables["table_s1b_onedir"] = vine.assign(mean=-vine["mean"])
+  vine = tables["table_s1b_paper_vine"]
+  tables["table_s1b_paper_vine"] = vine.assign(mean=-vine["mean"])
   folder = _write(tmp_path, tables)
   with pytest.raises(SystemExit, match=r"that of its levels 0\.1"):
     _run(main, "iid", folder, tmp_path, "-d", "10")
@@ -397,7 +398,7 @@ def test_a_vine_left_out_by_design_is_a_dash(
       _run(main, command, folder, tmp_path, *options, "-a", *gone)
 
   lacking = {
-    name: table[~((table["backend"] == "nori") & (table["arm"] == ONEDIR))]
+    name: table[~((table["backend"] == "nori") & (table["arm"] == ORDERS))]
     for name, table in tables.items()
   }
   folder = _write(tmp_path / "lacking", lacking)
@@ -408,7 +409,7 @@ def test_a_vine_left_out_by_design_is_a_dash(
   assert text.count(dash) == len(PROCESSES)
   text = _run(main, "learners", folder, tmp_path, *options, "-a", *gone)
   known = r"$0.050$ \se{0.004}"
-  assert rf"One-direction vine & $0.300$ & {known} & \textendash{{}} \\" in text
+  assert rf"RCBicop vine & $0.300$ & {known} & \textendash{{}} \\" in text
 
   with pytest.raises(SystemExit):
     _run(main, "learners", folder, tmp_path, *options, "-x", "nori:20")
@@ -441,12 +442,12 @@ def test_each_learner_is_compared_within_its_decomposition(
   todo = r"$0.050$ \se{TODO}"
   known = r"$0.050$ \se{0.004}"
   assert rf"Chain rule & $0.200$ & {todo} & {todo} \\" in text
-  assert rf"One-direction vine & $0.300$ & {known} & {known} \\" in text
+  assert rf"RCBicop vine & $0.300$ & {known} & {known} \\" in text
 
-  vine = tables["table_s1c_n"].assign(reference="onedir")
+  vine = tables["table_s1c_n"].assign(reference="orders")
   own = (vine["backend"] == TABPFN) & (vine["arm"] == "chain")
   chain = vine.assign(
-    mean=vine["mean"] + LEVELS[ONEDIR] - LEVELS["chain"],
+    mean=vine["mean"] + LEVELS[ORDERS] - LEVELS["chain"],
     se=vine["se"].mask(own, 0.0).where(vine["se"] > 0, 0.004),
     reference="chain",
   )
@@ -454,7 +455,7 @@ def test_each_learner_is_compared_within_its_decomposition(
   folder = _write(tmp_path / "two", tables)
   text = _run(main, "learners", folder, tmp_path, *options)
   assert rf"Chain rule & $0.200$ & {known} & {known} \\" in text
-  assert rf"One-direction vine & $0.300$ & {known} & {known} \\" in text
+  assert rf"RCBicop vine & $0.300$ & {known} & {known} \\" in text
 
 
 def test_differences_over_other_sample_sizes_are_refused(
@@ -614,7 +615,7 @@ def _fixed() -> dict[str, pd.DataFrame]:
   """The tables of the simulations with fixed covariates, before writing."""
   arms = {
     "chain": 0.1,
-    "vine-folds10-orders": 0.08,
+    ORDERS: 0.08,
     ONEDIR: 0.13,
     "constant-vine": 0.2,
     "constant-gaussian": 0.3,

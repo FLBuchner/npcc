@@ -1588,7 +1588,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
   for command in (single, some):
     command.add_argument(
       *flags("vine_table"),
-      default="table_s1b_onedir.csv",
+      default="table_s1b_paper_vine.csv",
       help="the table of the chain rule less the vine",
     )
   learner.add_argument(
@@ -1613,7 +1613,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     command.add_argument(
       *flags("vine_arm"),
       nargs="+",
-      default=["vine-folds10-onedir"],
+      default=["vine-folds10-orders"],
       help="the vine's label, one per training if it changes with d",
     )
     command.add_argument(
