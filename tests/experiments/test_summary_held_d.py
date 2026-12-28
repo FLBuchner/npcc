@@ -127,7 +127,7 @@ def test_an_incomplete_d_is_left_out_of_every_result_table(
   runs = _runs(tmp_path / "runs", skip=(5, 2))
   out = _summary(runs, tmp_path / "held")
   results = _results(out, runs)
-  assert {"figure_s1a", "table_s1b", "check_table"} <= set(results)
+  assert {"figure_s1a", "table_s1b_stored_vine", "check_table"} <= set(results)
   for name in results:
     frame = pd.read_csv(out / f"{name}.csv")
     if "d" in frame.columns:

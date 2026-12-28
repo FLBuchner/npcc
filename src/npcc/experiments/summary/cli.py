@@ -19,6 +19,9 @@ or ``orders``: every table that reads the paper's vine reads that one,
 under the same file name, and ``paper_vine.csv`` lists those tables with
 the vine each read, so a reader tells the two versions apart without a
 column in the tables themselves. The other vines stay arms of their own.
+In S1 and S2 ``chain_vine.csv`` is the chain less that vine, its label in
+the column ``vine``; the tables of the chain less the averaged vine the
+runs stored have ``stored_vine`` in their names.
 
 S1 holds back a ``d`` whose cells are not all in: a ``d`` some cell of
 the design (its ``--config``, after ``--reps``) lacks, or holds with an
@@ -67,6 +70,7 @@ from npcc.experiments.summary.simulation import (
   PAPER_VINE,
   PAPER_VINES,
   cell_costs,
+  paper_suffix,
   s1_mass_reporting,
   s1_masses,
   s1_tables,
@@ -93,6 +97,8 @@ logger = logging.getLogger("npcc.experiments")
 #: listed in ``paper_vine.csv`` where written.
 PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
   "s1": (
+    "chain_vine",
+    "table_s1b_s2",
     "table_s1b_onedir",
     "table_s1b_onedir_vine",
     "table_s1_onedir_cv",
@@ -107,6 +113,7 @@ PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
     "paper_vine_missing",
   ),
   "s2": (
+    "chain_vine",
     "table_s2",
     "table_s2_constant",
     "table_s2_unclipped",
@@ -148,6 +155,10 @@ PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
     "table_a1_vines",
   ),
 }
+
+#: Tables written with their builder's columns alone, without the
+#: ``vine_training`` of the others: their ``vine`` names the training.
+OWN_COLUMNS: frozenset[str] = frozenset({"chain_vine_densities"})
 
 #: Tables whose rows follow the order the cells were read in, sorted by
 #: their key columns (every column not of floats) before they are written,
@@ -415,12 +426,16 @@ def _projections(path: Path | None) -> pd.DataFrame | None:
   return pd.read_csv(path, sep="\t" if path.suffix == ".tsv" else ",")
 
 
-#: The tables of S2's summary that S1's control reads.
-S2_CONTROL_TABLES: tuple[str, ...] = ("table_s2_constant", "table_s2_unclipped")
+#: The tables of S2's summary that S1's controls read.
+S2_CONTROL_TABLES: tuple[str, ...] = (
+  "table_s2_constant",
+  "chain_vine_densities",
+  "table_s2_unclipped",
+)
 
 
 def _s2_summary(folder: Path) -> dict[str, pd.DataFrame]:
-  """The tables of S2's summary folder that S1's control reads, by name."""
+  """The tables of S2's summary folder that S1's controls read, by name."""
   return {
     name: pd.read_csv(folder / f"{name}.csv")
     for name in S2_CONTROL_TABLES
@@ -429,14 +444,38 @@ def _s2_summary(folder: Path) -> dict[str, pd.DataFrame]:
 
 
 def _s2_manifest(folder: Path) -> dict[str, object]:
-  """Where S1's control came from: S2's folder and its summary's commit."""
+  """Where S1's controls came from: S2's folder, commit and paper's vine."""
   path = folder / "manifest.json"
   written = json.loads(path.read_text()) if path.exists() else {}
   return {
     "dir": str(folder.resolve()),
     "npcc_commit": written.get("npcc_commit"),
     "written": written.get("written"),
+    "paper_vine": written.get("paper_vine", {}).get("named"),
   }
+
+
+def _refuse_other_vine(
+  folder: Path, s2: Mapping[str, pd.DataFrame], paper_vine: str
+) -> None:
+  """Refuse a summary of S2 whose paper's vine is not ``paper_vine``.
+
+  The vine it was written for is the one its manifest names, and its
+  ``chain_vine_densities`` must hold it. A folder without either was
+  written when S2's only vine was the averaged one.
+  """
+  named = _s2_manifest(folder)["paper_vine"]
+  densities = s2.get("chain_vine_densities", pd.DataFrame(columns=["vine"]))
+  held = sorted(set(densities["vine"].astype(str)))
+  suffix = paper_suffix(paper_vine)
+  if named == paper_vine and any(vine.endswith(suffix) for vine in held):
+    return
+  raise ValueError(
+    "--s2-summary must name a summary of S2 on the vine S1 reads, written "
+    f"with --paper-vine {paper_vine} and the --arm ending in {suffix}; got "
+    f"{folder}, whose manifest names {named or 'no vine'} and whose "
+    f"chain_vine_densities.csv holds {', '.join(held) or 'none'}"
+  )
 
 
 def _commit_groups(commits: pd.DataFrame) -> list[dict[str, object]]:
@@ -618,8 +657,9 @@ def main(argv: list[str] | None = None) -> int:
     help=(
       "The vine the paper reads: onedir, the one-direction vine (the "
       "default), or orders, the order mixture. Every table that reads the "
-      "paper's vine reads this one, under the same file name; "
-      "paper_vine.csv lists them. Ask for the arms with --arm."
+      "paper's vine reads this one, under the same file name, "
+      "chain_vine.csv of s1 and s2 among them; paper_vine.csv lists them. "
+      "Ask for the arms with --arm."
     ),
   )
   parser.add_argument(
@@ -681,9 +721,12 @@ def main(argv: list[str] | None = None) -> int:
     metavar="DIR",
     help=(
       "s1 only: S2's summary folder (npcc-summary s2 --out), whose "
-      "table_s2_constant.csv is the control of Table S1-d: "
-      "table_s1d_s2.csv sets S1's differences beside S2's at d = 5, "
-      "and the check without the clipped points repeats it."
+      "table_s2_constant.csv is the control of Table S1-d and whose "
+      "chain_vine_densities.csv is chain_vine.csv's: table_s1d_s2.csv and "
+      "table_s1b_s2.csv set S1's differences beside S2's at d = 5, and "
+      "the check without the clipped points repeats them. Refused where "
+      "S1 reads the paper's vine and S2's summary was written for "
+      "another --paper-vine or does not hold it."
     ),
   )
   parser.add_argument(
@@ -747,6 +790,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.error("--accept-refit must be left out for a1, which has no rebuild")
   if args.pseudo_obs and (application or not args.configs):
     parser.error("--pseudo-obs needs a simulation study and its --config")
+  if args.s2_summary is not None and args.study != "s1":
+    parser.error("--s2-summary is for s1 alone")
+  s2 = None if args.s2_summary is None else _s2_summary(args.s2_summary)
+  if s2 is not None and "table_s2_constant" not in s2:
+    parser.error(
+      "--s2-summary must name a folder holding table_s2_constant.csv, "
+      "written by npcc-summary s2 --arm constant; got "
+      f"{args.s2_summary}"
+    )
+  # Without the arm asked for, S1's tables read no paper's vine to compare.
+  asked = any(a.endswith(paper_suffix(args.paper_vine)) for a in args.arms)
+  if s2 is not None and asked:
+    try:
+      _refuse_other_vine(args.s2_summary, s2, args.paper_vine)
+    except ValueError as error:
+      parser.error(str(error))
   if args.pseudo_obs:
     tables_read = SELECTION_TABLES
   else:
@@ -801,8 +860,6 @@ def main(argv: list[str] | None = None) -> int:
     return 0
   if args.allow_partial_s1 and args.study not in ("s4", "s4d"):
     parser.error("--allow-partial-s1 is for s4 and s4d alone")
-  if args.s2_summary is not None and args.study != "s1":
-    parser.error("--s2-summary is for s1 alone")
   holding = args.study in HOLDING_STUDIES
   if args.include_incomplete_d and not holding:
     parser.error("--include-incomplete-d is for s1 alone")
@@ -839,13 +896,6 @@ def main(argv: list[str] | None = None) -> int:
   scored = collected
   for d in held:
     scored = scored.restrict((), d)
-  s2 = None if args.s2_summary is None else _s2_summary(args.s2_summary)
-  if s2 is not None and "table_s2_constant" not in s2:
-    parser.error(
-      "--s2-summary must name a folder holding table_s2_constant.csv, "
-      "written by npcc-summary s2 --arm constant; got "
-      f"{args.s2_summary}"
-    )
   fallback = dict(args.fallbacks)
   if len(fallback) != len(args.fallbacks):
     parser.error("--paper-vine-fallback must name each table once")
@@ -929,6 +979,8 @@ def main(argv: list[str] | None = None) -> int:
       tables["held_d"] = dims
   if collected.adopt:
     for name, frame in tables.items():
+      if name in OWN_COLUMNS:
+        continue
       if "d" in frame.columns and not frame.empty:
         d = pd.to_numeric(frame["d"], errors="coerce")
         trained = [

@@ -150,7 +150,7 @@ def test_chain_less_vine_is_paired_within_a_replicate(tmp_path: Path) -> None:
   within one; an unpaired error would bury a constant difference."""
   for rep in range(4):
     write_cell(tmp_path, _arms(1.1 + rep, 1.0 + rep, 3.0 + rep), rep=rep)
-  table = simulation.s1_tables(collect([tmp_path]))["table_s1b"]
+  table = simulation.s1_tables(collect([tmp_path]))["table_s1b_stored_vine"]
   row = table[table["metric"] == "kl"].iloc[0]
   assert row["units"] == 4
   assert row["mean"] == pytest.approx(0.1)
@@ -1376,7 +1376,7 @@ def test_the_command_writes_its_tables_and_progress_outside_the_inputs(
   assert cli.main([*argv, "--include-incomplete-d"]) == 0
   progress = pd.read_csv(out / "progress.csv")
   assert progress[["expected", "done"]].to_numpy().tolist() == [[2, 1]]
-  assert (out / "table_s1b.csv").exists()
+  assert (out / "table_s1b_stored_vine.csv").exists()
   assert (out / "check_flags.csv").exists()
   with pytest.raises(SystemExit):
     cli.main(["s1", "--in", str(runs), "--out", str(runs / "summary")])
@@ -1435,9 +1435,9 @@ def test_a_mass_corrects_the_divergence_and_needs_its_ess(
   tables = simulation.s1_tables(collect([tmp_path]))
   mass = tables["mass"].set_index(["arm", "member"])
   assert mass.loc[("vine", "mixture"), "mean"] == pytest.approx(np.exp(-0.25))
-  corrected = tables["table_s1b_mass_corrected"].set_index("metric")
+  corrected = tables["table_s1b_stored_vine_mass_corrected"].set_index("metric")
   assert corrected.loc["copula_kl", "mean"] == pytest.approx(0.0, abs=1e-12)
-  raw = tables["table_s1b"].set_index("metric")
+  raw = tables["table_s1b_stored_vine"].set_index("metric")
   assert raw.loc["copula_kl", "mean"] == pytest.approx(-0.25)
   figure = tables["figure_s1a"].set_index(["arm", "metric"])
   assert "plain_mean" not in figure.columns
@@ -2356,7 +2356,7 @@ def test_one_direction_and_refit_vines_are_arms_of_their_own(
   versus = tables["table_s1b_onedir_vine"]
   cv = versus[(versus["metric"] == "kl") & (versus["version"] == "cv")]
   assert cv["mean"].tolist() == pytest.approx([0.3 - (0.25 - 0.15)])
-  s1b = tables["table_s1b"]
+  s1b = tables["table_s1b_stored_vine"]
   s1b = s1b[s1b["metric"] == "kl"]
   assert s1b["units"].tolist() == [2]
   assert s1b["mean"].tolist() == pytest.approx([0.3])
@@ -2883,11 +2883,11 @@ def test_s1_repeats_every_joint_comparison_without_the_clipped_points(
       ("onedir", ("vine-onedir", TABPFN)),
     )
   }
-  s1b = unclipped[unclipped["table"] == "table_s1b"]
+  s1b = unclipped[unclipped["table"] == "table_s1b_stored_vine"]
   assert s1b["mean"].iloc[0] == pytest.approx(
     expected["chain"] - expected["vine"]
   )
-  main = tables["table_s1b"].set_index("metric")
+  main = tables["table_s1b_stored_vine"].set_index("metric")
   every = np.ones(M, dtype=bool)
   full = np.mean(
     [
@@ -2924,7 +2924,9 @@ def test_s1_repeats_every_joint_comparison_without_the_clipped_points(
       for c in cells
     ]
   )
-  corrected = unclipped[unclipped["table"] == "table_s1b_mass_corrected"]
+  corrected = unclipped[
+    unclipped["table"] == "table_s1b_stored_vine_mass_corrected"
+  ]
   assert corrected["mean"].iloc[0] == pytest.approx(
     expected["chain"] - expected["vine"] + log_gap
   )
@@ -2970,7 +2972,7 @@ def test_s2_repeats_its_comparisons_without_the_clipped_points(
     ]
   )
   assert rows["diff_mean"].iloc[0] == pytest.approx(expected)
-  assert "chain_vine" in set(unclipped["table"])
+  assert "chain_stored_vine" in set(unclipped["table"])
   assert tables["s2_clip_share"]["clipped_fitted"].tolist() == [2]
   bare = tmp_path / "bare"
   write_cell(bare, cells[0][1], dgp="gauss")
@@ -3013,7 +3015,8 @@ def test_a_constant_copula_is_a_density_and_no_mass_is_estimated(
   assert "constant-vine" not in set(tables["mass"]["arm"])
   unclipped = tables["table_s1_unclipped"]
   s1b = unclipped[
-    (unclipped["table"] == "table_s1b") & (unclipped["metric"] == "kl")
+    (unclipped["table"] == "table_s1b_stored_vine")
+    & (unclipped["metric"] == "kl")
   ]
   # Point 0 is dropped by the flags, so the chain's outlier there is too.
   assert s1b["mean"].iloc[0] == pytest.approx(0.3 - 0.2)
@@ -3184,6 +3187,53 @@ def test_s1d_sets_s1_beside_s2_with_combined_errors(tmp_path: Path) -> None:
   assert s2_trimmed["mean"].iloc[0] == pytest.approx(
     np.mean(levels["s2"]) - 0.3
   )
+
+
+def test_the_vine_control_is_repeated_without_the_clipped_points(
+  tmp_path: Path,
+) -> None:
+  """The check without the clipped points repeats every control. S2's
+  committed summary of 2026-12-28 has rows under ``chain_vine`` that read
+  the stored averaged vine; taken for the paper's, they would set two
+  vines against each other. The control must read the rows that name their
+  vine, and have none where S2's summary has none of them."""
+  arms = {
+    ("vine", TABPFN): (_const(0.9), _const(0.9)),
+    ("vine-onedir", TABPFN): (_const(0.25), _const(0.08)),
+    ("constant", "vine"): (_const(0.4), _const(0.2)),
+  }
+  tables = {}
+  for study, setting, chain in (("s2", "unconditional", 0.3), ("s1", "iid", 1)):
+    for rep in range(2):
+      write_cell(
+        tmp_path / study,
+        {**arms, ("chain", TABPFN): (_spiked(chain, 1), _const(0.1))},
+        setting=setting,
+        d=5,
+        rep=rep,
+        points=_clip_points(1),
+      )
+    read = collect([tmp_path / study], arms=["vine-onedir", "constant"])
+    if study == "s2":
+      tables["s2"] = simulation.s2_tables(read)
+      continue
+    s2 = tables["s2"]
+    tables["s1"] = simulation.s1_tables(read, s2=s2)
+    old = s2["table_s2_unclipped"]
+    old = old[~old["table"].str.startswith("chain_vine")]
+    tables["old"] = simulation.s1_tables(
+      read, s2={**s2, "table_s2_unclipped": old}
+    )
+  unclipped = tables["s1"]["table_s1_unclipped"]
+  rows = unclipped[unclipped["table"] == "table_s1b_s2"]
+  assert rows["vine"].tolist() == ["vine-onedir"]
+  assert rows["s1_mean"].tolist() == pytest.approx([1 - 0.25])
+  assert rows["s2_mean"].tolist() == pytest.approx([0.3 - 0.25])
+  assert rows["mean"].tolist() == pytest.approx([0.7])
+  # The main table keeps the spiked point.
+  main = tables["s1"]["table_s1b_s2"].set_index("metric")
+  assert main.loc["kl", "s1_mean"] != pytest.approx(1 - 0.25)
+  assert "table_s1b_s2" not in set(tables["old"]["table_s1_unclipped"]["table"])
 
 
 def test_clear_is_the_t_interval_and_beyond_2se_stays_two_se(
