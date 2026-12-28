@@ -385,8 +385,9 @@ summaries/s2_2026-12-27`, run read-only on Baobab (`shared-cpu`, job
 15440691) from 5e742ce; its `COMMIT` names the source, the inputs and
 their signatures and the constant folder. `check_units.csv` and
 `mass_units.csv` are left out and stay in
-`$R/summaries-5e742ce-20261227/s2/`. The final summary replaces it, with
-S1's, once S2's one-direction pass is in (see S1).
+`$R/summaries-5e742ce-20261227/s2/`. S2's one-direction pass is in since
+(`summaries/s2_2026-12-28/`, below); this folder stays, as the control that
+S1's committed summary read, until S1's is rebuilt (see S1).
 
 - **Table S2**: `table_s2.csv`, joint and copula KL per arm (chain and vine
   per backend, `vine-tll`, the runner's own TLL vine on each backend's
@@ -401,6 +402,128 @@ S1's, once S2's one-direction pass is in (see S1).
 - **Without the clipped points**: `table_s2_unclipped.csv` and
   `s2_clip_share.csv`, as in S1. The comparisons are Table S2's paired
   columns, the chain less vine tables and `table_s2_constant`.
+
+**Committed, with the vine averaged over its orders:**
+`summaries/s2_2026-12-28/`, the same cells read with the arms of the pass
+that refitted every stored vine (`$R/s2-onedir-8d71897`, 180 of 180 cells):
+`vine-folds10-orders`, which the paper reads, and `vine-folds10-onedir`, for
+the supplement. It was run read-only on Baobab (`shared-cpu`, job 15455190)
+from 5415dab (#169), whose `npcc-summary` has the options `--paper-vine
+orders`, `--added` and `--accept-refit`; its `COMMIT` gives the exact command,
+the inputs and their signatures, the cards and CPUs of the stored fits and of
+the refits, and the checks. `check_units.csv` and `mass_units.csv` stay in
+`$R/summaries-5415dab-20261228/s2/`. Beside the files above it holds:
+
+- `chain_vine_densities.csv` (`orders_tables.py`, in the folder): the chain
+  less each of the two vines, per process, n, learner and metric, paired
+  within a replicate. A negative value says the chain is the closer to the
+  truth. `npcc-summary s2` has no such table: its `chain_vine*.csv` set the
+  chain against the stored averaged vine whatever `--paper-vine` says, and are
+  the files of 2026-12-27 byte for byte. Both vines read here are densities,
+  so they have no mass-corrected version.
+- `table_s2.csv` with a row for each of the two vines, `table_s2_constant.csv`
+  with each constant copula and independence less the `orders` vine
+  (`versus = orders`), and `table_s2_vines.csv`, every vine and the chain side
+  by side, pooled over processes and n.
+- `clear`, beside `beyond_2se`: whether the 95% t interval (`units - 1` degrees
+  of freedom, 2.26 SE at ten units and 2.31 at nine) leaves zero out.
+- `refit_shifts_cells.csv` and `refit_shifts_entries.csv`: how far the refitted
+  averaged vine is from the stored one, refit less stored, per cell and per
+  entry (mean over the ten replicates, and SE).
+- `dropped_arms.csv`: the arms a failed rebuild check would leave out. It has
+  no row, so no arm of the 180 cells is missing, `orders` included. The pass
+  marked 16 refits (12 TabPFN, 4 Nori) because their mean moved by more than
+  0.001; that limit has been dropped, and the command accepts the 16 by key
+  (`--accept-refit`, listed in `manifest.json`). `run_check` in
+  `refit_shifts_cells.csv` marks them.
+
+**Refit shifts.** The refits ran on another card than every stored fit. The
+largest shift of an entry is 0.0006 (Nori, `nsvine`, n = 500, copula), 0.0004
+for TabPFN and 0.00005 for TabICL; the largest of a cell is 0.0045 (TabPFN,
+`mixture`, n = 500, replicate 0, joint). Five entries of 36 are beyond two SE,
+none of them above 0.0007, and none is flagged (beyond two SE and above 0.002).
+
+**Against the tables of 2026-12-27.** Those compare the chain with the averaged
+vine, another estimator. It is not a density: its estimated mass is 1.009 on
+average, and above one in 163 of the 175 cells where it can be estimated, so
+its raw divergence is too low by the log of that mass. The version to set beside
+the new rows is the one corrected by the control-variate mass
+(`chain_vine_mass_cv_corrected.csv`): it renormalizes the vine and leaves the
+chain as scored, as the new rows do. The plain correction also moves the chain,
+by an estimate of a mass that is one, and the raw rows leave the vine's mass in.
+A difference that remains is the estimator's, not the correction's: the one
+averages the two directions within each pair and is renormalized, the other
+averages whole densities over the orders. The refit adds at most the shifts
+above.
+
+Against the control-variate version, 12 of the 36 entries change sign, or gain
+or lose a rule. None is clear on both sides with opposite signs. "2 SE" is an
+entry beyond two SE and not clear:
+
+| process, n, learner, metric | old mean (SE) | old units | old rule | new mean (SE), ten units | new rule | sign |
+|---|---|---|---|---|---|---|
+| `mixture`, 2000, Nori, joint | +0.0019 (0.0023) | 10 | none | -0.0043 (0.0016) | clear | changes |
+| `mixture`, 2000, TabPFN, joint | +0.0001 (0.0025) | 10 | none | -0.0046 (0.0019) | clear | changes |
+| `nsvine`, 500, TabICL, joint | +0.0051 (0.0032) | 10 | none | -0.0006 (0.0039) | none | changes |
+| `vine`, 500, Nori, joint | +0.0013 (0.0029) | 9 | none | -0.0051 (0.0019) | clear | changes |
+| `nsvine`, 500, Nori, joint | +0.0086 (0.0035) | 9 | clear | +0.0026 (0.0028) | none | |
+| `nsvine`, 500, TabPFN, joint | +0.0094 (0.0032) | 10 | clear | +0.0075 (0.0035) | 2 SE | |
+| `vine`, 500, TabPFN, copula | -0.0099 (0.0026) | 9 | clear | -0.0075 (0.0034) | 2 SE | |
+| `vine`, 500, TabICL, copula | -0.0072 (0.0036) | 9 | 2 SE | -0.0074 (0.0044) | none | |
+| `nsvine`, 500, TabICL, copula | -0.0068 (0.0031) | 10 | 2 SE | -0.0096 (0.0031) | clear | |
+| `nsvine`, 2000, TabICL, joint | +0.0067 (0.0033) | 10 | 2 SE | +0.0070 (0.0019) | clear | |
+| `vine`, 2000, Nori, copula | -0.0012 (0.0015) | 10 | none | -0.0037 (0.0018) | 2 SE | |
+| `vine`, 2000, TabICL, copula | -0.0026 (0.0020) | 10 | none | -0.0030 (0.0014) | 2 SE | |
+
+The old corrected rows leave out a replicate whose mass cannot be estimated:
+ten entries at n = 500 rest on nine units (`mixture` and `nsvine` with Nori,
+`vine` with all three), four of them in this table. On those nine replicates the
+new means and rules are:
+
+| entry | new, nine units | rule | with ten units |
+|---|---|---|---|
+| `vine`, 500, Nori, joint | -0.0049 (0.0021) | 2 SE | clear |
+| `nsvine`, 500, Nori, joint | +0.0018 (0.0030) | none | none |
+| `vine`, 500, TabPFN, copula | -0.0059 (0.0033) | none | 2 SE |
+| `vine`, 500, TabICL, copula | -0.0057 (0.0045) | none | none |
+
+So the tenth replicate is what makes the first of them clear; its change of sign
+does not depend on it.
+
+Against the plain correction (`chain_vine_mass_corrected.csv`) the same entries
+change, in the same way, but for two of `vine` at n = 500, both on nine old
+units: TabICL's copula does not change, and TabPFN's joint loses the two-SE rule
+(+0.0054 (0.0027) to +0.0047 (0.0031)).
+
+Against the raw rows (`chain_vine.csv`, ten units everywhere) 22 entries change,
+15 of them in sign. Four are clear on both sides with opposite signs, the old
+one positive: `mixture`, 2000, Nori, joint; `vine`, 500, Nori, joint; `nsvine`,
+2000, TabICL, copula; `vine`, 2000, TabPFN, copula.
+
+| process, n, learner, metric | old mean (SE) | old rule | new mean (SE) | new rule | sign |
+|---|---|---|---|---|---|
+| `mixture`, 500, TabICL, joint | -0.0045 (0.0036) | none | -0.0196 (0.0040) | clear | |
+| `mixture`, 2000, Nori, joint | +0.0065 (0.0024) | clear | -0.0043 (0.0016) | clear | changes |
+| `mixture`, 2000, TabICL, joint | +0.0018 (0.0025) | none | -0.0091 (0.0016) | clear | changes |
+| `mixture`, 2000, TabPFN, joint | +0.0058 (0.0027) | 2 SE | -0.0046 (0.0019) | clear | changes |
+| `nsvine`, 500, Nori, copula | +0.0016 (0.0027) | none | -0.0088 (0.0026) | clear | changes |
+| `nsvine`, 500, Nori, joint | +0.0187 (0.0023) | clear | +0.0026 (0.0028) | none | |
+| `nsvine`, 500, TabICL, copula | +0.0031 (0.0028) | none | -0.0096 (0.0031) | clear | changes |
+| `nsvine`, 500, TabICL, joint | +0.0150 (0.0025) | clear | -0.0006 (0.0039) | none | changes |
+| `nsvine`, 500, TabPFN, copula | -0.0055 (0.0025) | 2 SE | -0.0107 (0.0028) | clear | |
+| `nsvine`, 500, TabPFN, joint | +0.0185 (0.0024) | clear | +0.0075 (0.0035) | 2 SE | |
+| `nsvine`, 2000, Nori, copula | +0.0097 (0.0031) | clear | -0.0011 (0.0026) | none | changes |
+| `nsvine`, 2000, TabICL, copula | +0.0051 (0.0013) | clear | -0.0055 (0.0015) | clear | changes |
+| `nsvine`, 2000, TabPFN, copula | +0.0023 (0.0012) | none | -0.0038 (0.0014) | clear | changes |
+| `vine`, 500, Nori, copula | -0.0021 (0.0031) | none | -0.0166 (0.0030) | clear | |
+| `vine`, 500, Nori, joint | +0.0108 (0.0016) | clear | -0.0051 (0.0019) | clear | changes |
+| `vine`, 500, TabICL, copula | +0.0071 (0.0041) | none | -0.0074 (0.0044) | none | changes |
+| `vine`, 500, TabICL, joint | +0.0161 (0.0032) | clear | +0.0011 (0.0041) | none | |
+| `vine`, 500, TabPFN, copula | +0.0003 (0.0029) | none | -0.0075 (0.0034) | 2 SE | changes |
+| `vine`, 500, TabPFN, joint | +0.0153 (0.0021) | clear | +0.0047 (0.0031) | none | |
+| `vine`, 2000, Nori, copula | +0.0068 (0.0017) | clear | -0.0037 (0.0018) | 2 SE | changes |
+| `vine`, 2000, TabICL, copula | +0.0078 (0.0011) | clear | -0.0030 (0.0014) | 2 SE | changes |
+| `vine`, 2000, TabPFN, copula | +0.0038 (0.0009) | clear | -0.0027 (0.0008) | clear | changes |
 
 ## Pseudo-observations for the constant copulas (S1, S2)
 
