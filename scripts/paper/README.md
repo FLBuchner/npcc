@@ -1054,6 +1054,28 @@ and `design.csv` gives S1's gain less S4-d's, by d and n and pooled over d.
 The script prints counts alone, so a table of cells not yet read is
 written unseen.
 
+**Committed:** `summaries/s1_chain_noz/` (S1 at d = 5 and 10) and
+`summaries/s4d_chain_noz/` (S4-d).
+
+**Committed, with d = 20:** `summaries/s1_chain_noz_2026-12-29/`, run read-only
+on Baobab (`shared-cpu`, job 15460943) from fc72325 on the same folders and
+`$R/chain-noz-s1d20-20261227/s1`, 45 cells: three processes, n = 500, 1000 and
+2000, replicates 5-9, those S1 reads at d = 20. Its `COMMIT` gives the command
+and the checks.
+
+- Its rows at d = 5 and 10 are those of `summaries/s1_chain_noz/`, to the last
+  digit, with `clear` added. One of them is beyond two SE and not clear:
+  `mixture`, d = 5, n = 500, copula score.
+- **d = 20** has five units, where `clear` asks for 2.78 SE. The gain is
+  positive in all 18 entries, and clear in the 12 of `nsvine` and `vine` and
+  in none of the 6 of `mixture`.
+- **Not to be read:** the two rows pooled over d (`dgp = d = n = all`).
+  Replicates 0-4 have no d = 20 cell, so replicates 5-9 average three d there
+  and the others two.
+- chain-noz was fitted with 3 CPUs and the chain with 8, at every d, which can
+  move a TabPFN fit slightly; the two ran on the same card type in 12 of the 45
+  cells at d = 20 (7 and 8 of 90 at d = 5 and 10).
+
 ## The vine's h-function folds: the screen (supplement)
 
 `summaries/vine_folds_screen_2026-12-24/` records why the vine's pair

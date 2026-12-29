@@ -1,0 +1,47 @@
+The chain without covariates (chain-noz) less the chain, S1 at d = 5, 10 and 20
+(Baobab, 2026-12-29). No fit is run here.
+R=/srv/beegfs/scratch/users/v/vattert/npcc-runs, A=$R/chain-noz-s1-20261227.
+Copied byte for byte (md5 checked on both sides) from $R/chain-noz-summary-s1-20261229.
+
+HEAD fc72325f26c46cba3ccb947d43973e86ef13e115, from a git archive at
+$R/chain-noz-src-fc72325f26c46cba3ccb947d43973e86ef13e115 with the venv
+npcc-prepared-gpu-venv-a763113, HF_HUB_OFFLINE=1; Slurm job 15460943 (shared-cpu,
+cpu202, 2 CPUs, 00:03:11), read-only on every input:
+  scripts/paper/chain_noz.py --into $A/s1 --into $A/s1-vm2 --into $A/s1-folds10-rerun \
+    --into $A/s1-vm2-folds10-rerun --into $A/s1-rebuild-samecard \
+    --into $R/chain-noz-s1d20-20261227/s1 --out $R/chain-noz-summary-s1-20261229
+
+cells d = 5 and 10: the 180 cells of summaries/s1_chain_noz, replicates 0-9.
+d = 20: 45 cells, replicates 5-9, chain-noz added to $R/s1's cells by job 15442406 (45
+tasks, all COMPLETED, source 0e7eb3221ca213c198cb0b514b36f8189a6324cb), stored margins.
+$R/s1 is the root S1's summary (summaries/s1_2026-12-29, #157) reads these 45 from.
+
+cpus chain-noz was fitted with 3 CPUs in every cell of the three d. The chains were
+fitted with 8 CPUs, or on vm2 with 8 threads; at d = 20 in jobs 15411333 and 15411334, 8
+CPUs in all 81 tasks (sacct). TabPFN gives the same fit with 1, 2 and 8 CPUs and another
+one with 3 or 4. So every difference of this table mixes two CPU counts, at d = 20 as at
+d = 5 and 10.
+cards the two arms ran on the same card type in 7 of 90, 8 of 90 and 12 of 45 cells at
+d = 5, 10 and 20. At d = 20, chain-noz: RTX A5000 23, A5500 16, RTX 3090 4, A6000 2; the
+chain: A5500 18, RTX 3090 18, A5000 8, A100 40GB 1.
+
+NOT TO BE READ: the two rows pooled over d (dgp = d = n = all). At d = 20 only replicates
+5-9 exist, so those replicates average three d and replicates 0-4 two.
+summaries/s1_chain_noz has the rows over d = 5 and 10.
+
+checks, 2026-12-29:
+  - Against summaries/s1_chain_noz: its 36 entries at d = 5 and 10 and its 4 rows pooled
+    by d are the same text in every column; `clear` is new. The 2 rows pooled over d differ.
+  - From the pointwise tables, without npcc (noz_own.py, md5
+    4fcd348a660f26ce8146f1b5899d3070, job 15461040): the 54 entries and the 6 rows pooled
+    by d, largest difference 3.3e-16 in a mean and 1.5e-16 in an SE; units and `clear`
+    equal in all.
+  - The chain's side: its mean per entry equals figure_s1a.csv of summaries/s1_2026-12-29
+    in the 54 entries, to 4.4e-16, with the same units.
+  - The 45 cells of d = 20: DONE in both roots, five members each, the chain's orders (the
+    script refuses others), scores at 2048, 4096 and 8192 test points; the table reads 8192.
+
+md5
+59217a486c14e3c130a490c18b2d6630  cells.csv
+a4f7fa73a0342e2bb90e164228088b50  chain_noz.csv
+20a5d387a3f0adc04e0ce094c15e7c9d  units.csv
