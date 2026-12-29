@@ -24,3 +24,21 @@ others. 31 tables are here, byte for byte: 29 of the first list (not pit_spread.
 corrected_pits.csv) and the two of the second. Left out for their size, and kept there:
   draw_scores.csv (21,073,570 bytes), log_scores.csv (37,050,939), members.csv
   (60,771,824): the scores per station and day.
+
+ORDER. The tables above were committed unread (e15943b). Experiments then compared both
+periods with its own computation, blind: 13,799 numbers for 2022 and 15,513 for 2021, none
+beyond the tolerance. First read on 2026-12-29 at 20:29:42.
+
+ADDED AFTER THAT: the bootstrap seeds 1 and 2 for every table, from the same stored
+scores, with no forecast, fit or draw.
+  Collect at dc98ce2 with --seed 1 and --seed 2, Slurm jobs 15461733_2 and _3,
+  script $P/seeds-20261229b.sbatch (md5 29eb40b982412ccd5d9f74823dcd3dec), folders
+  $P/run/seeds-20261229/2021-jan-sep-seed1 and -seed2. Kendall's tau had its three seeds already.
+  a1_draw_scores_seeds.csv (md5 80c3d1bdee1d25dc951be63b3e6e1d75): the comparisons of the draw
+  scores with their three intervals, as a1_paired_seeds.csv has them for the log score; by
+  $P/run/seeds-20261229/draw_scores_seeds.py (md5 bfe84d1a8aa27ee52eb3c15181ea753d).
+  boot_seeds.csv (md5 a27f9b935553fc12e0a58ae0eec675dd): the comparisons that read
+  differently under the seeds, by scripts/paper/boot_seeds.py at 3e7bbbb. 8 of the
+  1,030 intervals, which are three comparisons, some in several tables.
+  Checked: nothing but the intervals differs between the seeds, and the log score's
+  intervals under seeds 1 and 2 are those of a1_paired_seeds.csv.

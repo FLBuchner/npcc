@@ -27,3 +27,21 @@ Two planned differences from the 2021 tables:
 - vine-onedir has log scores but no draws, so the tables built on draws lack its rows.
 - Draws are on every test day here and on every seventh day in 2021. Draw scores of the
   two years compare on the *every7* files only.
+
+ORDER. The tables above were committed unread (e15943b). Experiments then compared both
+periods with its own computation, blind: 13,799 numbers for 2022 and 15,513 for 2021, none
+beyond the tolerance. First read on 2026-12-29 at 20:29:42.
+
+ADDED AFTER THAT: the bootstrap seeds 1 and 2 for every table, from the same stored
+scores, with no forecast, fit or draw.
+  Collect at 3e7bbbb with --seed 1 and --seed 2, Slurm jobs 15461706_0 and _1,
+  script $P/seeds-20261229.sbatch (md5 6e327eb338de4641e1646731930cfa58), folders
+  $P/run/seeds-20261229/2022-seed1 and -seed2. Kendall's tau had its three seeds already.
+  a1_draw_scores_seeds.csv (md5 77129ced6475638b08800774cdbad613): the comparisons of the draw
+  scores with their three intervals, as a1_paired_seeds.csv has them for the log score; by
+  $P/run/seeds-20261229/draw_scores_seeds.py (md5 bfe84d1a8aa27ee52eb3c15181ea753d).
+  boot_seeds.csv (md5 e394beffee5a14743341e2d052f585fa): the comparisons that read
+  differently under the seeds, by scripts/paper/boot_seeds.py at 3e7bbbb. None of the
+  815 intervals.
+  Checked: nothing but the intervals differs between the seeds, and the log score's
+  intervals under seeds 1 and 2 are those of a1_paired_seeds.csv.

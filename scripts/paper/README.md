@@ -2124,6 +2124,10 @@ for January to September 2021, from the stored cells. Each `COMMIT` names the
 cells, scripts and checks, and each folder has the MD5 list of the tables as
 they were written on Baobab.
 
+The tables were committed unread at e15943b. Experiments then compared both
+periods with its own computation, blind: 13,799 and 15,513 numbers, none beyond
+the tolerance. They were first read on December 29, 2026, at 20:29:42.
+
 | | 2022 | January to September 2021 |
 |---|---|---|
 | fits | 08a7667 (#173), jobs 15458499 to 15458503 | the stored cells |
@@ -2141,6 +2145,42 @@ The two years differ in two planned ways:
   so the tables built on draws lack its rows.
 - Draws are on every test day in 2022 and on every seventh day in 2021. Compare
   draw scores between the years only on the `*every7*` files.
+
+**What it gives.** The five claims of the plan (npcc-paper #8, "Confirmation on
+January to September 2022"), fixed before any forecast of 2022, all hold. The
+first three read the log score, over all test days (`a1_paired.csv`,
+`a1_paired_seeds.csv`): 35,565 cases, 95% intervals with seed 2026, and the same
+reading with seeds 1 and 2.
+
+| difference in log score (gain) | 2022 | January to September 2021 |
+|---|---|---|
+| chain rule over the constant vine | 0.054 [0.045, 0.062] | 0.043 [0.032, 0.055] |
+| chain rule over the constant Gaussian copula | 0.061 [0.052, 0.070] | 0.053 [0.042, 0.065] |
+| chain rule over the chain rule without Z | 0.023 [0.018, 0.029] | 0.025 [0.017, 0.034] |
+| vine over the constant vine | 0.056 [0.047, 0.064] | 0.047 [0.036, 0.059] |
+| vine over the constant Gaussian copula | 0.063 [0.054, 0.072] | 0.056 [0.045, 0.069] |
+| vine over the chain rule without Z | 0.026 [0.020, 0.032] | 0.028 [0.020, 0.037] |
+| corrected over uncorrected margins, independence | 0.243 [0.195, 0.290] | 0.201 [0.154, 0.249] |
+
+The last two claims read Kendall's tau of temperature and humidity, the change
+from the first to the last fifth of a station's days (`tau/seed2026-every1/`):
+
+- By the predicted tau (`change.csv`), the chain rule predicts 0.130 and 0.137
+  is observed, with an interval of [0.100, 0.173].
+- Within months (`checks.csv`), it predicts 0.102 and 0.108 is observed, with
+  [0.073, 0.146].
+
+The vine less the chain rule, reported without a claim, is a gain of 0.002
+[0.001, 0.003] in 2022 and of 0.003 [0.002, 0.005] in 2021.
+
+**The draw scores under three seeds:** `a1_draw_scores_seeds.csv` has their
+intervals with seeds 2026, 1 and 2, and `clear` where all three lie on the same
+side of zero. `boot_seeds.csv` lists every comparison that reads differently
+under the seeds. In 2022 there is none, in any table. In January to September
+2021 there are three: the constant Gaussian copula less the chain rule in the
+energy score, the same copula less the one-direction vine in the centered
+variogram score, and, with blocks of 28 days, the first structure of the older
+averaged vine less the one-direction vine in the log score.
 
 ## Figure: Kendall's tau against Z (main text)
 
