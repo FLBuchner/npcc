@@ -110,6 +110,7 @@ control-variate-corrected KL beside its raw one (`cv_units`, `cv_mean`,
 | `table_s1b_stored_vine*.csv` (S1), `chain_stored_vine*.csv` (S2, S3), `table_s3a_chain_stored_vine.csv` (S3) | the chain less the averaged vine the runs stored, raw and mass-corrected |
 | `paper_vine_missing.csv` | cells holding a vine density but not the paper's vine, left out of its tables (written only when some cell is) |
 | `table_s1_cpu_rule.csv` (S1) | with `--cpu-rule-cells`: each comparison `clear` judges and that reads a listed cell's vine, as stored and with that vine moved; see S1 |
+| `table_s1_test_points.csv`, `table_s1_test_points_entries.csv` (S1) | how many verdicts on the chain, the paper's vine and the constant copulas change on the first test points of the design, and the entries behind the counts; see S1 |
 | `dropped_arms.csv` | the arms of a failed rebuild left out of every table: `part`, `cell`, `arm`, `reason` |
 | `added_arms.csv` | each cell's copy read from an `--added` root, with its `status` (with `--added`) |
 
@@ -472,6 +473,30 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   cell's three vines, so they move together, and a difference between two of
   them does not change and has no row. A listed cell that no table reads, or
   whose vine was refitted since, is refused.
+- **Fewer test points** (`table_s1_test_points.csv`): whether the verdicts
+  depend on the number of test points. Each cell is scored on its 2^13 points
+  and on the first 2^11 and 2^12 of them (`test_prefixes`): one Sobol sequence,
+  its first points being the smaller design itself, so the three designs are
+  nested. The comparisons are the chain less the paper's vine
+  (`chain_vine.csv`) and each constant copula less the chain and less the
+  paper's vine (`table_s1d.csv`), in both scores. All are densities, read as
+  scored; the renormalized averaged vine is left out, since the masses are
+  stored for the full design alone. One row per `arm` less `versus`, `metric`,
+  `n_test` and `d` (`all`: every d), `arm = constant` taking the constant
+  copulas together: `entries`, the entries (process, d, n, learner) counted;
+  `left_out`, those not counted, for want of a replicate `--reps` asks for;
+  `full_clear`, how many 95% t intervals leave zero out on the full design;
+  `changes`, how many entries have another verdict on the fewer points, a
+  verdict being clear and positive, clear and negative, or not clear; its three
+  parts, `lost` (clear on the full design alone), `gained` (clear on the fewer
+  points alone) and `flipped` (clear on both, with opposite signs); and
+  `largest_shift_se`, the largest absolute change of an entry's mean in
+  standard errors of the full design's, with the entry it is of
+  (`largest_arm`, `largest_dgp`, `largest_d`, `largest_n`,
+  `largest_backend`). `table_s1_test_points_entries.csv` has the entries: the
+  mean, error and `verdict` on the fewer points, the full design's as `full_*`,
+  `shift_se`, `counted` and `changes`. The full design's side must equal
+  `chain_vine.csv` and `table_s1d.csv` to the last digit, or the summary stops.
 - **Without the clipped points** (supplement; the check was fixed on
   December 25, before the first S1 read): `table_s1_unclipped.csv`
   repeats every paired comparison of the joint KL above (`chain_vine`,

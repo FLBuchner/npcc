@@ -34,6 +34,8 @@ GOLDEN = Path(__file__).parent / "data" / "paper_vine_default"
 ADDED_FILES: frozenset[str] = frozenset(
   {
     "table_s1c_n",
+    "table_s1_test_points",
+    "table_s1_test_points_entries",
     "table_s1_vines",
     "table_s4b_s1",
     "table_s2_vines",

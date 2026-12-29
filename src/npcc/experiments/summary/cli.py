@@ -115,6 +115,8 @@ PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
     "table_s1d_s2",
     "table_s1_unclipped",
     "table_s1_cpu_rule",
+    "table_s1_test_points",
+    "table_s1_test_points_entries",
     "table_s1_vines",
     "table_s4b_s1",
     "paper_vine_missing",

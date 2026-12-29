@@ -60,6 +60,7 @@ __all__ = [
   "INDEPENDENCE",
   "MIN_REPORTED_SHARE",
   "NORMALIZED",
+  "NOT_CLEAR",
   "ONEDIR_SUFFIX",
   "ORDERS_SUFFIX",
   "PAPER_VINE",
@@ -87,6 +88,7 @@ __all__ = [
   "constant_table",
   "cpu_rule_table",
   "describe",
+  "fewer_points_tables",
   "full_scores",
   "mass_reporting",
   "mass_tables",
@@ -96,6 +98,7 @@ __all__ = [
   "pool",
   "s1_mass_reporting",
   "s1_masses",
+  "s1_scores_by_points",
   "s1_tables",
   "s2_control",
   "s2_tables",
@@ -340,25 +343,29 @@ def _arm(frame: pd.DataFrame) -> pd.Series:
   return pd.Series(name.where(own, name + suffix), index=frame.index)
 
 
-def full_scores(scores: pd.DataFrame) -> pd.DataFrame:
+def full_scores(
+  scores: pd.DataFrame, points: int | None = None
+) -> pd.DataFrame:
   """Each arm's score at its full mixture size and the full test design.
 
   Parameters
   ----------
   scores : pandas.DataFrame
       The ``scores`` table of the collected cells.
+  points : int or None, default=None
+      Read the scores on this many test points, the first of the design,
+      instead of the full design's.
 
   Returns
   -------
   pandas.DataFrame
-      The rows at each cell's largest ``n_test`` and each arm's largest
-      ``k``, with an ``arm`` column.
+      The rows at each cell's largest ``n_test``, or at ``points``, and
+      each arm's largest ``k``, with an ``arm`` column.
   """
   if scores.empty:
     return scores
-  frame = scores[
-    scores["n_test"] == scores.groupby("cell")["n_test"].transform("max")
-  ]
+  size = scores.groupby("cell")["n_test"].transform("max")
+  frame = scores[scores["n_test"] == (size if points is None else points)]
   arm = ["cell", "decomposition", "copula_backend"]
   frame = frame[frame["k"] == frame.groupby(arm)["k"].transform("max")].copy()
   frame["arm"] = _arm(frame)
@@ -1228,6 +1235,10 @@ def s1_tables(
       ``clear`` judges and that reads a vine of its cells, as stored and
       with those vines moved (:func:`cpu_rule_table`), with ``points``
       ``all`` or, for ``table_s1_unclipped``'s rows, ``unclipped``.
+      ``table_s1_test_points`` and ``table_s1_test_points_entries``, where
+      the cells are scored on fewer test points too: whether the verdicts
+      on the chain, the paper's vine and the constant copulas are the same
+      there (:func:`fewer_points_tables`).
       A refit-averaged vine (:data:`REFIT_SUFFIX`) is a rebuild's check,
       held by the rebuilt cells alone: it is no row of any table with an
       ``arm`` column, and enters only as the averaged side of the
@@ -1237,11 +1248,12 @@ def s1_tables(
   ------
   ValueError
       If ``cpu_rule`` names a cell the tables do not read, or one whose
-      vine was refitted.
+      vine was refitted; or if the cells do not share one test design.
   """
   scores, failed = _s1_scores(collected)
   if scores.empty:
     return {}
+  by_points = s1_scores_by_points(collected)
   _warn_unheld("S1", scores, paper_vine)
   out = {"figure_s1a": _with_bounds(describe(scores, _ARM_BY))}
   missing = paper_vine_missing("S1", scores, paper_vine)
@@ -1255,6 +1267,7 @@ def s1_tables(
     out["mass_side"] = masses["mass_side"]
     out["mass_reporting"] = s1_mass_reporting(masses["mass"])
   out.update(_s1_comparisons(scores, masses, failed, paper_vine, reps))
+  out.update(fewer_points_tables(by_points, out, paper_vine, reps))
   out.update(
     _unclipped("s1", collected, scores, masses, failed, paper_vine, reps)
   )
@@ -1294,12 +1307,14 @@ def s1_tables(
   return {name: _without_refits(frame) for name, frame in out.items()}
 
 
-def _s1_scores(collected: Collected) -> tuple[pd.DataFrame, pd.DataFrame]:
+def _s1_scores(
+  collected: Collected, points: int | None = None
+) -> tuple[pd.DataFrame, pd.DataFrame]:
   """S1's full scores, each with its ``vine_kind``, and its failed rebuilds.
 
-  Both empty without scores.
+  Both empty without scores. ``points`` is :func:`full_scores`'.
   """
-  scores = full_scores(collected.tables.get("scores", pd.DataFrame()))
+  scores = full_scores(collected.tables.get("scores", pd.DataFrame()), points)
   if scores.empty:
     return scores, pd.DataFrame()
   failed = _failed_refits(collected, scores)
@@ -1800,6 +1815,239 @@ def _s1_cpu_rule(
   )
   fewer.insert(1, "points", "unclipped")
   return pd.concat([every, fewer], ignore_index=True)
+
+
+def s1_scores_by_points(collected: Collected) -> dict[int, pd.DataFrame]:
+  """S1's scores at each number of test points its cells are scored on.
+
+  Parameters
+  ----------
+  collected : Collected
+      S1's cells, holding scores.
+
+  Returns
+  -------
+  dict of int to pandas.DataFrame
+      :func:`full_scores` with ``vine_kind``, by number of points; the
+      largest is the full design.
+
+  Raises
+  ------
+  ValueError
+      If the cells do not share one full design: an entry at fewer points
+      is set against the same cells on all of theirs.
+  """
+  scores = collected.tables["scores"]
+  size = scores.groupby("cell")["n_test"].max()
+  if size.nunique() > 1:
+    raise ValueError(
+      "s1's cells must share one test design; got cells of "
+      f"{size.value_counts().sort_index().to_dict()} test points"
+    )
+  return {
+    int(points): _s1_scores(collected, int(points))[0]
+    for points in sorted(scores["n_test"].unique())
+  }
+
+
+#: One entry of ``table_s1_test_points_entries``, at each number of points.
+_POINTS_BY: tuple[str, ...] = (
+  *_ENTRY,
+  "metric",
+  "arm",
+  "versus",
+  "versus_arm",
+)
+#: What :func:`fewer_points_tables` says of an entry, at the fewer points
+#: and, under ``full_``, on the full design.
+_POINTS_STATS: tuple[str, ...] = ("units", "mean", "se", "verdict")
+#: The verdict of an entry whose 95% t interval holds zero.
+NOT_CLEAR = "not clear"
+
+
+def _points_rows(
+  tables: Mapping[str, pd.DataFrame], paper_vine: str
+) -> pd.DataFrame:
+  """The entries of :func:`fewer_points_tables`' comparisons in ``tables``.
+
+  From the tables of :func:`_s1_judged`: the chain less the paper's vine,
+  and each constant copula less the chain and less the paper's vine, with
+  ``verdict``, ``positive`` or ``negative`` as the mean where ``clear``
+  holds, :data:`NOT_CLEAR` where it does not, and blank without a mean.
+  """
+  rows = _judged_rows(tables)
+  if rows.empty:
+    return pd.DataFrame(columns=[*_POINTS_BY, *_POINTS_STATS])
+  sides = rows["comparison"].astype(str).str.split(" less ", n=1)
+  rows = rows.assign(
+    arm=sides.str[0], versus=sides.str[1], versus_arm=rows["vine"]
+  )
+  vine = paper_suffix(paper_vine)[1:]
+  constant = rows["arm"].str.startswith(f"{CONSTANT}-")
+  read = (constant & rows["versus"].isin(["chain", vine])) | (
+    (rows["arm"] == "chain") & (rows["versus"] == vine)
+  )
+  rows = rows[read.to_numpy(dtype=bool)]
+  clear = rows["clear"].to_numpy(dtype=bool)
+  sign = np.where(rows["mean"] > 0.0, "positive", "negative")
+  verdict = np.where(clear, sign, NOT_CLEAR)
+  rows = rows.assign(
+    units=rows["units"].astype(float),
+    verdict=np.where(rows["mean"].isna(), "", verdict),
+  )
+  return cast(
+    "pd.DataFrame",
+    rows[[*_POINTS_BY, *_POINTS_STATS]].sort_values(
+      list(_POINTS_BY), ignore_index=True
+    ),
+  )
+
+
+def fewer_points_tables(
+  scores: Mapping[int, pd.DataFrame],
+  written: Mapping[str, pd.DataFrame],
+  paper_vine: str = PAPER_VINE,
+  reps: Mapping[int | None, Collection[int]] | None = None,
+) -> dict[str, pd.DataFrame]:
+  """S1's main verdicts on the first test points against the full design.
+
+  A cell's test design is one Sobol sequence and its scores at fewer points
+  are the means over the sequence's first ones
+  (:func:`~npcc.experiments.dgps.sobol_test_points`), so the smaller designs
+  are part of the larger one and of each other. The comparisons are the
+  chain less the paper's vine and each constant copula less the chain and
+  less the paper's vine, on densities alone: none reads a mass, which is
+  stored for the full design only. Each entry at fewer points is worked out
+  by the functions that write ``chain_vine`` and ``table_s1d``
+  (:func:`_s1_judged`).
+
+  Parameters
+  ----------
+  scores : mapping of int to pandas.DataFrame
+      :func:`s1_scores_by_points` of the cells.
+  written : mapping of str to pandas.DataFrame
+      The summary's ``table_s1d`` and ``chain_vine_densities``, which the
+      entries on the full design must equal.
+  paper_vine : str, default=PAPER_VINE
+      The paper's vine, one of :data:`PAPER_VINES`.
+  reps : mapping of int or None to collection of int, or None, default=None
+      The replicates asked for, as in :func:`s1_tables`.
+
+  Returns
+  -------
+  dict of str to pandas.DataFrame
+      Empty where the cells hold one number of test points or none of the
+      comparisons.
+      ``table_s1_test_points_entries``: by entry (``dgp``, ``d``, ``n``,
+      ``backend``), ``metric``, ``arm`` less ``versus`` (``versus_arm`` its
+      label) and ``n_test``, the number of points: ``units``, ``mean``,
+      ``se`` and ``verdict`` there, the same on the ``full_n_test`` points
+      as ``full_*``; ``shift_se``, the mean less ``full_mean`` in units of
+      ``full_se``; ``counted``, whether the entry holds the replicates
+      asked for at both numbers of points; and ``changes``, whether a
+      counted entry's two verdicts differ. ``verdict`` is ``positive`` or
+      ``negative`` where the 95% t interval on ``units - 1`` degrees of
+      freedom leaves zero out, else :data:`NOT_CLEAR`.
+      ``table_s1_test_points``: by ``arm``, ``versus``, ``metric``,
+      ``n_test`` and ``d``, ``all`` over every ``d``, with ``arm``
+      ``constant`` for the constant copulas together: ``entries``, those
+      counted, and ``left_out``, those not; ``full_clear``, how many are
+      clear on the full design; ``changes``, how many verdicts change, in
+      three parts: ``lost``, clear on the full design alone, ``gained``,
+      clear on the fewer points alone, and ``flipped``, clear on both with
+      opposite signs; ``largest_shift_se``, the largest ``shift_se`` in
+      absolute value, and the entry it is of, ``largest_arm`` to
+      ``largest_backend``.
+
+  Raises
+  ------
+  ValueError
+      If an entry on the full design differs from ``written``'s.
+  """
+
+  def entries(points: int) -> pd.DataFrame:
+    judged = _s1_judged(scores[points], None, paper_vine, reps)
+    return _points_rows(judged, paper_vine)
+
+  *fewer, full = sorted(scores)
+  whole = entries(full)
+  if not whole.equals(_points_rows(written, paper_vine)):
+    raise ValueError(
+      f"table_s1_test_points must read on {full} test points what "
+      "chain_vine and table_s1d hold; got other entries"
+    )
+  if not fewer or whole.empty:
+    return {}
+  by = list(_POINTS_BY)
+  named = whole.rename(columns={c: f"full_{c}" for c in _POINTS_STATS})
+  frames: list[pd.DataFrame] = []
+  for points in fewer:
+    found = entries(points).astype(whole.dtypes.to_dict())
+    rows = named.merge(found, on=by, how="left")
+    frames.append(rows.assign(n_test=points, full_n_test=full))
+  table = pd.concat(frames, ignore_index=True)
+  table["units"] = table["units"].fillna(0.0)
+  table["verdict"] = table["verdict"].fillna("")
+  asked = [len(_asked_reps(reps, int(d))) for d in table["d"]]
+  counted = (
+    (table["full_units"] == asked)
+    & (table["units"] == table["full_units"])
+    & table["full_mean"].notna()
+  )
+  table = table.assign(
+    shift_se=(table["mean"] - table["full_mean"]) / table["full_se"],
+    counted=counted,
+    changes=counted & (table["verdict"] != table["full_verdict"]),
+  )
+  for column in ("units", "full_units"):
+    table[column] = table[column].astype(int)
+  full_columns = [f"full_{c}" for c in ("n_test", *_POINTS_STATS)]
+  columns = [*by, "n_test", *_POINTS_STATS, *full_columns]
+  table = cast(
+    "pd.DataFrame", table[[*columns, "shift_se", "counted", "changes"]]
+  )
+  return {
+    "table_s1_test_points": _points_counts(table),
+    "table_s1_test_points_entries": table,
+  }
+
+
+def _points_counts(entries: pd.DataFrame) -> pd.DataFrame:
+  """``table_s1_test_points`` from its entries: :func:`fewer_points_tables`."""
+  named = entries.assign(of=entries["arm"])
+  together = named[named["arm"].str.startswith(f"{CONSTANT}-")]
+  every = pd.concat([named, together.assign(arm=CONSTANT)], ignore_index=True)
+  by = ["arm", "versus", "metric", "n_test"]
+  rows: list[dict[str, object]] = []
+  for key, group in every.groupby(by, sort=True):
+    dims: list[tuple[object, pd.DataFrame]] = [("all", group)]
+    dims += [(d, part) for d, part in group.groupby("d", sort=True)]
+    for d, part in dims:
+      held = part[part["counted"]]
+      before = held["full_verdict"] != NOT_CLEAR
+      after = held["verdict"] != NOT_CLEAR
+      row: dict[str, object] = {
+        **dict(zip(by, cast("tuple[object, ...]", key), strict=True)),
+        "d": d,
+        "entries": len(held),
+        "left_out": len(part) - len(held),
+        "full_clear": int(before.sum()),
+        "changes": int(held["changes"].sum()),
+        "lost": int((before & ~after).sum()),
+        "gained": int((~before & after).sum()),
+        "flipped": int((before & after & held["changes"]).sum()),
+      }
+      shift = held["shift_se"].abs().dropna()
+      if not shift.empty:
+        largest = held.loc[shift.idxmax()]
+        row["largest_shift_se"] = shift.max()
+        row["largest_arm"] = largest["of"]
+        row |= {f"largest_{c}": largest[c] for c in _ENTRY}
+      rows.append(row)
+  table = pd.DataFrame(rows)
+  # An entry-less row has no largest shift, which would turn these to floats.
+  sizes = _present(table, ("largest_d", "largest_n"))
+  return table.astype(dict.fromkeys(sizes, "Int64"))
 
 
 def _with_unclipped_controls(
