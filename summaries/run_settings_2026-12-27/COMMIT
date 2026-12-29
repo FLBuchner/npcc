@@ -2,7 +2,9 @@ CPUs, launcher and offline flag of the runs, and a test of the CPU count
 (2026-12-27). S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
 
 settings.csv: one row per run part and setting, for the jobs submitted up to
-2026-12-27 20:43 and the pins of orders wave 1, submitted 20:52-21:14. Written
+2026-12-27 20:43 and the pins of orders wave 1, submitted 20:52-21:14; the rows
+of S1's last d = 20 vines and of S2's one-direction and all-orders pass were
+completed on 2026-12-29, once both had finished. Written
 by hand from sacct (allocated CPUs, cards, tasks), the job and driver scripts
 (launcher, thread variables, HF_HUB_OFFLINE), the runs' logs and
 provenance.jsonl (source); counts and cards checked against sacct by job id.
@@ -39,14 +41,20 @@ test. 15443546 (9a035e5, 3 CPUs, same launcher and flag, RTX 3090) gives the
 same averaged and all-orders vines as 15443539 on all 40,960 rows and both
 scores; it did not refit the one-direction vine.
 
-d20_vine_cpus.csv: the 45 S1 vine cells at d = 20, repetitions 5-9, as of
-2026-12-28 01:15: 13 done with 2 CPUs (15415217_0 to _11, 15415218_0), 10 with 3
-(15441414_12 to _19, 15441415_1 and _2), 22 to run with 2, changed from 3 in
-place at 01:10 before any had started; cpus and card are empty until they have
-run. Job: stored_cpus.tsv and $R/folds20-d20-orders/submitted.txt; CPUs and
-state: sacct; card: arms.parquet, checked against sacct. The 13 cells get their
-all-orders vine from wave 1's refits (15443993, 15444009-15444013), which ask
-for 2 CPUs; the others write it from the same fit.
+d20_vine_cpus.csv: the 45 S1 vine cells at d = 20, repetitions 5-9, all done by
+2026-12-29 14:29: 13 with 2 CPUs (15415217_0 to _11, 15415218_0), 10 with 3
+(15441414_12 to _19, 15441415_1 and _2) and 22 with 2 (15441414_20 to _29,
+15441415_3 to _14), changed from 3 in place on 2026-12-28 at 01:10 before any of
+them had started. Job: the cell named in the job's log, and
+$R/folds20-d20-orders/submitted.txt; CPUs, card and state: sacct; the card also
+checked against the cell's arms.parquet. orders_job, orders_cpus and orders_card:
+the fit the all-orders vine was read from. It is the same fit in 32 cells; in the
+13 cells of 15415217 and 15415218, stored without that vine, it is wave 1's refit
+(15443993, 15444009-15444013), with 2 CPUs and on the stored card type.
+
+d20_cells_3cpus.csv: the ten rows of d20_vine_cpus.csv with cpus = 3, the cells
+the rule in scripts/paper/README.md ("CPUs per run, and exact refits") reads at
++L and -L.
 
 TabICL's pair, cited in scripts/paper/README.md: cell
 iid__vine-b30df83c.e91cc737__d5__n2000__tabicl__pf5__r1, stored by 15415193_59
@@ -116,11 +124,12 @@ and fitted one member; which of the two matters was not checked. The stored
 files give 0.0140 and +0.0052 for the same member and points.
 
 md5:
-  12cd7707b1e758efff57ec4909a924ae  settings.csv
+  c46bb721f32bb7d0067668b73c23c34b  settings.csv
   7db449500f8494b8dd0678d1a1f8c695  cpu_test.csv (= compare2.csv)
   1c49dc9e850d8c267feb9c92ba8a5d72  cpu_test_d10.csv
   680683408d43b6465634ea5c18d74f17  cpu_test_d10.py
-  a6c181aa2876abc2df3fbbd60f7fa3a5  d20_vine_cpus.csv
+  10219e27663ae00514ffb1216017c976  d20_vine_cpus.csv
+  79542c40901b49b7ae68cb1a579aed78  d20_cells_3cpus.csv
   7da85750baab34c1105b58e23d25d2a4  insample_refits.csv
   84e3e4e4466eacd8ab2579359c70c616  insample_refits.py
   bc993fe80d7190d9ea0f245477800e26  hash_column_test.csv

@@ -1520,7 +1520,8 @@ summaries/tabicl_repro_2026-12-24`.
 cards, source, venv, launcher, CPUs, thread variables, `HF_HUB_OFFLINE`,
 learners and evidence; `cpu_test.csv`, one S1 cell refitted under other
 settings, and `cpu_test_d10.csv`, one at d = 10 (`cpu_test_d10.py`);
-`d20_vine_cpus.csv`, the CPUs of each d = 20 vine of replicates 5-9;
+`d20_vine_cpus.csv`, the CPUs, card and job of each d = 20 vine of replicates
+5-9, and `d20_cells_3cpus.csv`, the ten of them fitted with 3 CPUs;
 `insample_refits.csv`, refits of S4's in-sample cells (`insample_refits.py`),
 and `hash_column_test.csv`, a test of the learners' hash column
 (`hash_column_test.py`); `COMMIT`, their sources. Baobab's CPUs are those Slurm
@@ -1531,7 +1532,7 @@ allocated; on vm2 (16 shared cores) the drivers cap the threads instead.
 | S1, S2, S4: margins and chain | 8 (vm2: 8 threads) |
 | S1, S2, S4: vines at d <= 10, TabPFN and Nori | 2; 8 in the first tasks of S1 and S4's K = 10 slice; 3 for the simplified vine and one Nori cell; vm2: 8 threads, 4 from December 25, 14:35 |
 | S1, S2, S4: vines at d <= 10, TabICL | 3; 8 in the first tasks of S1 and S4's in-sample part |
-| S1: vines at d = 20 | 2; 3 in 10 of the 45 cells of replicates 5-9 (22 of the 45 still to run, with 2) |
+| S1: vines at d = 20 | 2; 3 in 10 of the 45 cells of replicates 5-9 (see the rule below) |
 | S4-d | 4 threads (vm2) |
 | chain-noz (S1, S4-d) | 3 |
 | all-orders test (30 cells) | 3 threads |
@@ -1637,7 +1638,7 @@ the committed tables:
 
 A1 reports intervals, not standard errors; its L = 365 cells ran with 4 or 2
 CPUs and their recalibration with 2. S1's d = 20 vines, not in the tables
-yet, mix 2 and 3.
+yet, mix 2 and 3; the rule for them is at the end of this section.
 
 Another CPU count shifted the mean by 0.0005 to 0.0007 on one cell at d = 5 (the
 test above), and by 0.0032 in the joint and 0.0033 in the copula score on one
@@ -1658,6 +1659,44 @@ which match. An entry averages ten replicates, and what such shifts leave in
 that average has been measured for chain-noz on S4-d alone: with the chain
 refitted in the same job, its differences move by at most 4.4e-5
 (`summaries/s4d_chain_noz`, #164).
+
+**The d = 20 vines fitted with 3 CPUs: how they are read.** This rule was fixed
+on 2026-12-29, before any d = 20 value was opened. S1 has 45 cells at d = 20
+(three processes, n = 500, 1000 and 2000, replicates 5-9, TabPFN). Ten of them
+had their vine fitted with 3 CPUs, the others with 2, which can move a TabPFN fit
+slightly (above). In the ten, one fit gave all three vines: the averaged one, the
+one-direction one and the one averaged over the orders. All ten ran on an A100
+80 GB:
+
+| process | n | replicates with 3 CPUs | jobs |
+|---|---|---|---|
+| `mixture` | 500 | 7, 8 | 15441414_12, 15441414_18 |
+| `mixture` | 1000 | 7, 8 | 15441414_13, 15441414_19 |
+| `mixture` | 2000 | none | |
+| `nsvine` | 500 | 7 | 15441414_16 |
+| `nsvine` | 1000 | 7 | 15441414_17 |
+| `nsvine` | 2000 | 5 | 15441415_2 |
+| `vine` | 500 | 7 | 15441414_14 |
+| `vine` | 1000 | 7 | 15441414_15 |
+| `vine` | 2000 | 5 | 15441415_1 |
+
+- **The limit L** is the larger of 0.02 and twice the shift measured in one
+  d = 20 refit: `mixture`, n = 500, replicate 8, with 2 CPUs, the shift being the
+  larger of its joint and copula shifts in absolute value. That refit has not
+  run; until it has, L = 0.02. If it gives a larger L, the reading is done again
+  with it.
+- **The reading.** The vine's divergence in an affected cell is moved by L, up
+  and down, in the joint score and in the copula score. An entry with one
+  affected cell is read at +L and at -L; an entry with two (`mixture`, n = 500
+  and 1000) at all four combinations of signs.
+- **What it covers.** Every d = 20 comparison that holds a vine from one of the
+  ten fits and that the tables call clear or not clear: the chain, a constant
+  copula or the independence copula, less such a vine. The vine averaged over
+  the orders less the one-direction vine is not moved, since both come from the
+  same fit.
+- **What follows.** If `clear` changes in any combination of signs, the affected
+  cells of that entry are refitted with 2 CPUs before the text cites the entry,
+  and the refits count whatever they show.
 
 ## S5, cost (main text, Section 3)
 
