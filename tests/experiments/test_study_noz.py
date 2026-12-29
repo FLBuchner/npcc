@@ -286,7 +286,9 @@ def test_the_summary_pairs_noz_with_the_source_roots_chain(
 
   The added root holds chain-noz alone; the chain must be read from the
   root its manifest names, at the full mixture and test design, or the
-  difference would pair arms of other cells or other sizes.
+  difference would pair arms of other cells or other sizes. ``clear`` must
+  be the t interval's verdict: at two replicates it asks for 12.7 standard
+  errors, where ``beyond_2se`` asks for two.
   """
   out, into, _ = _added_into(tmp_path)
   assert _script()(["--into", str(into), "--out", str(tmp_path / "sum")]) == 0
@@ -312,6 +314,8 @@ def test_the_summary_pairs_noz_with_the_source_roots_chain(
     assert row["units"] == 2
     assert row["versus_arm"] == "chain"
     assert row["mean"] == pytest.approx(sum(values) / 2)
+    se = abs(values[0] - values[1]) / 2
+    assert row["clear"] == (abs(sum(values) / 2) > 12.706204736 * se)
   pooled = table[(table["dgp"] == "all") & (table["d"] == "all")]
   assert set(pooled["metric"]) == {"kl", "copula_kl"}
   cells = pd.read_csv(tmp_path / "sum" / "cells.csv")

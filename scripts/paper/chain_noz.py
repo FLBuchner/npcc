@@ -16,6 +16,11 @@ the mean over replicates of ``chain-noz``'s divergence less the chain's,
 then pooled over ``n`` and the DGPs by ``d`` (``dgp = n = all``), then over
 ``d`` as well (:func:`~npcc.experiments.summary.simulation.paired_arm_table`).
 A positive value says the covariates help the chain: it is their gain.
+``beyond_2se`` says whether the mean is more than two standard errors from
+zero, ``clear`` whether its 95% t interval on ``units - 1`` degrees of
+freedom leaves zero out. Where the replicates do not all hold the same ``d``,
+as in S1, whose ``d = 20`` has replicates 5-9 alone, the row pooled over
+``d`` mixes the ``d`` with the replicates and is not to be read.
 ``cells.csv`` lists each cell paired and the root its chain was read from,
 and ``units.csv`` each cell's gain by metric.
 
@@ -58,6 +63,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 
 from npcc.experiments.summary.collect import log_mean_exp
 from npcc.experiments.summary.simulation import (
@@ -276,12 +282,21 @@ def design(
   return table
 
 
+def with_clear(table: pd.DataFrame) -> pd.DataFrame:
+  """``table`` with ``clear``, its 95% t interval's verdict, by the 2-SE one."""
+  quantile = stats.t.ppf(0.975, table["units"] - 1)
+  table = table.copy()
+  after = list(table.columns).index("beyond_2se") + 1
+  table.insert(after, "clear", table["mean"].abs() > quantile * table["se"])
+  return table
+
+
 def with_refit(table: pd.DataFrame, refit: pd.DataFrame) -> pd.DataFrame:
   """``table`` with chain-noz less the refitted chain as ``refit_*`` columns."""
   keys = ["dgp", "d", "n", "backend", "metric", "arm"]
-  stats = ["units", "mean", "se", "beyond_2se"]
-  block = refit[[*keys, *stats]].rename(
-    columns={c: f"refit_{c}" for c in stats}
+  columns = ["units", "mean", "se", "beyond_2se"]
+  block = refit[[*keys, *columns]].rename(
+    columns={c: f"refit_{c}" for c in columns}
   )
   for frame in (table, block):
     for column in ("d", "n"):
@@ -307,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
     )
   scores, cells, refits = collect(args.into)
   full = full_scores(scores)
-  table = paired_arm_table(full, ARM, VERSUS)
+  table = with_clear(paired_arm_table(full, ARM, VERSUS))
   entries = table[table["dgp"] != "all"]
   if entries.empty:
     raise SystemExit("--into must hold a cell whose chain-noz pairs; got none")
