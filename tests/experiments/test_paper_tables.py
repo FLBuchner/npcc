@@ -57,6 +57,14 @@ SCORES = (
 )
 
 
+#: The application's pairs of variables.
+PAIRS = (
+  "obs:air_temperature-obs:relative_humidity",
+  "obs:air_temperature-obs:surface_air_pressure",
+  "obs:relative_humidity-obs:surface_air_pressure",
+)
+
+
 @pytest.fixture
 def main(monkeypatch: pytest.MonkeyPatch) -> Main:
   monkeypatch.syspath_prepend(str(SCRIPT.parent))
@@ -1130,3 +1138,210 @@ def test_the_checks_of_tau(main: Main, tmp_path: Path) -> None:
   folder = _write(tmp_path / "gone", {"checks": table[~gone]})
   with pytest.raises(SystemExit, match="check = own copula"):
     _run(main, "tau-checks", folder, tmp_path)
+
+
+def _periods(
+  tmp_path: Path,
+  gaps: Mapping[tuple[str, str], tuple[float, ...]],
+  tau: tuple[float, ...],
+) -> list[Path]:
+  """The folders of the confirmation's two periods.
+
+  ``gaps`` has the lower ends, one per seed, of the later period's
+  improvements that are not 0.01 with every seed, and ``tau`` those of its
+  observed change of Kendall's tau on every day. An improvement is 0.04 above
+  its first lower end and 0.04 below the upper one.
+  """
+  arms = ("chain", "vine-orders", "chain-noz", "constant-vine")
+  arms += ("constant-gaussian", "independence", "independence-uncorrected")
+  folders = []
+  for later in (False, True):
+    folder = tmp_path / "repo" / ("later" if later else "earlier")
+    seeds, log, long, drawn = [], [], [], []
+    # The tables hold each comparison in one direction, not always ours.
+    for i, better in enumerate(arms):
+      for worse in arms[i + 1 :]:
+        ends = gaps.get((better, worse), (0.01,) * 3) if later else (0.02,) * 3
+        gap, high = ends[0] + 0.04, ends[0] + 0.08
+        turned = worse == "independence-uncorrected"
+        at = {"context_length": 730, "n_cases": 700, "score": "joint_nll"}
+        at |= {"primary": better if turned else worse}
+        at |= {"reference": worse if turned else better}
+        sign = -1 if turned else 1
+        at["primary_minus_reference"] = sign * gap
+
+        def span(low: float, high: float, turned: bool = turned) -> list[float]:
+          return [-high, -low] if turned else [low, high]
+
+        main_ends = span(ends[0], high)
+        log.append({**at, "low": main_ends[0], "high": main_ends[1]})
+        wide = span(ends[0] - 0.001, high + 0.001)
+        long.append({**at, "low_28": wide[0], "high_28": wide[1]})
+        row = dict(at)
+        for seed, low in zip((2026, 1, 2), ends, strict=True):
+          both = span(low, high)
+          row |= {f"low_seed{seed}": both[0], f"high_seed{seed}": both[1]}
+        seeds.append(row)
+        drawn += [
+          {**at, "score": score, "low": main_ends[0], "high": main_ends[1]}
+          for score in SCORES[1:]
+          if "chain-noz" not in (better, worse)
+        ]
+    tables = {
+      "a1_paired": log,
+      "a1_paired_seeds": seeds,
+      "a1_paired_blocks28": long,
+      "a1_paired_rh_lt100": log,
+      "a1_paired_every7": drawn,
+      "a1_same_margins_every7": [
+        r
+        for r in drawn
+        if "uncorrected" not in f"{r['primary']}{r['reference']}"
+      ],
+    }
+    folder.mkdir(parents=True)
+    for name, rows in tables.items():
+      pd.DataFrame(rows).to_csv(folder / f"{name}.csv", index=False)
+    runs = {"": (100, (0.03,) * 3)}
+    if later:
+      runs = {"-every1": (700, tau), "-every7": (100, (-0.03,) * 3)}
+    for stride, (days, lows) in runs.items():
+      for seed, low in zip((2026, 1, 2), lows, strict=True):
+        rows = [
+          {
+            "context_length": 730,
+            "estimator": arm,
+            "pair": pair,
+            "check": check,
+            "predicted": 0.15,
+            "observed": lows[0] + 0.1,
+            "low": low,
+            "high": lows[0] + 0.2,
+            "se": 0.002,
+            "days": days,
+          }
+          for arm in ("chain", "vine-orders")
+          for pair in PAIRS
+          for check in ("", "within months", "own margins")
+          + ("constant copula", "own copula")
+        ]
+        table = pd.DataFrame(rows)
+        place = folder / "tau" / f"seed{seed}{stride}"
+        place.mkdir(parents=True)
+        table[table["check"] == ""].drop(columns="check").to_csv(
+          place / "change.csv", index=False
+        )
+        table[table["check"] != ""].drop(columns="days").to_csv(
+          place / "checks.csv", index=False
+        )
+    folders.append(folder)
+  _commit(folders[0])
+  return folders
+
+
+def test_the_confirmation_reads_every_seed(
+  main: Main, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+  """A claim needs every comparison above zero with each of the seeds."""
+  folders = _periods(
+    tmp_path,
+    {
+      ("chain", "constant-vine"): (0.001, 0.001, -0.001),
+      ("vine-orders", "constant-gaussian"): (-0.2, -0.2, -0.2),
+      ("chain", "vine-orders"): (-0.03, -0.03, -0.03),
+    },
+    tau=(0.02, 0.01, 0.03),
+  )
+  path = tmp_path / "readings.csv"
+  text = _run(main, "confirmation", folders, tmp_path, "-e", str(path))
+  said = capsys.readouterr().out
+  for claim in range(1, 6):
+    assert f"January to September 2021, claim {claim}: holds" in said
+  assert (
+    "2022, claim 1: does not hold (log score, chain, constant-vine: at the limit)"
+  ) in said
+  assert (
+    "2022, claim 2: does not hold "
+    "(log score, vine, constant-gaussian: below zero)"
+  ) in said
+  for claim in (3, 4, 5):
+    assert f"2022, claim {claim}: holds" in said
+
+  # Only the seeds that disagree or an interval around zero have a mark, and
+  # the improvement of the vine over the chain rule is turned around.
+  earlier = r"$0.060$ & {\scriptsize$[0.020, 0.100]$} & "
+  earlier += r"{\scriptsize$[0.019, 0.101]$}"
+  mark = r"\rlap{$^{\ast}$}"
+  for name, first, wide, value in (
+    ("Constant vine", "0.001, 0.081", "0.000, 0.082", f"$0.041${mark}"),
+    ("Constant Gaussian", "-0.200, -0.120", "-0.201, -0.119", "$-0.160$"),
+  ):
+    assert (
+      rf"  {name} & {earlier} & {value} & {{\scriptsize$[{first}]$}} & "
+      rf"{{\scriptsize$[{wide}]$}} \\"
+    ) in text
+  assert (
+    r"$-0.060$ & {\scriptsize$[-0.100, -0.020]$} & "
+    r"{\scriptsize$[-0.101, -0.019]$} & "
+    rf"$-0.010${mark} & {{\scriptsize$[-0.050, 0.030]$}}"
+  ) in text
+  assert text.count(mark) == 2
+  assert "over 700 and 700 station days" in text
+  assert str(path) not in text
+
+  readings = pd.read_csv(path).set_index(["period", "estimator", "reference"])
+  later = readings.loc[("January to September 2022", "chain", "constant-vine")]
+  every = later[later["days"] == "every day"].iloc[0]
+  assert every["reading"] == "at the limit"
+  assert [every[f"seed_{seed}"] for seed in (2026, 1, 2)] == [
+    "above zero",
+    "above zero",
+    "not clear",
+  ]
+
+
+def test_the_confirmation_checks_its_folders(
+  main: Main, tmp_path: Path
+) -> None:
+  """The later period needs tau from every day, and every table must agree."""
+  folders = _periods(tmp_path / "whole", {}, tau=(0.02,) * 3)
+  with pytest.raises(SystemExit, match="seed2026-every1"):
+    _run(main, "confirmation-tau", folders[::-1], tmp_path)
+  other = tmp_path / "wrong"
+  folders = _periods(other, {}, tau=(0.02,) * 3)
+  place = folders[1] / "tau"
+  for name in ("change.csv", "checks.csv"):
+    (place / "seed2026-every1" / name).write_bytes(
+      (place / "seed2026-every7" / name).read_bytes()
+    )
+  table = pd.read_csv(folders[1] / "a1_paired_blocks28.csv")
+  table["primary_minus_reference"] += 0.01
+  table.to_csv(folders[1] / "a1_paired_blocks28.csv", index=False)
+  _commit(folders[1])
+  with pytest.raises(SystemExit, match="14% of the days, not one in 1"):
+    _run(main, "confirmation-tau", folders, tmp_path)
+  with pytest.raises(SystemExit, match="a1_paired_blocks28"):
+    _run(main, "confirmation", folders, tmp_path)
+
+
+def test_the_confirmation_shows_tau_and_the_draws(
+  main: Main, tmp_path: Path
+) -> None:
+  """2022 twice for tau, on every day and every seventh, and both margins."""
+  folders = _periods(tmp_path, {}, tau=(0.02, -0.01, 0.03))
+  text = _run(main, "confirmation-tau", folders, tmp_path)
+  mark = r"$^{\ast}$"
+  cells = [
+    r"$0.15$ & $0.13$$\phantom{^{\ast}}$ {\scriptsize$[0.03, 0.23]$}",
+    rf"$0.15$ & $0.12${mark} {{\scriptsize$[0.02, 0.22]$}}",
+    rf"$0.15$ & $0.07${mark} {{\scriptsize$[-0.03, 0.17]$}}",
+  ]
+  assert text.count(rf": chain rule & {' & '.join(cells)} \\") == 6
+  assert text.count(r"$0.120$ {\scriptsize$(0.002)$}") == 4
+
+  own = _run(main, "confirmation-draws", folders, tmp_path)
+  assert r"  Corrected margins & $6.00$ & $6.00$ & $6.00$ & $6.00$ \\" in own
+  assert r"  RCBicop vine & $-5.00$ & $-5.00$ & $-5.00$ & $-5.00$ \\" in own
+  same = _run(main, "confirmation-draws", folders, tmp_path, "-g", "same")
+  assert "Corrected margins" not in same
+  assert own.count(r"over ") - same.count(r"over ") == 2

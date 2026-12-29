@@ -1701,6 +1701,21 @@ and `versions` take several folders:
 - **Application, same margins** (supplement): `tables.py same-margins`, from
   `a1_same_margins.csv`: the estimators' differences in the scores of the draws
   when all of them share the draws of each variable, for one context length.
+- **Application, confirmation on 2022** (supplement): three tables with January
+  to September 2021 beside the same months of 2022, `--summary <A1 of 2021>
+  <A1 of 2022>` in this order. `tables.py confirmation` has the log score's
+  comparisons, as the improvement of the first estimator over the second, with
+  the interval that decides and the one from blocks of 28 days. An asterisk
+  marks a difference that is not clear: its interval contains zero with one of
+  the seeds 2026, 1 and 2. `--readings <csv>` writes what every comparison says
+  with each seed, Kendall's tau included, and prints whether each of the five
+  claims holds; a claim needs all of its comparisons above zero. The log
+  scores without the days at 100% humidity are in that file too, with one seed.
+  `tables.py confirmation-tau` has the change of tau, from every day of 2022
+  and from every seventh one of both years, with its checks. `tables.py
+  confirmation-draws` has the scores of the draws, on every seventh day of both
+  years, and with `--margins same` those on the same draws of each variable;
+  their tables have one seed, so nothing is marked in them.
 - **Versions of the copula step** (supplement): `tables.py versions --summary
   <pilot>/d3 <pilot>/d5`, on the tables of the pilot of S3's copula step. A
   version that was not run at a dimension is a dash where `--left-out` names

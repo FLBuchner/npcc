@@ -17,6 +17,9 @@ paper to ``\input`` inside a ``table`` that has the caption::
     python scripts/paper/tables.py same-margins --summary A1 --out TABLES
     python scripts/paper/tables.py tau-change --summary TAU --out TABLES
     python scripts/paper/tables.py tau-checks --summary TAU --out TABLES
+    python scripts/paper/tables.py confirmation --summary A B --out TABLES
+    python scripts/paper/tables.py confirmation-tau --summary A B --out TABLES
+    python scripts/paper/tables.py confirmation-draws --summary A B --out TABLES
 
 ``iid`` compares the estimators of the i.i.d. simulations for one learner
 and one ``n``, ``iid-all`` for all of them; ``learners`` compares the
@@ -52,6 +55,14 @@ summary lacks it. So is a vine whose repetitions are not all in yet, where
 ``--pending`` names it, and the file then says so in a TODO comment.
 ``application`` writes the number of stations in its file.
 
+The three ``confirmation`` commands set January to September 2021 (A) beside
+the same months of 2022 (B), whose five claims were fixed before any forecast
+of 2022. Their differences are improvements: how much lower the score of the
+estimator that a block names is than that of the row's. ``confirmation
+--readings FILE`` also writes, for every comparison, whether its interval is
+above zero with each of the bootstrap's three seeds, and prints whether each
+claim holds, so that nobody judges this by eye.
+
 A file starts with its sources, the last commit that changed each, and
 the command. The command is written with the short options, because the
 paper's prose check refuses two hyphens in a row.
@@ -67,6 +78,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import cache
+from itertools import product
 from pathlib import Path
 
 import pandas as pd
@@ -172,7 +184,55 @@ SHORT: dict[str, str] = {
   "members": "-k",
   "from_vine": "-f",
   "allow_missing": "-a",
+  "margins": "-g",
+  "readings": "-e",
 }
+
+#: The two periods of the confirmation, in the order of its two folders, and
+#: the stride of the days whose draws give Kendall's tau in each.
+PERIODS: dict[str, int] = {
+  "January to September 2021": 7,
+  "January to September 2022": 1,
+}
+
+#: The seeds of the bootstrap. The first gives the intervals that are shown.
+SEEDS = (2026, 1, 2)
+
+#: What the confirmation compares by the log score: the claim that needs the
+#: comparison, if one does, the estimator and what it has to improve on.
+CLAIMS: tuple[tuple[int | None, str, str], ...] = (
+  (1, "chain", "constant-vine"),
+  (1, "chain", "constant-gaussian"),
+  (1, "chain", "chain-noz"),
+  (None, "chain", "independence"),
+  (2, "vine", "constant-vine"),
+  (2, "vine", "constant-gaussian"),
+  (2, "vine", "chain-noz"),
+  (None, "vine", "independence"),
+  (None, "vine", "chain"),
+  (3, "independence", UNCORRECTED),
+)
+
+#: The claims on Kendall's tau of the first of the pairs, by the comparison
+#: that decides each of them. The chain rule decides, the vine is beside it.
+TAU_CLAIMS = {"all days": 4, "within months": 5}
+
+#: What a comparison's interval says. The last one stands for seeds that do not
+#: agree, which counts as not clear.
+ABOVE, BELOW, UNCLEAR, LIMIT = (
+  "above zero",
+  "below zero",
+  "not clear",
+  "at the limit",
+)
+
+#: The days of the comparisons that decide a claim in 2022.
+EVERY_DAY = "every day"
+
+#: What marks a difference that is not clear, and the space of the mark where
+#: something follows it on the line.
+NOT_CLEAR = r"$^{\ast}$"
+NO_MARK = r"$\phantom{^{\ast}}$"
 
 #: The columns of Table S1-c. Any other column tells its references apart.
 S1C_COLUMNS = {
@@ -1486,6 +1546,401 @@ def tau_checks(args: argparse.Namespace) -> Tabular:
   )
 
 
+def reading(bounds: Sequence[tuple[float, float]]) -> str:
+  """What the intervals of one comparison say, one per seed."""
+  sides = {ABOVE if a > 0 else BELOW if b < 0 else UNCLEAR for a, b in bounds}
+  return sides.pop() if len(sides) == 1 else LIMIT
+
+
+def improvement(
+  table: Table,
+  estimator: str,
+  reference: str,
+  ends: Sequence[tuple[str, str]] = (("low", "high"),),
+  **key: object,
+) -> tuple[float, list[tuple[float, float]]]:
+  """How much lower ``estimator``'s score is than ``reference``'s.
+
+  With its intervals, whose columns are ``ends``. The table has the comparison
+  in one of the two directions, or in both.
+  """
+  mean = "primary_minus_reference"
+  columns = [column for pair in ends for column in pair]
+  forward = {**key, "primary": reference, "reference": estimator}
+  turned = not table.has(**forward)
+  if turned:
+    forward = {**key, "primary": estimator, "reference": reference}
+  gap, *found = table.read(mean, *columns, **forward)
+  bounds = list(zip(found[::2], found[1::2], strict=True))
+  if turned:
+    return -gap, [(-high, -low) for low, high in bounds]
+  return gap, bounds
+
+
+def compared(args: argparse.Namespace, name: str) -> str:
+  """The label in the application's tables of an estimator of ``CLAIMS``."""
+  return args.vine_arm if name == "vine" else name
+
+
+def titled(args: argparse.Namespace, name: str) -> str:
+  """The paper's name of an estimator of ``CLAIMS``."""
+  return args.vine_name if name == "vine" else ESTIMATORS[name]
+
+
+def log_scores(args: argparse.Namespace) -> pd.DataFrame:
+  """Every comparison of ``CLAIMS`` in both periods, with what it says.
+
+  The intervals of the three seeds decide. Those of the first have to be the
+  ones of the main table, and those with blocks of 28 days are beside them.
+  The rows without the days at 100% humidity have one seed and decide nothing.
+  """
+  found = []
+  for folder, period in zip(args.summary, PERIODS, strict=True):
+    main = load(folder, "a1_paired.csv")
+    seeds = load(folder, "a1_paired_seeds.csv")
+    long = load(folder, "a1_paired_blocks28.csv")
+    drier = load(folder, "a1_paired_rh_lt100.csv")
+    key = {"context_length": args.context_length, "score": "joint_nll"}
+    counts = main.rows.loc[main.rows["score"] == "joint_nll", "n_cases"]
+    if counts.nunique() != 1:
+      raise SystemExit(f"{folder}: the log scores are not over the same days")
+    for claim, estimator, reference in CLAIMS:
+      pair = (compared(args, estimator), compared(args, reference))
+      mean, bounds = improvement(
+        seeds,
+        *pair,
+        [(f"low_seed{seed}", f"high_seed{seed}") for seed in SEEDS],
+        **key,
+      )
+      shown, (interval,) = improvement(main, *pair, **key)
+      other, (wide,) = improvement(long, *pair, [("low_28", "high_28")], **key)
+      at = {"primary": pair[0], "reference": pair[1], "period": period}
+      agree(mean, shown, at, "that of a1_paired.csv")
+      agree(mean, other, at, "that of a1_paired_blocks28.csv")
+      for ours, theirs in zip(bounds[0], interval, strict=True):
+        agree(ours, theirs, at, "an end of the interval in a1_paired.csv")
+      named = {
+        "period": period,
+        "quantity": "log score",
+        "estimator": estimator,
+        "reference": reference,
+      }
+      found.append(
+        {
+          **named,
+          "claim": claim,
+          "decides": claim is not None,
+          "days": EVERY_DAY,
+          "cases": counts.iloc[0],
+          "value": mean,
+          "low": bounds[0][0],
+          "high": bounds[0][1],
+          "low_28": wide[0],
+          "high_28": wide[1],
+          "reading": reading(bounds),
+          **{
+            f"seed_{seed}": reading([ends])
+            for seed, ends in zip(SEEDS, bounds, strict=True)
+          },
+        }
+      )
+      mean, (ends,) = improvement(drier, *pair, **key)
+      found.append(
+        {
+          **named,
+          "decides": False,
+          "days": "days below 100% humidity",
+          "value": mean,
+          "low": ends[0],
+          "high": ends[1],
+          "reading": reading([ends]),
+          f"seed_{SEEDS[0]}": reading([ends]),
+        }
+      )
+  return pd.DataFrame(found)
+
+
+def tau_table(folder: Path, seed: int, every: int, name: str) -> Table:
+  """A table of Kendall's tau from the days at one stride, with one seed.
+
+  The folder of a run whose draws are on every seventh day has no stride in its
+  name. The number of days in the table has to be that of the stride.
+  """
+  path = f"tau/seed{seed}-every{every}"
+  if every != 1 and not (folder / path).is_dir():
+    path = f"tau/seed{seed}"
+  days = load(folder, f"{path}/change.csv").rows["days"].max()
+  cases = load(folder, "a1_paired.csv").rows
+  share = days / cases.loc[cases["score"] == "joint_nll", "n_cases"].max()
+  if (share > 0.5) != (every == 1):
+    raise SystemExit(
+      f"{folder / path} has {share:.0%} of the days, not one in {every}"
+    )
+  return load(folder, f"{path}/{name}.csv")
+
+
+def tau_changes(args: argparse.Namespace) -> pd.DataFrame:
+  """The observed changes of Kendall's tau, with what their intervals say.
+
+  In the second period also from every seventh day, as in the first. Only the
+  chain rule on the first of the pairs, on the days of ``PERIODS``, decides.
+  """
+  first = next(iter(PAIRS))
+  key: dict[str, object] = {"context_length": args.context_length}
+  found = []
+  for folder, (period, stride) in zip(
+    args.summary, PERIODS.items(), strict=True
+  ):
+    for every in dict.fromkeys((stride, 7)):
+      for (comparison, claim), pair, arm in product(
+        TAU_CLAIMS.items(), PAIRS, ("chain", "vine")
+      ):
+        at = {**key, "estimator": compared(args, arm), "pair": pair}
+        name = "change"
+        if comparison != "all days":
+          name, at = "checks", {**at, "check": comparison}
+        rows = [
+          tau_table(folder, seed, every, name).read(
+            "predicted", "observed", "low", "high", **at
+          )
+          for seed in SEEDS
+        ]
+        predicted, observed, low, high = rows[0]
+        for other in rows[1:]:
+          agree(observed, other[1], at, "that of another seed")
+        decides = pair == first and arm == "chain" and every == stride
+        found.append(
+          {
+            "period": period,
+            "claim": claim if pair == first and every == stride else None,
+            "decides": decides,
+            "quantity": f"change of tau, {comparison}",
+            "days": EVERY_DAY if every == 1 else "every seventh day",
+            "estimator": arm,
+            "reference": pair,
+            "value": observed,
+            "low": low,
+            "high": high,
+            "predicted": predicted,
+            "reading": reading([ends[2:] for ends in rows]),
+            **{
+              f"seed_{seed}": reading([ends[2:]])
+              for seed, ends in zip(SEEDS, rows, strict=True)
+            },
+          }
+        )
+  return pd.DataFrame(found)
+
+
+def verdicts(readings: pd.DataFrame) -> list[str]:
+  """Whether each claim holds in each period, and what it lacks if not.
+
+  A claim needs all of its comparisons above zero.
+  """
+  lines = []
+  deciding = readings[readings["decides"]]
+  for (period, claim), rows in deciding.groupby(["period", "claim"]):
+    missing = rows[rows["reading"] != ABOVE]
+    what = "; ".join(
+      f"{r.quantity}, {r.estimator}, {r.reference}: {r.reading}"
+      for r in missing.itertuples()
+    )
+    verdict = f"does not hold ({what})" if what else "holds"
+    lines.append(f"{period}, claim {claim:g}: {verdict}")
+  return lines
+
+
+def confirmation(args: argparse.Namespace) -> Tabular:
+  """The log score's comparisons by period, with both of their intervals.
+
+  With ``--readings``, the readings of the comparisons, those of Kendall's tau
+  among them, go into that file, and whether each claim holds is printed.
+  """
+  readings = log_scores(args)
+  if args.readings is not None:
+    both = pd.concat([readings, tau_changes(args)], ignore_index=True)
+    args.readings.parent.mkdir(parents=True, exist_ok=True)
+    both.to_csv(args.readings, index=False)
+    print("\n".join(verdicts(both)))
+  lines = [
+    " & ".join(
+      ["", *(rf"\multicolumn{{3}}{{c}}{{{period}}}" for period in PERIODS)]
+    )
+    + r" \\",
+    r"\cmidrule(l){2-4} \cmidrule(l){5-7}",
+    row(["", *["Difference", r"$95\%$ interval", "28 days"] * 2]),
+  ]
+  _, k = scaled("joint_nll")
+  shown = readings[readings["days"] == EVERY_DAY]
+  counts = shown.groupby("period", sort=False)["cases"].first()
+  for estimator, block_rows in shown.groupby("estimator", sort=False):
+    title = f"Improvement of the {titled(args, estimator)} over"
+    if estimator == "independence":
+      title = "Improvement of corrected margins over uncorrected ones, with"
+    lines += [r"\midrule", block(title, 7)]
+    for reference, rows in block_rows.groupby("reference", sort=False):
+      cells = []
+      for r in rows.itertuples():
+        mark = "" if r.reading in (ABOVE, BELOW) else rf"\rlap{{{NOT_CLEAR}}}"
+        cells.append(number(r.value, k) + mark)
+        cells += [
+          rf"{{\scriptsize$[{low:.{k}f}, {high:.{k}f}]$}}"
+          for low, high in ((r.low, r.high), (r.low_28, r.high_28))
+        ]
+      copula = {UNCORRECTED, "independence"}
+      label = (
+        "independence copula"
+        if reference in copula
+        else titled(args, reference)
+      )
+      lines.append(row([upper(label), *cells]))
+  return Tabular(
+    "confirmation",
+    "@{}lrccrcc@{}",
+    lines,
+    "Log score of the row's estimator less that of the block's, over "
+    + " and ".join(f"{int(n)}" for n in counts)
+    + " station days, with the 95% interval that decides and one from blocks "
+    "of 28 days, which does not; an asterisk where the interval contains zero, "
+    "or does so with one of three seeds.",
+  )
+
+
+def confirmation_tau(args: argparse.Namespace) -> Tabular:
+  """The change of Kendall's tau by period: predicted, and observed.
+
+  In the second period, first from every day and then from every seventh one.
+  Below it, the checks of :func:`tau_checks`.
+  """
+  changes = tau_changes(args)
+  columns = list(
+    dict.fromkeys(zip(changes["period"], changes["days"], strict=True))
+  )
+  spans = [
+    rf"\multicolumn{{2}}{{c}}{{{period.rpartition(' ')[2]}, {days}}}"
+    for period, days in columns
+  ]
+  rules = [
+    rf"\cmidrule(l){{{2 + 2 * i}-{3 + 2 * i}}}" for i in range(len(columns))
+  ]
+  width = 1 + 2 * len(columns)
+  lines = [
+    row(["", *spans]),
+    " ".join(rules),
+    row(["", *["Pred.", "Observed"] * len(columns)]),
+  ]
+  titles = {
+    "all days": "Days ordered by their predicted tau",
+    "within months": "Days ordered within months",
+  }
+  for comparison, title in titles.items():
+    lines += [r"\midrule", block(title, width)]
+    ours = changes[changes["quantity"] == f"change of tau, {comparison}"]
+    for (pair, arm), rows in ours.groupby(
+      ["reference", "estimator"], sort=False
+    ):
+      cells = []
+      for r in rows.itertuples():
+        mark = NO_MARK if r.reading in (ABOVE, BELOW) else NOT_CLEAR
+        interval = rf"{{\scriptsize$[{r.low:.2f}, {r.high:.2f}]$}}"
+        cells.append(number(r.predicted, 2))
+        cells.append(f"{number(r.value, 2)}{mark} {interval}")
+      lines.append(row([f"{PAIRS[pair]}: {titled(args, arm)}", *cells]))
+  first = next(iter(PAIRS))
+  strides = [
+    (folder, every)
+    for folder, stride in zip(args.summary, PERIODS.values(), strict=True)
+    for every in dict.fromkeys((stride, 7))
+  ]
+  for check, (label, simulated) in TAU_CHECKS.items():
+    if check in titles:
+      continue
+    lines += [r"\midrule", block(label, width)]
+    for arm in ("chain", "vine"):
+      cells = []
+      for folder, every in strides:
+        table = tau_table(folder, SEEDS[0], every, "checks")
+        at = {
+          "context_length": args.context_length,
+          "estimator": compared(args, arm),
+          "pair": first,
+        }
+        (predicted,) = table.read("predicted", **at, check="own margins")
+        cells.append(number(predicted, 2))
+        if simulated:
+          observed, se = table.read("observed", "se", **at, check=check)
+          cells.append(rf"{number(observed, 3)} {{\scriptsize$({se:.3f})$}}")
+        else:
+          observed, low, high = table.read(
+            "observed", "low", "high", **at, check=check
+          )
+          interval = rf"{{\scriptsize$[{low:.2f}, {high:.2f}]$}}"
+          cells.append(f"{number(observed, 2)} {interval}")
+      lines.append(row([f"{PAIRS[first]}: {titled(args, arm)}", *cells]))
+  return Tabular(
+    "confirmation_tau",
+    "@{}l" + "cl" * len(columns) + "@{}",
+    lines,
+    "Change of Kendall's tau from the fifth of a station's days with the "
+    "lowest predicted tau to the fifth with the highest, with its 95% "
+    "interval; an asterisk where it contains zero, or does so with one of "
+    "three seeds, which the other checks do not have.",
+  )
+
+
+def confirmation_draws(args: argparse.Namespace) -> Tabular:
+  """Every score of the draws by period, on every seventh day of both.
+
+  With the estimators' own margins or, with ``--margins same``, on the same
+  draws of each variable. These tables have one seed.
+  """
+  name = {
+    "own": "a1_paired_every7.csv",
+    "same": "a1_same_margins_every7.csv",
+  }[args.margins]
+  scores = [score for score in SCORES if score != "joint_nll"]
+  lines = [row(["", *(SCORES[score] for score in scores)])]
+  # Corrected and uncorrected margins do not share their draws.
+  pairs = [
+    (estimator, reference)
+    for claim, estimator, reference in CLAIMS
+    if reference != "chain-noz" and (claim != 3 or args.margins == "own")
+  ]
+  for folder, period in zip(args.summary, PERIODS, strict=True):
+    table = load(folder, name)
+    before = None
+    lines += [r"\midrule", block(period, 1 + len(scores))]
+    for estimator, reference in pairs:
+      if estimator != before and before is not None:
+        lines.append(r"\addlinespace")
+      before = estimator
+      found = []
+      for score in scores:
+        mean, (ends,) = improvement(
+          table,
+          compared(args, estimator),
+          compared(args, reference),
+          context_length=args.context_length,
+          score=score,
+        )
+        found.append(with_interval(score, mean, *ends))
+      ours = upper(titled(args, estimator))
+      other = titled(args, reference)
+      if estimator == "independence":
+        ours, other = "Corrected margins", "uncorrected"
+      lines += [
+        row([ours, *(mean for mean, _ in found)]),
+        row([f"over {other}", *(interval for _, interval in found)]),
+      ]
+  return Tabular(
+    f"confirmation_draws_{args.margins}",
+    "@{}l" + "c" * len(scores) + "@{}",
+    lines,
+    "How much lower the first estimator's score is than the second's, with its "
+    f"95% interval (one seed), on every seventh day, times {DRAWN_TIMES}.",
+  )
+
+
 COMMANDS: dict[str, Callable[[argparse.Namespace], Tabular]] = {
   "iid": iid,
   "iid-all": iid_all,
@@ -1500,6 +1955,9 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], Tabular]] = {
   "same-margins": same_margins,
   "tau-change": tau_change,
   "tau-checks": tau_checks,
+  "confirmation": confirmation,
+  "confirmation-tau": confirmation_tau,
+  "confirmation-draws": confirmation_draws,
 }
 
 
@@ -1535,6 +1993,8 @@ def spelled(args: argparse.Namespace, folders: list[str]) -> str:
   """The command, with every option, run from the root of the repository."""
   words = ["python", "scripts/paper/tables.py", args.command]
   given = {**vars(args), "summary": folders, "out": "TABLES"}
+  if given.get("readings") is not None:
+    given["readings"] = "READINGS"
   for name, short in SHORT.items():
     value = given.get(name)
     if value is None or value is False or value == []:
@@ -1644,6 +2104,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     "same-margins": "weather stations, on the same draws of each variable",
     "tau-change": "weather stations, predicted and observed change of tau",
     "tau-checks": "weather stations, checks of the change of tau",
+    "confirmation": "weather stations, log score in 2021 and 2022",
+    "confirmation-tau": "weather stations, change of tau in 2021 and 2022",
+    "confirmation-draws": "weather stations, scores of draws in 2021 and 2022",
   }
   made = {
     name: commands.add_parser(name, help=text, allow_abbrev=False)
@@ -1656,16 +2119,19 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
   pilot, without = made["versions"], made["covariates"]
   fixed, kinds = made["unconditional"], made["vines"]
   iid_ones = (single, some, learner)
+  later = [made[name] for name in made if name.startswith("confirmation")]
 
   for command in made.values():
     several = command in (second, pilot, without)
+    folders = 2 if command in later else "+" if several else None
     command.add_argument(
       *flags("summary"),
       type=Path,
-      nargs="+" if several else None,
+      nargs=folders,
       required=True,
       help="the committed folder of summary tables"
-      + (", or several, one per d or per design" if several else ""),
+      + (", or several, one per d or per design" if several else "")
+      + ("s of January to September 2021 and 2022" if command in later else ""),
     )
     command.add_argument(
       *flags("out"),
@@ -1791,8 +2257,19 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
       default=["10"],
       help="the repetitions of every entry, with D=N for another number at d",
     )
-  for command in (weather, same):
+  for command in (weather, same, *later):
     command.add_argument(*flags("context_length"), type=int, default=730)
+  made["confirmation"].add_argument(
+    *flags("readings"),
+    type=Path,
+    help="a file for what every comparison says; prints which claims hold",
+  )
+  made["confirmation-draws"].add_argument(
+    *flags("margins"),
+    choices=["own", "same"],
+    default="own",
+    help="each estimator's own margins, or the same draws of each variable",
+  )
   weather.add_argument(
     *flags("vine_arm"),
     help="the vine's label (default: vine-orders, or vine-mixture in the first "
@@ -1819,7 +2296,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     action="store_true",
     help="take the differences from the vine, on corrected margins",
   )
-  for command in (same, made["tau-change"], made["tau-checks"]):
+  for command in (same, made["tau-change"], made["tau-checks"], *later):
     command.add_argument(*flags("vine_arm"), default="vine-orders")
   args = parser.parse_args(argv)
   if args.command == "application":
