@@ -261,7 +261,8 @@ def draw_kl(
       if i == 0:
         ax.set_title(f"$d = {d}$", fontsize=9)
       if j == 0:
-        ax.set_ylabel(f"{PROCESSES[process]}\ndivergence", fontsize=8)
+        score = "copula" if metric == "copula_kl" else "joint"
+        ax.set_ylabel(f"{PROCESSES[process]}\n{score} divergence", fontsize=8)
       if i == len(names) - 1:
         ax.set_xlabel("$n$", fontsize=8)
   flat = [ax for line_ in axes for ax in line_]
