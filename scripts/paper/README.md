@@ -109,6 +109,7 @@ control-variate-corrected KL beside its raw one (`cv_units`, `cv_mean`,
 | `chain_vine_densities.csv` (S1, S2, S3) | the same for each vine density the cells hold, one row per `vine` |
 | `table_s1b_stored_vine*.csv` (S1), `chain_stored_vine*.csv` (S2, S3), `table_s3a_chain_stored_vine.csv` (S3) | the chain less the averaged vine the runs stored, raw and mass-corrected |
 | `paper_vine_missing.csv` | cells holding a vine density but not the paper's vine, left out of its tables (written only when some cell is) |
+| `table_s1_cpu_rule.csv` (S1) | with `--cpu-rule-cells`: each comparison `clear` judges and that reads a listed cell's vine, as stored and with that vine moved; see S1 |
 | `dropped_arms.csv` | the arms of a failed rebuild left out of every table: `part`, `cell`, `arm`, `reason` |
 | `added_arms.csv` | each cell's copy read from an `--added` root, with its `status` (with `--added`) |
 
@@ -450,6 +451,27 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   as independent, `dgps` naming them and `dgps_left_out` the DGPs with no
   entry that passes. `metric = kl` is the joint KL, `copula_kl` the same
   at the true PITs.
+- **Vines fitted with another number of CPUs** (`--cpu-rule-cells FILE
+  --cpu-rule-limit L`): another number of CPUs can move a TabPFN fit slightly.
+  `FILE` is a CSV whose `cell` column lists the cells whose vine was fitted
+  with another number than the others, and `table_s1_cpu_rule.csv` sets each
+  comparison that `clear` judges and that reads one of those vines beside the
+  same with the vines moved: their divergence up or down by `L`, joint and
+  copula, at every combination of signs. The comparisons are the chain less
+  each vine density (`chain_vine_densities.csv`, whose rows of the paper's
+  vine are `chain_vine.csv`'s) and each constant copula or the independence
+  copula less the paper's vine or the renormalized averaged vine
+  (`table_s1d.csv`), on every test point and, as in
+  `table_s1_unclipped.csv`, without the clipped ones (`points`: `all`,
+  `unclipped`). One row per comparison, entry, metric and combination:
+  `table` and `comparison`; `vine`, its label; `affected`, how many listed
+  cells it reads, and `cells`, their keys; `limit`; `signs`, which way each of
+  those cells' vine moves, in their order; `units`, `mean`, `se` and `clear` as
+  the tables have them; `moved_mean`, `moved_se` and `moved_clear`; and
+  `clear_changes`, whether `clear` differs in any combination. One fit gives a
+  cell's three vines, so they move together, and a difference between two of
+  them does not change and has no row. A listed cell that no table reads, or
+  whose vine was refitted since, is refused.
 - **Without the clipped points** (supplement; the check was fixed on
   December 25, before the first S1 read): `table_s1_unclipped.csv`
   repeats every paired comparison of the joint KL above (`chain_vine`,
@@ -745,7 +767,9 @@ run read-only on Baobab (`shared-cpu`, job 15414834) from 4866842; its
   row in `table_s3a.csv` like every arm, and `table_s3a_recal.csv` gives,
   at each d, its KL and the gains over it (`quantity`: `recal`, `chain -
   recal`, `vine - recal`, `recal - independence`), paired within a series,
-  by backend x L and metric (`kl`, `copula_kl`);
+  by backend x L and metric (`kl`, `copula_kl`), the vine being the averaged
+  one the runs stored, whatever `--paper-vine` says: `vine` names it in its
+  rows and is blank in the others;
   `table_s3a_recal_pooled.csv` is the same with each series averaging its
   two L. A d enters where every one of its cells holds recal; where only
   some do, as while the add runs, that d is left out of both tables with a

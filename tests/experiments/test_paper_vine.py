@@ -71,6 +71,8 @@ RENAMED: dict[tuple[str, str], str] = {
 #: Columns the t interval adds beside ``beyond_2se`` in the tables written
 #: before it.
 ADDED_COLUMNS: tuple[str, ...] = ("clear",)
+#: Columns that name the vine a table reads, where it had none.
+NAMED_VINES: dict[tuple[str, str], str] = {("s3", "table_s3a_recal"): "vine"}
 #: Quantities and arms of the rows the independence references add.
 REFERENCE_QUANTITIES: frozenset[str] = frozenset(
   f"{reference} - {arm}"
@@ -124,8 +126,9 @@ def test_the_default_writes_every_table_as_before(
   written without the option must equal the one the code wrote before it:
   every table the same rows, the only differences the files added beside
   them, the independence references' rows, the t interval's column, the
-  two tables sorted by key, Figure S4-b read from the slice alone and the
-  names of the tables that read the stored averaged vine or the paper's.
+  column naming the vine of S3's recal rows, the two tables sorted by key,
+  Figure S4-b read from the slice alone and the names of the tables that
+  read the stored averaged vine or the paper's.
   The expected files were written by the code before the change, from these
   runs."""
   commands = write_runs(tmp_path / "runs")
@@ -144,6 +147,8 @@ def test_the_default_writes_every_table_as_before(
     new = _read(written[name], runs)
     assert not set(ADDED_COLUMNS) & set(old.columns), name
     new = new.drop(columns=list(ADDED_COLUMNS), errors="ignore")
+    if (study, name) in NAMED_VINES:
+      new = new.drop(columns=NAMED_VINES[study, name])
     if name in UNORDERED:
       old, new = _by_key(old), _by_key(new)
     added = _reference_rows(new)

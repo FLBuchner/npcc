@@ -759,7 +759,8 @@ def test_the_recal_rows_pair_each_series_and_pool_its_two_lengths(
   ``L``; unpaired, their errors would carry the spread between series,
   which here is fifty times the paired spread. Pooled, a series averages its
   two ``L`` and one with a single ``L`` stays out, as it would otherwise
-  weigh that length twice.
+  weigh that length twice. ``vine - recal`` reads the stored vine whatever
+  vine the paper reads, so its rows must name it, and no other row a vine.
   """
   rng = np.random.default_rng(5)
   levels = rng.normal(0.8, 0.1, 5)
@@ -785,6 +786,12 @@ def test_the_recal_rows_pair_each_series_and_pool_its_two_lengths(
   per_length = tables["table_s3a_recal"]
   pooled = tables["table_s3a_recal_pooled"]
   assert set(per_length["d"]) == set(pooled["d"]) == {3}
+  assert per_length.groupby("quantity")["vine"].agg(set).to_dict() == {
+    _RECAL: {""},
+    "chain - recal": {""},
+    "vine - recal": {"vine"},
+    "recal - independence": {""},
+  }
   kl = per_length[per_length["metric"] == "kl"].set_index(
     ["context_length", "quantity"]
   )

@@ -32,6 +32,11 @@ it, ``held_d.csv`` gives each ``d``'s cells expected and done, and
 ``--include-incomplete-d`` writes it anyway, recorded in
 ``manifest.json``. S1 without ``--config`` is refused unless
 ``--include-incomplete-d`` says every ``d`` is to be written unchecked.
+
+``--cpu-rule-cells`` and ``--cpu-rule-limit`` name S1's cells whose vine was
+fitted with another number of CPUs and a limit: ``table_s1_cpu_rule.csv``
+sets each comparison ``clear`` judges on such a vine beside the same with
+the vine moved by the limit, up and down.
 """
 
 from __future__ import annotations
@@ -69,6 +74,7 @@ from npcc.experiments.summary.simulation import (
   FALLBACK_TABLES,
   PAPER_VINE,
   PAPER_VINES,
+  CpuRule,
   cell_costs,
   paper_suffix,
   s1_mass_reporting,
@@ -108,6 +114,7 @@ PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
     "table_s1d",
     "table_s1d_s2",
     "table_s1_unclipped",
+    "table_s1_cpu_rule",
     "table_s1_vines",
     "table_s4b_s1",
     "paper_vine_missing",
@@ -348,6 +355,30 @@ def _with_held_masses(
   return {**tables, "mass_reporting": s1_mass_reporting(mass)}
 
 
+def _on_scored(
+  rule: CpuRule | None, collected: Collected, held: Sequence[int]
+) -> CpuRule | None:
+  """``rule`` without its cells at the ``d`` held, ``None`` if none is left.
+
+  Their comparisons are in no table yet. A listed cell that was not read at
+  all stays, for :func:`s1_tables` to refuse.
+  """
+  cells = collected.tables.get("cells", pd.DataFrame())
+  if rule is None or not held or cells.empty:
+    return rule
+  d = pd.to_numeric(cells["d"]).astype(int)
+  waiting = set(cells.loc[d.isin(list(held)), "cell"].astype(str))
+  kept = tuple(cell for cell in rule.cells if cell not in waiting)
+  if len(kept) < len(rule.cells):
+    logger.warning(
+      "%d of the %d cells of --cpu-rule-cells are at a d held; "
+      "table_s1_cpu_rule reads the others",
+      len(rule.cells) - len(kept),
+      len(rule.cells),
+    )
+  return CpuRule(kept, rule.limit) if kept else None
+
+
 def _without_d(frame: pd.DataFrame, held: Sequence[int]) -> pd.DataFrame:
   """``frame`` without its rows at the ``d`` held; as is without ``d``."""
   if "d" not in frame.columns or frame.empty:
@@ -425,6 +456,28 @@ def _projections(path: Path | None) -> pd.DataFrame | None:
   if path is None:
     return None
   return pd.read_csv(path, sep="\t" if path.suffix == ".tsv" else ",")
+
+
+def _cpu_rule(path: Path | None, limit: float | None) -> CpuRule | None:
+  """``--cpu-rule-cells`` and ``--cpu-rule-limit``, both given or neither.
+
+  The file is a CSV whose ``cell`` column holds the keys; its other columns
+  are for its reader.
+  """
+  if path is None and limit is None:
+    return None
+  if path is None or limit is None:
+    raise ValueError(
+      "--cpu-rule-cells and --cpu-rule-limit must be given together; got "
+      f"{path} and {limit}"
+    )
+  listed = pd.read_csv(path)
+  if "cell" not in listed.columns:
+    raise ValueError(
+      "--cpu-rule-cells must name a CSV with a cell column; got "
+      f"{path} with {', '.join(map(str, listed.columns))}"
+    )
+  return CpuRule(tuple(listed["cell"].astype(str)), limit)
 
 
 #: The tables of S2's summary that S1's controls read.
@@ -733,6 +786,30 @@ def main(argv: list[str] | None = None) -> int:
     ),
   )
   parser.add_argument(
+    "--cpu-rule-cells",
+    type=Path,
+    default=None,
+    metavar="FILE",
+    help=(
+      "s1 only, with --cpu-rule-limit: a CSV whose cell column lists the "
+      "cells whose vine was fitted with another number of CPUs than the "
+      "others. table_s1_cpu_rule.csv sets every comparison that clear "
+      "judges and that reads one of those vines beside the same with the "
+      "vines moved by the limit, up and down, at every combination of "
+      "signs. Left out while the cells' d is held."
+    ),
+  )
+  parser.add_argument(
+    "--cpu-rule-limit",
+    type=float,
+    default=None,
+    metavar="L",
+    help=(
+      "s1 only, with --cpu-rule-cells: how far each listed cell's vine is "
+      "moved, in its joint and in its copula divergence."
+    ),
+  )
+  parser.add_argument(
     "--pseudo-obs",
     action="store_true",
     help=(
@@ -802,6 +879,12 @@ def main(argv: list[str] | None = None) -> int:
       "written by npcc-summary s2 --arm constant; got "
       f"{args.s2_summary}"
     )
+  try:
+    cpu_rule = _cpu_rule(args.cpu_rule_cells, args.cpu_rule_limit)
+  except ValueError as error:
+    parser.error(str(error))
+  if cpu_rule is not None and args.study != "s1":
+    parser.error("--cpu-rule-cells is for s1 alone")
   # Without the arm asked for, S1's tables read no paper's vine to compare.
   asked = any(a.endswith(paper_suffix(args.paper_vine)) for a in args.arms)
   if s2 is not None and asked:
@@ -938,7 +1021,13 @@ def main(argv: list[str] | None = None) -> int:
         paper_vine=args.paper_vine,
       )
     elif args.study == "s1":
-      tables = s1_tables(scored, s2=s2, paper_vine=args.paper_vine, reps=reps)
+      tables = s1_tables(
+        scored,
+        s2=s2,
+        paper_vine=args.paper_vine,
+        reps=reps,
+        cpu_rule=_on_scored(cpu_rule, collected, held),
+      )
     elif args.study == "s2":
       tables = s2_tables(collected, paper_vine=args.paper_vine)
     elif args.study == "s3":
@@ -1062,6 +1151,17 @@ def main(argv: list[str] | None = None) -> int:
         }
       }
       if holding
+      else {}
+    ),
+    **(
+      {
+        "cpu_rule": {
+          "file": str(args.cpu_rule_cells.resolve()),
+          "cells": list(cpu_rule.cells),
+          "limit": cpu_rule.limit,
+        }
+      }
+      if cpu_rule is not None
       else {}
     ),
     **(
