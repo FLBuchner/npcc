@@ -1,0 +1,25 @@
+context_length,estimator,pair,check,predicted,observed,low,high,se
+730,chain,obs:air_temperature-obs:relative_humidity,within months,0.1019404539026782,0.10807466156874357,0.07220035046003898,0.14552128889695526,
+730,chain,obs:air_temperature-obs:relative_humidity,own margins,0.13012943882207645,0.13024123871505366,0.09465372128172352,0.16686884141746136,
+730,chain,obs:air_temperature-obs:relative_humidity,constant copula,,9.479178061076011e-05,,,0.0005226731165524696
+730,chain,obs:air_temperature-obs:relative_humidity,own copula,,0.12660534473333557,,,0.0005218851984493928
+730,vine-orders,obs:air_temperature-obs:relative_humidity,within months,0.10451067381473705,0.10608640024672378,0.06704391399753565,0.14621899450211076,
+730,vine-orders,obs:air_temperature-obs:relative_humidity,own margins,0.13402444995859852,0.13060882412996927,0.09307878919636814,0.16953226493953757,
+730,vine-orders,obs:air_temperature-obs:relative_humidity,constant copula,,0.0005611098326701496,,,0.00047742041890015934
+730,vine-orders,obs:air_temperature-obs:relative_humidity,own copula,,0.13022887771349279,,,0.0005155649182234034
+730,chain,obs:air_temperature-obs:surface_air_pressure,within months,0.007549393752194697,0.016377433884360013,-0.011960736516610403,0.04411697470235113,
+730,chain,obs:air_temperature-obs:surface_air_pressure,own margins,0.026640133756270556,0.05569336607391988,0.025638051871097908,0.08501260186506666,
+730,chain,obs:air_temperature-obs:surface_air_pressure,constant copula,,-0.001331074328464784,,,0.0005108149714478745
+730,chain,obs:air_temperature-obs:surface_air_pressure,own copula,,0.02608876560090061,,,0.0005260247539184439
+730,vine-orders,obs:air_temperature-obs:surface_air_pressure,within months,0.0033875514695275166,0.01545341496276903,-0.013019690304684323,0.043839824001083404,
+730,vine-orders,obs:air_temperature-obs:surface_air_pressure,own margins,0.02124269755932502,0.04220213624736892,0.011140880902444071,0.0724404228924308,
+730,vine-orders,obs:air_temperature-obs:surface_air_pressure,constant copula,,-0.0019163871017986824,,,0.0005440952844303612
+730,vine-orders,obs:air_temperature-obs:surface_air_pressure,own copula,,0.02084989656498921,,,0.0005070624648129045
+730,chain,obs:relative_humidity-obs:surface_air_pressure,within months,0.017534391847304556,0.02332580893859587,-0.00815272724072695,0.054214770439902485,
+730,chain,obs:relative_humidity-obs:surface_air_pressure,own margins,0.043694480017606785,0.048047320080260594,0.01026479560625599,0.08523826863337841,
+730,chain,obs:relative_humidity-obs:surface_air_pressure,constant copula,,0.0021258618531221234,,,0.0005143065743758468
+730,chain,obs:relative_humidity-obs:surface_air_pressure,own copula,,0.043852492402788636,,,0.0005217448227874416
+730,vine-orders,obs:relative_humidity-obs:surface_air_pressure,within months,0.01682167345947999,0.013747107742559272,-0.015523813789357514,0.04385593856619485,
+730,vine-orders,obs:relative_humidity-obs:surface_air_pressure,own margins,0.04250591164807381,0.04461380500649846,0.006640143842373898,0.08187708466260647,
+730,vine-orders,obs:relative_humidity-obs:surface_air_pressure,constant copula,,0.00370634333026011,,,0.000514892404820206
+730,vine-orders,obs:relative_humidity-obs:surface_air_pressure,own copula,,0.04303878594860123,,,0.0005161447080362672

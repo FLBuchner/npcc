@@ -1,0 +1,26 @@
+January to September 2021 beside summaries/a1_2022_2026-12-29: the same tables from the
+stored A1 cells (TimesFM, L = 730, 131 stations) on those days of 2021. Nothing was
+fitted or drawn anew. Copied by checksum only, on 2026-12-29.
+P=/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-2022-prep-20261227 (Baobab).
+
+Cells: $R/a1-corrected-20261227/cells/*_L730, R=/srv/beegfs/scratch/users/v/vattert/npcc-runs.
+Tables: npcc dc98ce249abe01fcaf21df0121d394f2cfbb6af6 (#173), --between 2021-01-01
+2021-09-30, 10,000 bootstrap replicates, seeds 2026, 1 and 2, Slurm job 15444466, script
+$P/collect_2021_jan_sep.sbatch. Its state is FAILED: it wrote every table and stopped at
+its last step, Kendall's tau, which looked for cells at L = 365. The script there was
+edited after the job (2026-12-28 00:24) and now names L = 730; the text the job ran is not
+kept.
+Kendall's tau (tau/seed<seed>): npcc 7580947b4cac5f975809a10a0ada995bd9ac0082, Slurm job
+15445114 (completed), script $P/tau_2021_jan_sep.sbatch (md5
+326f5695e74a44661b89bc833920efc6).
+pit_spread.csv and corrected_pits.csv: npcc 3e7bbbb49343857e6f3f04f9bca205ab1ed188e0,
+script $P/pit_spread_window.py (md5 5b092a868b29df159dee63ace0772f1c), from
+$P/run/pit-spread-2021-jan-sep-3e7bbbb. The first job's two files of the same names cover
+all of 2021 and are not here.
+
+md5-summary-2021-jan-sep-dc98ce2.txt lists the 34 tables of
+$P/run/summary-2021-jan-sep-dc98ce2, md5-pit-spread-2021-jan-sep-3e7bbbb.txt the two
+others. 31 tables are here, byte for byte: 29 of the first list (not pit_spread.csv and
+corrected_pits.csv) and the two of the second. Left out for their size, and kept there:
+  draw_scores.csv (21,073,570 bytes), log_scores.csv (37,050,939), members.csv
+  (60,771,824): the scores per station and day.

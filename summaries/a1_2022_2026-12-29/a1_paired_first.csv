@@ -1,0 +1,7 @@
+context_length,score,primary,reference,n_cases,primary_minus_reference,low,high,added_after_l365,source
+730,joint_nll,chain,chain-first,35565,0.008692156161785706,0.005361571019936425,0.01191210978594047,True,corrected
+730,joint_nll,chain-noz,chain-noz-first,35565,0.009851187362471623,0.006897553240216177,0.012770597708432852,True,corrected
+730,joint_nll,constant-vine,constant-vine-first,35565,-0.0010044437310167765,-0.002125717568534808,6.726894926441654e-05,True,corrected
+730,joint_nll,vine-averaged,vine-averaged-first,35565,-0.00044815998846653454,-0.0022458135801326144,0.0012759856695265129,True,corrected
+730,joint_nll,vine-onedir,vine-onedir-first,35565,-0.0025707448889625653,-0.0043012166415652385,-0.0008800377626795975,True,corrected
+730,joint_nll,vine-orders,vine-orders-first,35565,-0.0015374330744828972,-0.003790020720497158,0.0007107641870184621,True,corrected

@@ -1,0 +1,13 @@
+context_length,estimator,pair,tau,sd_within,share_month,stations,days
+730,chain,obs:air_temperature-obs:relative_humidity,-0.3626203509430632,0.08110842682665413,0.25977173023704986,131,35565
+730,vine-orders,obs:air_temperature-obs:relative_humidity,-0.36103663551882076,0.08235125752727686,0.26068893267253596,131,35565
+730,constant-vine,obs:air_temperature-obs:relative_humidity,-0.3339804951215829,,,131,35565
+730,constant-gaussian,obs:air_temperature-obs:relative_humidity,-0.34618042846849345,,,131,35565
+730,chain,obs:air_temperature-obs:surface_air_pressure,-0.09381884171350292,0.03437053416116863,0.7667213170512701,131,35565
+730,vine-orders,obs:air_temperature-obs:surface_air_pressure,-0.09289638489887772,0.03208923442957485,0.8359501874705025,131,35565
+730,constant-vine,obs:air_temperature-obs:surface_air_pressure,-0.08471473913596837,,,131,35565
+730,constant-gaussian,obs:air_temperature-obs:surface_air_pressure,-0.09303062156439941,,,131,35565
+730,chain,obs:relative_humidity-obs:surface_air_pressure,0.10702939270839709,0.04463437376158549,0.6666302235805653,131,35565
+730,vine-orders,obs:relative_humidity-obs:surface_air_pressure,0.1043842246099863,0.043544055465807106,0.6623070792276531,131,35565
+730,constant-vine,obs:relative_humidity-obs:surface_air_pressure,0.09011908486279656,,,131,35565
+730,constant-gaussian,obs:relative_humidity-obs:surface_air_pressure,0.09328610608906124,,,131,35565

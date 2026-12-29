@@ -2117,6 +2117,31 @@ which adds the constant copulas less the one-direction vine; the other
 tables are unchanged. Experiments recomputed both from the raw log scores,
 which checks their pairs and cases, not the interval function itself.
 
+**The confirmation on 2022:** `summaries/a1_2022_2026-12-29/` holds the tables
+of January to September 2022 (TimesFM, L = 730, 131 stations), committed before
+anyone read them. `summaries/a1_2021_jan_sep_2026-12-29/` holds the same tables
+for January to September 2021, from the stored cells. Each `COMMIT` names the
+cells, scripts and checks, and each folder has the MD5 list of the tables as
+they were written on Baobab.
+
+| | 2022 | January to September 2021 |
+|---|---|---|
+| fits | 08a7667 (#173), jobs 15458499 to 15458503 | the stored cells |
+| tables | 3e7bbbb (#173), job 15458504 | dc98ce2 (#173), job 15444466 |
+| Kendall's tau | 7580947, job 15458504 | 7580947, job 15445114 |
+| `pit_spread.csv`, `corrected_pits.csv` | 3e7bbbb, job 15458504 | 3e7bbbb |
+
+The scores per station and day (`draw_scores.csv`, `log_scores.csv`,
+`members.csv`) are too large for the repository and stay on Baobab. The MD5
+lists cover them.
+
+The two years differ in two planned ways:
+
+- In 2022 the one-direction vine (`vine-onedir`) has log scores but no draws,
+  so the tables built on draws lack its rows.
+- Draws are on every test day in 2022 and on every seventh day in 2021. Compare
+  draw scores between the years only on the `*every7*` files.
+
 ## Figure: Kendall's tau against Z (main text)
 
 The plan's "Figure: Kendall's tau against Z": for the truth, the chain, the
