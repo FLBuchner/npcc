@@ -1164,11 +1164,14 @@ def _periods(
         ends = gaps.get((better, worse), (0.01,) * 3) if later else (0.02,) * 3
         gap, high = ends[0] + 0.04, ends[0] + 0.08
         turned = worse == "independence-uncorrected"
-        at = {"context_length": 730, "n_cases": 700, "score": "joint_nll"}
-        at |= {"primary": better if turned else worse}
-        at |= {"reference": worse if turned else better}
-        sign = -1 if turned else 1
-        at["primary_minus_reference"] = sign * gap
+        at: dict[str, object] = {
+          "context_length": 730,
+          "n_cases": 700,
+          "score": "joint_nll",
+          "primary": better if turned else worse,
+          "reference": worse if turned else better,
+          "primary_minus_reference": -gap if turned else gap,
+        }
 
         def span(low: float, high: float, turned: bool = turned) -> list[float]:
           return [-high, -low] if turned else [low, high]
