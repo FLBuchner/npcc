@@ -1637,7 +1637,9 @@ lacks, an entry over other than ten repetitions (`--units 10 20=5` for five at
 d = 20) and a folder that differs from its last commit stop the script. A vine
 that was not fitted by design is a dash in `iid-all` and `learners` where
 `--left-out` names it (`nori:10`, or `nori:10:500` for one n), and only if the
-summary lacks it. Each file starts with its folders, their commits and the
+summary lacks it. A vine whose repetitions are not all in is a dash where
+`--pending` names it (`nori:5`), with a TODO comment in the file, and only until
+the summary has them all. Each file starts with its folders, their commits and the
 command, and the application's with its number of stations, which nothing
 checks. All take `--summary <folder> --out <dir>`; `covariates`, `corrected`
 and `versions` take several folders:
@@ -1645,18 +1647,25 @@ and `versions` take several folders:
 - **I.i.d.** (main text): `tables.py iid`, for TabPFN-3 at n = 1000
   (`--learner`, `--n`), process by dimension: the chain rule's divergence and
   the paired differences of the vine, both constant copulas and independence.
-  `--metric copula_kl` is the version at the true PITs. Once d = 20 is
-  complete: `--d 5 10 20 --units 10 20=5 --vine-arm vine-folds10-orders
+  `--metric copula_kl` is the version at the true PITs. With
+  d = 20: `--d 5 10 20 --units 10 20=5 --vine-arm vine-folds10-orders
   vine-folds20-orders`. The vine's rows are in `table_s1b_paper_vine.csv`; in
   the summary of 2026-12-27, whose vine is the one-direction one, they are in
   another file: `--vine-table table_s1b_onedir.csv --vine-arm
   vine-folds10-onedir`.
 - **I.i.d., every learner and n** (supplement): `tables.py iid-all`, the same
-  columns. Its 54 rows are too tall for a page at `\footnotesize`; `--learner
-  tabicl nori` leaves TabPFN-3 for a table of its own.
+  columns and the nonparametric vine. Its 54 rows are too tall for a page at
+  `\footnotesize`; `--learner tabicl nori --left-out nori:10 --pending nori:5`
+  leaves TabPFN-3 for a table of its own, with the options for d = 20 above.
 - **Learners** (main text): `tables.py learners`, Table S1-c pooled over the
   processes and n: TabPFN-3's level, and TabICLv2 and Nori less TabPFN-3 with
   the same decomposition. `--n 1000` reads one n from `table_s1c_n.csv`.
+- **Versions of the vine** (supplement): `tables.py vines --learner
+  tabpfn-quantiles tabicl --d 5 10 20 --units 10 20=5 --left-out tabicl:20`,
+  from `table_s1_vines.csv`: the paper's vine, and less it the chain rule, the
+  pair-averaged vine, the same normalized by the estimate of its integral, and the
+  one-direction vine, for both divergences, over the processes and n. Nori joins
+  once its vine is complete at d = 5.
 - **Worth of the covariates** (supplement): `tables.py covariates --summary
   summaries/s1_chain_noz`, from `chain_noz.csv`: the chain rule without
   covariates less the one with them, process by dimension, by n, for both

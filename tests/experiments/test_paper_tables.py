@@ -31,6 +31,7 @@ LEVELS = {
   ORDERS: 0.3,
   "constant-vine": 0.5,
   "constant-gaussian": 0.6,
+  "constant-tll-vine": 0.8,
   "independence": 1.2,
 }
 SERIES = ("timesfm", "tsicl", "timestral")
@@ -405,7 +406,8 @@ def test_a_vine_left_out_by_design_is_a_dash(
   with pytest.raises(SystemExit, match=r"no row with .*backend = nori"):
     _run(main, "iid-all", folder, tmp_path, *options)
   text = _run(main, "iid-all", folder, tmp_path, *options, *gone)
-  dash = r"$0.250$ & \textendash{} & $0.300$ \se{0.010}"
+  constants = r"$0.300$ \se{0.010} & $0.400$ \se{0.010} & $0.600$ \se{0.010}"
+  dash = rf"$0.250$ & \textendash{{}} & {constants}"
   assert text.count(dash) == len(PROCESSES)
   text = _run(main, "learners", folder, tmp_path, *options, "-a", *gone)
   known = r"$0.050$ \se{0.004}"
@@ -413,6 +415,100 @@ def test_a_vine_left_out_by_design_is_a_dash(
 
   with pytest.raises(SystemExit):
     _run(main, "learners", folder, tmp_path, *options, "-x", "nori:20")
+
+
+def test_an_unfinished_vine_is_a_dash_only_until_it_is_complete(
+  main: Main, tmp_path: Path
+) -> None:
+  """The file must say so, and the dash must not outlive the gap."""
+  options = ("-d", "10", "-n", "1000", "-p", "nori:10")
+  tables = _iid()
+  folder = _write(tmp_path / "complete", tables)
+  for command in ("iid-all", "learners"):
+    with pytest.raises(SystemExit, match="holds all that --pending names"):
+      _run(main, command, folder, tmp_path, *options, "-a")
+
+  levels = tables["figure_s1a"]
+  own = (levels["backend"] == "nori") & (levels["arm"] == ORDERS)
+  tables["figure_s1a"] = levels.assign(units=levels["units"].mask(own, 5))
+  folder = _write(tmp_path / "half", tables)
+  for command, dashes in (("iid-all", len(PROCESSES)), ("learners", 1)):
+    text = _run(main, command, folder, tmp_path, *options, "-a")
+    assert text.count(r"\textendash{}") == dashes
+    assert "% TODO: not all repetitions of the vine are in with nori:10" in text
+
+
+def _versions() -> pd.DataFrame:
+  """Table S1-vines for one learner at d = 5 and 10.
+
+  At d = 10, the normalization of the averaged vine is withheld.
+  """
+  means = {"orders": 0.3, "chain": 0.25, "averaged": 0.28, "onedir": 0.31}
+  rows = [
+    {
+      "backend": TABPFN,
+      "d": d,
+      "metric": metric,
+      "vine_version": name,
+      "units": 10,
+      "mean": mean,
+      "cells": 90,
+      "diff_units": 10,
+      "diff_mean": mean - means["orders"],
+      "diff_se": 0.01 * (name != "orders"),
+      "diff_cells": 90,
+      "note": None,
+    }
+    for d in (5, 10)
+    for metric in ("kl", "copula_kl")
+    for name, mean in means.items()
+  ]
+  # The normalized vine, over the samples where its integral can be estimated:
+  # its difference is not that of the two means.
+  cv = [
+    {
+      **row,
+      "vine_version": "averaged_cv",
+      "mean": 0.29 if row["d"] == 5 else None,
+      "cells": 80,
+      "diff_mean": -0.015 if row["d"] == 5 else None,
+      "diff_cells": 80,
+      "note": None if row["d"] == 5 else "withheld: too few masses",
+    }
+    for row in rows
+    if row["vine_version"] == "averaged"
+  ]
+  return pd.DataFrame([*rows, *cv])
+
+
+def test_the_versions_of_the_vine_are_set_against_the_papers(
+  main: Main, tmp_path: Path
+) -> None:
+  """A withheld number is a dash, and a missing one stops the script."""
+  table = _versions()
+  folder = _write(tmp_path / "all", {"table_s1_vines": table})
+  options = ("-l", TABPFN, "-d", "5", "10")
+  text = _run(main, "vines", folder, tmp_path, *options)
+  first = r"$0.300$ & $-0.050$ \se{0.010} & $-0.020$ \se{0.010}"
+  last = r"$0.010$ \se{0.010} \\"
+  assert text.count(rf"{first} & $-0.015$ \se{{0.010}} & {last}") == 2
+  assert text.count(rf"{first} & \textendash{{}} & {last}") == 2
+
+  # A dimension that the learner was not run at is named, and has no row.
+  more = ("-l", TABPFN, "-d", "5", "10", "20")
+  with pytest.raises(SystemExit, match="no row with .*d = 20"):
+    _run(main, "vines", folder, tmp_path, *more)
+  assert text.count(r"\\") == _run(
+    main, "vines", folder, tmp_path, *more, "-x", f"{TABPFN}:20"
+  ).count(r"\\")
+  with pytest.raises(SystemExit, match="holds what --left-out names"):
+    _run(main, "vines", folder, tmp_path, *options, "-x", f"{TABPFN}:10")
+
+  short = table["diff_units"].mask(table["vine_version"] == "onedir", 5)
+  tables = {"table_s1_vines": table.assign(diff_units=short)}
+  folder = _write(tmp_path / "short", tables)
+  with pytest.raises(SystemExit, match="5 repetitions instead of 10"):
+    _run(main, "vines", folder, tmp_path, *options)
 
 
 def test_a_folder_that_differs_from_its_commit_is_refused(
