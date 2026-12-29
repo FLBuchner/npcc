@@ -1,0 +1,13 @@
+learner,d,vine,cells,exact,within_1e6,max_abs
+nori,5,averaged,25,25,25,0.0
+nori,5,onedir,25,25,25,0.0
+tabicl,5,averaged,43,19,19,0.3774776294673785
+tabicl,5,onedir,43,19,19,0.412623453868667
+tabicl,10,averaged,38,15,15,0.5929502158326807
+tabicl,10,onedir,37,14,14,1.0641794991683753
+tabpfn-quantiles,5,averaged,9,9,9,0.0
+tabpfn-quantiles,5,onedir,9,9,9,0.0
+tabpfn-quantiles,10,averaged,15,15,15,0.0
+tabpfn-quantiles,10,onedir,16,16,16,0.0
+tabpfn-quantiles,20,averaged,13,13,13,0.0
+tabpfn-quantiles,20,onedir,13,13,13,0.0

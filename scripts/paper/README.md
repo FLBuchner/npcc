@@ -229,10 +229,80 @@ and the supersedes. `check_units.csv` and `mass_units.csv` are left out
 and stay in `$R/summaries-5e742ce-20261227/s1/`. Its d = 20 rows are
 partial, since the d = 20 runs are unfinished, and are not to be read.
 The final summary replaces `summaries/s1_2026-12-27/` and
-`summaries/s2_2026-12-27/` once d = 20, its constant copulas and S2's
-one-direction pass are in (about December 29-30), and the commit that
-adds it removes both folders (`git rm`). The `vine-folds10-refit` arm, at
-1 unit in the rebuilt cells, is a rebuild check, not a result.
+`summaries/s2_2026-12-27/` once Nori's last vines are in (below), and the
+commit that adds it removes both folders (`git rm`). Until then, read the next
+folder instead of this one. The `vine-folds10-refit` arm, at 1 unit in the
+rebuilt cells, is a rebuild check, not a result.
+
+**Committed, with the vine averaged over its orders and d = 20:**
+`summaries/s1_2026-12-29/`, run read-only on Baobab (`shared-cpu`, job
+15459942) from 3d26161 (#169). It is the command above with
+`--paper-vine orders` and the arms of that vine, d = 20 on replicates 5-9
+(`--reps 20=5-9`) with its constant copulas (`$R/constant-20261227-d20/s1`),
+the vines refitted for that density (`--added`, 418 cells; 75 of them named by
+`--accept-refit`, see "CPUs per run, and exact refits"), the three cells of
+`$R/s1-recal-fill-20261227`, and `summaries/s2_2026-12-29` as `--s2-summary`.
+Its `COMMIT` gives the exact command, the inputs and the checks;
+`check_units.csv` and `mass_units.csv` stay in
+`$R/summaries-3d26161-20261229/s1/`. The vine the paper reads is
+`vine-folds10-orders` at d = 5 and 10 and `vine-folds20-orders` at d = 20.
+
+- **Units.** Ten at d = 5 and 10; five at d = 20, TabPFN alone, where `clear`
+  (the 95% t interval leaves zero out) asks for 2.78 SE.
+- **Nori, missing for now:** the vine averaged over the orders at d = 5,
+  replicates 0-4, 45 cells (three processes, three n), expected about January 1.
+  Its d = 5 rows of that vine rest on replicates 5-9 until then: do not cite
+  them. `chain_vine.csv`, `chain_vine_densities.csv`,
+  `table_s1b_paper_vine.csv` and `table_s1b_s2.csv` show their units and no mean;
+  the other files show a mean over five units.
+- **Nori, not computed, by decision:** that vine at d = 10, at every n, because
+  of its cost. No row shows it there, and none will: `table_s1_vines.csv` says
+  `no cell holds it`, and no other vine is read in its place. Nori's
+  one-direction vine and stored averaged vine are there for all 90 cells at
+  d = 10, under their own labels. In `table_s1c.csv` and `table_s1c_n.csv`,
+  `reference = orders` is TabPFN's vine, the reference of every learner.
+  `paper_vine_missing.csv` lists the 45 and the 90 cells.
+- **What still changes** when Nori's 45 cells arrive: its d = 5 rows alone, those
+  of the vine averaged over the orders, and slightly those of the one-direction
+  vine, which will be read from the same refits:
+
+  | file | Nori's rows at d = 5 that change |
+  |---|---|
+  | `chain_vine.csv`, `table_s1b_paper_vine.csv`, `table_s1b_paper_vine_averaged.csv`, `table_s1b_s2.csv`, `table_s1_paper_vine_averaged_cv.csv`, `table_s1_paper_vine_averaged_cv_pooled.csv` | all |
+  | `chain_vine_densities.csv` | all (both vines) |
+  | `table_s1d.csv`, `table_s1d_s2.csv` | `versus = orders` (`s1_versus` in the second) |
+  | `figure_s1a.csv`, `check_table.csv`, `mass.csv`, `s1_copula_per_term.csv`, `table_s1c.csv`, `table_s1c_n.csv`, `table_s1c_gain.csv` | the arms `vine-folds10-orders`, `vine-folds10-onedir` and, in `check_table.csv`, `vine-folds10-refit` |
+  | `table_s1_vines.csv` | all: each version is set against the paper's vine |
+  | `table_s4b_s1.csv` | the arm `vine-folds10-orders` |
+  | `mass_reporting.csv`, `mass_side.csv` | the columns of these arms |
+  | `table_s1_unclipped.csv` | the same rows as in the tables it repeats |
+  | `added_arms.csv`, `cell_commits.csv`, `paper_vine_missing.csv`, `manifest.json` | the lists of cells |
+  | `cells.csv`, `check_costs.csv` | `added_seconds` |
+
+  No row of TabPFN or TabICL, of Nori at d = 10, or of a chain, a constant copula
+  or the independence copula on its own changes.
+- **File names.** The code names each file for the vine it reads:
+
+  | `s1_2026-12-27` | `s1_2026-12-29` |
+  |---|---|
+  | `table_s1b.csv`, `table_s1b_mass_corrected.csv`, `table_s1b_mass_cv_corrected.csv` | `table_s1b_stored_vine.csv`, `..._mass_corrected.csv`, `..._mass_cv_corrected.csv`: the chain less the averaged vine the runs stored |
+  | `table_s1b_onedir.csv` | `table_s1b_paper_vine.csv`: the chain less the paper's vine |
+  | `table_s1b_onedir_vine.csv` | `table_s1b_paper_vine_averaged.csv` |
+  | `table_s1_onedir_cv.csv`, `table_s1_onedir_cv_pooled.csv` | `table_s1_paper_vine_averaged_cv.csv`, `..._pooled.csv` |
+  | none | `chain_vine.csv`, `chain_vine_densities.csv`: the chain less the paper's vine, and less each vine density; `table_s1b_s2.csv`, the first beside S2's; `table_s1_vines.csv`, every vine and the chain side by side; `table_s1c_n.csv`, Table S1-c by n; `table_s4b_s1.csv`, the KL by number of members; `table_s1_cpu_rule.csv` |
+
+- **Against `s1_2026-12-27`**, at d = 5 and 10 (its d = 20 rows were partial):
+  every number that reads neither the vine averaged over the orders nor what
+  follows is the same, to 4e-16. What differs: the one-direction vine, now read
+  from the refits, most of them on another card type (its means in
+  `figure_s1a.csv` move by at most 0.0013); the recalibration arm (`recal`) of
+  TabPFN at d = 5, n = 1000, on ten units, there eight (`mixture`) and nine
+  (`vine`); Table S1-c's reference; and the rows of the refit arm, which the
+  per-arm tables no longer hold.
+- **The d = 20 vines fitted with 3 CPUs** (`table_s1_cpu_rule.csv`): one verdict
+  of 144 changes, that of the constant Gaussian copula less the paper's vine on
+  `mixture` at n = 500, joint score. See the end of "CPUs per run, and exact
+  refits".
 
 - **Figure S1-a** (KL against n, DGP x d panels, backend x decomposition and
   independence): `figure_s1a.csv`, `metric = kl`, with `lo` and `hi` at
@@ -1526,6 +1596,11 @@ settings, and `cpu_test_d10.csv`, one at d = 10 (`cpu_test_d10.py`);
 and `hash_column_test.csv`, a test of the learners' hash column
 (`hash_column_test.py`); `COMMIT`, their sources. Baobab's CPUs are those Slurm
 allocated; on vm2 (16 shared cores) the drivers cap the threads instead.
+`summaries/orders_refit_check_2026-12-29/` compares the 388 vines refitted for
+S1's all-orders densities (wave 1) with the stored ones: `entries.csv`, the mean
+shift per process, d, n and learner; `card_effect.csv`, the spread of the shifts
+over the cells, by whether the card type and the CPU count changed;
+`identity.csv`, the refits equal to the stored vine; `COMMIT`, their sources.
 
 | run | CPUs |
 |---|---|
@@ -1587,8 +1662,12 @@ shift, before the TabPFN pins at d = 10 and 20 and the Nori pin had ended. That
 a vine stored from another card type does not decide a pin was settled after the
 Nori pin had ended (at 22:58 on December 27; the rule at 23:02).
 
-The stored card type and CPU count were thus enough for an exact refit in every
-check of TabPFN and in Nori's one; for TabICL they were not always.
+Over the whole of wave 1 (`identity.csv`), the averaged vines refitted on the
+stored card type with the stored CPU count equal the stored ones at every value in
+37 of 37 cells of TabPFN (9, 15 and 13 at d = 5, 10 and 20) and 25 of 25 of Nori
+(d = 5), and in 34 of 81 of TabICL. So the stored card type and CPU count were
+enough for an exact refit in every check of TabPFN and Nori; for TabICL they were
+not always.
 
 **S4's in-sample cells** (`pit_folds = 1`, vine process, Nori), refitted from
 5499f38; `insample_refits.csv` has one row per refit.
@@ -1637,8 +1716,8 @@ the committed tables:
 | chain-noz less chain, S1 (#164) | 3 against 8 | 0.0095 |
 
 A1 reports intervals, not standard errors; its L = 365 cells ran with 4 or 2
-CPUs and their recalibration with 2. S1's d = 20 vines, not in the tables
-yet, mix 2 and 3; the rule for them is at the end of this section.
+CPUs and their recalibration with 2. S1's d = 20 vines mix 2 and 3; the rule for
+them, and what it gives, is at the end of this section.
 
 Another CPU count shifted the mean by 0.0005 to 0.0007 on one cell at d = 5 (the
 test above), and by 0.0032 in the joint and 0.0033 in the copula score on one
@@ -1649,6 +1728,26 @@ to 0.0028. It is of the same order as a change of card: over the 15 cells at
 d = 10 of the all-orders test, refitted on another card type, the shift in joint
 KL has an SD of 0.00173 per cell (`summaries/orders_test_2026-12-27/README.txt`,
 #162), though those refits also ran with 3 threads against 2 or 8 CPUs.
+
+**The effect of the card alone**, on the averaged vine, from the cells of wave 1
+refitted on another card type with the stored CPU count, or with 2 against 8, which
+gives the same fit (`card_effect.csv`, rows `CLEAN`): the SD over the cells of the
+shift of a cell's mean.
+
+| learner | d | cells | joint | copula |
+|---|---|---|---|---|
+| TabPFN | 5 | 21 | 0.0008 | 0.0008 |
+| TabPFN | 10 | 14 | 0.0019 | 0.0010 |
+| Nori | 5 | 16 | 0.0003 | 0.0003 |
+| TabICL | 5 | 47 | 0.00001 | 0.00001 |
+| TabICL | 10 | 52 | 0.00003 | 0.00003 |
+
+One cell, at +0.0061, carries much of TabPFN's joint SD at d = 10: without it the SDs
+are 0.0011 and 0.0009. At d = 20 no refit changed its card type. The largest shifts
+of an entry's mean in wave 1 are +0.0019 in the joint score (one-direction vine) and
++0.0010 in the copula score (averaged vine), both of TabPFN on `vine`, d = 10,
+n = 1000, over 5 cells (`entries.csv`). No entry is both beyond two SE and above
+0.002, the rule that would have left a refit out.
 
 The shift at d = 5 is as large as the smallest, 0.00052: Nori's `folds10-folds5`
 on the vine process at d = 5, n = 2000 (`copula_kl`, mean 0.00049), where
@@ -1697,6 +1796,29 @@ one-direction one and the one averaged over the orders. All ten ran on an A100
 - **What follows.** If `clear` changes in any combination of signs, the affected
   cells of that entry are refitted with 2 CPUs before the text cites the entry,
   and the refits count whatever they show.
+
+**What the rule gives, at L = 0.02** (`summaries/s1_2026-12-29/table_s1_cpu_rule.csv`,
+one row per comparison, entry, score and combination of signs). The tables call
+these comparisons clear or not clear: the chain less the vine averaged over the
+orders, the chain less the one-direction vine, and the independence copula and each
+of the three constant copulas less the vine averaged over the orders. Each is read in
+the eight entries with an affected cell (all but `mixture`, n = 2000), in the joint
+and the copula score, and in the joint score again without the clipped points: 144
+readings, 360 rows. The constant copulas less the renormalized averaged vine have no
+verdict at d = 20, since the mass of that vine is estimable in no cell there.
+
+**One verdict of the 144 changes:** the constant Gaussian copula less the vine
+averaged over the orders, `mixture`, n = 500, joint score, on every test point. It is
+clear as stored, +0.753 (SE 0.266, five units), and no longer clear with both
+affected vines moved up, +0.745 (SE 0.269); the other three combinations leave it
+clear. Without the clipped points the same entry is not clear, as stored (+0.692, SE
+0.262) or moved. By the rule, replicates 7 and 8 of `mixture` at n = 500 are refitted
+with 2 CPUs before the text cites this entry. Replicate 8 is also the refit that
+measures L; if that gives a larger L, the table is made again.
+
+The chain less the vine averaged over the orders, and less the one-direction vine, is
+negative and clear in all 18 entries each at d = 20 (nine, joint and copula), and stays
+clear in every combination.
 
 ## S5, cost (main text, Section 3)
 

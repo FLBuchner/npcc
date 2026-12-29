@@ -1,0 +1,16 @@
+table,paper_vine,vine
+chain_vine,orders,orders
+table_s1b_s2,orders,orders
+table_s1b_paper_vine,orders,orders
+table_s1b_paper_vine_averaged,orders,orders
+table_s1_paper_vine_averaged_cv,orders,orders
+table_s1_paper_vine_averaged_cv_pooled,orders,orders
+table_s1c,orders,orders
+table_s1c_n,orders,orders
+table_s1d,orders,orders
+table_s1d_s2,orders,orders
+table_s1_unclipped,orders,orders
+table_s1_cpu_rule,orders,orders
+table_s1_vines,orders,orders
+table_s4b_s1,orders,orders
+paper_vine_missing,orders,orders

@@ -1,0 +1,43 @@
+Check of the vines refitted for S1's all-orders densities (wave 1, 2026-12-29):
+how far each refit is from the stored vine. No fit is run here.
+S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs,
+C=$R/orders-wave1/check-20261229.
+Wave 1 is the 388 cells of $R/orders-wave1 (163 of TabPFN, 180 of TabICL and 45 of
+Nori; its README.txt has the jobs, cards and CPUs), refitted from
+5499f38e320146e9023b166a2d59a3ebd0d9d3ca. A shift is the refit's divergence less the
+stored vine's, joint or copula, averaged over a cell's test points.
+
+entries.csv, from $C/check2-c: wave1_check2.py (md5 70bda7f55ea0c8f9e06cfc55ea8a521e),
+job 15459702 (shared-cpu, cpu350, 1 CPU, 00:06:28; $C/scripts/check.sbatch). One row
+per process, d, n and learner, for the averaged vine (compared = vine) and the
+one-direction vine (onedir): cells, mean shift, its SE, and whether it is flagged,
+beyond two SE and above 0.002. 104 rows, none flagged.
+
+card_effect.csv and identity.csv, from $C/result-c: analyze.py (md5
+3ac0701e5ced73a2dbb6728708095b81) on the cells of own_cells.py (md5
+16e1056e8747fe85825f21ee040845c7), whose shifts agree with wave1_check2.py's on all
+776 comparisons to 5e-16. The first gives, per vine, learner and d, the SD over the
+cells of the shift, by whether the card type and the CPU count changed. Its rows
+"CLEAN" hold the cells refitted on another card type with the stored CPU count, or
+with 2 against 8, which gives the same fit. Cells stored on text-analytics-vm2, whose
+threads per cell are not recorded, are not among them. The second counts the refits
+on the stored card type with the stored CPU count that equal the stored vine at every
+value (exact).
+
+Beside these, in $C and not copied: the shifts per cell (own-c/own_cells.csv,
+result-c/card_effect_cells.csv, md5 d7cba6c63a006eb876a203455219eab1), the SD without
+the largest cell (result-c/card_effect_extra.csv, md5
+7927e2faa5fed63e110590e07c1f0fc3), the entries with the 30 cells of
+$R/ws-orders-eval-20261227 (result-c/entries.csv, md5
+1fca7c213a4f01d6501460fa6dd784eb), and the 75 cells whose mean moved by more than the
+runner's own 0.001 mark, all of TabPFN, which S1's summary accepts by key
+(accept_refit.txt, 64, and accept_refit_eval30.txt, 11).
+
+Checked before the commit: the SDs of the CLEAN rows and the SD without the largest
+cell, computed again from card_effect_cells.csv; the largest entries and the counts of
+identical refits, from the files here.
+
+md5 (equal on Baobab):
+3f5d34d3c33442201e7977fc66573ccf  card_effect.csv
+24df5548d4d015df67565f34415ce50d  entries.csv
+a7a349d122af2174cb25fa2d9a51f38a  identity.csv
