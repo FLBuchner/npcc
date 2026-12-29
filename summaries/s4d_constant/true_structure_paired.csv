@@ -1,0 +1,17 @@
+d,metric,arm,versus,units,mean,se,beyond_2se,t,clear,versus_closer,same_sign
+5,copula_kl,constant-vine-true-structure,chain,10,-0.05680644659691473,0.004255926361095877,True,-13.347610314922692,True,0,10
+5,copula_kl,constant-vine-true-structure,chain-noz,10,-0.05493961079875761,0.004486073233937731,True,-12.246703951048383,True,0,10
+5,copula_kl,constant-vine-true-structure,constant-vine,10,-0.05843413741471816,0.009171169075501013,True,-6.371503669124752,True,0,10
+5,copula_kl,constant-vine-true-structure,constant-vine-member-0,10,-0.08468650185419094,0.020485982451387916,True,-4.133875544175011,True,1,9
+5,kl,constant-vine-true-structure,chain,10,0.052658068442316894,0.003544047933404794,True,14.85817049650564,True,10,10
+5,kl,constant-vine-true-structure,chain-noz,10,0.04373242344909807,0.0042914442682552,True,10.190607337626835,True,10,10
+5,kl,constant-vine-true-structure,constant-vine,10,-0.03413379854921954,0.007213643408389883,True,-4.731838908133436,True,0,10
+5,kl,constant-vine-true-structure,constant-vine-member-0,10,-0.07424494388784686,0.01732707304040566,True,-4.28490973141928,True,0,10
+10,copula_kl,constant-vine-true-structure,chain,10,-0.21514877492296072,0.007048771583825221,True,-30.522875137089343,True,0,10
+10,copula_kl,constant-vine-true-structure,chain-noz,10,-0.207559831812464,0.007060314901204896,True,-29.398098345024575,True,0,10
+10,copula_kl,constant-vine-true-structure,constant-vine,10,-0.3275840039738824,0.017962556206417714,True,-18.23704823575401,True,0,10
+10,copula_kl,constant-vine-true-structure,constant-vine-member-0,10,-0.34238482579717744,0.03900012439505802,True,-8.779070095493426,True,0,10
+10,kl,constant-vine-true-structure,chain,10,0.03609969727597774,0.01706399017038563,True,2.1155484101619075,False,7,7
+10,kl,constant-vine-true-structure,chain-noz,10,0.02084366241217982,0.016836348516630323,False,1.2380156179109276,False,7,7
+10,kl,constant-vine-true-structure,constant-vine,10,-0.24253492653009096,0.015891002320917533,True,-15.26240583395039,True,0,10
+10,kl,constant-vine-true-structure,constant-vine-member-0,10,-0.29646821983782506,0.0374554305826235,True,-7.915226583334594,True,0,10

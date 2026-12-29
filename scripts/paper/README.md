@@ -898,6 +898,184 @@ npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   (`s4d_vm2.sh`, above); their rows enter the comparisons as arms of their
   own, by label, once they are in the cells' scores.
 
+**The constant copulas against the true vine.** `summaries/s4d_constant/`
+sets them beside the chain and beside S4-d's truth, a simplified vine that
+does not move with the covariates. `scripts/paper/s4d_constant.py` writes
+it from the stored cells, without a fit; the truth is drawn again from the
+config and must give the copula log densities the cells stored:
+
+```bash
+python scripts/paper/s4d_constant.py --constant $R/constant-s4d-<date> \
+  --noz $R/chain-noz-s4d-<date>/s4d --config configs/study_s4d.toml \
+  --base-seed 317 --out summaries/s4d_constant
+```
+
+- `levels.csv`: every arm's divergence by d and metric, mean and SE.
+  `constant-vine` is the equal-weight mixture of five vines on the vine
+  arm's structures, Dissmann's first and four weighted random ones, and
+  `constant-vine-member-<j>` each of them alone, `0` on Dissmann's.
+  `reference-true-copula` is no estimator: the true copula at the fitted
+  transforms, with the constant vine's clamp (`kl` alone).
+- `paired.csv`: `arm` less `versus`, paired within a replicate (a positive
+  value says `versus` is the closer to the truth): each constant copula,
+  and Dissmann's member alone, less the chain, and in `kl` the true copula
+  at the fitted transforms less the chain, `chain-noz` and the constant
+  vine. `beyond_2se` is the tables' two-SE rule; `t` is the mean over its
+  SE and `clear` whether the 95% t interval on `units - 1` degrees of
+  freedom leaves zero out; `same_sign` counts the replicates of the mean's
+  sign. `units.csv` holds each cell's values.
+- `structure.csv`, by replicate: the pairs Dissmann's member shares with
+  the true vine, in the first tree and in all, with the families,
+  rotations and first-tree Kendall's taus on them; the true first tree's
+  sum of absolute Kendall's taus against the largest any spanning tree
+  has; and how many of the five members are on the true structure.
+  `members.csv` gives the same by member, `edges.csv` by shared pair.
+- `checks.csv`: the stored fits rebuilt from their pair copulas against
+  the stored densities, the true vine through the same recursion, and the
+  test points the clamp moves.
+
+The true structure is among the constant vine's five in 1 of the 20 cells
+(d = 5, replicate 7), where it is Dissmann's; no random member is on it in
+any cell. The five members' divergences beside their mixture's, mean and
+SE over the ten replicates:
+
+| member | `copula_kl`, d = 5 | `copula_kl`, d = 10 | `kl`, d = 5 | `kl`, d = 10 |
+|---|---|---|---|---|
+| mixture of the five | 0.0895 (0.0106) | 0.4610 (0.0205) | 0.2184 (0.0067) | 0.6929 (0.0244) |
+| 0, Dissmann's | 0.1157 (0.0197) | 0.4758 (0.0366) | 0.2585 (0.0163) | 0.7469 (0.0361) |
+| 1, random | 0.1090 (0.0192) | 0.6498 (0.0402) | 0.2485 (0.0154) | 0.9001 (0.0395) |
+| 2, random | 0.1311 (0.0164) | 0.6825 (0.0330) | 0.2703 (0.0120) | 0.9468 (0.0325) |
+| 3, random | 0.1428 (0.0169) | 0.6285 (0.0534) | 0.2804 (0.0132) | 0.8996 (0.0535) |
+| 4, random | 0.1117 (0.0182) | 0.6742 (0.0306) | 0.2539 (0.0141) | 0.9379 (0.0345) |
+
+**A reference that knows the true structure.** The arm
+`constant-vine-true-structure` is no competitor and no estimator: in each
+S4-d cell it is one simplified vine fitted on the TRUE structure, which
+nothing fitted to data knows. Everything else is the constant vine's: the
+stored cross-fitted training transforms, the candidate families, AIC and
+the clamp. Its divergence says what a conditional estimator loses to a
+well-specified constant copula fitted on the same transforms. It is a
+single vine, and `constant-vine` a mixture of five, so the row against
+`constant-vine` changes the structure and the mixture at once. The row
+against `constant-vine-member-0`, one vine fitted by the same call on
+Dissmann's structure, is the one that isolates the structure.
+`s4d_true_structure.py fit` fits it into a new folder, on the
+machine of the constant pass: it first refits Dissmann's member and stops
+unless that gives the stored one bit for bit. `table` then writes
+`true_structure_levels.csv`, `true_structure_paired.csv` (the reference
+less the chain, `chain-noz`, `constant-vine` and `constant-vine-member-0`,
+paired within a replicate, in the columns of `paired.csv`),
+`true_structure_units.csv`, `true_structure_matrices.csv` (the structure
+in each cell) and `true_structure_edges.csv` (its pair copulas against the
+true ones):
+
+```bash
+python scripts/paper/s4d_true_structure.py fit \
+  --constant ~/rx/npcc/results/constant-s4d-<date> --run ~/rx/npcc/results/s4d \
+  --config configs/study_s4d.toml --base-seed 317 \
+  --out ~/rx/npcc/results/constant-s4d-true-structure-<date>
+python scripts/paper/s4d_true_structure.py table \
+  --fit $R/constant-s4d-true-structure-<date> \
+  --units summaries/s4d_constant/units.csv --out summaries/s4d_constant
+```
+
+**The contrast with S1.** `contrast.csv` gives each constant copula less
+the chain on S1's simplified vine at n = 1000, on S4-d, and the first less
+the second within a replicate (`quantity` `s1`, `s4d` and `s1 - s4d`), as
+Table S4-d does (`s4d_tables`, which refuses a pair whose recorded truth,
+training or test seed differs). What the two cells of a pair share was
+checked on the 20 pairs, and `contrast_pairs.csv` records it:
+
+- **The same in every pair**: the recorded truth, training and test seeds;
+  the true margins' slopes and error laws; the true structure, and every
+  pair's family and rotation, compared between the two truths drawn again
+  from their configs; the training and test covariates, equal to the last
+  bit as the cells stored them; and the chain's variable orders.
+- **The same up to numerical error**: the uniforms the responses are drawn
+  from. They are recovered as the true Rosenblatt transforms of the true
+  transforms, whose h-functions and inverses are numerical. They agree to
+  1e-6 but at 81 of the 163840 test points and 12 of the 20000 training
+  rows; the largest gap is 0.0017.
+- **Different**: the parameters of the true pairs whose shape moves with
+  the covariates in S1. S1 drew the constant shape for 140 of the 550
+  pairs (26 of 100 at d = 5, 114 of 450 at d = 10), and only those have
+  S4-d's Kendall's tau. So the responses differ at every test point, and
+  with them the fitted margins, their transforms and every fitted copula.
+  The constant vine's structures are selected on those transforms:
+  Dissmann's is the same in 1 pair of 20. The torch seed, which hashes the
+  cell's key, differs too.
+
+Each S1 cell is read from the root the summary's `--supersede` pairs
+choose, and its constant copulas from the pass that covers it: replicates
+0 to 4 from `$R/s1-vm2` (`constant-20261226-s1vm2` for 0 and 1,
+`constant-20261226-s1vm2-b` for 2 to 4), 5 to 9 from `$R/s1`
+(`constant-20261226/s1`), but replicate 5 at d = 5 from
+`$R/s1-folds10-rerun`.
+
+```bash
+python scripts/paper/s4d_contrast.py --s4d $R/s4d \
+  --s4d-constant $R/constant-s4d-<date> \
+  --s1 $R/s1 --s1 $R/s1-folds10-rerun --s1 $R/s1-vm2 \
+  --s1 $R/s1-vm2-folds10-rerun --supersede $R/s1=$R/s1-folds10-rerun \
+  --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+  --s1-constant $R/constant-20261226/s1 \
+  --s1-constant $R/constant-20261226-s1vm2 \
+  --s1-constant $R/constant-20261226-s1vm2-b \
+  --s4d-config configs/study_s4d.toml \
+  --s1-config configs/study_s1_tabpfn_nori.toml --base-seed 317 \
+  --out summaries/s4d_constant
+```
+
+## The chain without covariates (S1, S4-d)
+
+`chain-noz` is the cell's chain with the covariates left out of its
+factors alone: the same orders, seeds, margins and stored transforms
+(`--add-arm chain:noz`, docs/running-the-study.md). It is added to finished
+TabPFN cells on their `copula_data.npz`, without refitting a margin, each
+cell from the root S1's summary reads it from (its `--supersede` pairs
+decide), into a new folder per root: `$R/chain-noz-s1-<date>/<root>` for
+S1 at d = 5 and 10, `$R/chain-noz-s4d-<date>/s4d` for S4-d, and
+`$R/chain-noz-s1d20-<date>/<root>` for S1 at d = 20. Each folder's
+`manifest.json` names its root.
+
+`scripts/paper/chain_noz.py --into <folder> [--into ...] --out <new>`
+pairs every cell of the folders with the chain of the same key in its
+root and writes `chain_noz.csv`: chain-noz less chain, joint (`kl`) and
+copula (`copula_kl`) KL, paired within a replicate, by DGP, d, n and
+backend in Table S1-d's columns, then pooled over n and the DGPs by d
+(`dgp = n = all`), then over d as well; a positive value says the
+covariates help the chain (their gain). `beyond_2se` is the tables' two-SE
+rule, `clear` whether the 95% t interval on `units - 1` degrees of freedom
+leaves zero out. `cells.csv` lists the cells and their roots, `units.csv`
+each cell's gain. With `--compare <S1 folder>
+... --compare-dgp vine`, S4-d's cells are paired with S1's simplified-vine
+cells of the same d, n and replicate, whose recorded seeds must be theirs,
+and `design.csv` gives S1's gain less S4-d's, by d and n and pooled over d.
+The script prints counts alone, so a table of cells not yet read is
+written unseen.
+
+**Committed:** `summaries/s1_chain_noz/` (S1 at d = 5 and 10) and
+`summaries/s4d_chain_noz/` (S4-d).
+
+**Committed, with d = 20:** `summaries/s1_chain_noz_2026-12-29/`, run read-only
+on Baobab (`shared-cpu`, job 15460943) from fc72325 on the same folders and
+`$R/chain-noz-s1d20-20261227/s1`, 45 cells: three processes, n = 500, 1000 and
+2000, replicates 5-9, those S1 reads at d = 20. Its `COMMIT` gives the command
+and the checks.
+
+- Its rows at d = 5 and 10 are those of `summaries/s1_chain_noz/`, to the last
+  digit, with `clear` added. One of them is beyond two SE and not clear:
+  `mixture`, d = 5, n = 500, copula score.
+- **d = 20** has five units, where `clear` asks for 2.78 SE. The gain is
+  positive in all 18 entries, and clear in the 12 of `nsvine` and `vine` and
+  in none of the 6 of `mixture`.
+- **Not to be read:** the two rows pooled over d (`dgp = d = n = all`).
+  Replicates 0-4 have no d = 20 cell, so replicates 5-9 average three d there
+  and the others two.
+- chain-noz was fitted with 3 CPUs and the chain with 8, at every d, which can
+  move a TabPFN fit slightly; the two ran on the same card type in 12 of the 45
+  cells at d = 20 (7 and 8 of 90 at d = 5 and 10).
+
 ## The vine's h-function folds: the screen (supplement)
 
 `summaries/vine_folds_screen_2026-12-24/` records why the vine's pair

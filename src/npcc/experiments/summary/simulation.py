@@ -76,6 +76,7 @@ __all__ = [
   "mass_reporting",
   "mass_tables",
   "onedir_cv_tables",
+  "paired_arm_table",
   "pool",
   "s1_tables",
   "s2_control",
@@ -1125,6 +1126,73 @@ def constant_table(
     table[column] = pd.to_numeric(table[column], errors="coerce")
   table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
   return table
+
+
+#: The columns :func:`paired_arm_table` pools its entries over, in turn; a
+#: pooled row reads ``all`` in each.
+_POOLINGS: tuple[tuple[str, ...], ...] = (("dgp", "n"), ("dgp", "d", "n"))
+
+
+def paired_arm_table(
+  scores: pd.DataFrame, arm: str, versus: str
+) -> pd.DataFrame:
+  """One arm less another of the same cells, paired, as Table S1-d reads.
+
+  Parameters
+  ----------
+  scores : pandas.DataFrame
+      :func:`full_scores` of the cells, both arms' rows.
+  arm, versus : str
+      The arm read and the arm it is read against, by ``arm`` (such as
+      ``chain-noz`` and ``chain``).
+
+  Returns
+  -------
+  pandas.DataFrame
+      Table S1-d's columns (:func:`constant_table`): by DGP, ``d``, ``n``,
+      margin backend, metric, ``arm``, ``versus`` and ``versus_arm``, the
+      ``units``, ``mean`` and ``se`` of the arm's divergence less the other
+      arm's, paired within a replicate on the same margins, so that a
+      positive value says ``versus`` is the closer to the truth;
+      ``all_units``, the replicates holding both arms, and ``beyond_2se``.
+      After the entries, each pooled over ``n`` and the DGPs by ``d``
+      (``dgp`` and ``n`` read ``all``), then over ``d`` as well, each unit's
+      differences averaged over the cells pooled first, ``cells`` of them.
+
+  Raises
+  ------
+  ValueError
+      If a unit holds either arm more than once.
+  """
+  stats = ["units", "mean", "se", "all_units", "beyond_2se", "cells"]
+  if scores.empty:
+    return pd.DataFrame(columns=[*_CONSTANT_BY, *stats])
+  keys = _present(
+    scores, _pairing("backend", "pit_folds", "context_length", "native_levels")
+  )
+  mine = scores[scores["arm"] == arm]
+  other = scores.loc[scores["arm"] == versus, [*keys, "arm", "value"]]
+  other = other.rename(columns={"arm": "versus_arm", "value": "reference"})
+  try:
+    paired = mine.merge(other, on=keys, how="inner", validate="one_to_one")
+  except pd.errors.MergeError as error:
+    raise ValueError(
+      f"paired_arm_table must find {arm} and {versus} once per unit and "
+      f"metric; got a repeat ({error})"
+    ) from error
+  paired["diff"] = paired["value"] - paired["reference"]
+  paired = paired.assign(versus=versus)
+  by = _present(paired, _CONSTANT_BY)
+  entries = describe(paired, by, "diff")
+  tables = [entries.assign(cells=entries["units"])]
+  for pooled in _POOLINGS:
+    kept = [c for c in by if c not in pooled]
+    table = pool(paired, kept, "diff")
+    tables.append(table.assign(**dict.fromkeys(pooled, "all")))
+  table = pd.concat(tables, ignore_index=True)
+  table["all_units"] = table["units"]
+  table["beyond_2se"] = table["mean"].abs() > 2.0 * table["se"]
+  return cast("pd.DataFrame", table[[*by, *stats]])
 
 
 #: S2's role each role of S1's constant comparisons is set against in the
