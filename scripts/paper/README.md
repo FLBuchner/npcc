@@ -304,6 +304,51 @@ Its `COMMIT` gives the exact command, the inputs and the checks;
   `mixture` at n = 500, joint score. See the end of "CPUs per run, and exact
   refits".
 
+**Committed, on fewer test points:** `summaries/s1_test_points_2026-12-29/`,
+two tables that `npcc-summary s1` writes from a0a5247 (#169), run read-only on
+Baobab (`shared-cpu`, job 15460951) with the command of `s1_2026-12-29`. They
+say how much the verdicts of `s1_2026-12-29` depend on the number of test
+points. The final S1 summary writes both by itself, and this folder then goes
+with `s1_2026-12-29`.
+
+- **Designs.** Every cell stores its scores on its 8,192 test points and on the
+  first 2,048 and 4,096 of them. The points are one scrambled Sobol sequence, so
+  the three designs are nested: the smaller ones are part of the larger.
+- **Comparisons**, in the joint and in the copula score: the chain less the
+  paper's vine (`chain_vine.csv`), and each constant copula (`constant-vine`,
+  `constant-gaussian`, `constant-tll-vine`) less the chain and less the paper's
+  vine (`table_s1d.csv`). All are densities read as scored, so no corrected
+  score enters. The averaged vine renormalized by its mass (`averaged_cv`) is
+  left out: its mass is stored on the 8,192 points alone.
+- `table_s1_test_points.csv`: one row per `arm` less `versus`, `metric`,
+  `n_test` and `d` (`all`: every d); `arm = constant` takes the three constant
+  copulas together. `entries` counts the entries (process, d, n, learner) and
+  `left_out` those that lack a replicate; `full_clear`, those clear on the 8,192
+  points; `changes`, those whose verdict (clear and positive, clear and
+  negative, not clear) is another on fewer points, in three parts: `lost`,
+  `gained` and `flipped`. `largest_shift_se` is the largest change of an entry's
+  mean, in standard errors of the 8,192 points' entry, which `largest_*` names.
+- `table_s1_test_points_entries.csv`: the entries behind it. The `full_*` columns
+  equal `chain_vine.csv` and `table_s1d.csv` of `s1_2026-12-29` to the last digit.
+- **Nori** at d = 5 is left out of the comparisons with the paper's vine (9
+  entries per arm and score), which rest on five of its ten replicates until its
+  45 cells are in. It has no such vine at d = 10.
+- **What they give.** Of 738 entries, 4 verdicts change on 2,048 points and 3 on
+  4,096, and none changes sign. All are near the threshold on the 8,192 points:
+
+  | entry | score | on 8,192 | on 4,096 | on 2,048 |
+  |---|---|---|---|---|
+  | chain less vine, `vine`, d = 5, n = 500, TabPFN | joint | not clear | negative | negative |
+  | chain less vine, `vine`, d = 5, n = 2000, TabICL | copula | negative | not clear | not clear |
+  | chain less vine, `nsvine`, d = 10, n = 1000, TabICL | joint | negative | not clear | not clear |
+  | `constant-vine` less vine, `mixture`, d = 20, n = 2000, TabPFN | copula | not clear | not clear | positive |
+
+- **The largest changes of a mean** are those of the TLL vine at d = 20 (`vine`,
+  n = 2000, copula score, less the paper's vine): 2.61 SE on 2,048 points and
+  1.00 on 4,096, with no verdict changed. Without the TLL vine they are 0.64 SE
+  (chain less vine, `nsvine`, d = 5, n = 2000, TabICL) and 0.42 SE (chain less
+  vine, `nsvine`, d = 10, n = 1000, TabPFN), both in the joint score.
+
 - **Figure S1-a** (KL against n, DGP x d panels, backend x decomposition and
   independence): `figure_s1a.csv`, `metric = kl`, with `lo` and `hi` at
   2 SE. Its `copula_kl` rows are the supplement's copula version, and the

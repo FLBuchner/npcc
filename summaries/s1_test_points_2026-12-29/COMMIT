@@ -1,0 +1,71 @@
+S1, conditional i.i.d.: the paper's comparisons on fewer test points (Baobab,
+2026-12-29).
+S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs,
+D=$R/summaries-a0a5247-20261229, P=$R/summaries-3d26161-20261229.
+Copied byte for byte (md5 checked on both sides) from $D/s1:
+table_s1_test_points.csv, table_s1_test_points_entries.csv and manifest.json. $D/s1
+holds the whole summary, 45 tables. Its 43 others are those of
+summaries/s1_2026-12-29 and are not copied again: 42 are the same byte for byte
+and paper_vine.csv has two rows more, which name these two tables. The committed
+folder stays the one to cite for them.
+
+Summary code: npcc a0a524709c1b0b535acdbed4d1cda90b56aac8dc (#169), frozen at
+$R/summaries-src-a0a5247 (git archive); venv $S/npcc-prepared-gpu-venv-a763113,
+PYTHONPATH=<source>/src, HF_HUB_OFFLINE=1, CPU. Slurm job 15460951 (shared-cpu,
+cpu332, 4 CPUs, 01:29:26), script $D/s1.sbatch (md5
+a32421d1ef1fbc9c747c3a884ca0dc64), log $D/logs/sum-s1p-15460951.out. The command,
+the inputs, the 585 cells, the 418 added arms, the constant copulas and the 75
+accepted refits are those of summaries/s1_2026-12-29/COMMIT; only the source and
+--out differ. Read-only on every input. No model was run.
+
+WHAT IS COMPARED: the chain rule less the vine averaged over its orders
+(vine-folds10-orders at d = 5 and 10, vine-folds20-orders at d = 20), and each
+constant copula (constant-vine, constant-gaussian, constant-tll-vine) less the
+chain rule and less that vine, in the joint and in the copula score, on the first
+2,048 and 4,096 of the 8,192 test points against all of them. A verdict is the
+sign of a mean whose 95% t interval (units - 1 degrees of freedom) leaves out
+zero, or "not clear".
+
+THE SCORES are the stored ones, which every cell holds at the three sizes. The
+only corrected score of the summary, the averaged vine renormalized by its mass
+(averaged_cv), enters none of these comparisons; its mass is stored on the 8,192
+points alone, so it has no value on fewer.
+
+THE DESIGNS are nested: one scrambled Sobol sequence per process, d and replicate
+(npcc.experiments.dgps.sobol_test_points), whose first 2^k points are the smaller
+design; the runner's score on m points is the mean over the first m
+(npcc.experiments.study.runner). Each replicate has its own scramble.
+
+NORI at d = 5 is not counted in the comparisons with the paper's vine: 9 entries
+per arm and score (left_out), whose vine is there in replicates 5-9 only. In the
+entries file they have counted = False, the chain's without a mean, as in
+chain_vine.csv. Nori has no such vine at d = 10. It is counted in the constant
+copulas less the chain, where it is complete.
+
+d = 20 holds replicates 5-9, TabPFN alone, 5 units per entry.
+
+Checks, 2026-12-29 (scripts and outputs in $D/checks):
+  - In the code: the entries on the 8,192 points must equal the summary's own
+    chain_vine.csv and table_s1d.csv, or the summary stops.
+  - Against the committed files: all 810 entries of these comparisons in
+    chain_vine.csv and table_s1d.csv of summaries/s1_2026-12-29 (md5
+    aec3d43586776647a06fc5186d687cf7 and 1bbaf251887b75edb116cd88c1db53b7) are
+    here, and mean, SE, units and verdict are the same text (pts_cmp.py, md5
+    3a35c4a879beffa4a3e94e59e3fb0554).
+  - From the cells, without npcc: own_points.py (md5
+    10a0dd57acf05968fc1225037dfc1d93; jobs 15460947 and 15460948) computes every
+    divergence at the three sizes from the pointwise tables. The 1,620 entries
+    agree on both sides, units equal, largest difference 3.6e-15 in a mean and
+    7.8e-16 in an SE, and no verdict differs. The 36 rows without a mean are
+    Nori's at d = 5.
+  - The 144 rows of table_s1_test_points.csv, counted again from the entries: equal.
+  - All 585 cells, 418 added arms and 585 copies of the constant copulas hold rows
+    at 2,048, 4,096 and 8,192 points for every arm.
+  - Against $P/s1, file by file (against_committed.py, md5
+    d7ed4848ff52ce0f1ceb2e8680514670): 42 tables the same, paper_vine.csv and
+    manifest.json (npcc_commit, tables, written) as said above.
+
+md5:
+7c359b38b55cf8b794b3aa2a80701b19  table_s1_test_points.csv
+09ff753f648ebdad45ac252c000a880b  table_s1_test_points_entries.csv
+b9bcdf015d103e4f274f51179d08bddd  manifest.json
