@@ -1121,6 +1121,47 @@ which hold the averaged vine. The full S4 summary replaces it.
   structures", #159). All 24 rows are negative and clear.
 - `table_s4_vines.csv`: the three versions of the simplified vine side by side.
 
+**Committed, Table S4-a with the vine averaged over its orders:**
+`summaries/s4a_2026-12-30/`, from a245904 (#169; Baobab, jobs 15466559 and
+15466560), with S1, the in-sample part and the 5-fold part alone and the refits of
+all three (`--added`). **Read it instead of the `table_s4a*.csv` of
+`s4_2026-12-27`**, whose vine is the averaged one; the chain rule's rows are the
+same. The full S4 summary replaces it.
+
+- `table_s4a.csv`: the paper's vine alone. Each comparison is a training less
+  another, positive where the first is the farther from the truth:
+  `insample-folds10`, `insample-folds5` and `folds5-folds10` (the older table has
+  `folds10-folds5`). `clear` is whether the 95% t interval leaves zero out. A row
+  that lacks a unit is blank, `status` incomplete: Nori's vine against 10 folds,
+  at d = 5 until about January 1 and at d = 10 by decision. The vine, mean (SE)
+  over ten replicates:
+
+  | learner | d | n | in-sample less 10 folds, joint | copula | 5 less 10 folds, joint | copula |
+  |---|---|---|---|---|---|---|
+  | TabPFN | 5 | 500 | 0.078 (0.012) | 0.038 (0.011) | 0.002 (0.003)* | 0.006 (0.003) |
+  | TabPFN | 5 | 2000 | 0.014 (0.002) | 0.004 (0.002)* | 0.000 (0.001)* | 0.001 (0.001)* |
+  | TabPFN | 10 | 500 | 1.413 (0.225) | 1.192 (0.189) | 0.424 (0.049) | 0.437 (0.053) |
+  | TabPFN | 10 | 2000 | 0.082 (0.006) | 0.044 (0.006) | 0.059 (0.010) | 0.067 (0.010) |
+  | TabICL | 5 | 500 | 0.103 (0.020) | 0.095 (0.011) | 0.008 (0.003) | 0.012 (0.003) |
+  | TabICL | 5 | 2000 | 0.015 (0.004) | 0.020 (0.004) | 0.002 (0.001) | 0.001 (0.001)* |
+  | TabICL | 10 | 500 | 0.846 (0.100) | 0.796 (0.067) | 0.705 (0.083) | 0.713 (0.088) |
+  | TabICL | 10 | 2000 | 0.204 (0.037) | 0.252 (0.050) | 0.115 (0.013) | 0.107 (0.013) |
+
+  \* not clear. At d = 10 the vine on 5 folds loses much of what 10 folds gain,
+  and in-sample less 5 folds is clear there only for TabPFN at n = 500 (both
+  scores) and for TabICL at n = 2000 (copula score).
+- `table_s4a_onedir.csv`: the same with the one-direction vine, an earlier version
+  of the paper's, for every learner and size, Nori at d = 10 included.
+- `table_s4a_unclipped.csv` and `table_s4a_onedir_unclipped.csv`: the joint score
+  without the test points that either cell of a pair clamps. No verdict of the vine
+  changes; the chain rule's in-sample effect with TabPFN at n = 2000 is no longer
+  clear, at either d.
+- `s4a_refit_shifts.csv`: how far refitting the vine moves its score, by training,
+  learner, d, n and score. A single in-sample vine of TabPFN or Nori can change by
+  0.5 or more with the type of GPU, so only means over the replicates are cited.
+  One entry is flagged (Nori, in-sample, d = 5, n = 500); its `COMMIT` names the
+  repeat on the stored card type that the rule for flagged entries asks for.
+
 - **Table S4-a**: three trainings at k = 1 of the vine and of the chain
   (`decomposition`), each complete, margins and copula alike. "In-sample"
   is 1 fold for both (`insample`, the `pit` cells' own vine or chain,
