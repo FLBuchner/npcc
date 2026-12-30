@@ -304,6 +304,22 @@ Its `COMMIT` gives the exact command, the inputs and the checks;
   `mixture` at n = 500, joint score. See the end of "CPUs per run, and exact
   refits".
 
+**Committed, with the two refits of the CPU rule:** `summaries/s1_2026-12-30/`,
+the summary of `s1_2026-12-29` made again from a0a5247 (#169; Baobab, job
+15462834) with the d = 20 vines of `mixture`, n = 500, replicates 7 and 8 fitted
+with 2 CPUs. **Read this folder instead of `s1_2026-12-29` and
+`s1_test_points_2026-12-29`**, whose tables it holds; what is said of them above
+and below, Nori's rows included, holds for it. All three go when the final S1
+summary comes.
+
+- **What differs from `s1_2026-12-29`:** the entry `mixture`, d = 20, n = 500
+  (TabPFN) wherever a vine is read, and the d = 20 rows pooled over it (`dgp =
+  mixture` or `all`) in `table_s1_vines.csv`, `table_s1c.csv`,
+  `table_s1c_n.csv`, `table_s1c_gain.csv` and `table_s1_unclipped.csv`. The
+  means of `chain_vine.csv` and `table_s1d.csv` move by at most 0.0008, and no
+  verdict changes in any table.
+- `cpu_refits.csv`: refit less stored, for each cell, vine and score.
+
 **Committed, on fewer test points:** `summaries/s1_test_points_2026-12-29/`,
 two tables that `npcc-summary s1` writes from a0a5247 (#169), run read-only on
 Baobab (`shared-cpu`, job 15460951) with the command of `s1_2026-12-29`. They
@@ -1826,9 +1842,9 @@ one-direction one and the one averaged over the orders. All ten ran on an A100
 
 - **The limit L** is the larger of 0.02 and twice the shift measured in one
   d = 20 refit: `mixture`, n = 500, replicate 8, with 2 CPUs, the shift being the
-  larger of its joint and copula shifts in absolute value. That refit has not
-  run; until it has, L = 0.02. If it gives a larger L, the reading is done again
-  with it.
+  larger of its joint and copula shifts in absolute value. Until that refit had
+  run, L was 0.02; had it given a larger L, the reading would have been done
+  again with it. Its result is below.
 - **The reading.** The vine's divergence in an affected cell is moved by L, up
   and down, in the joint score and in the copula score. An entry with one
   affected cell is read at +L and at -L; an entry with two (`mixture`, n = 500
@@ -1857,9 +1873,31 @@ averaged over the orders, `mixture`, n = 500, joint score, on every test point. 
 clear as stored, +0.753 (SE 0.266, five units), and no longer clear with both
 affected vines moved up, +0.745 (SE 0.269); the other three combinations leave it
 clear. Without the clipped points the same entry is not clear, as stored (+0.692, SE
-0.262) or moved. By the rule, replicates 7 and 8 of `mixture` at n = 500 are refitted
-with 2 CPUs before the text cites this entry. Replicate 8 is also the refit that
-measures L; if that gives a larger L, the table is made again.
+0.262) or moved. By the rule, replicates 7 and 8 of `mixture` at n = 500 were refitted
+with 2 CPUs before the text cites this entry.
+
+**The two refits** (job 15460845, 2026-12-29, on the stored card type;
+`summaries/s1_2026-12-30/cpu_refits.csv`), as the change of a cell's mean
+divergence, refit less stored:
+
+| replicate | vine | joint | copula |
+|---|---|---|---|
+| 8 | averaged | -0.0002 | +0.0012 |
+| 8 | one-direction | +0.0015 | +0.0022 |
+| 8 | averaged over the orders | +0.0011 | +0.0031 |
+| 7 | averaged | +0.0032 | +0.0020 |
+| 7 | one-direction | -0.0009 | -0.0053 |
+| 7 | averaged over the orders | +0.0026 | +0.0004 |
+
+- **L stays at 0.02.** The largest shift of replicate 8, over the three vines of
+  its fit, is 0.0031, and twice that is below 0.02.
+- **The entry stays clear.** With the two refits, the constant Gaussian copula less
+  the vine averaged over the orders is +0.7527 (SE 0.2662, five units; 95% t
+  interval 0.013 to 1.492). Without the clipped points it is not clear, as before
+  (+0.692, SE 0.262). All five of its vines now have 2 CPUs.
+- **The seven other entries** with a vine of 3 CPUs, read again at L = 0.02
+  (`summaries/s1_2026-12-30/table_s1_cpu_rule.csv`, 126 readings, 288 rows): no
+  verdict changes.
 
 The chain less the vine averaged over the orders, and less the one-direction vine, is
 negative and clear in all 18 entries each at d = 20 (nine, joint and copula), and stays

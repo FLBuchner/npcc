@@ -1,0 +1,114 @@
+S1, conditional i.i.d., with the two d = 20 vines that the CPU rule had refitted
+(Baobab, 2026-12-30).
+S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs, D=$R/summaries-a0a5247-20261230,
+P=$R/summaries-3d26161-20261229, N=$R/orders-cpu-refit-20261229.
+This is summaries/s1_2026-12-29 made again with the vines of mixture, d = 20, n = 500,
+replicates 7 and 8, fitted with 2 CPUs instead of 3 (rule: scripts/paper/README.md, end
+of "CPUs per run, and exact refits"). It also holds the two tables on fewer test points
+of summaries/s1_test_points_2026-12-29. It replaces both folders for citing; they stay
+until the final S1 summary, which adds Nori's 45 cells.
+
+Copied byte for byte (md5 checked on both sides) from $D/s1: 43 of its 45 tables and
+manifest.json. Left out, and kept there: check_units.csv (1,643,540 bytes, md5
+7709d5efe07b129b7ff483c4fd36f90f) and mass_units.csv (3,091,243 bytes, md5
+12d1e251411400b1a0b3aeab6697f60d). cpu_refits.csv is not from the summary; see below.
+
+Summary code: npcc a0a524709c1b0b535acdbed4d1cda90b56aac8dc (#169), frozen at
+$R/summaries-src-a0a5247 (git archive); venv $S/npcc-prepared-gpu-venv-a763113,
+PYTHONPATH=<source>/src, HF_HUB_OFFLINE=1, CPU. Slurm job 15462834 (private-ruch-gpu,
+gpu053, 4 CPUs, no GPU, 01:17:42), script $D/s1.sbatch (md5
+cbfc353e221ca2601e25bb88b620dba1), log $D/s1-15462834.out. The command is the one of
+summaries/s1_2026-12-29/COMMIT but for:
+  --added $N/into-s1            the two refits, read in place of the stored vines
+  --accept-refit KEY            77 times: the 75 there and these two cells, which are
+                                beyond the runner's own 0.001 mark (it decides nothing)
+  --cpu-rule-cells              $D/d20_cells_3cpus_left.csv: the eight other cells of
+                                summaries/run_settings_2026-12-27/d20_cells_3cpus.csv
+  --out
+585 cells and 420 added arms, all read. Read-only on every input. Nori, the units and
+what is missing are as in summaries/s1_2026-12-29/COMMIT.
+
+THE REFITS: job 15460845, tasks 0 (replicate 8) and 1 (replicate 7), gpu053, A100 80 GB,
+the stored card type, 2 CPUs, 03:52:37 and 03:53:26, from 5499f38 with the settings of
+orders wave 1 (script $N/cpu-refit.sbatch, notes $N/README.txt). One fit per cell gives
+the averaged, the one-direction and the all-orders vine.
+
+cpu_refits.csv: refit less stored, per cell, vine and score, on all 8,192 test points:
+the two means of the divergence, their difference (shift), its standard error over the
+points, the largest change at one point and the number of points with the same value
+(none). Written by $D/checks/refit_shifts.py (md5 26e4490139a1730151f5bfc3df792a2b) from
+the pointwise tables; the means are those of the cells' own score tables.
+
+THE LIMIT L: the largest shift of replicate 8 is 0.0031 (all-orders vine, copula score).
+The rule does not say which of the fit's three vines measures it; the largest of all
+three was taken, and any of them gives L = 0.02, since twice it, 0.0062, is below 0.02.
+
+THE ENTRY that had the two cells refitted, the constant Gaussian copula less the vine
+averaged over the orders, mixture, d = 20, n = 500, joint score, five units: clear
+before, +0.7534 (SE 0.2660), and with the refits, +0.7527 (SE 0.2662), 95% t interval
+[0.013, 1.492]. All five of its vines now have 2 CPUs.
+
+Checks, 2026-12-30 ($D/checks):
+  - From the cells, without npcc: own_refit.py (md5 16f97124391067d61733658eb911c428)
+    computes the 12 comparisons of mixture, d = 20, n = 500 with the paper's vine and the
+    one-direction vine, joint and copula: largest difference 3.6e-15, every verdict the
+    same.
+  - Against summaries/s1_2026-12-29, row by row (compare.py, md5
+    8950d96ba805883829343510560a6ac0; verdict.py, md5 47049c7617b6a4fa36e35c0e5ce82e33):
+    the only entries that differ are those of mixture, d = 20, n = 500, TabPFN, that read
+    a vine, and the d = 20 rows pooled over them (dgp = mixture or all) of
+    table_s1_vines.csv, table_s1c.csv, table_s1c_n.csv, table_s1c_gain.csv and
+    table_s1_unclipped.csv. No clear verdict differs. Besides them: the lists of cells
+    and arms (added_arms.csv, cell_commits.csv, cells.csv, check_costs.csv,
+    paper_vine.csv, manifest.json) and table_s1_cpu_rule.csv, which loses the 72 rows of
+    that entry.
+  - table_s1_cpu_rule.csv: 126 readings of seven entries, 288 rows; no verdict changes.
+  - Against summaries/s1_test_points_2026-12-29: table_s1_test_points.csv is the same
+    byte for byte; in the entries, 16 rows differ, all of mixture, d = 20, n = 500.
+
+md5:
+d353697aea2ed1ddfec456261e5d4f5f  added_arms.csv
+1222c373b5792feab342700a23d7ff1b  adoption_refused.csv
+8430a55a5841a7ba2d865cc1bce792a7  cell_commits.csv
+27dd078f18546721fa0d1f508e9d99cc  cells.csv
+930bc441dc0ed5a8f5aab8d2cab80f8e  chain_vine.csv
+5c937123a20eb7f143dfdb2777dbded1  chain_vine_densities.csv
+7b4c8a7230d506e3f6e3f7112f1e1608  check_costs.csv
+db9f2ee43e7bc83fc15b1d6c59da04dc  check_flags.csv
+79d53e920577e062fcb23793aa008d97  check_table.csv
+5a0054e75a5685edbd26c24d1611fadc  constant_overlays.csv
+81b3132b8729f048ed27188970c73911  cpu_refits.csv
+fcb1a4bf7cc78ebde1153a4b1cb89c78  dropped_arms.csv
+edd06ee5a441d073d48702f20f2d8da8  figure_s1a.csv
+fd82e32fd7b6d0355c8fa5e66e9cdd11  held_d.csv
+0408fbb7172d75fada324f6560343187  hidden_arms.csv
+00e734f453afcb3128555c8a2a037253  manifest.json
+f681aafd6361b5c7f662ba51d7d8dd4c  mass.csv
+a2b02a248595a559fc5ab19ea5e6e2ac  mass_reporting.csv
+e109f29471a94f98f4e62ec073d6e396  mass_side.csv
+d95794e908fdea08407a6dcd717af90c  paper_vine.csv
+13756124ce583fd5c43c1dce892ca764  paper_vine_missing.csv
+914438cf11fb8f0919e5b18b12e26b0b  progress.csv
+0781f7be73131b16b61b48c26a73334a  s1_clip_share.csv
+803833d194005b81bf6252f25fcef1c9  s1_copula_per_term.csv
+4210260531d89027cc470f27fa6496e8  s1_high_d.csv
+188ab0941f14a733c9d182158a1f1aa7  s1_margin_kl.csv
+5145d88e8ee3d9dbf6f28ff9f1663d15  table_s1_cpu_rule.csv
+775d895039cc3a95d5e21ba6b7b7f5ee  table_s1_paper_vine_averaged_cv.csv
+8455dffb8b890838903738137f358b8d  table_s1_paper_vine_averaged_cv_pooled.csv
+7c359b38b55cf8b794b3aa2a80701b19  table_s1_test_points.csv
+4a01a700fd303d6f3727149f43235c44  table_s1_test_points_entries.csv
+39da2599f699daace11b7f7bfffe3353  table_s1_unclipped.csv
+2bb312e0dd72ed66eb573fc6ebd1db24  table_s1_vines.csv
+97ca7e7b61a6088c13134899a7914f61  table_s1b_paper_vine.csv
+4a4ea91d984a5b72266cecacda31f5c7  table_s1b_paper_vine_averaged.csv
+3f6ab9372e3fe5cc7491b4e2fc03db52  table_s1b_s2.csv
+93098ebbeda1573d4a88038fcc3f7273  table_s1b_stored_vine.csv
+1ab3cde793ceb2caf7e339d44593ff3a  table_s1b_stored_vine_mass_corrected.csv
+1c302bdcfc0af63853eb582bf6391f9c  table_s1b_stored_vine_mass_cv_corrected.csv
+6429b8712f2b48387c8ce3289b791df3  table_s1c.csv
+e2beaa3b9fde652feb076a2471bf2d19  table_s1c_gain.csv
+e7b86c8d13c660499a733b7d37945ad5  table_s1c_n.csv
+ada3b87dcf143de5460cde721cac4520  table_s1d.csv
+7939d34785b2fe2093061db97ae62863  table_s1d_s2.csv
+e9a592a62e30ec4e43fa761896817a5a  table_s4b_s1.csv
