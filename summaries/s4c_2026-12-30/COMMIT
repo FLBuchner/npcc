@@ -1,0 +1,69 @@
+Table S4-c alone, the non-simplified less the simplified vine, both averaged over their
+orders (Baobab, 2026-12-30).
+S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs, D=$R/summaries-a0a5247-20261230,
+W=$R/orders-wave1, E=$R/ws-orders-eval-20261227, V=$R/s4-onedir-5499f38/s4-svine.
+TabPFN, d = 10, n = 1000, five members, replicates 0-9 of both processes: 20 cells of S4
+and S1's 20 of the same keys. The other parts of S4 are not read and not here; the full S4
+summary replaces this folder, and the commit that adds it removes this one.
+
+Copied byte for byte (md5 checked on both sides) from $D/s4c: five of its 19 tables. The
+others stay there: they hold S1's cells alone, and 63 of those lose the arms of their
+refitted vine there, since only the keys that S4-c needs were accepted. Not to be read.
+table_s4c_intervals.csv is not from the summary; see below.
+
+Summary code: npcc a0a524709c1b0b535acdbed4d1cda90b56aac8dc (#169), frozen at
+$R/summaries-src-a0a5247 (git archive); venv $S/npcc-prepared-gpu-venv-a763113,
+PYTHONPATH=<source>/src, HF_HUB_OFFLINE=1, CPU. Slurm job 15464061 (private-ruch-gpu,
+gpu053, 4 CPUs, no GPU, 00:24:25), script $D/s4c.sbatch (md5
+e811147949206c0ee2f3e93040573d73), log $D/s4c-15464061.out. Read-only on every input:
+
+  npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun --in s1=$R/s1-vm2 \
+    --in s1=$R/s1-vm2moved-nori-d10 --in s1=$R/s1-vm2-folds10-rerun \
+    --in s1=$R/s1-rebuild-samecard --supersede $R/s1=$R/s1-folds10-rerun \
+    --supersede $R/s1=$R/s1-rebuild-samecard \
+    --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+    --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun --in svine=$R/s4-svine \
+    --added s1=$W/into-s1 --added s1=$W/into-s1-folds10-rerun \
+    --added s1=$W/into-s1-vm2 --added s1=$W/into-s1-vm2-folds10-rerun \
+    --added s1=$E/into-s1 --added s1=$E/into-s1-folds10-rerun \
+    --added s1=$E/into-s1-rebuild-samecard --added svine=$V \
+    --adopt s1:vine-folds10 --adopt s1:20=vine-folds20 --adopt svine:svine-folds10 \
+    --arm vine-folds10-orders --arm vine-folds10-onedir --arm vine-folds10-refit \
+    --arm svine-folds10-orders --arm svine-folds10-onedir --arm svine-folds10-refit \
+    --paper-vine orders --accept-refit KEY [14 times] --out $D/s4c
+
+THE VINES are refits of the stored ones, from 5499f38, one fit per cell for the averaged,
+the one-direction and the all-orders vine. Simplified side: $V, on text-analytics-vm2
+(vGPU of an A100, 4 threads, 2026-12-28 to 29). Other side: $W/into-s1-vm2 (replicates
+0-4) and $E/into-s1 (replicates 5-9), as for summaries/s1_2026-12-30.
+KEY: the 14 cells where either refit moves the mean by more than the runner's own 0.001
+($D/accept_refit_s4c.txt, md5 cf696150382246dc4c2272b3e26b0429), a mark that
+decides nothing. The rule that would leave a refit out, a mean shift of an entry beyond
+two SE and above 0.002, flags no entry: the largest mean shift over the ten replicates is
+0.0006 on the simplified side and 0.0011 on the other.
+
+table_s4c.csv: non-simplified less simplified, paired by replicate; negative says that the
+non-simplified vine is closer to the truth. `dgp = vine` is the simplified process,
+`nsvine` the non-simplified one. table_s4c_mass_corrected.csv has the same means: the
+all-orders vine is a density, with no mass to correct. table_s4_vines.csv sets the three
+versions of the simplified vine side by side, over both processes; mass.csv has the
+masses of the averaged and the other simplified vines.
+
+table_s4c_intervals.csv: the same difference from the cells, without npcc
+($D/checks/own_s4c.py, md5 b0fbb2dcf7e01f0ce1eff8dae999bee3), with its 95% t interval
+(units - 1 degrees of freedom), `clear`, and both levels, for three versions of the vine
+(orders, onedir, and refit, the averaged vine), on all replicates and on `same structures`.
+There, replicates 4, 6 and 7 of the simplified process are left out: in each, one drawn
+member of the two runs has another structure (#159,
+summaries/s4_svine_structures_2026-12-27; a refit keeps the stored structures).
+
+Check, 2026-12-30: the four rows of table_s4c.csv equal those of table_s4c_intervals.csv
+(orders, all) to 4e-17 in the mean and 8e-18 in the SE, units equal.
+
+md5:
+896f111513efa017265fcabd5fee6622  mass.csv
+2763aaa209f3bc0d3f894009e15e046a  s4_reps.csv
+5992f1c084b8a40d83a135cf798bd1fd  table_s4_vines.csv
+5ef36245a4323e927036462b60f7a312  table_s4c.csv
+d1011363b358a44511f374b1304e5afd  table_s4c_intervals.csv
+23cda5538860e6a7419b9c64c823b7e7  table_s4c_mass_corrected.csv

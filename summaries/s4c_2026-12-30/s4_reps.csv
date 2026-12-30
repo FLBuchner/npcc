@@ -1,0 +1,3 @@
+part,dgp,d,n,backend,reps,units,s1_lacking,s1_lacking_units,vine_training
+svine,nsvine,10,1000,tabpfn-quantiles,0-9,10,,0,folds10
+svine,vine,10,1000,tabpfn-quantiles,0-9,10,,0,folds10

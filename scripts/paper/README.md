@@ -1097,6 +1097,30 @@ pass (driver `~/s4onedir` on text-analytics-vm2, ending about January
 1-3). The later S4 summary supersedes this folder, and the commit that adds
 it removes this one (`git rm`), so S4 has one folder again at the end.
 
+**Committed, Table S4-c with the vine averaged over its orders:**
+`summaries/s4c_2026-12-30/`, from a0a5247 (#169; Baobab, job 15464061), with S1
+and the simplified-vine part alone, `--paper-vine orders` and the refits of both
+sides (`--added`). **Read it instead of the `table_s4c*.csv` of `s4_2026-12-27`**,
+which hold the averaged vine. The full S4 summary replaces it.
+
+- `table_s4c.csv`: non-simplified less simplified vine, TabPFN, d = 10,
+  n = 1000, ten replicates. The non-simplified vine is the closer to the truth on
+  both processes, also on the simplified one:
+
+  | process | score | mean | SE | 95% t interval |
+  |---|---|---|---|---|
+  | non-simplified (`nsvine`) | joint | -0.1305 | 0.0104 | -0.154, -0.107 |
+  | non-simplified | copula | -0.1252 | 0.0096 | -0.147, -0.104 |
+  | simplified (`vine`) | joint | -0.1093 | 0.0077 | -0.127, -0.092 |
+  | simplified | copula | -0.1050 | 0.0070 | -0.121, -0.089 |
+
+- `table_s4c_intervals.csv`: the same from the cells, without npcc, with the
+  intervals and `clear`, for the vine averaged over its orders, the one-direction
+  vine and the averaged vine, on all replicates and on those whose members have
+  the same structures in both runs (seven on the simplified process; see "Same
+  structures", #159). All 24 rows are negative and clear.
+- `table_s4_vines.csv`: the three versions of the simplified vine side by side.
+
 - **Table S4-a**: three trainings at k = 1 of the vine and of the chain
   (`decomposition`), each complete, margins and copula alike. "In-sample"
   is 1 fold for both (`insample`, the `pit` cells' own vine or chain,
