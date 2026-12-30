@@ -18,7 +18,12 @@ import xarray as xr
 from pyvinecopulib.core.extend import to_numpy
 from scipy import stats
 
-from npcc import RosenblattMixture, RosenblattVinecop, forecast_at
+from npcc import (
+  RosenblattMixture,
+  RosenblattVinecop,
+  forecast_at,
+  mixture_log_density,
+)
 from npcc.core import registry
 from npcc.core._quantile_table import QuantileTable
 from npcc.core._transform import resolve_transform
@@ -41,6 +46,7 @@ from npcc.experiments.application.forecast import (
   common_uniforms,
   copula_controls,
   copula_data,
+  copula_logs,
   fit_margins,
   fit_mixtures,
   inverse_margins,
@@ -455,6 +461,34 @@ def test_the_vine_mixture_holds_every_vine_once(
   draws = simulate(series, mixtures, scored_issues(series), "cpu", _timer())
   for arm in SAMPLED:
     assert ((draws[arm] > 0) & (draws[arm] < 1)).all()
+
+
+def test_the_vine_arms_score_the_products_of_the_pairs_averages(
+  fitted: tuple[DailySeries, Margins, dict[str, RosenblattMixture]],
+) -> None:
+  """The vine arms' log densities must be the ones the finished cells hold.
+
+  A finished cell stores, under the vine's name, the product of its pairs'
+  averages at each issue. A run again that stored the vine's own
+  ``fitted_logpdf``, its mixture over the orders, would pair the arm with
+  another estimator. The chain's members have one density, their own.
+  """
+  _, _, mixtures = fitted
+  logs, members = copula_logs(mixtures)
+  vines = [
+    cast("RosenblattVinecop", m) for m in mixtures["vine-mixture"].members
+  ]
+  averages = torch.stack([v.fitted_pair_average_logpdf() for v in vines])
+  np.testing.assert_array_equal(members["vine-mixture"], averages.numpy())
+  np.testing.assert_array_equal(logs["vine"], averages[0].numpy())
+  np.testing.assert_array_equal(
+    logs["vine-mixture"], mixture_log_density(averages).numpy()
+  )
+  own = np.stack([v.fitted_logpdf().numpy() for v in vines])
+  assert np.nanmax(np.abs(own - members["vine-mixture"])) > 1e-4
+  np.testing.assert_array_equal(
+    logs["chain-mixture"], mixtures["chain-mixture"].fitted_logpdf().numpy()
+  )
 
 
 def _timer() -> StepTimer:

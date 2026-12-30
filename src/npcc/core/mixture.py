@@ -23,8 +23,13 @@ mixture; it draws them itself when given only their number:
 Members are distinct either way, since a member drawn twice would weigh twice
 in an equal-weight mixture.
 
-Simulating from the mixture draws a member at random for each draw, so the
-draws and the density, the members' mean, describe one distribution.
+A vine member's own density is a mixture too, over the orders its variables
+can be drawn in (:meth:`~npcc.core.vinecop.RosenblattVinecop.logpdf`), and a
+chain-rule member has the one order it is given.
+
+Simulating from the mixture draws a member at random for each draw, and that
+member draws from its own density, so the draws and the density, the members'
+mean, describe one distribution.
 """
 
 from __future__ import annotations
@@ -471,6 +476,11 @@ class RosenblattMixture(TensorPlacement):
   ) -> torch.Tensor:
     """Draw ``n`` points, each from a member drawn uniformly at random.
 
+    A member draws with its own ``sample``, so a vine's draws are spread over
+    its drawing orders; see
+    :meth:`~npcc.core.vinecop.RosenblattVinecop.sample` for what that costs
+    beside :meth:`sample_along_order`.
+
     Parameters
     ----------
     n : int
@@ -489,6 +499,54 @@ class RosenblattMixture(TensorPlacement):
     torch.Tensor, shape (n, d)
         Copula-scale draws.
     """
+    return self._draw_members(n, x, qrng, seeds, along_order=False)
+
+  def sample_along_order(
+    self,
+    n: int,
+    *,
+    x: torch.Tensor | None = None,
+    qrng: bool = False,
+    seeds: Sequence[int] | None = None,
+  ) -> torch.Tensor:
+    """Draw ``n`` points, each along the own order of a member drawn at random.
+
+    :meth:`sample`'s choice of members, each vine drawing along its
+    structure's one order
+    (:meth:`~npcc.core.vinecop.RosenblattVinecop.sample_along_order`), which
+    takes one cascade per member. The draws' density is the mean of those
+    one-order densities, not :meth:`pdf`. A chain-rule member has one order,
+    so a mixture over orders draws here exactly what :meth:`sample` does.
+
+    Parameters
+    ----------
+    n : int
+        The number of draws.
+    x : torch.Tensor, shape (n, p), or None, optional
+        Covariates, one row per draw; each member draws its own rows.
+    qrng : bool, default=False
+        Draw each member's base uniforms quasi-randomly; the choice of member
+        is pseudo-random either way.
+    seeds : sequence of int, or None, optional
+        Seeds of the draw, as in :meth:`sample`.
+
+    Returns
+    -------
+    torch.Tensor, shape (n, d)
+        Copula-scale draws.
+    """
+    return self._draw_members(n, x, qrng, seeds, along_order=True)
+
+  def _draw_members(
+    self,
+    n: int,
+    x: torch.Tensor | None,
+    qrng: bool,
+    seeds: Sequence[int] | None,
+    *,
+    along_order: bool,
+  ) -> torch.Tensor:
+    """Choose a member per draw, and draw each one's rows from it."""
     self._check_fitted()
     x_t = None if x is None else self._prep(x)
     # For the layout and row-alignment check and its message.
@@ -507,10 +565,14 @@ class RosenblattMixture(TensorPlacement):
       m = int(rows.sum())
       if m == 0:
         continue
+      if along_order and isinstance(member, RosenblattVinecop):
+        draw = member.sample_along_order
+      else:
+        draw = member.sample
       # Inside `forecast_at`, each draw forecasts its own row; the member
       # draws only some of them.
       with restricted_rows(rows):
-        out[rows] = member.sample(
+        out[rows] = draw(
           m,
           x=None if x_t is None else x_t[rows],
           qrng=qrng,

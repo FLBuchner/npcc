@@ -35,7 +35,7 @@ that is one of
 | Copula | Class |
 | --- | --- |
 | Chain rule along one order | `RosenblattChaincop(order)` |
-| Vine along one structure | `RosenblattVinecop(None, structure)` |
+| Vine on one structure, averaged over its orders | `RosenblattVinecop(None, structure)` |
 | Mixture over orders | `RosenblattMixture(d=d, decomposition="chain", k=5)` |
 | Mixture over structures | `RosenblattMixture(d=d, decomposition="vine", k=5)` |
 
@@ -49,6 +49,24 @@ copulas are `RosenblattBicop`s, each estimated from its two Rosenblatt
 directions $V \mid U, \mathbf Z$ and $U \mid V, \mathbf Z$, and
 non-simplified by default: an edge's pair conditions on its conditioning set
 and $\mathbf Z$.
+
+**Density and draws.** For every class, `logpdf`, `pdf` and `sample` describe
+one distribution. A pair's density is the average of its two directions, and
+each of its draws follows one of them, chosen at random. A vine can be drawn
+in $2^{d-1}$ orders, and along each one the product of one direction per pair
+is a density: its `logpdf` and `pdf` are the average of those densities, from
+one evaluation of each pair, and each draw of its `sample` follows one of the
+orders, chosen at random. The draws take one pass over the pairs per order
+drawn, so up to $2^{d-1}$ of them. Two more methods read the same fit:
+
+- `pair_average_logpdf` multiplies the pairs' averaged densities. For
+  $d \geq 3$ that product is in general not a density.
+- `sample_along_order` draws along the structure's own order alone, in one
+  pass. `rosenblatt`, `inverse_rosenblatt` and `sample_conditional` follow
+  that one order too, so they are not the transforms of `pdf`.
+
+The average over the orders needs an untruncated vine and pairs without the
+optional Sinkhorn projection (`sinkhorn_iters`); it is refused otherwise.
 
 ## Backends
 
@@ -153,7 +171,8 @@ The covariates reach every margin, chain factor and pair copula. Drop `x=`
 everywhere for the unconditional setting, and give each margin a
 `noise_feature_seed`, as below. `RosenblattDist` also has `pdf`,
 `loglik` and the marginal transforms, and `rosenblatt` and
-`inverse_rosenblatt` when the copula is not a mixture. A copula can be fitted
+`inverse_rosenblatt` when the copula is not a mixture, a vine's along its
+structure's own order. A copula can be fitted
 on its own, on copula-scale data, with the same `fit(u, controls, x=x)`.
 
 **Unconditional margins.** TabPFN, TabICL and Nori cannot be fitted on no

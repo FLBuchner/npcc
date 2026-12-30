@@ -198,8 +198,10 @@ its own row's response.
 - **Scores from the same readings.** `fitted_logpdf()` is the out-of-sample
   log density of every fitted row, read off the tables `fitted_cdf` uses:
   on a margin, a chain, a vine, a mixture and a `RosenblattDist`
-  (`margin.py`, `chaincop.py`, `vinecop.py`, `mixture.py`, `dist.py`). For
-  a forecaster it is the prequential log score, with no refit per origin.
+  (`margin.py`, `chaincop.py`, `vinecop.py`, `mixture.py`, `dist.py`). It
+  estimates the density `logpdf` evaluates, for a vine the average over the
+  orders it can be drawn in. For a forecaster it is the prequential log
+  score, with no refit per origin.
 - **Where they are used.** The margins' transforms, which the copula is
   fitted on (`RosenblattDist.fitted_copula_data`, `dist.py`); a vine's
   pseudo-observations for its second and later trees, the out-of-fold

@@ -160,7 +160,9 @@ def test_member_logs_reproduce_every_smaller_mixture(
 
   The curve over ``k`` is recomputed from the stored members; members
   stored in another order, or the margins left out, would give a curve no
-  fitted mixture has.
+  fitted mixture has. A vine arm's members are the products of their pairs'
+  averages, the number every finished cell stores under its name; the vine's
+  own ``logpdf`` under that name would mix two estimators in one table.
   """
   config = _config()
   fitted = _fit(config, _cell(config))
@@ -173,7 +175,20 @@ def test_member_logs_reproduce_every_smaller_mixture(
       continue
     for k in range(1, len(arm.members) + 1):
       dist = RosenblattDist(RosenblattMixture(arm.members[:k]), fitted.margins)
-      want = dist.logpdf(y_test, x=x_test)
+      u = dist.copula_layout(y_test, x=x_test)
+      members = [
+        m.pair_average_logpdf(u, x=x_test)
+        if isinstance(m, RosenblattVinecop)
+        else m.logpdf(u, x=x_test)
+        for m in arm.members[:k]
+      ]
+      margins = torch.stack(
+        [m.logpdf(y_test[:, j], x=x_test) for j, m in enumerate(fitted.margins)]
+      ).sum(dim=0)
+      want = mixture_log_density(torch.stack(members)) + margins
+      if arm.decomposition == "vine":
+        own = dist.logpdf(y_test, x=x_test)
+        assert (own - want).abs().max() > 1e-4
       got = mixture_log_density(arm.member_logs[:k]) + fitted.margin_logs.sum(1)
       torch.testing.assert_close(got, want, rtol=1e-10, atol=1e-10)
       row = scores[
@@ -319,6 +334,30 @@ def test_every_step_has_a_timing_row(backends: list[int]) -> None:
   assert set(fits.loc["vine", "regressions"]) == {6}
   margins = timing[timing["step"] == "margin_fit"]
   assert sorted(margins["variable"]) == [0, 1, 2]
+
+
+def test_the_timed_draws_follow_one_order_per_vine(
+  backends: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """The sampling step must time one cascade per vine member.
+
+  Draws spread over a vine's orders take one cascade per order, so timing
+  them would report another step than the finished cost study's, and at
+  ``d = 20`` one that never ends.
+  """
+  config = _config()
+  fitted = _fit(config, _cell(config))
+  members = {a.decomposition: len(a.members) for a in fitted.arms if a.members}
+  cascades: list[int] = []
+  invert = RosenblattVinecop.inverse_rosenblatt
+
+  def counted(self: RosenblattVinecop, *args: Any, **kw: Any) -> Any:
+    cascades.append(1)
+    return invert(self, *args, **kw)
+
+  monkeypatch.setattr(RosenblattVinecop, "inverse_rosenblatt", counted)
+  runner._time_sampling(fitted, 200, 3)
+  assert len(cascades) == members["vine"]
 
 
 def test_the_tll_vine_is_fitted_on_the_cells_own_transforms(

@@ -63,6 +63,14 @@ class RosenblattDist(TensorPlacement, VinedistBase[torch.Tensor]):
   :meth:`copula_layout` and the marginal transforms -- with the Rosenblatt
   transforms wherever the copula has them, which a mixture does not.
 
+  The density is the margins' times the copula's own ``pdf``, and
+  :meth:`sample` maps the copula's own ``sample`` through the margins'
+  quantile functions, so the two describe one distribution whenever the
+  copula's do. For a vine they are those of the mixture over its drawing
+  orders, and :meth:`rosenblatt`, :meth:`inverse_rosenblatt` and
+  :meth:`sample_conditional` work along the structure's one order (see
+  :class:`~npcc.core.vinecop.RosenblattVinecop`).
+
   The fit controls name the placement, and the observations are brought onto
   it -- so a NumPy array or a CPU tensor handed to a CUDA-configured
   distribution is converted rather than refused.

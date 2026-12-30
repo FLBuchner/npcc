@@ -26,7 +26,7 @@ from pyvinecopulib.core import (
   NonSimplifiedContext,
   VinecopBase,
 )
-from pyvinecopulib.core.extend import to_numpy
+from pyvinecopulib.core.extend import prepare_covariates, to_numpy
 
 from npcc.core._forecast import restricted_rows
 from npcc.core._placement import TensorPlacement, resolve_device
@@ -260,6 +260,27 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
 
   Notes
   -----
+  **Density and draws.** Every pair has two regressions, one per direction. A
+  product that takes one direction per edge is a density when the directions
+  follow an order the variables can be drawn in, and an untruncated vine has
+  ``2 ** (d - 1)`` such orders (:meth:`removal_orders`). :meth:`logpdf`,
+  :meth:`pdf` and :meth:`loglik` are those of the equal-weight mixture over
+  all of them, computed by the recursion of :meth:`mix_orders`, and
+  :meth:`sample` and :meth:`cdf` draw from that mixture, so the density and
+  the draws describe one distribution. At ``d = 2`` it is the pair's own
+  average of its two directions. :meth:`fitted_logpdf` is the same density at
+  the fitted rows.
+
+  **One order.** :meth:`rosenblatt`, :meth:`inverse_rosenblatt` and
+  :meth:`sample_conditional` work along the structure's own order alone, and
+  so does :meth:`sample_along_order`. They are the transforms and the draws of
+  that order's density, ``u_given_v.sum(dim=0)`` of
+  :meth:`logpdf_by_direction`, not of the mixture: the Rosenblatt transform of
+  the mixture's draws is not uniform.
+
+  **Pair by pair.** :meth:`pair_average_logpdf` multiplies the pairs' own
+  averaged densities. For ``d >= 3`` that is in general not a density.
+
   Public numerical methods accept and return torch tensors. Quasi-random
   sampling uses pyvinecopulib's NumPy-based sampling utility internally and
   converts its result to torch at that boundary.
@@ -629,15 +650,50 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
       "controls)."
     )
 
+  def _check_order_mixture(self, name: str, instead: str) -> None:
+    """Refuse a vine whose mixture over the drawing orders is not defined.
+
+    A truncated vine leaves its last trees open, so its orders are not the
+    ``2 ** (d - 1)`` of one completed vine. A Sinkhorn projection rescales a
+    pair's averaged density, and the mixture reads the two directions before
+    any average, so it would drop the projection.
+    """
+    if self.trunc_lvl != self.d - 1:
+      raise ValueError(
+        f"{name} must be read on an untruncated vine, whose drawing orders it "
+        f"averages over; got trunc_lvl {self.trunc_lvl} on {self.d} "
+        f"variables. Use {instead}."
+      )
+    self._check_fitted()
+    projected = {
+      pair.sinkhorn_iters
+      for row in self.pair_copulas
+      for pair in row
+      if pair.sinkhorn_iters is not None
+    }
+    if projected:
+      raise ValueError(
+        f"{name} must be read with sinkhorn_iters=None; got "
+        f"{sorted(projected)}. The mixture over the drawing orders reads each "
+        f"pair's two directions, which the projection does not rescale. Use "
+        f"{instead}."
+      )
+
+  def _check_fitted(self) -> None:
+    if not any(self.pair_copulas):
+      raise RuntimeError(
+        "RosenblattVinecop must be fitted before it is evaluated; call fit."
+      )
+
   def fitted_logpdf(self) -> torch.Tensor:
     """The copula log-density at each fitted row, out of fold.
 
-    The sum over the edges of each pair's
-    :meth:`~npcc.core.bicop.RosenblattBicop.fitted_logpdf`, at the rows the
-    vine was fitted on: every edge's density at that row's own
-    pseudo-observations, read off backends that did not have them in their
-    context. For a chronological backend this is the one-step-ahead log
-    density of the copula, each edge's forecast issued from the rows before.
+    :meth:`logpdf`'s mixture over the drawing orders, at the rows the vine was
+    fitted on: :meth:`mix_orders` of the directions
+    :meth:`fitted_logpdf_by_direction` gives, each read at that row's own
+    pseudo-observations off backends that did not have them in their context.
+    For a chronological backend this is the one-step-ahead log density of the
+    copula, each edge's forecast issued from the rows before.
 
     Returns
     -------
@@ -649,32 +705,66 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     ------
     RuntimeError
         If the vine has not been fitted.
+    ValueError
+        If the vine is truncated, or a pair projects its density.
     """
-    pairs = [pair for row in self.pair_copulas for pair in row]
-    if not pairs:
-      raise RuntimeError(
-        "RosenblattVinecop must be fitted before it is evaluated; call fit."
-      )
-    return torch.stack([pair.fitted_logpdf() for pair in pairs]).sum(dim=0)
+    self._check_order_mixture(
+      "RosenblattVinecop.fitted_logpdf", "fitted_pair_average_logpdf"
+    )
+    return self.mix_orders(*self._fitted_directions())
+
+  def fitted_pair_average_logpdf(self) -> torch.Tensor:
+    """The product of the pairs' averages at each fitted row, out of fold.
+
+    :meth:`pair_average_logpdf` at the rows the vine was fitted on: the sum
+    over the edges of each pair's
+    :meth:`~npcc.core.bicop.RosenblattBicop.fitted_logpdf`. For ``d >= 3`` it
+    is in general not the logarithm of a density; :meth:`fitted_logpdf` is.
+
+    Returns
+    -------
+    torch.Tensor, shape (n,)
+        One value per fitted row; ``nan`` at a gap or warm-up row of any edge.
+
+    Raises
+    ------
+    RuntimeError
+        If the vine has not been fitted.
+    """
+    self._check_fitted()
+    return torch.stack(
+      [pair.fitted_logpdf() for row in self.pair_copulas for pair in row]
+    ).sum(dim=0)
+
+  def _fitted_directions(self) -> tuple[torch.Tensor, torch.Tensor]:
+    """Every edge's two out-of-fold log densities, one row per edge."""
+    directions = [
+      pair.fitted_logpdf_by_direction()
+      for row in self.pair_copulas
+      for pair in row
+    ]
+    return (
+      torch.stack([forward for forward, _ in directions]),
+      torch.stack([reverse for _, reverse in directions]),
+    )
 
   def fitted_logpdf_by_direction(
     self,
   ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """The fitted log density, and every edge's two directional ones.
+    """The pairs' fitted averages, and every edge's two directional densities.
 
-    :meth:`fitted_logpdf`'s counterpart of :meth:`logpdf_by_direction`, at
-    the rows the vine was fitted on and out of fold. Every tree's
-    pseudo-observations are those the fit read, which do not depend on how
-    a pair's density is formed, so each edge's two directions are read at
-    the same inputs as the average :meth:`fitted_logpdf` sums. The product
-    of the directions the sampler inverts, ``u_given_v.sum(dim=0)``, is
-    then the one-direction density of the vine's own draws at each fitted
-    row; for a chronological backend, its one-step-ahead density.
+    :meth:`logpdf_by_direction` at the rows the vine was fitted on and out of
+    fold. Every tree's pseudo-observations are those the fit read, which do
+    not depend on how a pair's density is formed, so each edge's two
+    directions are read at the same inputs as the averages. The product of
+    the directions :meth:`sample_along_order` inverts,
+    ``u_given_v.sum(dim=0)``, is then the density of those draws at each
+    fitted row; for a chronological backend, its one-step-ahead density.
 
     Returns
     -------
-    logpdf : torch.Tensor, shape (n,)
-        :meth:`fitted_logpdf`, bit for bit.
+    pair_average : torch.Tensor, shape (n,)
+        :meth:`fitted_pair_average_logpdf`, bit for bit.
     v_given_u : torch.Tensor, shape (n_edges, n)
         Each edge's ``log f(second | first)``, the edges ordered as in
         :meth:`logpdf_by_direction`.
@@ -686,40 +776,40 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     RuntimeError
         If the vine has not been fitted.
     """
-    pairs = [pair for row in self.pair_copulas for pair in row]
-    if not pairs:
-      raise RuntimeError(
-        "RosenblattVinecop must be fitted before it is evaluated; call fit."
-      )
-    logpdf = torch.stack([pair.fitted_logpdf() for pair in pairs]).sum(dim=0)
-    directions = [pair.fitted_logpdf_by_direction() for pair in pairs]
-    v_given_u = torch.stack([forward for forward, _ in directions])
-    u_given_v = torch.stack([reverse for _, reverse in directions])
-    return logpdf, v_given_u, u_given_v
+    average = self.fitted_pair_average_logpdf()
+    v_given_u, u_given_v = self._fitted_directions()
+    return average, v_given_u, u_given_v
 
-  def logpdf_by_direction(
+  def _logpdf(self, u: torch.Tensor, x: torch.Tensor | None) -> torch.Tensor:
+    """The log density of the equal-weight mixture over the drawing orders.
+
+    The hook every public density goes through -- :meth:`logpdf`, :meth:`pdf`
+    and what sums them, ``loglik``, ``aic`` and ``bic`` -- so overriding it
+    here leaves none of them on the inherited product of the pairs' averages.
+    ``u`` arrives prepared.
+    """
+    self._check_order_mixture(
+      "RosenblattVinecop's density", "pair_average_logpdf"
+    )
+    _, v_given_u, u_given_v = self._directions(u, x)
+    return self.mix_orders(v_given_u, u_given_v)
+
+  def pair_average_logpdf(
     self,
     u: torch.Tensor,
     /,
     *,
     x: torch.Tensor | None = None,
-  ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """The log density, and every edge's two directional log densities.
+  ) -> torch.Tensor:
+    """The log of the product of the pairs' own densities.
 
-    Each pair's density is the average of its two Rosenblatt directions (see
-    :meth:`~npcc.core.bicop.RosenblattBicop.pdf_by_direction`), so the vine's
-    product of them is not normalized for ``d >= 3``. A product taking one
-    direction per edge is, when the directions follow a valid order in which
-    the variables can be drawn: :meth:`sample` and
-    :meth:`inverse_rosenblatt` invert every edge's first argument given its
-    second, so the product of those directions,
-    ``u_given_v.sum(dim=0)``, is the density of the vine's own draws.
-    :meth:`peeling_directions` picks the directions of another order.
-
-    One evaluation gives all three: the cascade is :meth:`logpdf`'s own, each
-    pair recording the two directional densities its average was made of.
-    The first value is therefore exactly what :meth:`logpdf` returns. The
-    directional densities are read before any Sinkhorn projection.
+    Each pair's density is the average of its two directions
+    (:meth:`~npcc.core.bicop.RosenblattBicop.pdf`), Sinkhorn projection
+    included when the pair has one. Multiplying those averages over the edges
+    is in general **not a density** for ``d >= 3``: an average does not have
+    uniform margins, and the h-functions are not its conditional distribution
+    functions, so its integral differs from one. :meth:`logpdf` averages over
+    the drawing orders instead, reads the same regressions, and is a density.
 
     Parameters
     ----------
@@ -730,8 +820,82 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
 
     Returns
     -------
-    logpdf : torch.Tensor, shape (n,)
-        The vine's log density, as :meth:`logpdf` computes it.
+    torch.Tensor, shape (n,)
+        The log of the product at each point, on the vine's device and in its
+        dtype.
+
+    Raises
+    ------
+    RuntimeError
+        If the vine has not been fitted.
+    """
+    if self.trunc_lvl:
+      self._check_fitted()
+    u_p = self._prep_args(u, "pair_average_logpdf")
+    x_p = prepare_covariates(self, x, int(u_p.shape[0]))
+    return super()._logpdf(u_p, x_p)
+
+  def _directions(
+    self, u: torch.Tensor, x: torch.Tensor | None
+  ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """:meth:`logpdf_by_direction` at prepared points and covariates."""
+    self._check_fitted()
+    sinks: list[list[list[tuple[torch.Tensor, torch.Tensor]]]] = [
+      [[] for _ in row] for row in self.pair_copulas
+    ]
+    view = copy(self)
+    view.pair_copulas = [
+      [pair._recording(sink) for pair, sink in zip(row, row_sinks, strict=True)]
+      for row, row_sinks in zip(self.pair_copulas, sinks, strict=True)
+    ]
+    # The inherited cascade, which multiplies the pairs' averages; this
+    # class's own hook reads the directions through here.
+    average = super(RosenblattVinecop, view)._logpdf(u, x)
+    recorded = [sink for row in sinks for sink in row]
+    if any(len(sink) != 1 for sink in recorded):
+      raise RuntimeError(
+        "RosenblattVinecop.logpdf_by_direction must see one density per "
+        f"edge; got {[len(sink) for sink in recorded]} evaluations."
+      )
+    v_given_u = torch.log(torch.stack([sink[0][0] for sink in recorded]))
+    u_given_v = torch.log(torch.stack([sink[0][1] for sink in recorded]))
+    return average, v_given_u, u_given_v
+
+  def logpdf_by_direction(
+    self,
+    u: torch.Tensor,
+    /,
+    *,
+    x: torch.Tensor | None = None,
+  ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """The pairs' averages, and every edge's two directional log densities.
+
+    Each pair has two directional densities (see
+    :meth:`~npcc.core.bicop.RosenblattBicop.pdf_by_direction`). A product
+    taking one direction per edge is a density when the directions follow a
+    valid order in which the variables can be drawn:
+    :meth:`sample_along_order` and :meth:`inverse_rosenblatt` invert every
+    edge's first argument given its second, so the product of those
+    directions, ``u_given_v.sum(dim=0)``, is the density of those draws.
+    :meth:`peeling_directions` picks the directions of another order, and
+    :meth:`mix_orders` averages over all of them, which is :meth:`logpdf`.
+
+    One evaluation gives all three: the cascade is
+    :meth:`pair_average_logpdf`'s own, each pair recording the two directional
+    densities its average was made of. The directional densities are read
+    before any Sinkhorn projection.
+
+    Parameters
+    ----------
+    u : torch.Tensor, shape (n, d)
+        Pseudo-observations.
+    x : torch.Tensor, shape (n, p), or None, optional
+        External covariates.
+
+    Returns
+    -------
+    pair_average : torch.Tensor, shape (n,)
+        :meth:`pair_average_logpdf`, bit for bit.
     v_given_u : torch.Tensor, shape (n_edges, n)
         Each edge's ``log f(second | first)``: its second pair argument
         given its first, conditioning set and covariates. The edges run tree
@@ -745,28 +909,9 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     RuntimeError
         If the vine has not been fitted.
     """
-    if not any(self.pair_copulas):
-      raise RuntimeError(
-        "RosenblattVinecop must be fitted before it is evaluated; call fit."
-      )
-    sinks: list[list[list[tuple[torch.Tensor, torch.Tensor]]]] = [
-      [[] for _ in row] for row in self.pair_copulas
-    ]
-    view = copy(self)
-    view.pair_copulas = [
-      [pair._recording(sink) for pair, sink in zip(row, row_sinks, strict=True)]
-      for row, row_sinks in zip(self.pair_copulas, sinks, strict=True)
-    ]
-    logpdf = view.logpdf(u, x=x)
-    recorded = [sink for row in sinks for sink in row]
-    if any(len(sink) != 1 for sink in recorded):
-      raise RuntimeError(
-        "RosenblattVinecop.logpdf_by_direction must see one density per "
-        f"edge; got {[len(sink) for sink in recorded]} evaluations."
-      )
-    v_given_u = torch.log(torch.stack([sink[0][0] for sink in recorded]))
-    u_given_v = torch.log(torch.stack([sink[0][1] for sink in recorded]))
-    return logpdf, v_given_u, u_given_v
+    u_p = self._prep_args(u, "logpdf_by_direction")
+    x_p = prepare_covariates(self, x, int(u_p.shape[0]))
+    return self._directions(u_p, x_p)
 
   def _edges(self) -> list[_Edge]:
     """Every edge's variables, in :meth:`logpdf_by_direction`'s order."""
@@ -801,7 +946,8 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     removal : sequence of int, or None, optional
         The variables, labeled as in :attr:`order`, in the order they are
         removed: the reverse of the order they are drawn in. ``None`` is the
-        order of :meth:`sample`, which removes ``order[0]`` first.
+        structure's own, that of :meth:`sample_along_order`, which removes
+        ``order[0]`` first.
 
     Returns
     -------
@@ -843,15 +989,15 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     return torch.tensor(reverse, dtype=torch.bool)
 
   def alternate_removal(self) -> list[int]:
-    """The removal order opposite to the sampler's at every step.
+    """The removal order opposite to the structure's own at every step.
 
     A vine on the variables not yet removed has one edge in its last tree,
     and either of that edge's conditioned variables can be removed next.
-    :meth:`sample` removes the one it draws last; this removes the one it
-    draws first, then repeats on the vine that is left. It is a valid order
-    for :meth:`peeling_directions`, and differs from the sampler's wherever
-    the vine has a choice, so the product of its directions is a second
-    normalized density of the same pairs.
+    :meth:`sample_along_order` removes the one it draws last; this removes
+    the one it draws first, then repeats on the vine that is left. It is a
+    valid order for :meth:`peeling_directions`, and differs from the
+    structure's own wherever the vine has a choice, so the product of its
+    directions is a second normalized density of the same pairs.
 
     Returns
     -------
@@ -869,8 +1015,8 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
         f"alternate_removal must be given an untruncated vine; got "
         f"trunc_lvl {self.trunc_lvl} on {self.d} variables."
       )
-    # The sampler draws the variable at position d - 1 of the order first
-    # and removes the one at position 0 first.
+    # `sample_along_order` draws the variable at position d - 1 of the order
+    # first and removes the one at position 0 first.
     position = {int(v): k for k, v in enumerate(self.order)}
     edges = self._edges()
     remaining = set(range(len(edges)))
@@ -973,52 +1119,22 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
       mixed[constraint[i]] = torch.logaddexp(terms[0], terms[1]) + log_half
     return mixed[constraint[-1]]
 
-  def order_mixture_logpdf(
-    self,
-    u: torch.Tensor,
-    /,
-    *,
-    x: torch.Tensor | None = None,
-  ) -> torch.Tensor:
-    """The log density of the equal-weight mixture over the drawing orders.
+  def removal_orders(
+    self, indices: Sequence[int] | None = None
+  ) -> list[list[int]]:
+    """The orders in which the variables can be removed.
 
-    :meth:`mix_orders` of one :meth:`logpdf_by_direction` evaluation: the
-    mean, over the ``2 ** (d - 1)`` orders the variables can be drawn in,
-    of the density taking one direction per edge along that order. Unlike
-    :meth:`logpdf`'s average of the two directions, it integrates to one;
-    unlike the sampler's direction alone, it reads both regressions of
-    every pair. At ``d = 2`` the two coincide with :meth:`logpdf`.
+    The ``2 ** (d - 1)`` orders :meth:`logpdf` averages over: at each step
+    either conditioned variable of the remaining vine's last edge goes, and
+    the last variable goes alone. An order's index spells its choices in
+    binary, the first step's as the highest bit, with ``0`` for the variable
+    the structure's own order removes first. Order ``0`` is therefore that of
+    :meth:`sample_along_order`, and any one is found without the others.
 
     Parameters
     ----------
-    u : torch.Tensor, shape (n, d)
-        Pseudo-observations.
-    x : torch.Tensor, shape (n, p), or None, optional
-        External covariates.
-
-    Returns
-    -------
-    torch.Tensor, shape (n,)
-        The mixture's log density at each point, on the vine's device and in
-        its dtype.
-
-    Raises
-    ------
-    RuntimeError
-        If the vine has not been fitted.
-    ValueError
-        If the vine is truncated.
-    """
-    _, v_given_u, u_given_v = self.logpdf_by_direction(u, x=x)
-    return self.mix_orders(v_given_u, u_given_v)
-
-  def removal_orders(self) -> list[list[int]]:
-    """Every order in which the variables can be removed.
-
-    The ``2 ** (d - 1)`` orders :meth:`mix_orders` averages over: at each
-    step either conditioned variable of the remaining vine's last edge goes,
-    and the last variable goes alone. The first is the order of
-    :meth:`sample`.
+    indices : sequence of int, or None, optional
+        The orders to return, in this order; ``None`` for all of them.
 
     Returns
     -------
@@ -1029,39 +1145,42 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     Raises
     ------
     ValueError
-        If the vine is truncated, so that its last tree has no single edge.
+        If the vine is truncated, so that its last tree has no single edge, or
+        an index is not in ``[0, 2 ** (d - 1))``.
     """
     if self.trunc_lvl != self.d - 1:
       raise ValueError(
         f"removal_orders must be given an untruncated vine; got trunc_lvl "
         f"{self.trunc_lvl} on {self.d} variables."
       )
-    edges = self._edges()
     position = {int(v): k for k, v in enumerate(self.order)}
-
-    def orders(remaining: frozenset[int]) -> list[list[int]]:
-      if not remaining:
-        return [[]]
-      top = edges[max(remaining, key=lambda i: len(edges[i].given))]
-      if not top.given and len(remaining) == 1:
-        # The last edge: either variable goes, then the other alone.
-        ends = sorted((top.first, top.second), key=position.__getitem__)
-        return [ends, ends[::-1]]
-      out: list[list[int]] = []
-      # The sampler's choice first: the variable earlier in the order.
-      for variable in sorted((top.first, top.second), key=position.__getitem__):
-        rest = frozenset(
-          i
-          for i in remaining
-          if variable not in (edges[i].first, edges[i].second)
+    # The two variables that can go first from the sub-vine an edge heads, by
+    # that sub-vine's variables.
+    choices = {
+      edge.given | {edge.first, edge.second}: sorted(
+        (edge.first, edge.second), key=position.__getitem__
+      )
+      for edge in self._edges()
+    }
+    steps = self.d - 1
+    orders: list[list[int]] = []
+    for index in range(2**steps) if indices is None else indices:
+      if not 0 <= index < 2**steps:
+        raise ValueError(
+          f"indices must lie in [0, {2**steps}), one per removal order; got "
+          f"{index}"
         )
-        out.extend([variable, *tail] for tail in orders(rest))
-      return out
-
-    return orders(frozenset(range(len(edges))))
+      remaining = frozenset(position)
+      order: list[int] = []
+      for step in reversed(range(steps)):
+        variable = choices[remaining][index >> step & 1]
+        order.append(variable)
+        remaining -= {variable}
+      orders.append([*order, *remaining])
+    return orders
 
   def reordered(self, removal: Sequence[int]) -> RosenblattVinecop:
-    """The same vine, relabeled so that its sampler removes along ``removal``.
+    """The same vine, relabeled so that ``removal`` is its own order.
 
     The structure is rewritten with ``removal`` as its order, so that every
     edge's first argument is the variable it removes, and each pair is moved
@@ -1070,7 +1189,7 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     its second. Each pair keeps the order of the conditioning values it was
     fitted on, so a non-simplified vine evaluates every pair on the columns
     it was estimated with. The relabeled vine is the same model: its
-    :meth:`logpdf` is this one's, and its :meth:`sample` and
+    :meth:`logpdf` is this one's. Its :meth:`sample_along_order` and
     :meth:`inverse_rosenblatt` draw from the density of ``removal``'s
     directions (:meth:`peeling_directions`), which its own
     :meth:`logpdf_by_direction` returns as ``u_given_v.sum(dim=0)``.
@@ -1168,14 +1287,15 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     and each next one inverts that variable's conditional distribution given
     those drawn before it, in the directions the order takes. Column ``j``
     of ``w`` is the level of variable ``j + 1`` whatever the order, as in
-    :meth:`inverse_rosenblatt`, so order ``0``, the sampler's own, gives
+    :meth:`inverse_rosenblatt`, so order ``0``, the structure's own, gives
     :meth:`inverse_rosenblatt`'s draws: bit for bit when every point takes
     it, and up to rounding otherwise, its points then forming a smaller
     cascade. With ``w`` uniform and ``orders``
     uniform on the ``2 ** (d - 1)`` orders, independently, the draws have
-    :meth:`order_mixture_logpdf`'s density.
+    :meth:`logpdf`'s density; that is :meth:`sample`.
 
-    The points of one order are drawn in one cascade. Inside
+    The points of one order are drawn in one cascade, so the cost grows with
+    the number of distinct orders among ``orders``. Inside
     :func:`~npcc.forecast_at`, each forecasts its own row.
 
     Parameters
@@ -1201,7 +1321,7 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
         one index of an order per point, or ``x`` does not hold one row per
         point.
     """
-    removals = self.removal_orders()
+    k = 2 ** (self.d - 1)
     w_t = self._prep(w)
     if w_t.dim() != 2 or w_t.shape[1] != self.d:
       raise ValueError(
@@ -1214,12 +1334,11 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
       which.shape != (n,)
       or which.is_floating_point()
       or which.is_complex()
-      or (n and (int(which.min()) < 0 or int(which.max()) >= len(removals)))
+      or (n and (int(which.min()) < 0 or int(which.max()) >= k))
     ):
       raise ValueError(
-        f"orders must be one integer in [0, {len(removals)}) per point, "
-        f"shape ({n},); got shape {tuple(which.shape)} and dtype "
-        f"{which.dtype}"
+        f"orders must be one integer in [0, {k}) per point, shape ({n},); "
+        f"got shape {tuple(which.shape)} and dtype {which.dtype}"
       )
     x_t = None if x is None else self._prep(x)
     if x_t is not None and int(x_t.shape[0]) != n:
@@ -1228,10 +1347,9 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
         f"point; got {int(x_t.shape[0])} rows for {n} points"
       )
     out = torch.empty((n, self.d), dtype=torch.float64, device=self._device)
-    for j, removal in enumerate(removals):
+    drawn = [int(j) for j in torch.unique(which)]
+    for j, removal in zip(drawn, self.removal_orders(drawn), strict=True):
       rows = which == j
-      if not bool(rows.any()):
-        continue
       # Inside `forecast_at`, each point forecasts its own row; one order
       # draws only some of them.
       with restricted_rows(rows):
@@ -1240,40 +1358,56 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
         )
     return out
 
-  def sample_orders(
+  def sample(
     self,
     n: int,
     *,
+    qrng: bool = False,
+    num_threads: int = 1,
     seeds: Sequence[int] | None = None,
     x: torch.Tensor | None = None,
+    batched: bool | None = None,
     allocation: Literal["random", "stratified"] = "random",
   ) -> torch.Tensor:
-    """Draw from the equal-weight mixture over every removal order.
+    """Draw from the equal-weight mixture over every drawing order.
 
-    The draws of :meth:`order_mixture_logpdf`'s density: draw ``i`` is
-    made along one order of :meth:`removal_orders` by
-    :meth:`order_inverse_rosenblatt`, at covariate row ``x[i]``. Under
-    ``"random"`` allocation each draw's order is uniform on the
-    ``2 ** (d - 1)`` orders, independently of every other draw, so the
-    draws are independent draws of the mixture. Under ``"stratified"``,
-    draw ``i`` takes order ``i mod 2 ** (d - 1)``: each order then holds
-    its share of the draws up to one, a stratified sample of the mixture
-    whose draws are not independent, since their orders are not.
+    The draws of :meth:`logpdf`'s density: draw ``i`` is made along one order
+    of :meth:`removal_orders` by :meth:`order_inverse_rosenblatt`, at
+    covariate row ``x[i]``. Under ``"random"`` allocation each draw's order is
+    uniform on the ``2 ** (d - 1)`` orders, independently of every other
+    draw, so the draws are independent draws of the mixture. Under
+    ``"stratified"``, draw ``i`` takes order ``i mod 2 ** (d - 1)``: each
+    order then holds its share of the draws up to one, a stratified sample of
+    the mixture whose draws are not independent, since their orders are not.
 
-    The draw's uniforms are one pseudo-random ``(n, d + 1)`` block on the
-    vine's device, seeded as :meth:`sample` seeds its own: column ``0``
-    picks each random order, the others are the levels. Both allocations
+    **Base uniforms.** One ``(n, d + 1)`` block on the vine's device: column
+    ``0`` picks each random order, the others are the levels. Both allocations
     read the same levels.
+
+    **Cost.** One cascade per distinct order drawn, so up to
+    ``min(n, 2 ** (d - 1))`` of them, each evaluating every pair: at
+    ``d = 10`` a large sample takes 512 times the backend calls of
+    :meth:`sample_along_order`, whose draws follow one order's density alone.
+
+    Overrides the inherited sampler, which draws along one order and offers
+    no hook for the choice of another; it has no raw leaf to leave behind.
 
     Parameters
     ----------
     n : int
         The number of draws.
+    qrng : bool, default=False
+        Draw the base uniforms quasi-randomly.
+    num_threads : int, default=1
+        Accepted for parity with the base; ignored.
     seeds : sequence of int, or None, optional
-        Seeds of the draw, the first seeding it; ``None`` draws from fresh
-        entropy.
+        Seeds of the draw, the first seeding a pseudo-random one; ``None``
+        draws from fresh entropy.
     x : torch.Tensor, shape (n, p), or None, optional
         One covariate row per draw.
+    batched : bool, or None, optional
+        Accepted for parity with the base; ignored, a Rosenblatt pair having
+        no batched cascade.
     allocation : {"random", "stratified"}, default="random"
         How the draws are spread over the orders.
 
@@ -1287,25 +1421,60 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     RuntimeError
         If the vine has not been fitted.
     ValueError
-        If the vine is truncated, ``allocation`` is neither, or ``x`` does
-        not hold ``n`` rows.
+        If the vine is truncated, a pair projects its density, ``allocation``
+        is neither, or ``x`` does not hold ``n`` rows.
     """
+    del num_threads, batched
     if allocation not in ("random", "stratified"):
       raise ValueError(
         f"allocation must be 'random' or 'stratified'; got {allocation!r}"
       )
-    if x is not None and int(x.shape[0]) != n:
-      raise ValueError(
-        f"sample_orders must be given one covariate row per draw; got "
-        f"{int(x.shape[0])} rows for {n} draws"
-      )
-    k = len(self.removal_orders())
-    base = self._draw_uniform((n, self.d + 1), seeds=list(seeds or []))
+    self._check_order_mixture("RosenblattVinecop.sample", "sample_along_order")
+    x_t = prepare_covariates(self, x, n)
+    k = 2 ** (self.d - 1)
+    base = self._draw_uniform((n, self.d + 1), qrng=qrng, seeds=seeds or ())
     if allocation == "random":
       orders = torch.clamp((base[:, 0] * k).long(), max=k - 1)
     else:
       orders = torch.arange(n, device=self._device) % k
-    return self.order_inverse_rosenblatt(base[:, 1:], orders=orders, x=x)
+    return self.order_inverse_rosenblatt(base[:, 1:], orders=orders, x=x_t)
+
+  def sample_along_order(
+    self,
+    n: int,
+    *,
+    qrng: bool = False,
+    seeds: Sequence[int] | None = None,
+    x: torch.Tensor | None = None,
+  ) -> torch.Tensor:
+    """Draw along the structure's own order, reading one direction per pair.
+
+    :meth:`inverse_rosenblatt` of ``(n, d)`` base uniforms, in one cascade.
+    The draws have the density of that order's directions,
+    ``u_given_v.sum(dim=0)`` of :meth:`logpdf_by_direction`, which reads one
+    of the two regressions of each pair. It is one term of the mixture
+    :meth:`logpdf` averages and :meth:`sample` draws from, not the mixture.
+
+    Parameters
+    ----------
+    n : int
+        The number of draws.
+    qrng : bool, default=False
+        Draw the base uniforms quasi-randomly.
+    seeds : sequence of int, or None, optional
+        Seeds of the draw, the first seeding a pseudo-random one; ``None``
+        draws from fresh entropy.
+    x : torch.Tensor, shape (n, p), or None, optional
+        One covariate row per draw.
+
+    Returns
+    -------
+    torch.Tensor, shape (n, d)
+        The draws, on the vine's device.
+    """
+    return super().sample(
+      n, qrng=qrng, seeds=None if seeds is None else list(seeds), x=x
+    )
 
   def get_pair_copula(
     self,
@@ -1335,5 +1504,5 @@ class RosenblattVinecop(TensorPlacement, VinecopBase[torch.Tensor]):
     qrng: bool,
     seeds: list[int],
   ) -> torch.Tensor:
-    """Draw base uniforms for inherited vine sampling."""
+    """Draw the base uniforms of the inherited one-order samplers."""
     return self._draw_uniform((n, self.d), qrng=qrng, seeds=seeds)

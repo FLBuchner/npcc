@@ -173,7 +173,9 @@ def analyze(
   pa = (pair_at or fitted_pair_at)(vine, u_te, x_te, device)
   total, rows = cascade(structure, pa, u_te, x_te)
   lib = (
-    vine.logpdf(u_te.to(device), x=None if x_te is None else x_te.to(device))
+    vine.pair_average_logpdf(
+      u_te.to(device), x=None if x_te is None else x_te.to(device)
+    )
     .double()
     .cpu()
   )

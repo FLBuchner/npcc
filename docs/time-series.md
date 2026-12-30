@@ -66,10 +66,13 @@ Gap and warm-up rows are NaN, and each level adds its own warm-up.
 
 **Scores without refitting.** `fitted_logpdf()` is the prequential log density
 at every fitted row, read from the same forecasts in the same passes: on a
-margin, on a chain or a vine (the sum over factors or edges), on a mixture
-(the log of the members' mean, each member's still available), and on a
-`RosenblattDist` (margins plus copula). One fit of the whole series scores a
-test period, with no fit per origin.
+margin, on a chain (the sum over its factors), on a vine (the average over
+the orders it can be drawn in, as its `logpdf`), on a mixture (the log of the
+members' mean, each member's still available), and on a `RosenblattDist`
+(margins plus copula). One fit of the whole series scores a test period, with
+no fit per origin. A vine's `fitted_pair_average_logpdf()` is the product of
+its pairs' averages, in general not a density for $d \geq 3$, which the
+weather application's vine arms score.
 
 **Forecasts at any row.** `pdf`, `logpdf`, `cdf`, `icdf` and `sample` read a
 query as the step after the series, $T+1$. Inside `forecast_at(rows)`, query
@@ -169,7 +172,7 @@ days of 2021), under common random numbers: for a given station, day and
 draw, every arm inverts the same uniforms, and both mixtures read the same
 member choice, each against its own number of members, seeded from
 `(base_seed, station, day)`. Each draw is mapped to the variables' scales by
-the margins' own quantile functions, so it comes from the density the log
+the margins' own quantile functions, so its margins are the ones the log
 score evaluates. The draw scores are fair estimates, unbiased for the
 forecast's score whatever the number of draws. The energy and variogram
 scores read the three measured variables, each divided by its training

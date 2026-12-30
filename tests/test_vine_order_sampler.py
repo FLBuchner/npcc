@@ -3,11 +3,10 @@
 :meth:`~npcc.RosenblattVinecop.reordered` relabels a fitted vine so that its
 sampler removes the variables in a chosen order;
 :meth:`~npcc.RosenblattVinecop.order_inverse_rosenblatt` draws each point
-along an order of its own, and
-:meth:`~npcc.RosenblattVinecop.sample_orders` draws the orders too, the
-sampler of :meth:`~npcc.RosenblattVinecop.order_mixture_logpdf`. The pairs
-are fitted with hermetic backends whose two directions disagree, so a draw
-along the wrong direction of any edge has another density.
+along an order of its own, and :meth:`~npcc.RosenblattVinecop.sample` draws
+the orders too, the sampler of :meth:`~npcc.RosenblattVinecop.logpdf`. The
+pairs are fitted with hermetic backends whose two directions disagree, so a
+draw along the wrong direction of any edge has another density.
 """
 
 from __future__ import annotations
@@ -162,7 +161,9 @@ def test_removal_orders_are_every_valid_order(
 
   The mixture's sampler picks among these orders with equal probability. A
   missing order, a duplicate, or an invalid one would draw from another
-  mixture than the one :meth:`order_mixture_logpdf` scores.
+  mixture than the one :meth:`~npcc.RosenblattVinecop.logpdf` scores. Orders
+  asked for by index must be the ones of the full list, since the sampler
+  reads only those it drew.
   """
   vine, _ = vine5
   orders = vine.removal_orders()
@@ -176,6 +177,9 @@ def test_removal_orders_are_every_valid_order(
   assert len(orders) == 16
   assert sorted(orders) == sorted(valid)
   assert orders[0] == [int(v) for v in vine.order]
+  assert vine.removal_orders([9, 0, 9]) == [orders[9], orders[0], orders[9]]
+  with pytest.raises(ValueError, match=r"indices must lie in \[0, 16\)"):
+    vine.removal_orders([16])
 
 
 @pytest.mark.parametrize("which", range(4))
@@ -246,9 +250,9 @@ def test_a_reordered_vine_is_the_same_model_at_d5(
 def test_the_sampler_order_draws_what_inverse_rosenblatt_draws_at_d5(
   vine5: tuple[RosenblattVinecop, torch.Tensor],
 ) -> None:
-  """Order ``0`` must give the one-direction sampler's draws bit for bit.
+  """Order ``0`` must give the one-order sampler's draws bit for bit.
 
-  The one-direction sampler is :meth:`inverse_rosenblatt`, which the
+  The one-order sampler is :meth:`inverse_rosenblatt`, which the
   orders sampler leaves as it is; drawing along its own order through the
   relabeled vine must reproduce it exactly, conditioning values and
   covariates included, so the two samplers differ only where the order
@@ -322,14 +326,14 @@ def test_each_draw_picks_an_order_uniformly_at_random(
 
   monkeypatch.setattr(vine, "order_inverse_rosenblatt", record)
   n = 1000 * k
-  vine.sample_orders(n, seeds=[11])
+  vine.sample(n, seeds=[11])
   counts = torch.bincount(seen[0], minlength=k).to(torch.float64)
   assert counts.shape == (k,)
   sd = math.sqrt(n * (1 / k) * (1 - 1 / k))
   assert ((counts - n / k).abs() <= 4.0 * sd).all()
   assert stats.chisquare(counts.numpy()).pvalue > 1e-3
   assert not torch.equal(seen[0], torch.arange(n) % k)
-  vine.sample_orders(n, seeds=[11], allocation="stratified")
+  vine.sample(n, seeds=[11], allocation="stratified")
   assert torch.equal(seen[1], torch.arange(n) % k)
 
 
@@ -352,13 +356,13 @@ def test_the_draws_have_the_order_mixture_law_at_each_covariate(
 
   def masses(at: float) -> torch.Tensor:
     x_grid = torch.full((grid.shape[0], 1), at, dtype=torch.float64)
-    return vine.order_mixture_logpdf(grid, x=x_grid) + log_weight
+    return vine.logpdf(grid, x=x_grid) + log_weight
 
   x = torch.full((n, 1), covariate, dtype=torch.float64)
-  draws = vine.sample_orders(n, seeds=[12], x=x)
+  draws = vine.sample(n, seeds=[12], x=x)
   limit = float(stats.chi2.ppf(0.999, df=63))
   assert chi_square(draws, masses(covariate), grid) < limit
-  onedir = vine.sample(n, seeds=[12], x=x)
+  onedir = vine.sample_along_order(n, seeds=[12], x=x)
   assert chi_square(onedir, masses(covariate), grid) > limit
   assert chi_square(draws, masses(1.0 - covariate), grid) > limit
 
@@ -377,13 +381,13 @@ def test_seeded_draws_repeat_and_both_allocations_share_their_levels(
   n = 64
   generator = torch.Generator().manual_seed(30)
   x = torch.rand(n, 1, generator=generator, dtype=torch.float64)
-  first = vine.sample_orders(n, seeds=[7], x=x)
+  first = vine.sample(n, seeds=[7], x=x)
   assert first.shape == (n, 3)
-  assert torch.equal(first, vine.sample_orders(n, seeds=[7], x=x))
-  assert not torch.equal(first, vine.sample_orders(n, seeds=[8], x=x))
-  stratified = vine.sample_orders(n, seeds=[7], x=x, allocation="stratified")
+  assert torch.equal(first, vine.sample(n, seeds=[7], x=x))
+  assert not torch.equal(first, vine.sample(n, seeds=[8], x=x))
+  stratified = vine.sample(n, seeds=[7], x=x, allocation="stratified")
   assert torch.equal(
-    stratified, vine.sample_orders(n, seeds=[7], x=x, allocation="stratified")
+    stratified, vine.sample(n, seeds=[7], x=x, allocation="stratified")
   )
   base = torch.Generator().manual_seed(7)
   uniforms = torch.rand(n, 4, generator=base, dtype=torch.float64)
@@ -411,8 +415,8 @@ def test_the_orders_sampler_refuses_what_it_cannot_draw(
   """
   vine, x = vine3
   w = torch.full((10, 3), 0.5, dtype=torch.float64)
-  with pytest.raises(ValueError, match="one covariate row per draw"):
-    vine.sample_orders(10, x=x[:3])
+  with pytest.raises(ValueError, match="one row per observation"):
+    vine.sample(10, x=x[:3])
   with pytest.raises(ValueError, match="one covariate row per point"):
     vine.order_inverse_rosenblatt(
       w, orders=torch.zeros(10, dtype=torch.long), x=x[:3]
@@ -428,7 +432,7 @@ def test_the_orders_sampler_refuses_what_it_cannot_draw(
   # A value outside the declared ones on purpose, to prove the guard fires.
   unknown = cast("Literal['random', 'stratified']", "even")
   with pytest.raises(ValueError, match="allocation must be"):
-    vine.sample_orders(10, allocation=unknown)
+    vine.sample(10, allocation=unknown)
 
 
 def test_reordered_refuses_an_invalid_order(

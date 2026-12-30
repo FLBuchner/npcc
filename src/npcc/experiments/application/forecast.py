@@ -5,9 +5,9 @@ Every regression is a one-step forecaster -- the three margins, every chain
 factor, every pair direction -- and every value at a fitted row is
 prequential: read off the forecast issued from the rows before it, on the
 verification clock. So a single fit of the whole series yields the test
-period's log densities (:meth:`~npcc.RosenblattMixture.fitted_logpdf`), and
-draws at a test issue come from the same forecasts under
-:func:`~npcc.forecast_at`.
+period's log densities (a member's ``fitted_logpdf``, or a vine's
+:meth:`~npcc.RosenblattVinecop.fitted_pair_average_logpdf`), and draws at a
+test issue come from the same forecasts under :func:`~npcc.forecast_at`.
 
 The copula arms share the margins. The chain-rule mixture holds ``k``
 orders and the vine mixture ``k`` distinct structures, or every vine when
@@ -24,8 +24,8 @@ at every ``draw_stride``-th test day, under common random numbers: for a
 given station, day and draw, every arm inverts the same uniforms and both
 mixtures read the same member choice, so a paired difference of draw scores
 carries little of the draws' own noise. Every draw is mapped to the
-variables' scales through the margins' own quantile functions, so the draws
-come from the density the log score evaluates.
+variables' scales through the margins' own quantile functions, so its margins
+are the ones the log score evaluates.
 """
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ from npcc import (
   create_backend,
   forecast_at,
 )
+from npcc.core import mixture_log_density
 from npcc.experiments.application.derived import derive
 from npcc.experiments.application.series import DERIVED, MODELED
 from npcc.experiments.scores import crps_quantiles
@@ -354,8 +355,25 @@ def fit_mixtures(
       "copula_fit", decomposition=name.removesuffix("-mixture"), k=cfg.k
     ):
       mixture.fit(data, controls, x=x)
-      mixture.fitted_logpdf()
+      _member_logs(mixture)
   return mixtures
+
+
+def _member_logs(mixture: RosenblattMixture) -> torch.Tensor:
+  """Each member's prequential copula log density, shape ``(k, T)``.
+
+  A vine's is the product of its pairs' averages
+  (:meth:`~npcc.RosenblattVinecop.fitted_pair_average_logpdf`), which the
+  application's vine arms score.
+  """
+  return torch.stack(
+    [
+      m.fitted_pair_average_logpdf()
+      if isinstance(m, RosenblattVinecop)
+      else m.fitted_logpdf()
+      for m in mixture.members
+    ]
+  )
 
 
 def copula_logs(
@@ -378,9 +396,9 @@ def copula_logs(
   """
   logs, members = {}, {}
   for name, mixture in mixtures.items():
-    member = torch.stack([m.fitted_logpdf() for m in mixture.members])
+    member = _member_logs(mixture)
     members[name] = to_numpy(member)
-    logs[name] = to_numpy(mixture.fitted_logpdf())
+    logs[name] = to_numpy(mixture_log_density(member))
     logs[name.removesuffix("-mixture")] = members[name][0]
   return logs, members
 

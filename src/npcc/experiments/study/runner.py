@@ -70,7 +70,7 @@ import math
 import os
 import shutil
 from collections.abc import Callable, Collection, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -269,21 +269,23 @@ TRAININGS: dict[str, dict[str, object]] = {
   "folds20": {"pit_folds": 20},
 }
 
-#: The outputs a vine arm may be read as besides its own density, by name.
+#: The outputs a vine arm may be read as besides its own values, the products
+#: of its pairs' averages
+#: (:meth:`~npcc.core.RosenblattVinecop.pair_average_logpdf`), by name.
 #: An arm of decomposition ``g`` and training ``t`` read as output ``o`` is
 #: labeled ``g-t-o`` (``g-o`` with the study's training), beside the arm
 #: ``g-t`` whose fit it reads. None refits anything of its own:
 #:
 #: ``onedir`` is each member's one-direction log density
 #: (:meth:`~npcc.core.RosenblattVinecop.logpdf_by_direction`): every pair's
-#: density taken in the one direction the vine's sampler inverts, rather than
-#: averaged over both. It is normalized, being the density of the member's
-#: own draws, where the averaged vine is not; the mixture is the mean of the
-#: members' densities, as for the arm it is read from. It is written from the
-#: evaluation that scores that arm.
+#: density taken in the one direction the draws along the structure's own
+#: order invert, rather than averaged over both. It is normalized, being the
+#: density of those draws, where the averaged vine is not; the mixture is the
+#: mean of the members' densities, as for the arm it is read from. It is
+#: written from the evaluation that scores that arm.
 #:
-#: ``orders`` is each member's equal-weight mixture over the orders its
-#: variables can be drawn in
+#: ``orders`` is each member's own ``logpdf``, the equal-weight mixture over
+#: the orders its variables can be drawn in
 #: (:meth:`~npcc.core.RosenblattVinecop.mix_orders`): the mean of the
 #: one-direction densities of all ``2 ** (d - 1)`` orders, read off the same
 #: two directions of every pair as ``onedir``. It is normalized too, and
@@ -1261,10 +1263,12 @@ def _fit_members(
   """Draw, fit and evaluate one arm's members on one backend.
 
   The arm comes first, then one arm per name of ``outputs``, read off the
-  same evaluation (:data:`OUTPUTS`). Without outputs, the members are
-  evaluated through ``logpdf``; with them, through
-  :meth:`~npcc.core.RosenblattVinecop.logpdf_by_direction`, whose averaged
-  values are ``logpdf``'s bit for bit.
+  same evaluation (:data:`OUTPUTS`). A vine arm's own values are its pairs'
+  averages, multiplied over the edges: without outputs they are read through
+  :meth:`~npcc.core.RosenblattVinecop.pair_average_logpdf`, and with them
+  through :meth:`~npcc.core.RosenblattVinecop.logpdf_by_direction`, whose
+  first value is the same bit for bit. The vine's own density, the mixture
+  over its drawing orders, is the ``orders`` output.
   """
   if outputs and spec.decomposition not in VINES:
     raise ValueError(
@@ -1329,6 +1333,8 @@ def _fit_members(
   def evaluate(member: Member, u: torch.Tensor) -> list[torch.Tensor]:
     """The member's log density at ``u``, then each output's."""
     if not outputs:
+      if isinstance(member, RosenblattVinecop):
+        return [member.pair_average_logpdf(u, x=x_test)]
       return [member.logpdf(u, x=x_test)]
     vine = cast("RosenblattVinecop", member)
     averaged, v_given_u, sampled = vine.logpdf_by_direction(u, x=x_test)
@@ -1342,6 +1348,8 @@ def _fit_members(
     density takes.
     """
     if not outputs:
+      if isinstance(member, RosenblattVinecop):
+        return [member.fitted_pair_average_logpdf()[at]]
       return [member.fitted_logpdf()[at]]
     vine = cast("RosenblattVinecop", member)
     averaged, v_given_u, sampled = vine.fitted_logpdf_by_direction()
@@ -1853,7 +1861,10 @@ def _time_sampling(fitted: FittedCell, m: int, seed: int) -> None:
   """Time ``m`` draws from every fitted arm's full mixture; score nothing.
 
   The draws are made at the first ``m`` test covariate rows, cycled; in a
-  forecasting cell, each from its test step's own forecast.
+  forecasting cell, each from its test step's own forecast. A vine draws
+  along its structure's one order, in one cascade per member, so the step
+  times one evaluation of every regression the draws need; draws spread over
+  its orders take one cascade per order.
   """
   test_x = fitted.test.x
   which = torch.arange(m) % test_x.shape[0]
@@ -1869,12 +1880,11 @@ def _time_sampling(fitted: FittedCell, m: int, seed: int) -> None:
       k=int(arm.member_logs.shape[0]),
     ):
       if arm.members:
-        dist = RosenblattDist(RosenblattMixture(arm.members), fitted.margins)
-        if steps is None:
-          dist.sample(m, x=rows, seeds=[seed])
-        else:
-          with forecast_at(steps):
-            dist.sample(m, x=rows, seeds=[seed])
+        mixture = RosenblattMixture(arm.members)
+        dist = RosenblattDist(mixture, fitted.margins)
+        with nullcontext() if steps is None else forecast_at(steps):
+          u = mixture.sample_along_order(m, x=rows, seeds=[seed])
+          dist.marginal_icdf(u, x=rows)
       elif arm.vine is not None:
         u = torch.from_numpy(np.asarray(arm.vine.sample(m, seeds=[seed])))
         _margin_icdf(fitted, u.clamp(_TRIM, 1.0 - _TRIM), rows)
