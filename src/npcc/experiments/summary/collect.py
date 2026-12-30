@@ -83,6 +83,7 @@ __all__ = [
   "cell_commits",
   "clipped_points",
   "collect",
+  "first_member_ratios",
   "log_mean_exp",
   "newey_west_se",
   "pending_arms",
@@ -1828,6 +1829,69 @@ def clipped_points(collected: Collected, eps: float = CLIP_EPS) -> pd.DataFrame:
   return pd.DataFrame(
     rows, columns=["cell", "part", "n_test", "clipped_fitted"]
   )
+
+
+def first_member_ratios(
+  collected: Collected, arms: pd.DataFrame, eps: float = CLIP_EPS
+) -> dict[tuple[str, str, str], tuple[np.ndarray, np.ndarray]]:
+  """Some arms' first member's joint log ratios, with their cell's clip flags.
+
+  What a comparison across two cells of one test design needs to drop the
+  test points either of them clipped (:func:`clipped_points`), each cell
+  having margins of its own.
+
+  Parameters
+  ----------
+  collected : Collected
+      The cells of one part, whose folders hold their ``points`` and
+      ``pointwise`` tables.
+  arms : pandas.DataFrame
+      The arms wanted, one row each: ``cell``, ``decomposition`` as read
+      (:meth:`Collected.select`) and ``copula_backend``.
+  eps : float, default=CLIP_EPS
+      As in :func:`clipped_points`.
+
+  Returns
+  -------
+  dict
+      By ``(cell, decomposition, copula_backend)``, the log ratios of the
+      arm's first member and whether each point is clipped, both by
+      ``test_index``. An arm without ``pointwise`` rows, or of a cell
+      without the transforms, has no entry.
+  """
+  names = ["cell", "decomposition", "copula_backend"]
+  wanted: dict[str, set[tuple[str, str]]] = {}
+  for cell, decomposition, backend in arms[names].itertuples(index=False):
+    wanted.setdefault(str(cell), set()).add((str(decomposition), str(backend)))
+  out: dict[tuple[str, str, str], tuple[np.ndarray, np.ndarray]] = {}
+  for key, part, source in collected.sources[
+    ["cell", "part", "source"]
+  ].itertuples(index=False):
+    asked = wanted.get(str(key))
+    if asked is None:
+      continue
+    folder = Path(str(source))
+    stored = collected.read_pointwise(str(key), str(part), folder)
+    clipped = _clipped_fitted(folder, str(key), collected.fmt, eps, stored)
+    if clipped is None:
+      continue
+    pointwise = collected.select(stored, part=part)
+    if pointwise.empty:
+      continue
+    first = pointwise[pointwise["member"] == 0].sort_values("test_index")
+    for decomposition, backend in sorted(asked):
+      frame = first[
+        (first["decomposition"] == decomposition)
+        & (first["copula_backend"] == backend)
+      ]
+      if frame.empty:
+        continue
+      index = frame["test_index"].to_numpy(dtype=int)
+      out[(str(key), decomposition, backend)] = (
+        frame["log_ratio"].to_numpy(dtype=float),
+        clipped[index],
+      )
+  return out
 
 
 def unclipped_divergences(

@@ -7,7 +7,9 @@ Hermetic: every cell is synthetic, written by
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -26,6 +28,9 @@ from npcc.experiments.summary.collect import (
   pointwise_pairs,
 )
 from tests.experiments._study_cells import Ratios, write_cell
+
+if TYPE_CHECKING:
+  from collections.abc import Sequence
 
 M = 8
 TABPFN = "tabpfn-quantiles"
@@ -1799,19 +1804,18 @@ def test_s4a_pairs_each_comparison_on_the_units_both_trainings_hold(
   assert tab.loc["insample-folds10", "units"] == 3
   assert tab.loc["insample-folds10", "mean"] == pytest.approx(0.25)
   assert tab.loc["insample-folds10", "missing"] == 0
-  for comparison in ("insample-folds5", "folds10-folds5"):
+  assert tab.loc["insample-folds10", "right_mean"] == pytest.approx(0.3)
+  shown = ["mean", "se", "left_mean", "right_mean"]
+  for comparison in ("insample-folds5", "folds5-folds10"):
     assert tab.loc[comparison, "units"] == 2
     assert tab.loc[comparison, "missing"] == 1
     assert tab.loc[comparison, "not_run"] == 0
-  assert tab.loc["insample-folds5", "mean"] == pytest.approx(0.2)
-  assert tab.loc["folds10-folds5", "mean"] == pytest.approx(-0.05)
-  # Both levels beside a difference are over its own units: replicates 0, 1.
-  assert tab.loc["folds10-folds5", "left_mean"] == pytest.approx(0.25)
-  assert tab.loc["insample-folds10", "right_mean"] == pytest.approx(0.3)
+    assert tab.loc[comparison, "status"] == "incomplete"
+    assert tab.loc[comparison, shown].isna().all()
   nor = s4a.loc[nori]
   assert nor.loc["insample-folds10", "units"] == 3
   assert nor.loc["insample-folds10", "mean"] == pytest.approx(0.2)
-  for comparison in ("insample-folds5", "folds10-folds5"):
+  for comparison in ("insample-folds5", "folds5-folds10"):
     assert nor.loc[comparison, "units"] == 0
     assert nor.loc[comparison, "not_run"] == 3
     assert nor.loc[comparison, "missing"] == 0
@@ -1822,9 +1826,8 @@ def test_s4a_pairs_each_comparison_on_the_units_both_trainings_hold(
   ]
   assert set(levels["backend"]) == {TABPFN}
   assert set(levels["units"]) == {2}
-  assert levels.set_index("training").loc["folds10", "mean"] == pytest.approx(
-    0.25
-  )
+  assert set(levels["status"]) == {"incomplete"}
+  assert levels[["mean", "se"]].isna().all(axis=None)
   units = tables["table_s4a_units"]
   units = units[units["decomposition"] == "vine"].set_index(["backend", "rep"])
   assert units.loc[(TABPFN, 2), "folds5"] == "missing"
@@ -1835,6 +1838,24 @@ def test_s4a_pairs_each_comparison_on_the_units_both_trainings_hold(
   assert len(agreement) == 2
   assert agreement["cell"].is_unique
   assert agreement["max_abs_log_ratio"].max() == pytest.approx(0.0)
+  # With replicate 2's 5-fold cell in, its entries show their results.
+  write_cell(pit5, vine(0.45, TABPFN), rep=2)
+  collected = collect(
+    dirs, labels=labels, arms=["vine-folds10"], supersede=[(old, rerun)]
+  )
+  tables = simulation.s4_tables(collected, partial_s1=True)
+  s4a = tables["table_s4a"]
+  tab = s4a[
+    (s4a["metric"] == "kl")
+    & (s4a["decomposition"] == "vine")
+    & (s4a["backend"] == TABPFN)
+  ].set_index("comparison")
+  assert set(tab["units"]) == {3}
+  assert set(tab["status"]) == {""}
+  assert tab.loc["insample-folds5", "mean"] == pytest.approx(0.2)
+  assert tab.loc["folds5-folds10", "mean"] == pytest.approx(0.05)
+  assert tab.loc["folds5-folds10", "left_mean"] == pytest.approx(0.35)
+  assert tab.loc["folds5-folds10", "right_mean"] == pytest.approx(0.3)
 
 
 def test_s4a_sets_the_chain_beside_the_vine_at_one_member(
@@ -1895,23 +1916,159 @@ def test_s4a_sets_the_chain_beside_the_vine_at_one_member(
   assert vine.loc["insample-folds5", "mean"] == pytest.approx(0.2)
   assert chain.loc["insample-folds10", "units"] == 3
   assert chain.loc["insample-folds10", "mean"] == pytest.approx(0.2)
-  for comparison in ("insample-folds5", "folds10-folds5"):
+  for comparison in ("insample-folds5", "folds5-folds10"):
     assert chain.loc[comparison, "units"] == 2
     assert chain.loc[comparison, "missing"] == 1
-  assert chain.loc["insample-folds5", "mean"] == pytest.approx(0.3)
-  assert chain.loc["folds10-folds5", "mean"] == pytest.approx(0.1)
-  assert chain.loc["folds10-folds5", "left_mean"] == pytest.approx(0.55)
+    assert math.isnan(chain.loc[comparison, "mean"])
+  assert vine.loc["folds5-folds10", "mean"] == pytest.approx(-0.05)
   levels = tables["table_s4a_trainings"]
   levels = levels[levels["metric"] == "kl"].set_index(
     ["decomposition", "training"]
   )
   assert levels.loc[("vine", "folds10"), "units"] == 3
   assert levels.loc[("chain", "folds10"), "units"] == 2
-  assert levels.loc[("chain", "insample"), "mean"] == pytest.approx(0.75)
+  assert levels.loc[("vine", "insample"), "mean"] == pytest.approx(0.55)
+  assert math.isnan(levels.loc[("chain", "insample"), "mean"])
   units = tables["table_s4a_units"]
   assert units[["decomposition", "rep", "folds5"]].values.tolist() == [
     ["chain", 2, "missing"]
   ]
+
+
+def _s4a_vines(
+  root: Path, folds10: Sequence[float], insample: Sequence[float]
+) -> list[Path]:
+  """S1's and the in-sample run's directories, one vine cell per replicate."""
+  s1, pit = root / "s1", root / "pit"
+  for rep, (mine, theirs) in enumerate(zip(folds10, insample, strict=True)):
+    write_cell(
+      s1,
+      {("vine-folds10", TABPFN): (_const(mine, k=5), _const(0.1, k=5))},
+      rep=rep,
+    )
+    write_cell(
+      pit,
+      {("vine", TABPFN): (_const(theirs), _const(0.1))},
+      rep=rep,
+      pit_folds=1,
+    )
+  return [s1, pit]
+
+
+def test_s4a_calls_a_difference_clear_by_its_t_interval(
+  tmp_path: Path,
+) -> None:
+  """With few replicates a mean can be beyond two standard errors while its
+  95% t interval holds zero, so a reader of the errors alone would call an
+  effect the paper's rule does not; at three units the interval is 4.3
+  errors wide on each side. An entry with no result must be neither."""
+  dirs = _s4a_vines(tmp_path, (0.0, 0.0, 0.0), (0.1, 0.2, 0.3))
+  collected = collect(dirs, labels=["s1", "pit"], arms=["vine-folds10"])
+  table = simulation.s4_tables(collected)["table_s4a"]
+  table = table[table["metric"] == "kl"].set_index("comparison")
+  row = table.loc["insample-folds10"]
+  assert row["mean"] / row["se"] == pytest.approx(3.4641, abs=1e-4)
+  assert (row["beyond_2se"], row["clear"]) == (True, False)
+  lacking = table.loc["folds5-folds10"]
+  assert (lacking["units"], lacking["missing"]) == (0, 3)
+  assert (lacking["beyond_2se"], lacking["clear"]) == (False, False)
+
+
+def test_s4a_drops_the_points_either_cell_clipped_from_both(
+  tmp_path: Path,
+) -> None:
+  """The two cells of an S4-a comparison fit their own margins and clip test
+  points of their own. Each dropping its own alone, the two sides would be
+  read on different points, and their difference would hold the points'
+  spread. S1's cell holds five members and S4-a compares single vines, so
+  the first member must be read, not the mixture that the other studies'
+  tables without the clipped points read."""
+  rng = np.random.default_rng(17)
+  s1, pit = tmp_path / "s1", tmp_path / "pit"
+
+  def noisy(value: float, k: int) -> np.ndarray:
+    return -(value + 0.5 * rng.standard_normal((k, M)))
+
+  def points(clipped: int) -> dict[str, np.ndarray]:
+    u = np.full((M, 3), 0.5)
+    u[clipped, 1] = 1e-8
+    return {f"u_{j}": u[:, j] for j in range(3)}
+
+  expected, levels = [], []
+  for rep in range(3):
+    folds10, insample = noisy(0.2, 5), noisy(0.4, 1)
+    write_cell(
+      s1,
+      {("vine-folds10", TABPFN): (folds10, noisy(0.1, 5))},
+      rep=rep,
+      points=points(rep),
+    )
+    write_cell(
+      pit,
+      {("vine", TABPFN): (insample, noisy(0.1, 1))},
+      rep=rep,
+      pit_folds=1,
+      points=points(rep + 2),
+    )
+    keep = np.ones(M, dtype=bool)
+    keep[[rep, rep + 2]] = False
+    left, right = -insample[0][keep].mean(), -folds10[0][keep].mean()
+    expected.append(left - right)
+    levels.append((left, right))
+  collected = collect([s1, pit], labels=["s1", "pit"], arms=["vine-folds10"])
+  tables = simulation.s4_tables(collected)
+  table = tables["table_s4a_unclipped"].set_index("comparison")
+  assert set(table["metric"]) == {"kl"}
+  assert set(table["points"]) == {"unclipped"}
+  assert set(table["table"]) == {"table_s4a"}
+  row = table.loc["insample-folds10"]
+  assert row["mean"] == pytest.approx(np.mean(expected))
+  assert row["se"] == pytest.approx(np.std(expected, ddof=1) / np.sqrt(3))
+  assert (row["left_mean"], row["right_mean"]) == pytest.approx(
+    tuple(np.mean(levels, axis=0))
+  )
+  assert (row["units"], row["n_test"], row["n_kept"]) == (3, M, M - 2)
+  assert table.loc["insample-folds5", "status"] == "incomplete"
+  full = tables["table_s4a"].set_index(["comparison", "metric"])
+  assert full.loc[("insample-folds10", "kl"), "mean"] != pytest.approx(
+    row["mean"]
+  )
+
+
+def test_s4a_without_clipped_points_withholds_a_unit_without_transforms(
+  tmp_path: Path,
+) -> None:
+  """A cell written without its margins' transforms can't say which points
+  were clipped. Its unit leaves the table without the clipped points, and
+  the entry would then rest on fewer replicates than the main table's, so
+  it must be withheld; where no cell holds them there is no table."""
+  s1, pit = _s4a_vines(tmp_path, (0.2, 0.3), (0.4, 0.5))
+  labels = ["s1", "pit"]
+  collected = collect([s1, pit], labels=labels, arms=["vine-folds10"])
+  assert simulation.s4_tables(collected)["table_s4a_unclipped"].empty
+  held = {f"u_{j}": np.full(M, 0.5) for j in range(3)}
+  write_cell(
+    s1,
+    {("vine-folds10", TABPFN): (_const(0.2, k=5), _const(0.1, k=5))},
+    rep=0,
+    points=held,
+  )
+  write_cell(
+    pit,
+    {("vine", TABPFN): (_const(0.4), _const(0.1))},
+    rep=0,
+    pit_folds=1,
+    points=held,
+  )
+  collected = collect([s1, pit], labels=labels, arms=["vine-folds10"])
+  tables = simulation.s4_tables(collected)
+  row = tables["table_s4a_unclipped"].set_index("comparison")
+  row = row.loc["insample-folds10"]
+  assert (row["units"], row["missing"]) == (1, 1)
+  assert row["status"] == "incomplete"
+  assert math.isnan(row["mean"])
+  full = tables["table_s4a"].set_index(["comparison", "metric"])
+  assert full.loc[("insample-folds10", "kl"), "units"] == 2
 
 
 def test_s4a_reads_the_five_fold_runs_design_from_its_config() -> None:

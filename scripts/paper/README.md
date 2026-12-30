@@ -977,17 +977,29 @@ it, once S1 is complete.
   is 5 for both (`folds5`, the `pit5` cells' vine or chain). The chain
   reads the margins' transforms alone, which the 10-fold training leaves
   at 5 folds, so its `folds10` is S1's own chain (first order) and its
-  `folds10-folds5` sets two fits of one training side by side. Arms are
+  `folds5-folds10` sets two fits of one training side by side. Arms are
   picked by label and pit_folds, and each decomposition is paired on its
   own units, under the same columns.
   `table_s4a.csv`: each `comparison` (`insample-folds10`,
-  `insample-folds5`, `folds10-folds5`) paired over the units both its
+  `insample-folds5`, `folds5-folds10`) paired over the units both its
   trainings hold, with `units` per row and both levels (`left_mean`,
-  `right_mean`) on those same units; `not_run` counts the group's units
-  without one of the two by design (Nori at d = 10 has no 5-fold run,
-  `status = not run`), `missing` those lacking a cell that should exist.
+  `right_mean`) on those same units; `beyond_2se` and `clear` as in S1's
+  tables (`clear`: the 95% t interval leaves zero out). `not_run` counts
+  the group's units without one of the two by design (Nori at d = 10 has
+  no 5-fold run, `status = not run`), `missing` those lacking a cell that
+  should exist, or the paper's vine in one. An entry with any `missing`
+  unit shows no result: its means and errors are blank and its `status`
+  is `incomplete`, `units` still counting the pairs held. With
+  `--paper-vine orders` these are Nori's vine: at d = 10, where it has no
+  order mixture, and at d = 5 until S1 holds it for all ten replicates.
+  `table_s4a_unclipped.csv`: the same comparisons of the joint divergence
+  without the clipped test points. The two cells of a pair fit their own
+  margins and clip points of their own, so both sides drop the points
+  that either clips; `n_kept` and `n_test` are the points kept and in all,
+  averaged over the units, and `table` the main table, as in S1's.
   `table_s4a_trainings.csv`: the three levels on the units all three hold,
-  which leaves Nori at d = 10 out of all three. `table_s4a_units.csv`:
+  blank where one is `missing`; Nori at d = 10, without a 5-fold run by
+  design, has no row. `table_s4a_units.csv`:
   every unit some training lacks, `held` / `missing` / `not run` in each.
   `table_s4a_pit_sd.csv`: the spread of each margin's training transforms
   by pit_folds (uniform: 0.289).

@@ -143,6 +143,7 @@ PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
   "s4": (
     "paper_vine_fallback",
     "table_s4a",
+    "table_s4a_unclipped",
     "table_s4a_trainings",
     "table_s4a_units",
     "figure_s4b",

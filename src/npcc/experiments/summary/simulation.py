@@ -47,6 +47,7 @@ from npcc.experiments.summary.collect import (
   CONSTANT,
   Collected,
   clipped_points,
+  first_member_ratios,
   pointwise_masses,
   unclipped_divergences,
 )
@@ -4125,7 +4126,7 @@ def _seconds_per_row(
 #: fitted on 5; the extra run fits both on 5 folds. The chain reads the
 #: margins' transforms alone, which the 10-fold training leaves at 5 folds,
 #: so its ``folds10`` is S1's own chain, from the cells the vine's is read
-#: from, and ``folds10 - folds5`` sets two fits of one training side by side.
+#: from, and ``folds5 - folds10`` sets two fits of one training side by side.
 S4A_TRAININGS: dict[str, dict[str, tuple[str, str, int]]] = {
   "vine": {
     "insample": ("pit", "vine", 1),
@@ -4146,10 +4147,12 @@ _S4A_NAMES: tuple[str, ...] = ("insample", "folds10", "folds5")
 _S4A_OWN: tuple[str, ...] = ("insample", "folds5")
 
 #: Table S4-a's comparisons, each a training less another, paired by unit.
+#: The other two trainings are each set against 10 folds, the paper's, and
+#: in-sample against 5 folds too.
 S4A_COMPARISONS: tuple[tuple[str, str], ...] = (
   ("insample", "folds5"),
   ("insample", "folds10"),
-  ("folds10", "folds5"),
+  ("folds5", "folds10"),
 )
 
 #: What a training's row is matched on across S4-a's three sources: the
@@ -4165,6 +4168,9 @@ _S4A_MATCH: tuple[str, ...] = (
   "rep",
   "n_test",
 )
+
+#: The entries of Table S4-a.
+_S4A_GROUP: tuple[str, ...] = ("decomposition", "dgp", "d", "n", "backend")
 
 
 def _reads_as(collected: Collected, label: str, d: int) -> str | None:
@@ -4192,7 +4198,7 @@ def _s4a_rows(parts: Mapping[str, Collected], suffix: str = "") -> pd.DataFrame:
   such as S1's ``vine-folds10-onedir`` and the in-sample part's
   ``vine-onedir``, where the arm itself is read. Every row's
   ``decomposition`` is then the one of :data:`S4A_TRAININGS` it was
-  picked for.
+  picked for, and ``read_as`` the label its cell's tables read it under.
   """
   frames: list[pd.DataFrame] = []
   for decomposition, trainings in S4A_TRAININGS.items():
@@ -4213,7 +4219,11 @@ def _s4a_rows(parts: Mapping[str, Collected], suffix: str = "") -> pd.DataFrame:
         & (scores["k"] == 1)
       ]
       frames.append(
-        picked.assign(decomposition=decomposition, training=training)
+        picked.assign(
+          decomposition=decomposition,
+          training=training,
+          read_as=picked["decomposition"],
+        )
       )
   if not frames:
     return pd.DataFrame()
@@ -4227,12 +4237,20 @@ S4A_FOLDS5_MAX_D: Mapping[str, int] = MappingProxyType({"nori": 5})
 
 #: A unit's state in one of S4-a's trainings, in ``table_s4a_units``.
 HELD, MISSING, NOT_RUN = "held", "missing", "not run"
+#: The ``status`` of an S4-a entry that lacks a unit it should hold.
+INCOMPLETE = "incomplete"
 
 
-def _s4a_units(rows: pd.DataFrame) -> pd.DataFrame:
-  """Each unit an S4 run holds, with its state in every training."""
+def _s4a_units(rows: pd.DataFrame, stored: pd.DataFrame) -> pd.DataFrame:
+  """Each unit an S4 run holds, with its state in every training.
+
+  The state is that of ``rows``, the arms the tables read. A unit is one
+  whose S4 cell holds them or the vine as ``stored``, so that a unit whose
+  cell lacks the paper's vine is listed as missing it.
+  """
   match = list(_S4A_MATCH)
-  own = rows[rows["training"].isin(_S4A_OWN)]
+  both = pd.concat([rows, stored], ignore_index=True)
+  own = both[both["training"].isin(_S4A_OWN)]
   units = cast("pd.DataFrame", own[match].drop_duplicates())
   units = units.reset_index(drop=True)
   limit = units["backend"].map(dict(S4A_FOLDS5_MAX_D))
@@ -4336,6 +4354,179 @@ def s4a_fallback_units(rows: pd.DataFrame, fallback: str) -> pd.DataFrame:
   return cast("pd.DataFrame", table.sort_values(match).reset_index(drop=True))
 
 
+def _s4a_paired(states: pd.DataFrame, left: str, right: str) -> pd.DataFrame:
+  """Two trainings' rows side by side, ``diff`` the left's less the right's.
+
+  On the units and metrics both hold.
+  """
+  match = [*_S4A_MATCH, "metric"]
+  columns = [*match, "cell", "read_as", "value"]
+  paired = states.loc[states["training"] == left, columns].merge(
+    states.loc[states["training"] == right, columns],
+    on=match,
+    suffixes=("_left", "_right"),
+  )
+  diff = paired["value_left"] - paired["value_right"]
+  return cast("pd.DataFrame", paired.assign(diff=diff))
+
+
+def _s4a_ratios(
+  parts: Mapping[str, Collected], rows: pd.DataFrame
+) -> dict[tuple[str, str, str], tuple[np.ndarray, np.ndarray]]:
+  """Each joint row's first member's log ratios and clip flags.
+
+  By part, cell and label as read; :func:`first_member_ratios` of the arms
+  of ``rows``, which :func:`_s4a_rows` picked.
+  """
+  joint = rows[rows["metric"] == "kl"]
+  source = [
+    S4A_TRAININGS[str(decomposition)][str(training)][0]
+    for decomposition, training in zip(
+      joint["decomposition"], joint["training"], strict=True
+    )
+  ]
+  joint = joint.assign(decomposition=joint["read_as"], source=source)
+  out: dict[tuple[str, str, str], tuple[np.ndarray, np.ndarray]] = {}
+  for label, arms in joint.groupby("source", sort=True):
+    read = first_member_ratios(parts[str(label)], arms)
+    out.update(
+      {(str(label), cell, arm): held for (cell, arm, _), held in read.items()}
+    )
+  return out
+
+
+def _s4a_unclipped(
+  paired: pd.DataFrame,
+  ratios: Mapping[tuple[str, str, str], tuple[np.ndarray, np.ndarray]],
+  left: str,
+  right: str,
+) -> pd.DataFrame:
+  """The joint rows of ``paired`` without the test points either cell clipped.
+
+  A pair's two cells fit their own margins, so each clips points of its
+  own; both sides drop them all, and stay on one design of ``n_kept``
+  points. A pair without the transforms of both cells is left out.
+  """
+  joint = paired[paired["metric"] == "kl"]
+  rows: list[dict[object, object]] = []
+  for row in joint.to_dict(orient="records"):
+    trainings = S4A_TRAININGS[str(row["decomposition"])]
+    a, b = (
+      ratios.get(
+        (
+          trainings[training][0],
+          str(row[f"cell_{side}"]),
+          str(row[f"read_as_{side}"]),
+        )
+      )
+      for training, side in ((left, "left"), (right, "right"))
+    )
+    if a is None or b is None:
+      continue
+    keep = ~(a[1] | b[1])
+    if not keep.any():
+      continue
+    sides = [float(-ratio[keep].mean()) for ratio in (a[0], b[0])]
+    rows.append(
+      {
+        **row,
+        "value_left": sides[0],
+        "value_right": sides[1],
+        "diff": sides[0] - sides[1],
+        "n_kept": int(keep.sum()),
+      }
+    )
+  return pd.DataFrame(rows, columns=[*joint.columns, "n_kept"])
+
+
+def _s4a_comparison(
+  paired: pd.DataFrame,
+  units: pd.DataFrame,
+  metrics: Collection[str],
+  left: str,
+  right: str,
+) -> pd.DataFrame:
+  """One comparison's entries, an entry that lacks a unit withheld.
+
+  ``units`` is :func:`_s4a_units`. An entry keeps the units it holds, and
+  those it lacks, as ``not_run``, by design, and ``missing``, which should
+  be there. Where any is ``missing``, its means and errors are blank and
+  its ``status`` reads ``incomplete``, so a partial entry cannot read as a
+  finished one.
+  """
+  group = list(_S4A_GROUP)
+  by = [*group, "metric"]
+  by_design = (units[[left, right]] == NOT_RUN).any(axis=1)
+  counts = (
+    units[group]
+    .assign(not_run=by_design, missing=~by_design)
+    .groupby(group, as_index=False)[["not_run", "missing"]]
+    .sum()
+  )
+  table = counts.merge(pd.DataFrame({"metric": list(metrics)}), how="cross")
+  shown = ["mean", "se", "left_mean", "right_mean"]
+  sizes = ["n_test", "n_kept"] if "n_kept" in paired.columns else []
+  if paired.empty:
+    table = table.assign(units=0, **dict.fromkeys([*shown, *sizes], math.nan))
+  else:
+    sides = {
+      "left_mean": ("value_left", "mean"),
+      "right_mean": ("value_right", "mean"),
+      **{size: (size, "mean") for size in sizes},
+    }
+    table = table.merge(describe(paired, by, "diff"), on=by, how="left").merge(
+      paired.groupby(by, as_index=False).agg(**sides), on=by, how="left"
+    )
+    table["units"] = table["units"].fillna(0).astype(int)
+  table["missing"] -= table["units"]
+  partial = table["missing"] > 0
+  table.loc[partial, shown] = math.nan
+  by_design = (table["units"] == 0) & (table["not_run"] > 0)
+  table["status"] = np.select(
+    [partial, by_design], [INCOMPLETE, NOT_RUN], default=""
+  )
+  return _with_rules(table).assign(
+    comparison=f"{left}-{right}", left=left, right=right
+  )
+
+
+def _s4a_levels(states: pd.DataFrame, units: pd.DataFrame) -> pd.DataFrame:
+  """The three trainings' levels on the units all three hold.
+
+  An entry that lacks a unit is withheld as in :func:`_s4a_comparison`; one
+  that no unit can complete by design is left out.
+  """
+  group = list(_S4A_GROUP)
+  by = [*group, "training", "metric"]
+  names = list(_S4A_NAMES)
+  complete = (units[names] == HELD).all(axis=1)
+  by_design = (units[names] == NOT_RUN).any(axis=1)
+  counts = (
+    units[group]
+    .assign(not_run=by_design, missing=~by_design & ~complete)
+    .groupby(group, as_index=False)[["not_run", "missing"]]
+    .sum()
+  )
+  levels = counts.merge(pd.DataFrame({"training": names}), how="cross").merge(
+    states[["metric"]].drop_duplicates(), how="cross"
+  )
+  three = states.merge(
+    units.loc[complete, list(_S4A_MATCH)], on=list(_S4A_MATCH), how="inner"
+  )
+  if three.empty:
+    levels = levels.assign(units=0, mean=math.nan, se=math.nan)
+  else:
+    levels = levels.merge(describe(three, by), on=by, how="left")
+    levels["units"] = levels["units"].fillna(0).astype(int)
+  partial = levels["missing"] > 0
+  levels.loc[partial, ["mean", "se"]] = math.nan
+  levels["status"] = np.where(partial, INCOMPLETE, "")
+  levels = levels[partial | (levels["units"] > 0)]
+  columns = [*by, "units", "mean", "se", "not_run", "missing", "status"]
+  levels = levels[columns].sort_values(by, ignore_index=True)
+  return cast("pd.DataFrame", levels)
+
+
 def _s4a_tables(
   parts: Mapping[str, Collected], suffix: str = "", fallback: str = ""
 ) -> dict[str, pd.DataFrame]:
@@ -4348,14 +4539,16 @@ def _s4a_tables(
   ``vine_kind``, the vines its rows read, and ``paper_vine_fallback`` lists the
   units that read the fallback.
 
-  A unit is one an S4 run holds (:data:`_S4A_OWN`); S1's cells enter
-  where they match one. A comparison is paired over the units both its
-  trainings hold, and the levels set beside it are over those same units.
-  The three-way levels are
+  A unit is one an S4 run holds (:data:`_S4A_OWN`), whether or not its
+  cell holds the paper's vine; S1's cells enter where they match one. A
+  comparison is paired over the units both its trainings hold, and the
+  levels set beside it are over those same units. The three-way levels are
   over the units all three hold, so a unit without a 5-fold run by design
   (:data:`S4A_FOLDS5_MAX_D`) is in the comparison of the other two alone.
-  Each group counts the units a comparison lacks as ``not_run``, by design,
-  or ``missing``, a cell that should be there and is not.
+  An entry that lacks a unit which should be there shows no result
+  (:func:`_s4a_comparison`). ``table_s4a_unclipped`` repeats the joint
+  comparisons without the clipped test points (:func:`_s4a_unclipped`),
+  and is empty where no pair of cells holds the transforms.
   """
   if fallback:
     rows = _s4a_fallback_rows(parts, suffix, fallback)
@@ -4364,64 +4557,27 @@ def _s4a_tables(
   if rows.empty:
     return {}
   match = list(_S4A_MATCH)
-  group = ["decomposition", "dgp", "d", "n", "backend"]
-  units = _s4a_units(rows)
+  group = list(_S4A_GROUP)
+  units = _s4a_units(rows, _s4a_rows(parts))
   if units.empty:
     return {}
   states = rows.merge(units, on=match, how="inner")
-  value = [*match, "metric", "value"]
+  ratios = _s4a_ratios(parts, states)
+  metrics = rows["metric"].drop_duplicates().tolist()
   tables: list[pd.DataFrame] = []
+  trimmed: list[pd.DataFrame] = []
   for left, right in S4A_COMPARISONS:
-    paired = (
-      states.loc[states["training"] == left, value]
-      .merge(
-        states.loc[states["training"] == right, value],
-        on=[*match, "metric"],
-        suffixes=("_left", "_right"),
-      )
-      .assign(diff=lambda f: f["value_left"] - f["value_right"])
-    )
-    by = [*group, "metric"]
-    table = describe(paired, by, "diff")
-    sides = paired.groupby(by, as_index=False).agg(
-      left_mean=("value_left", "mean"), right_mean=("value_right", "mean")
-    )
-    table = table.merge(sides, on=by, how="left") if not table.empty else table
-    pair = units[[left, right]]
-    lacking = units[group].assign(
-      not_run=(pair == NOT_RUN).any(axis=1),
-      missing=~(pair == NOT_RUN).any(axis=1) & (pair == MISSING).any(axis=1),
-    )
-    counts = lacking.groupby(group, as_index=False)[
-      ["not_run", "missing"]
-    ].sum()
-    metrics = rows[["metric"]].drop_duplicates()
-    table = counts.merge(metrics, how="cross").merge(table, on=by, how="left")
-    table["units"] = table["units"].fillna(0).astype(int)
-    table["status"] = np.where(
-      (table["units"] == 0) & (table["not_run"] > 0), NOT_RUN, ""
-    )
-    tables.append(
-      table.assign(comparison=f"{left}-{right}", left=left, right=right)
-    )
-  complete = (units[list(_S4A_NAMES)] == HELD).all(axis=1)
-  three = states.merge(units.loc[complete, match], on=match, how="inner")
-  levels = describe(three, (*group, "training", "metric"))
-  lacking = units.loc[~complete]
-  dropped = (
-    lacking.assign(
-      not_run=(lacking[list(_S4A_NAMES)] == NOT_RUN).any(axis=1),
-    )
-    .groupby(group, as_index=False)["not_run"]
-    .agg(not_run="sum", lacking="size")
+    paired = _s4a_paired(states, left, right)
+    tables.append(_s4a_comparison(paired, units, metrics, left, right))
+    kept = _s4a_unclipped(paired, ratios, left, right)
+    trimmed.append(_s4a_comparison(kept, units, ["kl"], left, right))
+  unclipped = pd.concat(trimmed, ignore_index=True).assign(
+    points="unclipped", table="table_s4a"
   )
-  dropped["missing"] = dropped["lacking"] - dropped["not_run"]
-  levels = levels.merge(
-    dropped.drop(columns="lacking"), on=group, how="left"
-  ).fillna({"not_run": 0, "missing": 0})
   out: dict[str, pd.DataFrame] = {
     "table_s4a": pd.concat(tables, ignore_index=True),
-    "table_s4a_trainings": levels,
+    "table_s4a_unclipped": unclipped if ratios else unclipped.iloc[:0],
+    "table_s4a_trainings": _s4a_levels(states, units),
     "table_s4a_units": units[
       ~(units[list(_S4A_NAMES)] == HELD).all(axis=1)
     ].reset_index(drop=True),
@@ -4613,12 +4769,18 @@ def s4_tables(
       both; in-sample, 1 for both), each less another
       (:data:`S4A_COMPARISONS`), paired over the units both hold, with both
       levels (``left_mean``, ``right_mean``) on those units, by
-      decomposition, DGP, ``d``, ``n``, backend and ``comparison``; ``not_run`` and
+      decomposition, DGP, ``d``, ``n``, backend and ``comparison``, with
+      ``beyond_2se`` and ``clear`` (:func:`_with_rules`); ``not_run`` and
       ``missing`` count the group's units the comparison lacks by design
-      and otherwise, and ``status`` reads ``not run`` where it has none by
-      design. ``table_s4a_trainings``: the three levels on the units all
-      three hold. ``table_s4a_units``: every unit some training lacks, its
-      state in each (``held``, ``missing``, ``not run``).
+      and otherwise. ``status`` reads ``not run`` where it has none by
+      design, and ``incomplete`` where any is missing, whose means and
+      errors are then blank. ``table_s4a_unclipped``: its comparisons of
+      the joint divergence without the test points either cell of a pair
+      clipped, ``n_kept`` of ``n_test`` points on average, under ``table``.
+      ``table_s4a_trainings``: the three levels on the units all three
+      hold, blank where one is missing. ``table_s4a_units``: every unit
+      some training lacks, its state in each (``held``, ``missing``, ``not
+      run``).
       ``table_s4a_pit_sd``: the spread of each margin's training transforms
       by ``pit_folds`` (uniform: 0.289). ``figure_s4b``: each mixture's
       divergence against its size ``k``, every ``k`` from the ``K = 10``

@@ -37,6 +37,7 @@ ADDED_FILES: frozenset[str] = frozenset(
     "table_s1_test_points",
     "table_s1_test_points_entries",
     "table_s1_vines",
+    "table_s4a_unclipped",
     "table_s4b_s1",
     "table_s2_vines",
     "table_s3_vines",
@@ -73,8 +74,13 @@ RENAMED: dict[tuple[str, str], str] = {
 #: Columns the t interval adds beside ``beyond_2se`` in the tables written
 #: before it.
 ADDED_COLUMNS: tuple[str, ...] = ("clear",)
-#: Columns that name the vine a table reads, where it had none.
-NAMED_VINES: dict[tuple[str, str], str] = {("s3", "table_s3a_recal"): "vine"}
+#: Columns single tables gain: the vine S3's recal rows read, and the rules
+#: and the status of S4-a's entries.
+TABLE_COLUMNS: dict[tuple[str, str], str] = {
+  ("s3", "table_s3a_recal"): "vine",
+  ("s4", "table_s4a"): "beyond_2se",
+  ("s4", "table_s4a_trainings"): "status",
+}
 #: Quantities and arms of the rows the independence references add.
 REFERENCE_QUANTITIES: frozenset[str] = frozenset(
   f"{reference} - {arm}"
@@ -87,6 +93,19 @@ UNORDERED: frozenset[str] = frozenset(cli.UNORDERED_TABLES)
 CHANGED: dict[tuple[str, str], str] = {
   ("s4", "figure_s4b"): "every k now comes from the K = 10 slice",
 }
+
+
+def _folds5_less_folds10(old: pd.DataFrame) -> pd.DataFrame:
+  """The earlier Table S4-a with its 10 less 5 folds the other way round."""
+  turned = old["comparison"] == "folds10-folds5"
+  new = old.assign(
+    mean=old["mean"].where(~turned, -old["mean"]),
+    comparison=old["comparison"].where(~turned, "folds5-folds10"),
+  )
+  for left, right in (("left", "right"), ("left_mean", "right_mean")):
+    new[left] = old[left].where(~turned, old[right])
+    new[right] = old[right].where(~turned, old[left])
+  return new
 
 
 def _by_key(frame: pd.DataFrame) -> pd.DataFrame:
@@ -129,8 +148,9 @@ def test_the_default_writes_every_table_as_before(
   every table the same rows, the only differences the files added beside
   them, the independence references' rows, the t interval's column, the
   column naming the vine of S3's recal rows, the two tables sorted by key,
-  Figure S4-b read from the slice alone and the names of the tables that
-  read the stored averaged vine or the paper's.
+  Figure S4-b read from the slice alone, S4-a's status and its 5 folds less
+  10 folds, and the names of the tables that read the stored averaged vine
+  or the paper's.
   The expected files were written by the code before the change, from these
   runs."""
   commands = write_runs(tmp_path / "runs")
@@ -149,8 +169,10 @@ def test_the_default_writes_every_table_as_before(
     new = _read(written[name], runs)
     assert not set(ADDED_COLUMNS) & set(old.columns), name
     new = new.drop(columns=list(ADDED_COLUMNS), errors="ignore")
-    if (study, name) in NAMED_VINES:
-      new = new.drop(columns=NAMED_VINES[study, name])
+    if (study, name) in TABLE_COLUMNS:
+      new = new.drop(columns=TABLE_COLUMNS[study, name])
+    if name == "table_s4a":
+      old = _folds5_less_folds10(old)
     if name in UNORDERED:
       old, new = _by_key(old), _by_key(new)
     added = _reference_rows(new)
@@ -607,6 +629,48 @@ def test_a_declared_fallback_reads_one_vine_per_unit_in_s4a(
       (alone["decomposition"] == "vine") & (alone["backend"] == backend)
     ].set_index(key)["mean"]
     assert mine.to_numpy() == pytest.approx(theirs.loc[mine.index].to_numpy())
+
+
+def test_s4a_shows_no_entry_where_a_cell_lacks_the_paper_vine(
+  tmp_path: Path,
+) -> None:
+  """Where S1's cells or S4's own lack the paper's vine for a learner, S4-a
+  has no result for its vine. Read from the arms alone, a learner whose
+  S4 cells lack the vine too would leave the table without a word, and one
+  whose cells hold it in part would show a mean over fewer replicates.
+  Its entries must stay, blank and marked, its units be listed, and the
+  chain's keep their results."""
+  argv = _fallback_runs(tmp_path / "runs")
+  for path in (tmp_path / "runs" / "pit" / "cells").iterdir():
+    if NORI not in path.name:
+      continue
+    for name in ("scores", "pointwise"):
+      frame = pd.read_parquet(path / f"{name}.parquet")
+      frame = frame[frame["decomposition"] != "vine-orders"]
+      frame.to_parquet(path / f"{name}.parquet", index=False)
+  out = tmp_path / "out"
+  assert cli.main([*argv, "--paper-vine", "orders", "--out", str(out)]) == 0
+  table = pd.read_csv(out / "table_s4a.csv", keep_default_na=False)
+  key = ["decomposition", "backend"]
+  nori = table.set_index(key).loc[("vine", NORI)]
+  assert set(nori["comparison"]) == {
+    "insample-folds5",
+    "insample-folds10",
+    "folds5-folds10",
+  }
+  assert set(nori["units"]) == {0}
+  assert set(nori["missing"]) == {2}
+  assert set(nori["status"]) == {"incomplete"}
+  assert set(nori["mean"]) == {""}
+  for held in (("vine", TABPFN), ("chain", NORI)):
+    rows = table.set_index(key).loc[held]
+    assert set(rows["units"]) == {2}
+    assert set(rows["status"]) == {""}
+  units = pd.read_csv(out / "table_s4a_units.csv")
+  units = units.set_index(key).loc[("vine", NORI)]
+  assert set(units["insample"]) == {"missing"}
+  assert set(units["folds5"]) == {"held"}
+  assert set(units["folds10"]) == {"missing"}
 
 
 def test_a_fallback_is_refused_where_it_cannot_be_a_choice(

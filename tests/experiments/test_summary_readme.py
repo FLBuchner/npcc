@@ -448,10 +448,10 @@ def test_s4_reads_each_ablation_with_its_own_training(tmp_path: Path) -> None:
   vine, chain = s4a.loc["vine"], s4a.loc["chain"]
   assert vine.loc["insample-folds10", "mean"] == pytest.approx(0.25)
   assert vine.loc["insample-folds5", "mean"] == pytest.approx(0.15)
-  assert vine.loc["folds10-folds5", "mean"] == pytest.approx(-0.1)
+  assert vine.loc["folds5-folds10", "mean"] == pytest.approx(0.1)
   assert chain.loc["insample-folds10", "mean"] == pytest.approx(0.2)
   assert chain.loc["insample-folds5", "mean"] == pytest.approx(0.2)
-  assert chain.loc["folds10-folds5", "mean"] == pytest.approx(0.0)
+  assert chain.loc["folds5-folds10", "mean"] == pytest.approx(0.0)
   levels = pd.read_csv(out / "table_s4a_trainings.csv")
   assert set(levels["training"]) == {"insample", "folds10", "folds5"}
   assert set(levels["decomposition"]) == {"vine", "chain"}
