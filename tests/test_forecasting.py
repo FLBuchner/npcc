@@ -589,9 +589,10 @@ def test_one_direction_density_of_a_series_is_normalized() -> None:
   The forecasting output reads each edge's two directions off the
   prequential pass of the fit, at the pseudo-observations the fit read.
   They must be the directions a query at the same fitted rows evaluates,
-  their average must be :meth:`RosenblattVinecop.fitted_logpdf` bit for
-  bit, so the averaged vine of a cell scored with the output pairs with one
-  scored without it, and at one forecast row the product of the sampler's
+  their average must be
+  :meth:`RosenblattVinecop.fitted_pair_average_logpdf` bit for bit, so the
+  averaged vine of a cell scored with the output pairs with one scored
+  without it, and at one forecast row the product of the sampler's
   directions must integrate to one where the average does not. A product
   read off other rows, other inputs, or the other direction of an edge
   would fail one of the three.
@@ -604,7 +605,11 @@ def test_one_direction_density_of_a_series_is_normalized() -> None:
   vine.fit(u, controls, x=known)
   averaged, v_given_u, u_given_v = vine.fitted_logpdf_by_direction()
   torch.testing.assert_close(
-    averaged, vine.fitted_logpdf(), rtol=0.0, atol=0.0, equal_nan=True
+    averaged,
+    vine.fitted_pair_average_logpdf(),
+    rtol=0.0,
+    atol=0.0,
+    equal_nan=True,
   )
   rows = [40, 47, 59]
   with forecast_at(rows):

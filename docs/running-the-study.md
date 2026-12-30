@@ -42,7 +42,11 @@ A forecasting study sweeps the context length and the native levels in place
 of `pit_folds`. Within a cell, the margins are fitted once. Every copula is
 then fitted on the same out-of-fold transforms:
 
-- each decomposition (`chain`, `vine`), as a mixture of `k_max` members;
+- each decomposition (`chain`, `vine`), as a mixture of `k_max` members. A
+  `vine` arm's own scores multiply its pairs' averaged densities
+  (`pair_average_logpdf`), in general not a density for $d \geq 3$; the
+  vine's `logpdf`, the average over the orders it can be drawn in, is the arm
+  its `orders` output adds, and `onedir` is the density along one order;
 - on each copula backend;
 - and the independence copula.
 

@@ -57,7 +57,7 @@ def check_feature_order():
     )
     for b in INSTANCES:
       b.predicted_at.clear()
-    vine.logpdf(u, x=x)
+    vine.pair_average_logpdf(u, x=x)
     bad = []
     for t, row in enumerate(vine.pair_copulas):
       for e, pair in enumerate(row):
@@ -149,7 +149,7 @@ def check_exact_pairs():
       vine = RosenblattVinecop(pairs, truth.structure, device="cpu")
       m = 4096
       u, x = test.u_true[:m], test.x[:m]
-      lv = vine.logpdf(u, x=x).double()
+      lv = vine.pair_average_logpdf(u, x=x).double()
       lt = truth.copula_logpdf(u, x).double()
       diff = lv - lt
       print(

@@ -191,8 +191,18 @@ Inherited from pyvinecopulib, and not to be diverged from:
   come from a public override — and an override makes the `_*_raw` leaf beneath
   it unreachable, since every internal caller (`loglik`, the plot, each vine
   cascade) goes through the public member. `RosenblattBicop` therefore writes
-  the six leaves and overrides no public member; `batch_size`, `sinkhorn_iters`
-  and `cdf_n_int` are settings.
+  the six leaves and overrides none of their dispatchers; `batch_size`,
+  `sinkhorn_iters` and `cdf_n_int` are settings. The same holds one level up:
+  `RosenblattVinecop` changes its density in the `_logpdf` hook, which `pdf`,
+  `logpdf` and `loglik` all go through, not in one of them.
+- **A density and its `sample` describe one distribution**, on every class.
+  A pair averages its two directions, a vine the `2 ** (d - 1)` orders it can
+  be drawn in, a mixture its members, and each draw picks one at random. Both
+  bases draw along one order and offer no hook for that choice, so
+  `RosenblattBicop` and `RosenblattVinecop` override `sample`, which has no
+  raw leaf to leave unreachable. What reads the same fit otherwise has a name
+  that says so: `pair_average_logpdf`, `sample_along_order`. The experiments
+  that scored those call them by name.
 - **A pair copula carries its own `var_types`.** `RosenblattBicop` models no
   atoms, so it refuses a discrete declaration at both doors — `fit`, which the
   vine's engines reach first, and `with_var_types`, which they use to declare

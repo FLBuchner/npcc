@@ -24,6 +24,7 @@ from npcc.core import (
   RosenblattMixture,
   RosenblattVinecop,
   forecast_at,
+  mixture_log_density,
   registry,
 )
 from npcc.experiments._study import RunConfig
@@ -157,14 +158,18 @@ def test_a_misspecified_forecaster_has_a_positive_divergence() -> None:
 
 @pytest.mark.usefixtures("forecasters")
 def test_the_scores_are_the_prequential_densities_of_one_fit() -> None:
-  """The joint score must be the distribution's prequential test density.
+  """The joint score must be the arm's prequential test density.
 
-  :meth:`RosenblattDist.fitted_logpdf` of the margins and the full mixture
-  is the one-step log density of each test step from the one fit; scoring
-  members other than the mixture's, or rows other than the test steps,
-  would differ from it.
+  The margins' ``fitted_logpdf`` and the members' own give the one-step log
+  density of each test step from the one fit; scoring members other than the
+  mixture's, or rows other than the test steps, would differ from it. A vine
+  member's is the product of its pairs' averages, which the finished cells
+  store under the arm's name, not its mixture over the orders.
   """
-  config = _config(dgps=(DgpSpec("ar", "ar", params={"phi": 0.3}),))
+  config = _config(
+    dgps=(DgpSpec("ar", "ar", params={"phi": 0.3}),),
+    copula_backends=("ar-forecaster",),
+  )
   fitted = _fit(config)
   scores = _scores(fitted, config)
   assert fitted.test_rows is not None
@@ -172,7 +177,20 @@ def test_the_scores_are_the_prequential_densities_of_one_fit() -> None:
     if not arm.members:
       continue
     dist = RosenblattDist(RosenblattMixture(arm.members), fitted.margins)
-    logs = dist.fitted_logpdf()[fitted.test_rows]
+    members = [
+      m.fitted_pair_average_logpdf()
+      if isinstance(m, RosenblattVinecop)
+      else m.fitted_logpdf()
+      for m in arm.members
+    ]
+    margins = [m.fitted_logpdf() for m in fitted.margins]
+    joint = mixture_log_density(torch.stack(members)) + torch.stack(
+      margins
+    ).sum(dim=0)
+    logs = joint[fitted.test_rows]
+    own = dist.fitted_logpdf()[fitted.test_rows]
+    same = torch.allclose(own, logs, rtol=1e-6)
+    assert same == (arm.decomposition != "vine")
     want = float((fitted.test.true_logpdf - logs).mean())
     k = len(arm.members)
     row = scores[

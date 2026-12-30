@@ -89,7 +89,7 @@ def _cascade_args(
   pair._prep_args = record
   try:
     with forecast_at(rows):
-      vine.logpdf(u, x=x)
+      vine.pair_average_logpdf(u, x=x)
   finally:
     del pair._prep_args
   return seen[0]

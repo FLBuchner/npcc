@@ -1,8 +1,11 @@
 """The mass of an averaged vine, estimated from draws of its own sampler.
 
-A vine of :class:`~npcc.core.RosenblattBicop` pairs averages each pair's two
-Rosenblatt directions, so its density ``p`` is not normalized. Its sampler
-draws from ``q``, the one-direction density of the same pairs
+The averaged vine multiplies its :class:`~npcc.core.RosenblattBicop` pairs'
+densities, each the average of two Rosenblatt directions
+(:meth:`~npcc.core.RosenblattVinecop.pair_average_logpdf`), so ``p`` is not
+normalized. Its sampler, along the structure's one order
+(:meth:`~npcc.core.RosenblattVinecop.sample_along_order`), draws from ``q``,
+the one-direction density of the same pairs
 (:meth:`~npcc.core.RosenblattVinecop.logpdf_by_direction`), which is. The
 mean of ``p / q`` over draws from ``q`` therefore estimates the mass of
 ``p``, by importance sampling with the sampler as proposal, at any ``d``.
@@ -109,7 +112,7 @@ def sampler_draws(
   """Draw ``m`` times from the members' mixture and evaluate every member.
 
   Draw ``i`` is made at covariate row ``x[i]``, by a member chosen uniformly
-  at random, from that member's sampler.
+  at random, along that member's own order.
 
   Parameters
   ----------
@@ -149,8 +152,9 @@ def sampler_draws(
     if rows.numel() == 0:
       continue
     at = None if x is None else x[rows].to(device)
-    u = member.sample(int(rows.numel()), seeds=[seed + 1 + j], x=at)
-    draws[rows.to(device)] = u
+    draws[rows.to(device)] = member.sample_along_order(
+      int(rows.numel()), seeds=[seed + 1 + j], x=at
+    )
   averaged, sampled, alternate = [], [], []
   x_all = None if x is None else x.to(device)
   for member in members:

@@ -37,6 +37,9 @@ always fits both directions and averages them::
         0.5 * f_{V | U, X}(v | u, x)
       + 0.5 * f_{U | V, X}(u | v, x).
 
+:meth:`RosenblattBicop.sample` draws from that average: each draw follows one
+of the two directions, chosen at random.
+
 Averaging still does not impose exact uniform copula margins. Where those are
 required, the optional Sinkhorn projection does, on a copula-scale midpoint grid
 of ``projection_grid_size`` cells per axis: :meth:`RosenblattBicop.pdf_grid`
@@ -66,6 +69,7 @@ from pyvinecopulib.core.extend import (
 )
 from pyvinecopulib.utils import ghalton, wdm
 
+from npcc.core._forecast import restricted_rows
 from npcc.core._interp import interp
 from npcc.core._placement import TensorPlacement
 from npcc.core._transform import TRANSFORMS
@@ -1054,14 +1058,75 @@ class RosenblattBicop(TensorPlacement, BicopBase[torch.Tensor]):
 
     return torch.clamp(out, self.eps, 1.0 - self.eps)
 
-  def _sample_uniform(
+  def sample(
     self,
     n: int,
-    qrng: bool,
-    seeds: list[int],
+    *,
+    x: torch.Tensor | None = None,
+    qrng: bool = False,
+    seeds: Sequence[int] | None = None,
   ) -> torch.Tensor:
-    """Draw float64 base uniforms on the estimator's configured device."""
-    return self._draw_uniform((n, 2), qrng=qrng, seeds=seeds)
+    """Draw from the average of the two Rosenblatt directions.
+
+    :meth:`pdf` is the equal-weight mixture of the two directions' densities,
+    so each draw picks one of them with probability one half: a uniform first
+    argument and the second by :meth:`hinv1` given it, or a uniform second
+    argument and the first by :meth:`hinv2`. The draws then have
+    :meth:`pdf`'s density.
+
+    Overrides the inherited sampler, which always draws the first argument
+    first and offers no hook for the choice; it has no raw leaf to leave
+    behind.
+
+    Parameters
+    ----------
+    n : int
+        The number of draws.
+    x : torch.Tensor, shape (n, p), or None, optional
+        Exogenous covariates, one row per draw.
+    qrng : bool, default=False
+        Draw the base uniforms quasi-randomly, the one that picks the
+        direction included.
+    seeds : sequence of int, or None, optional
+        Seeds of the draw, the first seeding a pseudo-random one; ``None``
+        draws from fresh entropy.
+
+    Returns
+    -------
+    torch.Tensor, shape (n, 2)
+        The draws, on the estimator's device.
+
+    Raises
+    ------
+    ValueError
+        If the pair projects its density with a Sinkhorn iteration: the
+        projection rescales the density on a grid, and neither direction's
+        quantiles follow it.
+    """
+    if self.sinkhorn_iters is not None:
+      raise ValueError(
+        "RosenblattBicop.sample must be called with sinkhorn_iters=None; got "
+        f"{self.sinkhorn_iters}. The projection rescales the density on a "
+        "grid, and the draws would follow the density without it."
+      )
+    x_t = prepare_covariates(self, x, n)
+    base = self._draw_uniform((n, 3), qrng=qrng, seeds=seeds or ())
+    out = base[:, 1:].clone()
+    first = base[:, 0] < 0.5
+    # Each direction's inverse, and the argument it draws given the other.
+    for rows, inverse, drawn in (
+      (first, self.hinv1, 1),
+      (~first, self.hinv2, 0),
+    ):
+      if not bool(rows.any()):
+        continue
+      # Inside `forecast_at`, each draw forecasts its own row; one direction
+      # draws only some of them.
+      with restricted_rows(rows):
+        out[rows, drawn] = inverse(
+          base[rows, 1:], x=None if x_t is None else x_t[rows]
+        )
+    return out
 
   # -------------------------------------------------------------------
   # Joint CDF

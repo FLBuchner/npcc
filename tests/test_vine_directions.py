@@ -1,11 +1,12 @@
-"""The vine's one-direction log density: the density of its own sampler.
+"""The vine's directional log densities, and their mixture over the orders.
 
-A :class:`~npcc.RosenblattBicop` averages its two Rosenblatt directions, so a
-vine of them is not normalized. Taking one direction per edge, along an
-order the variables can be drawn in, is; along the order of ``sample`` it
-is the density of the vine's own draws. The pairs here are fitted with
-hermetic backends on features in the copula scale itself, so the two
-directions of every pair disagree.
+A :class:`~npcc.RosenblattBicop` averages its two Rosenblatt directions, and
+the product of those averages over a vine is not normalized. Taking one
+direction per edge, along an order the variables can be drawn in, is; along
+the structure's own order it is the density of ``sample_along_order``'s
+draws, and the mean over every such order is the vine's ``logpdf``. The pairs
+here are fitted with hermetic backends on features in the copula scale
+itself, so the two directions of every pair disagree.
 """
 
 from __future__ import annotations
@@ -97,10 +98,10 @@ def grid_mass(
   return masses[0], masses[1], masses[2]
 
 
-def test_averaged_output_is_the_vine_logpdf_bit_for_bit(
+def test_averaged_output_is_the_pair_average_bit_for_bit(
   vine5: tuple[RosenblattVinecop, torch.Tensor],
 ) -> None:
-  """The averaged values must be exactly ``logpdf``'s, so arms still pair.
+  """The averaged values must be ``pair_average_logpdf``'s, so arms still pair.
 
   The one-direction density is written beside the averaged vine of the same
   evaluation. If that evaluation moved the averaged values by a single bit,
@@ -111,14 +112,14 @@ def test_averaged_output_is_the_vine_logpdf_bit_for_bit(
   u = gaussian_copula_sample(256, 5, 0.3, seed=4)
   generator = torch.Generator().manual_seed(5)
   x_test = torch.rand(256, 1, generator=generator, dtype=torch.float64)
-  plain = vine.logpdf(u, x=x_test)
+  plain = vine.pair_average_logpdf(u, x=x_test)
   averaged, v_given_u, u_given_v = vine.logpdf_by_direction(u, x=x_test)
   assert torch.equal(averaged, plain)
   # The recorded directions are the ones the average was made of.
   mean = torch.logaddexp(v_given_u, u_given_v) - math.log(2.0)
   torch.testing.assert_close(mean.sum(dim=0), plain)
   assert v_given_u.shape == u_given_v.shape == (10, 256)
-  assert torch.equal(vine.logpdf(u, x=x_test), plain)
+  assert torch.equal(vine.pair_average_logpdf(u, x=x_test), plain)
 
 
 def test_one_direction_density_has_mass_one_at_d3(
@@ -255,7 +256,7 @@ def test_order_mixture_is_the_mean_over_every_removal_order(
   points = gaussian_copula_sample(64, d, 0.2, seed=20 + d)
   expected, n_orders = brute_force_mixture(vine, points)
   assert n_orders == 2 ** (d - 1)
-  mixture = vine.order_mixture_logpdf(points)
+  mixture = vine.logpdf(points)
   assert mixture.dtype == torch.float64
   assert mixture.shape == (64,)
   torch.testing.assert_close(mixture, expected, atol=1e-10, rtol=1e-10)
@@ -280,9 +281,9 @@ def test_order_mixture_reads_the_covariates_at_d5(
   x = torch.rand(48, 1, generator=generator, dtype=torch.float64)
   expected, n_orders = brute_force_mixture(vine, points, x)
   assert n_orders == 16
-  mixture = vine.order_mixture_logpdf(points, x=x)
+  mixture = vine.logpdf(points, x=x)
   torch.testing.assert_close(mixture, expected, atol=1e-10, rtol=1e-10)
-  moved = vine.order_mixture_logpdf(points, x=1.0 - x)
+  moved = vine.logpdf(points, x=1.0 - x)
   assert (mixture - moved).abs().max() > 1e-3
 
 
@@ -303,7 +304,7 @@ def test_order_mixture_has_mass_one_at_d3(vine3: RosenblattVinecop) -> None:
     - 1.5 * math.log(2.0 * math.pi)
     + 3 * math.log(step)
   )
-  mixture = vine.order_mixture_logpdf(torch.special.ndtr(z))
+  mixture = vine.logpdf(torch.special.ndtr(z))
   assert torch.exp(mixture + log_weight).sum().item() == pytest.approx(
     1.0, abs=1e-3
   )
@@ -314,10 +315,10 @@ def test_order_mixture_has_mass_one_at_d3(vine3: RosenblattVinecop) -> None:
 def test_order_mixture_is_the_averaged_pair_at_d2(
   register_skewed_shift_backend: None,
 ) -> None:
-  """With one pair, the two orders' mean must be the pair's averaged density.
+  """With one pair, the vine's density must be the pair's own.
 
-  The orders of two variables are the pair's two directions, so the
-  mixture is what :meth:`~npcc.RosenblattVinecop.logpdf` returns. Any other
+  The orders of two variables are the pair's two directions, so their
+  mixture is the average :meth:`~npcc.RosenblattBicop.pdf` returns. Any other
   value would mean the recursion's base case or its one-half weight is off.
   """
   u = gaussian_copula_sample(300, 2, 0.6, seed=40)
@@ -325,8 +326,10 @@ def test_order_mixture_is_the_averaged_pair_at_d2(
   points = gaussian_copula_sample(128, 2, 0.3, seed=41)
   _, v_given_u, u_given_v = vine.logpdf_by_direction(points)
   assert (v_given_u - u_given_v).abs().max() > 0.1
+  pair = vine.get_pair_copula(0, 0)
+  torch.testing.assert_close(vine.pdf(points), pair.pdf(points))
   torch.testing.assert_close(
-    vine.order_mixture_logpdf(points), vine.logpdf(points)
+    vine.logpdf(points), vine.pair_average_logpdf(points)
   )
 
 
@@ -347,7 +350,7 @@ def test_order_mixture_refuses_a_truncated_vine_and_misshaped_directions(
   u = gaussian_copula_sample(400, 4, 0.5, seed=50)
   truncated = fit(u, RVineStructure.from_order([1, 2, 3, 4], trunc_lvl=2))
   with pytest.raises(ValueError, match="untruncated"):
-    truncated.order_mixture_logpdf(u[:8])
+    truncated.mix_orders(directions[:5], directions[:5])
 
 
 def fit_context_shift(
@@ -480,7 +483,7 @@ def test_simplified_order_mixture_with_covariates_is_the_mean_over_orders(
   # The enumeration's orders are the ones the sampler's peeling accepts.
   for removal in orders:
     vine.peeling_directions(removal)
-  mixture = vine.order_mixture_logpdf(points, x=x_test)
+  mixture = vine.logpdf(points, x=x_test)
   assert mixture.dtype == torch.float64
   assert mixture.shape == (64,)
   torch.testing.assert_close(mixture, expected, atol=1e-10, rtol=1e-10)
@@ -490,10 +493,10 @@ def test_simplified_order_mixture_with_covariates_is_the_mean_over_orders(
   assert (v_given_u - u_given_v).abs().max() > 0.1
   # The mixture moves with the covariates, and the simplified pairs ignore
   # the conditioning values the non-simplified ones read.
-  moved = vine.order_mixture_logpdf(points, x=1.0 - x_test)
+  moved = vine.logpdf(points, x=1.0 - x_test)
   assert (mixture - moved).abs().max() > 1e-3
   full = fit_context_shift(u, drawn, x, simplified=False)
-  unsimplified = full.order_mixture_logpdf(points, x=x_test)
+  unsimplified = full.logpdf(points, x=x_test)
   assert (mixture - unsimplified).abs().max() > 1e-3
 
 
