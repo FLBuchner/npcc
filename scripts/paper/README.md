@@ -1635,7 +1635,8 @@ versions, a version's less the first chain rule's), and is checked against the
 two levels it comes from where the summary holds them. A row that the summary
 lacks, an entry over other than ten repetitions (`--units 10 20=5` for five at
 d = 20) and a folder that differs from its last commit stop the script. A vine
-that was not fitted by design is a dash in `iid-all` and `learners` where
+that was not fitted by design is a dash in `iid-all`, `learners` and
+`pseudo-observations` where
 `--left-out` names it (`nori:10`, or `nori:10:500` for one n), and only if the
 summary lacks it. A vine whose repetitions are not all in is a dash where
 `--pending` names it (`nori:5`), with a TODO comment in the file, and only until
@@ -1671,6 +1672,13 @@ and `versions` take several folders:
   covariates less the one with them, process by dimension, by n, for both
   divergences. S4-d's folder beside it adds the rows of the design with
   constant dependence, which has n = 1000 only.
+- **Pseudo-observations** (supplement): `tables.py pseudo-observations
+  --summary <S4-a> --left-out nori:10 --pending nori:5`, from `table_s4a.csv`:
+  the divergence with in-sample pseudo-observations less that with those of the
+  main design, for one order of the chain rule and one structure of the vine,
+  and, for the vine, five folds less ten, learner by dimension and n, for both
+  divergences. The vine is the one that `table_s4_vines.csv` marks as the
+  paper's.
 - **Unconditional setting** (supplement): `tables.py unconditional --summary
   <S2>`, process by n, one block per learner: the chain rule's divergence and
   the paired differences of the vine, its one-direction version, both constant
@@ -1726,8 +1734,8 @@ and `versions` take several folders:
   file names of `application` are those of the run on corrected PITs, so the two
   need folders of their own.
 
-`covariates`, `corrected` and `versions` have six columns of differences, and
-their standard errors are below them, because `corrected` and `versions` are
+`covariates`, `pseudo-observations`, `corrected` and `versions` have six columns
+of differences, and their standard errors are below them, because `corrected` and `versions` are
 wider than the paper's text with both on one line, even at `\footnotesize`. All
 tables fit the width of the text at `\small` with a `\tabcolsep` of 4 pt, except
 `forecasting --metric kl`, which needs `\footnotesize` and 3 pt.

@@ -519,6 +519,76 @@ def test_the_versions_of_the_vine_are_set_against_the_papers(
     _run(main, "vines", folder, tmp_path, *options)
 
 
+def _pseudo() -> dict[str, pd.DataFrame]:
+  """Table S4-a at d = 10 and n = 500: TabPFN-3 complete, Nori without a vine."""
+  means = {
+    ("chain", "insample-folds10"): 0.04,
+    ("vine", "insample-folds10"): 1.4,
+    ("vine", "folds5-folds10"): 0.4,
+  }
+  rows = []
+  for learner in (TABPFN, "nori"):
+    for (decomposition, comparison), mean in means.items():
+      for metric in ("kl", "copula_kl"):
+        held = decomposition == "chain" or learner == TABPFN
+        shown = mean - 0.01 * (metric == "copula_kl")
+        rows.append(
+          {
+            "decomposition": decomposition,
+            "comparison": comparison,
+            "backend": learner,
+            "d": 10,
+            "n": 500,
+            "metric": metric,
+            "units": 10 if held else 5,
+            "mean": shown if held else None,
+            "se": 0.01 if held else None,
+            "left_mean": 1.0 + shown if held else None,
+            "right_mean": 1.0 if held else None,
+          }
+        )
+  kinds = {"vine_version": ["averaged", "orders"], "paper": [False, True]}
+  return {
+    "table_s4a": pd.DataFrame(rows),
+    "table_s4_vines": pd.DataFrame(kinds),
+  }
+
+
+def test_the_pseudo_observations_are_set_against_the_main_designs(
+  main: Main, tmp_path: Path
+) -> None:
+  """A vine is a dash only where it is named and the summary lacks it."""
+  tables = _pseudo()
+  folder = _write(tmp_path / "all", tables)
+  sizes = ("-d", "10", "-n", "500")
+  name = "pseudo-observations"
+  one, both = ("-l", TABPFN, *sizes), ("-l", TABPFN, "nori", *sizes)
+  numbers = ["0.040", "0.030", "1.400", "1.390", "0.400", "0.390"]
+  whole = _row("TabPFN-3 & $10$ & $500$", numbers, " &  & ")
+  assert whole in _run(main, name, folder, tmp_path, *one)
+  text = _run(main, name, folder, tmp_path, *both, "-p", "nori:10")
+  assert whole in text
+  assert (
+    "Nori & $10$ & $500$ & $0.040$ & $0.030$" + r" & \textendash{}" * 4 in text
+  )
+  assert "TODO: not all repetitions of the vine are in with nori:10" in text
+
+  with pytest.raises(SystemExit, match="has no mean with .*nori"):
+    _run(main, name, folder, tmp_path, *both)
+  with pytest.raises(SystemExit, match="holds what --left-out or --pending"):
+    _run(main, name, folder, tmp_path, *one, "-x", f"{TABPFN}:10")
+
+  table = tables["table_s4a"]
+  wrong = {**tables, "table_s4a": table.assign(mean=-table["mean"])}
+  folder = _write(tmp_path / "wrong", wrong)
+  with pytest.raises(SystemExit, match="that of its levels"):
+    _run(main, name, folder, tmp_path, *one)
+  other = tables["table_s4_vines"].assign(paper=True)
+  folder = _write(tmp_path / "two", {**tables, "table_s4_vines": other})
+  with pytest.raises(SystemExit, match="names no single vine"):
+    _run(main, name, folder, tmp_path, *one)
+
+
 def test_a_folder_that_differs_from_its_commit_is_refused(
   main: Main, tmp_path: Path
 ) -> None:

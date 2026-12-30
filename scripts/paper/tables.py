@@ -9,6 +9,7 @@ paper to ``\input`` inside a ``table`` that has the caption::
     python scripts/paper/tables.py learners --summary S1 --out TABLES
     python scripts/paper/tables.py vines --summary S1 --out TABLES
     python scripts/paper/tables.py covariates --summary NOZ --out TABLES
+    python scripts/paper/tables.py pseudo-observations --summary S4 --out TABLES
     python scripts/paper/tables.py unconditional --summary S2 --out TABLES
     python scripts/paper/tables.py corrected --summary S3/d3 S3/d5 --out TABLES
     python scripts/paper/tables.py versions --summary P/d3 P/d5 --out TABLES
@@ -24,8 +25,10 @@ paper to ``\input`` inside a ``table`` that has the caption::
 ``iid`` compares the estimators of the i.i.d. simulations for one learner
 and one ``n``, ``iid-all`` for all of them; ``learners`` compares the
 learners, ``vines`` the versions of the vine, and ``covariates`` the chain rule
-without covariates with the one that has them. ``unconditional`` is the table of the simulations whose
-covariates are fixed. ``corrected`` is the table of the simulated series, and
+without covariates with the one that has them. ``pseudo-observations`` compares
+in-sample ones, and for the vine fewer folds, with those of the main design.
+``unconditional`` is the table of the simulations whose covariates are fixed.
+``corrected`` is the table of the simulated series, and
 ``application`` that of the weather stations, where ``same-margins`` compares
 the copulas on the same draws of each variable, ``tau-change`` the change of
 Kendall's tau that they predict between days with the change observed, and
@@ -270,6 +273,15 @@ VERSIONS_OF_VINE: dict[str, str] = {
   "averaged_cv": "same, normalized",
   "onedir": ESTIMATORS["onedir"],
 }
+
+#: The comparisons of the ablation of the pseudo-observations, each with those of
+#: the main design: the decomposition, the comparison's name in Table S4-a and
+#: its header.
+PSEUDO_OBSERVATIONS = (
+  ("chain", "insample-folds10", "Chain rule, in-sample"),
+  ("vine", "insample-folds10", "Vine, in-sample"),
+  ("vine", "folds5-folds10", "Vine, five folds"),
+)
 
 #: The two divergences, as a file's note names them.
 METRICS: dict[str, str] = {
@@ -1018,6 +1030,86 @@ def covariates(args: argparse.Namespace) -> Tabular:
     f"Divergence of the {ESTIMATORS['chain-noz']} less that of the "
     f"{ESTIMATORS['chain']}, with {LEARNERS[FIRST_LEARNER]}, paired, with its "
     "standard error.",
+  )
+
+
+def withheld(
+  args: argparse.Namespace, table: Table, key: dict[str, object]
+) -> bool:
+  """Whether ``--left-out`` or ``--pending`` names the vine at ``key``.
+
+  Unlike :func:`omitted`, it reads the table itself, which has a row without a
+  mean for a comparison that lacks repetitions. Stops if the row has a mean.
+  """
+  at = f"{key['backend']}:{key['d']}"
+  if not {at, f"{at}:{key['n']}"} & {*args.left_out, *args.pending}:
+    return False
+  if pd.notna(table.entry(**key)["mean"]):
+    raise SystemExit(
+      f"the summary holds what --left-out or --pending names: {spell(key)}"
+    )
+  return True
+
+
+def pseudo_observations(args: argparse.Namespace) -> Tabular:
+  """In-sample pseudo-observations, or fewer folds, less the main design's.
+
+  Learner by dimension and ``n``, for a single order of the chain rule and the
+  selected structure of the vine, both divergences under each comparison.
+  """
+  table = load(args.summary, "table_s4a.csv")
+  versions = load(args.summary, "table_s4_vines.csv").rows
+  vine = set(versions.loc[versions["paper"], "vine_version"])
+  if len(vine) != 1 or not vine <= set(VINES):
+    raise SystemExit(f"table_s4_vines.csv names no single vine: {sorted(vine)}")
+  lines: list[str] = []
+  for learner in args.learner:
+    shown = LEARNERS[learner]
+    for d in args.d:
+      size = f"${d}$"
+      for n in args.n:
+        cells = []
+        for decomposition, comparison, _ in PSEUDO_OBSERVATIONS:
+          for metric in METRICS:
+            key = {
+              "decomposition": decomposition,
+              "comparison": comparison,
+              "backend": learner,
+              "d": d,
+              "n": n,
+              "metric": metric,
+            }
+            if decomposition == "vine" and withheld(args, table, key):
+              cells.append(DASH)
+              continue
+            mean, se, count, left, right = table.read(
+              "mean", "se", "units", "left_mean", "right_mean", **key
+            )
+            found = Difference(comparison, mean, se, count)
+            cells.append(cell(args, found, left - right, key))
+        numbers, errors = apart(cells)
+        if lines:
+          lines.append(r"\addlinespace" if shown else r"\addlinespace[2pt]")
+        lines += [
+          row([shown, size, f"${n}$", *numbers]),
+          row(["", "", "", *errors]),
+        ]
+        shown = size = ""
+  return Tabular(
+    "pseudo_observations",
+    "@{}lrr" + "r" * (len(METRICS) * len(PSEUDO_OBSERVATIONS)) + "@{}",
+    [
+      *grouped(
+        ["Learner", "$d$", "$n$"],
+        [title for _, _, title in PSEUDO_OBSERVATIONS],
+        ["Joint", "True PITs"],
+      ),
+      r"\midrule",
+      *lines,
+    ],
+    "Divergence with other pseudo-observations less that with those of the main "
+    f"design, for one order of the {ESTIMATORS['chain']} and one structure of "
+    f"the {VINES[vine.pop()]}, paired, with its standard error.",
   )
 
 
@@ -1947,6 +2039,7 @@ COMMANDS: dict[str, Callable[[argparse.Namespace], Tabular]] = {
   "learners": learners,
   "vines": vines,
   "covariates": covariates,
+  "pseudo-observations": pseudo_observations,
   "unconditional": unconditional,
   "corrected": corrected,
   "versions": versions,
@@ -2096,6 +2189,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     "learners": "the learners of the i.i.d. simulations",
     "vines": "the versions of the vine, i.i.d. simulations",
     "covariates": "the chain rule without covariates, i.i.d. simulations",
+    "pseudo-observations": "in-sample and cross-fitted pseudo-observations",
     "unconditional": "simulations with fixed covariates",
     "corrected": "forecasting simulations, on corrected margins",
     "versions": "the versions of the copula step in forecasting",
@@ -2118,6 +2212,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
   same = made["same-margins"]
   pilot, without = made["versions"], made["covariates"]
   fixed, kinds = made["unconditional"], made["vines"]
+  pseudo = made["pseudo-observations"]
   iid_ones = (single, some, learner)
   later = [made[name] for name in made if name.startswith("confirmation")]
 
@@ -2139,7 +2234,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
       required=True,
       help="the folder to write the table into",
     )
-    if command not in (pilot, without, fixed, kinds):
+    if command not in (pilot, without, fixed, kinds, pseudo):
       command.add_argument(
         *flags("vine_name"),
         help="the paper's name of the vine (default: by its label)",
@@ -2147,7 +2242,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
   single.add_argument(
     *flags("learner"), choices=list(LEARNERS), default=FIRST_LEARNER
   )
-  for command in (some, kinds):
+  for command in (some, kinds, pseudo):
     command.add_argument(
       *flags("learner"),
       choices=list(LEARNERS),
@@ -2159,7 +2254,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     command.add_argument(
       *flags("n"), type=int, nargs="+", default=[500, 1000, 2000]
     )
-  fixed.add_argument(*flags("n"), type=int, nargs="+", default=[500, 2000])
+  for command in (fixed, pseudo):
+    command.add_argument(*flags("n"), type=int, nargs="+", default=[500, 2000])
   for command in (single, some):
     command.add_argument(
       *flags("vine_table"),
@@ -2173,7 +2269,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     help="the tables of the differences from TabPFN-3 (default: table_s1c.csv, "
     "or table_s1c_n.csv for a single n)",
   )
-  for command in (some, learner):
+  for command in (some, learner, pseudo):
     command.add_argument(
       *flags("left_out"),
       type=setting,
@@ -2198,7 +2294,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     help="what was not run by design, a row that the table leaves out: "
     "LEARNER:D",
   )
-  for command in (*iid_ones, without, kinds):
+  for command in (*iid_ones, without, kinds, pseudo):
     command.add_argument(*flags("d"), type=int, nargs="+", default=[5, 10])
   for command in iid_ones:
     command.add_argument(
@@ -2249,7 +2345,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
       default="kl",
       help="at the fitted PITs (kl) or at the true ones (copula_kl)",
     )
-  for command in (*iid_ones, series, second, pilot, without, fixed, kinds):
+  counted = (*iid_ones, series, second, pilot, without, fixed, kinds, pseudo)
+  for command in counted:
     command.add_argument(
       *flags("units"),
       type=units,
