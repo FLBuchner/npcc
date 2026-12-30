@@ -269,9 +269,7 @@ TRAININGS: dict[str, dict[str, object]] = {
   "folds20": {"pit_folds": 20},
 }
 
-#: The outputs a vine arm may be read as besides its own values, the products
-#: of its pairs' averages
-#: (:meth:`~npcc.core.RosenblattVinecop.pair_average_logpdf`), by name.
+#: The outputs a vine arm may be read as besides its own density, by name.
 #: An arm of decomposition ``g`` and training ``t`` read as output ``o`` is
 #: labeled ``g-t-o`` (``g-o`` with the study's training), beside the arm
 #: ``g-t`` whose fit it reads. None refits anything of its own:
@@ -298,6 +296,10 @@ TRAININGS: dict[str, dict[str, object]] = {
 #: averaged values are written under this label rather than over the
 #: stored arm's, so the averaged and one-direction densities always come
 #: from one fit. :func:`add_arms` writes it, never a run on its own.
+#:
+#: The arm's own density is the product of its pairs' averages
+#: (:meth:`~npcc.core.RosenblattVinecop.pair_average_logpdf`), not the vine's
+#: ``logpdf``, which is what ``orders`` reads.
 OUTPUTS: dict[str, str] = {
   "onedir": "the one-direction density of the vine's sampler",
   "orders": "the mean of the one-direction densities over every order",
