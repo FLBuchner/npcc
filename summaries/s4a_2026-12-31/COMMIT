@@ -1,0 +1,109 @@
+Table S4-a alone, the vine and the chain rule trained on in-sample, 5-fold and 10-fold
+transforms, with the vine averaged over its orders (Baobab, 2026-12-31), Nori at d = 5 included.
+S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs, D=$R/summaries-a245904-20261231,
+W=$R/orders-wave1, E=$R/ws-orders-eval-20261227, A=$R/s4-onedir-5499f38,
+V=$R/s1-nori-orders-vm2-5499f38.
+This is summaries/s4a_2026-12-30 (commit 8e41edc) made again with S1's 45 vines of Nori on
+replicates 0-4, which $V holds; it replaces that folder.
+Simplified process, d = 5 and 10, n = 500 and 2000, replicates 0-9, first member (k = 1):
+120 cells of $R/s4-pit (in-sample), 100 of $R/s4-pit5 (5 folds; Nori at d = 5 alone) and
+S1's cells of the same keys (10 folds). The other parts of S4 are not read and not here; the
+full S4 summary replaces this folder, and the commit that adds it removes this one.
+
+Copied byte for byte (md5 checked on both sides). From $D/s4a-orders: table_s4a.csv,
+table_s4a_unclipped.csv, table_s4a_trainings.csv, table_s4a_units.csv, table_s4a_pit_sd.csv,
+table_s4_vines.csv, s4_reps.csv. From $D/s4a-onedir, renamed: table_s4a_onedir.csv,
+table_s4a_onedir_unclipped.csv, table_s4a_onedir_trainings.csv (there table_s4a*.csv). From
+$D/checks: s4a_refit_shifts.csv, s4a_refit_shifts_cells.csv. The other tables stay there: they
+hold S1's cells alone, and 171 arms of S1 cells outside S4-a's grid are left out of them, since
+only the refits that S4-a needs were accepted. Not to be read.
+
+Summary code: npcc a24590481489b46074a3c261d4c941314d24c903 (#169), frozen at
+$R/summaries-src-a245904 (git archive); venv $S/npcc-prepared-gpu-venv-a763113,
+PYTHONPATH=<source>/src, HF_HUB_OFFLINE=1, CPU. Slurm jobs 15489381 (VINE=orders) and
+15489382 (VINE=onedir) on gpu053 (private-ruch-gpu, 4 CPUs, no GPU, 00:39 each), script
+$D/s4a.sbatch (md5 f47b3e5f1193341a8c6ac6bb5c630451) with PIT5=1. Read-only on every input:
+
+  npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun --in s1=$R/s1-vm2 \
+    --in s1=$R/s1-vm2moved-nori-d10 --in s1=$R/s1-vm2-folds10-rerun \
+    --in s1=$R/s1-rebuild-samecard --supersede $R/s1=$R/s1-folds10-rerun \
+    --supersede $R/s1=$R/s1-rebuild-samecard \
+    --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+    --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+    --in pit=$R/s4-pit --added pit=$A/s4-pit --in pit5=$R/s4-pit5 --added pit5=$A/s4-pit5 \
+    --added s1=$W/into-s1 --added s1=$W/into-s1-folds10-rerun \
+    --added s1=$W/into-s1-vm2 --added s1=$W/into-s1-vm2-folds10-rerun \
+    --added s1=$E/into-s1 --added s1=$E/into-s1-folds10-rerun \
+    --added s1=$E/into-s1-rebuild-samecard \
+    --added s1=$V/s1 --added s1=$V/s1-folds10-rerun \
+    --adopt s1:vine-folds10 --adopt s1:20=vine-folds20 \
+    --arm vine-folds10-orders --arm vine-folds10-onedir --arm vine-folds10-refit \
+    --arm vine-orders --arm vine-onedir --arm vine-refit \
+    --paper-vine $VINE --accept-refit KEY [92 times] --out $D/s4a-$VINE
+
+WHAT THE ROWS ARE: "in-sample" fits the margins and the h-functions in-sample; "10 folds" has
+10 for the h-functions and 5 for the margins (S1's vine); "5 folds" has 5 for both. So
+folds5-folds10 changes the vine's h-functions alone, and for the chain rule it sets two fits
+of one training side by side. Positive: the first training is the farther from the truth.
+
+NORI: ten replicates at d = 5. No vine averaged over its orders in S1 at d = 10, by decision
+(cost), and no 5-fold run there: those rows show no mean (`status` incomplete or not run).
+table_s4a_onedir*.csv has Nori against 10 folds at d = 10 too, with the one-direction vine.
+
+THE VINES are refits of the stored ones, from 5499f38, one fit per cell for the averaged, the
+one-direction and the all-orders vine. In-sample and 5 folds: $A, on text-analytics-vm2 (vGPU
+of an A100, 4 threads, 2026-12-29 to 30). 10 folds: $W, $E and $V, as for summaries/s1_2026-12-31;
+where they hold no refit (Nori at d = 10), the one-direction vine is the one S1's own cells
+hold, and the table of shifts has no row.
+The chain rule is not refitted. KEY: the 92 cells where the refit moves the mean by more than
+the runner's own 0.001 ($D/accept_refit_s4a-orders.txt, md5
+2456c6fe663414308e086004513e8c37), a mark that decides nothing.
+
+s4a_refit_shifts.csv: how far refitting moves the averaged vine, first member, by training,
+learner, d, n and score: mean, SE, the extreme cells and `flagged`, a mean beyond two SE and
+above 0.002 ($D/s4a_shifts3.py, md5 8fb17b309cd2855c75aec63601ec8bfc, job 15489385).
+s4a_refit_shifts_cells.csv has the cells, with the card of each fit. One entry is flagged:
+Nori, in-sample, d = 5, n = 500 (joint -0.082, SE 0.034; copula -0.087, 0.036). It satisfies
+the rule for flagged entries, that one cell be refitted on the stored card type before use:
+replicate 1 (iid__vine-b30df83c.e91cc737__d5__n500__nori__pf1__r1), refitted by 5499f38 on an
+RTX 3090 with 2 CPUs, equals the stored vine at all 8,192 points
+(summaries/run_settings_2026-12-27/insample_refits.csv); on vm2's card it moves by 0.233.
+A single in-sample vine of TabPFN or Nori can change by 0.5 (TabPFN) to 1.9 (Nori) with the
+card at d = 10, n = 500, so only means over the ten replicates are to be cited. With 5 or 10
+folds no mean moves by more than 0.0023, and no single cell by more than 0.016.
+
+table_s4a_unclipped.csv: the joint score without the test points whose transform either of the
+two cells clamps (outside [1e-6, 1 - 1e-6]), dropped from both sides. The two cells of a pair
+fit their own margins. No verdict of the vine changes. Two of the chain rule's do, both TabPFN
+at n = 2000, each against 10 and against 5 folds: at d = 5 in-sample less 10 folds is 0.0018
+(SE 0.0006), clear, with every point and 0.0012 (0.0005), not clear, without them; at d = 10
+0.0058 (0.0025), clear, and 0.0046 (0.0024), not clear.
+
+`clear`: the 95% t interval, units - 1 degrees of freedom, leaves zero out.
+
+Checks, 2026-12-31:
+  - From the cells, without npcc ($D/own_s4a.py, md5 c7d1b8d90f69666e95eff88ec8b35376, jobs
+    15489383 and 15489384): every mean and SE shown of insample-folds10 and folds5-folds10,
+    for both vines and the chain rule, with every point and without the clamped ones, equals
+    the separate calculation to 7e-15 (66 and 60 entries with the averaged vine, 72 and 60
+    with the one-direction vine), and the units are equal. The test points of a pair's two
+    cells are the same to 7e-11.
+  - Against summaries/s4a_2026-12-30: the rows that differ are Nori's at d = 5 with the vine
+    averaged over the orders: those against 10 folds, and its three trainings in
+    table_s4a_trainings.csv, blank there (and the last digit of two standard errors in
+    table_s4a_onedir_trainings.csv). insample-folds5 is the
+    same, and was compared with the cells on 2026-12-30.
+
+md5:
+be03c886752453afbfb0e07086b108ba  s4_reps.csv
+e0ddb7213b1b6eb279b48a58ac8038e4  s4a_refit_shifts.csv
+518a571c2ec051f7439e8fac9cb70829  s4a_refit_shifts_cells.csv
+55f6ca0bda25d5d009fc7a963ca84458  table_s4_vines.csv
+7d8a603313dc4f3ff71a605484ed12b0  table_s4a.csv
+d201343d1e60de159d3b3395960f0634  table_s4a_onedir.csv
+fb6fa8105729053b88a07cdb11d3d106  table_s4a_onedir_trainings.csv
+7b0a5e93fed6f2e2b18e669b54eb9eb6  table_s4a_onedir_unclipped.csv
+f0d953655269695a425b784f8ac54cb4  table_s4a_pit_sd.csv
+59416f8221d91d828aa2ce0aa63781ff  table_s4a_trainings.csv
+b0c3ac7853ff8275a0f9affe1894ba97  table_s4a_unclipped.csv
+24be4126ca58cafef391a01d15db528f  table_s4a_units.csv
