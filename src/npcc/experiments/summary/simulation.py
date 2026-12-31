@@ -101,6 +101,7 @@ __all__ = [
   "s1_masses",
   "s1_scores_by_points",
   "s1_tables",
+  "s1_vine_differences",
   "s2_control",
   "s2_tables",
   "s2_vine_control",
@@ -1228,10 +1229,12 @@ def s1_tables(
       divergence again, without each cell's test points that have a
       fitted transform outside ``[CLIP_EPS, 1 - CLIP_EPS]``, the same
       points for every arm (:func:`unclipped_scores`), its rows under
-      ``table``, the table they repeat. ``s1_clip_share``: the share of
-      those points, fitted and true, by ``d`` and margin backend
-      (:func:`clip_share`). ``table_s1_vines``: the averaged vine, both
-      vine densities and the chain side by side (:func:`vine_versions`).
+      ``table``, the table they repeat, and ``table_s1_vines``' differences
+      from the paper's vine (:func:`s1_vine_differences`).
+      ``s1_clip_share``: the share of those points, fitted and true, by
+      ``d`` and margin backend (:func:`clip_share`). ``table_s1_vines``: the
+      averaged vine, both vine densities and the chain side by side
+      (:func:`vine_versions`).
       ``table_s1_cpu_rule``, with ``cpu_rule``: every comparison above that
       ``clear`` judges and that reads a vine of its cells, as stored and
       with those vines moved (:func:`cpu_rule_table`), with ``points``
@@ -1503,7 +1506,9 @@ def _s1_judged(
 
   ``table_s1d`` (:func:`constant_table`), then ``chain_vine_densities`` and
   ``chain_vine`` (:func:`_chain_vine`). :func:`cpu_rule_table` reads its
-  comparisons from here, so a table given ``clear`` belongs here too.
+  comparisons from here, so a table given ``clear`` belongs here too, except
+  :func:`s1_vine_differences`, which pools over the entries that the rule
+  reads one by one.
   """
   out: dict[str, pd.DataFrame] = {}
   if _references_held(scores):
@@ -2524,8 +2529,9 @@ def _unclipped(
   :func:`unclipped_scores`, its rows under ``table``, the main table they
   repeat; a mass-corrected comparison keeps each density's mass, which
   does not depend on the points scored. ``reps`` is :func:`s1_tables`',
-  which S1 alone reads. ``<study>_clip_share`` is
-  :func:`clip_share`. Both are empty without the transforms.
+  which S1 alone reads; S1's check also holds the pooled differences of
+  ``table_s1_vines`` (:func:`s1_vine_differences`). ``<study>_clip_share``
+  is :func:`clip_share`. Both are empty without the transforms.
   """
   trimmed, corrected = _trimmed(collected, scores, masses)
   out = {f"{study}_clip_share": clip_share(collected, study)}
@@ -2534,6 +2540,9 @@ def _unclipped(
     return out
   if study == "s1":
     tables = _s1_comparisons(trimmed, corrected, failed, paper_vine, reps)
+    tables["table_s1_vines"] = s1_vine_differences(
+      trimmed, corrected, paper_vine
+    )
   else:
     tables = _s2_comparisons(trimmed, corrected, paper_vine)
   frames = [
@@ -2956,6 +2965,8 @@ VINE_VERSIONS: tuple[str, ...] = (
 )
 #: The note of a vine version no cell of an entry holds.
 NOT_HELD = "no cell holds it"
+#: The note of a difference from the paper's vine where no cell holds that.
+NO_PAPER_VINE = "no cell holds the paper's vine"
 
 
 def _versioned(frame: pd.DataFrame) -> pd.DataFrame:
@@ -3086,6 +3097,50 @@ def vine_versions(
   return cast(
     "pd.DataFrame", table.drop(columns="_order")[columns].reset_index(drop=True)
   )
+
+
+def s1_vine_differences(
+  scores: pd.DataFrame,
+  corrected: Mapping[str, pd.DataFrame],
+  paper_vine: str = PAPER_VINE,
+) -> pd.DataFrame:
+  """``table_s1_vines``' differences from the paper's vine, each judged.
+
+  Parameters
+  ----------
+  scores : pandas.DataFrame
+      The divergences to compare, with ``vine_kind``, such as
+      :func:`unclipped_scores`.
+  corrected : mapping of str to pandas.DataFrame
+      ``scores`` on the renormalized densities, its ``corrected_cv`` read
+      for ``averaged_cv``; empty leaves that version unheld.
+  paper_vine : str, default=PAPER_VINE
+      The paper's vine, one of :data:`PAPER_VINES`.
+
+  Returns
+  -------
+  pandas.DataFrame
+      :func:`vine_versions` by backend, ``d`` and metric without the paper's
+      vine's own rows: ``units``, ``mean``, ``se`` and ``cells`` are those of
+      the version less the paper's vine, with ``beyond_2se`` and ``clear``
+      (:func:`_with_rules`). A row that lacks either side has 0 ``units``
+      and a blank ``mean``, and its ``note`` says which.
+  """
+  table = vine_versions(
+    scores, corrected, ("backend", "d", "metric"), paper_vine
+  )
+  if table.empty:
+    return table
+  sides = ["units", "mean", "se", "cells"]
+  table = table[~table["paper"].astype(bool)]
+  table = table.drop(columns=[*sides, "paper"]).rename(
+    columns={f"diff_{side}": side for side in sides}
+  )
+  for side in ("units", "cells"):
+    table[side] = table[side].astype(float).fillna(0.0)
+  alone = (table["units"] == 0) & (table["note"] == "")
+  table.loc[alone, "note"] = NO_PAPER_VINE
+  return _with_rules(table.reset_index(drop=True))
 
 
 def _per_dgp_and_all(

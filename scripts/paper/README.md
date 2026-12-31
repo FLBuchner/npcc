@@ -509,8 +509,11 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   that have a fitted PIT outside [1e-6, 1 − 1e-6] in any coordinate,
   where every copula clamps its arguments. Every arm of the cell (chain,
   averaged and one-direction vine, constant copulas, independence) drops
-  the same points. A corrected row keeps each density's mass, which
-  depends on no test point. The fitted PITs are the `points` tables'
+  the same points. Its rows under `table_s1_vines` are that table's
+  differences from the paper's vine, pooled over processes and n:
+  `vine_version` less the paper's vine by learner and d, with `clear`; a
+  blank one has its reason in `note`. A corrected row keeps each density's
+  mass, which depends on no test point. The fitted PITs are the `points` tables'
   `u_<j>`; a cell without them has no row. The main tables keep every
   point. `s1_clip_share.csv`, per d and learner: the share of test points
   outside the interval, at the fitted PITs (`share_fitted`) and at the

@@ -3145,6 +3145,64 @@ def test_s1_repeats_every_joint_comparison_without_the_clipped_points(
   assert share["share_true"] == pytest.approx(3 / M)
 
 
+def test_s1_pools_the_vines_differences_without_the_clipped_points(
+  tmp_path: Path,
+) -> None:
+  """Each version less the paper's vine must be paired in a cell on the
+  points kept, averaged over a replicate's processes, and judged on the
+  replicates: read with the clamped points, or judged on the cells as if
+  they were units, it would support another verdict than the one cited. An
+  entry without the paper's vine must stay blank and say so, not be read
+  against another vine."""
+  rng = np.random.default_rng(3)
+  reps, dgps = range(3), ("vine", "mixture")
+  cells = {
+    (rep, dgp): _clipped_cell(tmp_path, rep, rng, clipped=rep + 2, dgp=dgp)
+    for rep in reps
+    for dgp in dgps
+  }
+  rest = {
+    label: ratios
+    for label, ratios in cells[0, "vine"][1].items()
+    if label[0] in ("chain", "vine")
+  }
+  write_cell(tmp_path, rest, d=10, points=_clip_points(1))
+  tables = simulation.s1_tables(
+    collect([tmp_path], arms=["vine-onedir", "constant"])
+  )
+  unclipped = tables["table_s1_unclipped"]
+  rows = unclipped[unclipped["table"] == "table_s1_vines"]
+  assert set(rows["metric"]) == {"kl"}
+  assert "onedir" not in set(rows["vine_version"])
+  held = rows[rows["d"] != 10].set_index("vine_version")
+  for version, arm in (("chain", "chain"), ("averaged", "vine")):
+    gaps = [
+      np.mean(
+        [
+          _trimmed(arms[arm, TABPFN][0], kept)
+          - _trimmed(arms["vine-onedir", TABPFN][0], kept)
+          for _, arms, kept in (cells[rep, dgp] for dgp in dgps)
+        ]
+      )
+      for rep in reps
+    ]
+    row = held.loc[version]
+    se = np.std(gaps, ddof=1) / np.sqrt(3)
+    assert (row["units"], row["cells"]) == (3, 6)
+    assert (row["mean"], row["se"]) == pytest.approx((np.mean(gaps), se))
+    # The 0.975 quantile of Student's t on two degrees of freedom.
+    assert row["clear"] == (abs(np.mean(gaps)) > 4.302652729911275 * se)
+  main = tables["table_s1_vines"]
+  main = main[(main["d"] != 10) & (main["metric"] == "kl")]
+  every = main.set_index("vine_version").loc["chain", "diff_mean"]
+  assert every != pytest.approx(held.loc["chain", "mean"])
+  ten = rows[rows["d"] == 10].set_index("vine_version")
+  assert ten.loc["chain", "note"] == simulation.NO_PAPER_VINE
+  assert ten["mean"].isna().all()
+  assert (ten["units"] == 0).all()
+  assert not ten["clear"].any()
+
+
 def test_s2_repeats_its_comparisons_without_the_clipped_points(
   tmp_path: Path,
 ) -> None:
