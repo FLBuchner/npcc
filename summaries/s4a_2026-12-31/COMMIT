@@ -3,8 +3,9 @@ transforms, with the vine averaged over its orders (Baobab, 2026-12-31), Nori at
 S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs, D=$R/summaries-a245904-20261231,
 W=$R/orders-wave1, E=$R/ws-orders-eval-20261227, A=$R/s4-onedir-5499f38,
 V=$R/s1-nori-orders-vm2-5499f38.
-This is summaries/s4a_2026-12-30 (commit 8e41edc) made again with S1's 45 vines of Nori on
-replicates 0-4, which $V holds; it replaces that folder.
+This is the table of 2026-12-30 ($R/summaries-a245904-20261230) made again with S1's 45 vines
+of Nori on replicates 0-4, which $V holds. It replaces summaries/s4a_2026-12-30, removed on
+2026-12-31.
 Simplified process, d = 5 and 10, n = 500 and 2000, replicates 0-9, first member (k = 1):
 120 cells of $R/s4-pit (in-sample), 100 of $R/s4-pit5 (5 folds; Nori at d = 5 alone) and
 S1's cells of the same keys (10 folds). The other parts of S4 are not read and not here; the
@@ -88,7 +89,7 @@ Checks, 2026-12-31:
     the separate calculation to 7e-15 (66 and 60 entries with the averaged vine, 72 and 60
     with the one-direction vine), and the units are equal. The test points of a pair's two
     cells are the same to 7e-11.
-  - Against summaries/s4a_2026-12-30: the rows that differ are Nori's at d = 5 with the vine
+  - Against the tables of 2026-12-30: the rows that differ are Nori's at d = 5 with the vine
     averaged over the orders: those against 10 folds, and its three trainings in
     table_s4a_trainings.csv, blank there (and the last digit of two standard errors in
     table_s4a_onedir_trainings.csv). insample-folds5 is the

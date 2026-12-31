@@ -1,3 +1,15 @@
+KEPT IN PART. summaries/s1_2026-12-31 replaces this folder. Two of its tables stay,
+because the paper cites them:
+  table_s1d.csv          the constant and independence copulas less the one-direction vine
+                         (versus = onedir), Nori at d = 10 included; no newer folder has it
+  table_s1b_onedir.csv   the chain less the one-direction vine as first run; the refitted
+                         vine's is in chain_vine_densities.csv of summaries/s1_2026-12-31
+Its other tables were removed on 2026-12-31. They stay in $R/summaries-5e742ce-20261227/s1, 18
+of them with the partial d = 20 rows that this folder left out. summaries/s2_2026-12-27, named
+below, was removed too: its tables stay in $R/summaries-5e742ce-20261227/s2, and
+summaries/s2_2026-12-29 replaces it. What follows is the note of 2026-12-27; the md5 list at
+its end names the two tables kept.
+
 S1, conditional i.i.d., with the constant copulas and S2's control (Baobab,
 2026-12-27). S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
 Copied byte for byte (md5 checked on both sides) from $R/summaries-5e742ce-20261227/s1:
@@ -67,3 +79,7 @@ committed as summaries/s2_2026-12-27.
 
 Check: Experiments' independent comparison agreed, 2026-12-27: every d = 5 and
 d = 10 entry within 1e-15.
+
+md5:
+72d71e50522a5b9360124a6412ebff14  table_s1b_onedir.csv
+20efb528bfca5b0c1751b470e98a6ad8  table_s1d.csv

@@ -2,15 +2,16 @@ S1, conditional i.i.d., final: Nori's vine averaged over its orders on all ten r
 at d = 5 (Baobab, 2026-12-31).
 S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs, D=$R/summaries-a245904-20261231,
 P=$R/summaries-a0a5247-20261230, V=$R/s1-nori-orders-vm2-5499f38.
-This is summaries/s1_2026-12-30 (commit aef9268) made again with the 45 vines of Nori that
-it lacked: d = 5, replicates 0-4, three processes, n = 500, 1000 and 2000. It replaces
-summaries/s1_2026-12-27, s1_2026-12-29, s1_test_points_2026-12-29 and s1_2026-12-30.
+This is the summary of 2026-12-30 ($P/s1) made again with the 45 vines of Nori that it
+lacked: d = 5, replicates 0-4, three processes, n = 500, 1000 and 2000. It replaces
+summaries/s1_2026-12-27 and s1_2026-12-29, of which three tables are kept, and
+s1_test_points_2026-12-29 and s1_2026-12-30, removed on 2026-12-31.
 
 Copied byte for byte (md5 checked on both sides) from $D/s1: 43 of its 45 tables and
 manifest.json. Left out, and kept there: check_units.csv (1,671,833 bytes, md5
 808ebdd2bd9a26c0c4b166955f3f1b00) and mass_units.csv (3,152,646 bytes, md5
-169684120e3d1ce50d543678b9069986). cpu_refits.csv is not from the summary: it is the file
-of summaries/s1_2026-12-30, whose COMMIT says how it was made.
+169684120e3d1ce50d543678b9069986). cpu_refits.csv is not from the summary; see THE TWO
+REFITS below.
 
 Summary code: npcc a24590481489b46074a3c261d4c941314d24c903 (#169), frozen at
 $R/summaries-src-a245904 (git archive); venv $S/npcc-prepared-gpu-venv-a763113,
@@ -51,12 +52,12 @@ The command, in full:
 
 with W=$R/orders-wave1, E=$R/ws-orders-eval-20261227, N=$R/orders-cpu-refit-20261229,
 C=$R/constant-20261226. s2_2026-12-29 is a copy of summaries/s2_2026-12-29. KEY: the 77
-cells of summaries/s1_2026-12-30, all of TabPFN, whose refitted vine is beyond the
+cells accepted on 2026-12-30, all of TabPFN, whose refitted vine is beyond the
 runner's own 0.001 mark (it decides nothing); none of the 45 new cells is. manifest.json
 holds the keys. 585 cells and 465 added arms, all read; dropped_arms.csv has no row.
 
-THE CELLS READ, by input: as in summaries/s1_2026-12-29/COMMIT (commit cebbcf1), which
-lists them with the constant copulas' folders, plus the two refits of $N and the 45 new
+THE CELLS READ, by input: as in summaries/s1_2026-12-29/COMMIT, which lists
+them with the constant copulas' folders, plus the two refits of $N and the 45 new
 cells. Each step of the runs (jobs, cards, CPUs, threads):
 summaries/run_settings_2026-12-27 and $W/README.txt.
 
@@ -67,12 +68,29 @@ vine. In all 45 the averaged and the one-direction vine equal the stored ones at
 point. $V/s1 holds 42 of them (cells of $R/s1-vm2) and $V/s1-folds10-rerun 3 (cells of
 $R/s1-vm2-folds10-rerun); the copy from vm2 was checked by md5.
 
+THE TWO REFITS of the CPU rule (scripts/paper/README.md, end of "CPUs per run, and exact
+refits"): the vines of mixture, d = 20, n = 500, replicates 7 and 8, fitted with 2 CPUs
+instead of 3. Job 15460845, tasks 1 and 0, gpu053, A100 80 GB, the stored card type, 03:53:26
+and 03:52:37, from 5499f38 with the settings of orders wave 1 (script $N/cpu-refit.sbatch,
+notes $N/README.txt). They are read in place of the stored vines, and
+$P/d20_cells_3cpus_left.csv lists the eight other cells of
+summaries/run_settings_2026-12-27/d20_cells_3cpus.csv.
+cpu_refits.csv: refit less stored, per cell, vine and score, on all 8,192 test points: the
+two means of the divergence, their difference (shift), its standard error over the points,
+the largest change at one point and the number of points with the same value (none). Written
+by $P/checks/refit_shifts.py (md5 26e4490139a1730151f5bfc3df792a2b) from the pointwise
+tables; the means are those of the cells' own score tables. The limit L stays at 0.02: the
+largest shift of replicate 8 is 0.0031, and twice that is below 0.02.
+The entry that had them refitted, the constant Gaussian copula less the paper's vine, joint
+score, five units: +0.7534 (SE 0.2660) before and +0.7527 (SE 0.2662) with the refits, 95% t
+interval [0.013, 1.492], clear both times.
+
 UNITS: ten per entry at d = 5 and 10, five (replicates 5-9) at d = 20, TabPFN alone.
 NOT COMPUTED, by decision, because of its cost: Nori's vine averaged over the orders at
 d = 10, 90 cells (paper_vine_missing.csv). No other vine is read in its place.
 
 Checks, 2026-12-31 ($D/checks):
-  - Against summaries/s1_2026-12-30, row by row (compare_s1.py, md5
+  - Against the tables of 2026-12-30, $P/s1, row by row (compare_s1.py, md5
     f5206d3cdf61c3cad3d2934209d557ee): every row that differs is Nori's at d = 5, and reads
     the vine averaged over the orders, but for the refit arm (vine-folds10-refit in
     check_table.csv and mass_side.csv), which has ten units now, there five; the last digit

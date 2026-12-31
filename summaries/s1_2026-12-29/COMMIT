@@ -1,3 +1,11 @@
+KEPT IN PART. summaries/s1_2026-12-31 replaces this folder. One of its tables stays,
+because no newer folder holds it and the paper cites it:
+  table_s1_cpu_rule.csv   the 144 readings (360 rows) of the rule for the d = 20 vines
+                          fitted with 3 CPUs, before the two refits that it asked for
+Its other tables were removed on 2026-12-31. They stay in $R/summaries-3d26161-20261229/s1.
+What follows is the note of 2026-12-29; the md5 list at its end names the table kept. Its list
+of the cells read holds for summaries/s1_2026-12-31 too.
+
 S1, conditional i.i.d., with the vine averaged over its orders, d = 20, the constant
 copulas and S2's control (Baobab, 2026-12-29).
 S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs,
@@ -139,45 +147,4 @@ Checks, 2026-12-29 (scripts and outputs in $D/checks and $D/own):
     units and says "no cell holds it"; and none shows another vine under its label.
 
 md5:
-1da3e64c732d7577f355e9967bf78cfa  added_arms.csv
-1222c373b5792feab342700a23d7ff1b  adoption_refused.csv
-bde519ab4feb0cf1027d07e7ffc17ff1  cell_commits.csv
-76ba108d2e6a935a28297dfa0794a4f0  cells.csv
-aec3d43586776647a06fc5186d687cf7  chain_vine.csv
-034126e7dd187a8af2ce2f54f3446905  chain_vine_densities.csv
-4094239f2d071a97f2b9d05984b8bb98  check_costs.csv
-db9f2ee43e7bc83fc15b1d6c59da04dc  check_flags.csv
-737c77c55fd6d4014ff6505c2eaa7f6e  check_table.csv
-5a0054e75a5685edbd26c24d1611fadc  constant_overlays.csv
-fcb1a4bf7cc78ebde1153a4b1cb89c78  dropped_arms.csv
-591ee12279cfe3195bbf9220da2c7958  figure_s1a.csv
-fd82e32fd7b6d0355c8fa5e66e9cdd11  held_d.csv
-0408fbb7172d75fada324f6560343187  hidden_arms.csv
-c16bc1b274886bd4aa437373fd6f8bf1  mass.csv
-a2b02a248595a559fc5ab19ea5e6e2ac  mass_reporting.csv
-e109f29471a94f98f4e62ec073d6e396  mass_side.csv
-453dbf3eb6c2c456cb35ad10d70304c8  paper_vine.csv
-13756124ce583fd5c43c1dce892ca764  paper_vine_missing.csv
-914438cf11fb8f0919e5b18b12e26b0b  progress.csv
-0781f7be73131b16b61b48c26a73334a  s1_clip_share.csv
-808eb06f46dc21947f1675e4e6280b20  s1_copula_per_term.csv
-c03508a81d3720dd2b255fdb13c55421  s1_high_d.csv
-188ab0941f14a733c9d182158a1f1aa7  s1_margin_kl.csv
-213cf86a0fabb03d25642bc39eed6894  table_s1b_paper_vine_averaged.csv
-f985f1ac072dbad37d3691f6438243ec  table_s1b_paper_vine.csv
-3f6ab9372e3fe5cc7491b4e2fc03db52  table_s1b_s2.csv
-93098ebbeda1573d4a88038fcc3f7273  table_s1b_stored_vine.csv
-1ab3cde793ceb2caf7e339d44593ff3a  table_s1b_stored_vine_mass_corrected.csv
-1c302bdcfc0af63853eb582bf6391f9c  table_s1b_stored_vine_mass_cv_corrected.csv
-3a18e0fca68fdb8bb0ebb3d7884e861d  table_s1c.csv
-9d4013a7f9645de2d372d6a8966d5b6d  table_s1c_gain.csv
-194e4e14bb1e7d894e77fc45a5fc567f  table_s1c_n.csv
 f89f3452ca4cfa227adb741926263398  table_s1_cpu_rule.csv
-1bbaf251887b75edb116cd88c1db53b7  table_s1d.csv
-7939d34785b2fe2093061db97ae62863  table_s1d_s2.csv
-775d895039cc3a95d5e21ba6b7b7f5ee  table_s1_paper_vine_averaged_cv.csv
-8455dffb8b890838903738137f358b8d  table_s1_paper_vine_averaged_cv_pooled.csv
-c4ccc096768e807381b1ac2682fc9789  table_s1_unclipped.csv
-53398fba17ddf0291c97d8982641a671  table_s1_vines.csv
-a25b286d71d7350e1a7daf5fa2f9b840  table_s4b_s1.csv
-d7c9bb3f972d1ec380bfa167b000c821  manifest.json
