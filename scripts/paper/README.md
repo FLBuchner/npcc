@@ -255,6 +255,12 @@ reads is `vine-folds10-orders` at d = 5 and 10 and `vine-folds20-orders` at d = 
   | `vine` | 2000 | -0.0008 (0.0040)\* | -0.0067 (0.0024) |
 
   \* not clear.
+- **The versions of the vine, pooled over processes and n** (`table_s1_vines.csv`), are
+  also compared without the clipped points, in the joint score: the rows of
+  `table_s1_unclipped.csv` under `table_s1_vines`, each a `vine_version` less the
+  paper's vine, computed apart from the rest (see `COMMIT`). One verdict of 23 changes:
+  Nori at d = 5, the chain less the paper's vine, is -0.0053 (0.0020) and clear, against
+  -0.0039 (0.0020) and not clear on every test point.
 - **File names.** With `--paper-vine orders` the code names each file for the vine it
   reads. The descriptions below use the names of the command above:
 
@@ -1884,12 +1890,12 @@ one-direction one and the one averaged over the orders. All ten ran on an A100
 
 **What the rule gives, at L = 0.02** (`summaries/s1_2026-12-29/table_s1_cpu_rule.csv`,
 made before the two refits below; one row per comparison, entry, score and
-combination of signs). The tables call these comparisons clear or not clear: the chain less the vine averaged over the
-orders, the chain less the one-direction vine, and the independence copula and each
-of the three constant copulas less the vine averaged over the orders. Each is read in
-the eight entries with an affected cell (all but `mixture`, n = 2000), in the joint
-and the copula score, and in the joint score again without the clipped points: 144
-readings, 360 rows. The constant copulas less the renormalized averaged vine have no
+combination of signs). The tables call these comparisons clear or not clear: the
+chain less the vine averaged over the orders, the chain less the one-direction vine,
+and the independence copula and each of the three constant copulas less the vine
+averaged over the orders. Each is read in the eight entries with an affected cell
+(all but `mixture`, n = 2000), in the joint and the copula score, and in the joint
+score again without the clipped points: 144 readings, 360 rows. The constant copulas less the renormalized averaged vine have no
 verdict at d = 20, since the mass of that vine is estimable in no cell there.
 
 **One verdict of the 144 changes:** the constant Gaussian copula less the vine
