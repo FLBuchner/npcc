@@ -295,6 +295,32 @@ def test_s4d_pairs_each_replicate_with_s1s_vine_cell(tmp_path: Path) -> None:
   assert tables["s4d_reps"]["s1_lacking"].tolist() == [""]
 
 
+def test_s4d_clear_is_the_t_interval_on_its_replicates(tmp_path: Path) -> None:
+  """S4-d's ``units`` may be few: at three the t quantile is 4.30, so a mean
+  at 2.6 standard errors is beyond two of them and not clear. A ``clear``
+  on another number of units than the row's would pass it."""
+  s1, s4d = tmp_path / "s1", tmp_path / "s4d"
+  for rep in range(3):
+    # Less the chain, the one-direction vine is at -0.005, -0.015 and -0.025.
+    arms = _arms(0.3 + 0.01 * rep, 0.295, 0.2)
+    write_cell(s1, arms, dgp="vine", d=5, n=1000, rep=rep)
+    write_cell(s4d, _arms(0.15, 0.12, 0.1), dgp="cvine", d=5, n=1000, rep=rep)
+  collected = collect(
+    [s1, s4d],
+    labels=["s1", "s4d"],
+    arms=[ONEDIR],
+    adopt=[Adopted("vine-folds10")],
+  )
+  table = simulation.s4d_tables(collected)["table_s4d"]
+  kl = table[(table["metric"] == "kl") & (table["quantity"] == "s1")]
+  kl = kl.set_index("comparison")
+  near = kl.loc[f"{ONEDIR} - chain"]
+  assert abs(near["mean"]) / near["se"] == pytest.approx(1.5 * 3**0.5)
+  assert bool(near["beyond_2se"])
+  assert not bool(near["clear"])
+  assert bool(kl.loc["independence - chain", "clear"])
+
+
 def test_s4d_repeats_its_comparisons_without_the_clipped_points(
   tmp_path: Path,
 ) -> None:

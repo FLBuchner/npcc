@@ -60,6 +60,10 @@ def _command(
       if "--s2-summary" in argv:
         assert s2_summary is not None, "the command reads S2's summary"
         argv[argv.index("--s2-summary") + 1] = str(s2_summary)
+      if study in cli.HOLDING_STUDIES:
+        # The stub folders hold a few of the configurations' cells, so every
+        # d is incomplete; the tables read them on request.
+        argv.append("--include-incomplete-d")
       return argv
   raise AssertionError(f"the README has no npcc-summary {study} command")
 
@@ -195,7 +199,7 @@ def test_s1_reads_one_vine_across_d_from_the_readme_command(
   assert vine.groupby("d")["units"].max().to_dict() == {10: 6, 20: 2}
   trained = vine.groupby("d")["vine_training"].agg(set).to_dict()
   assert trained == {10: {"folds10"}, 20: {"folds20"}}
-  assert not pd.read_csv(out / "table_s1b.csv").empty
+  assert not pd.read_csv(out / "table_s1b_stored_vine.csv").empty
   assert pd.read_csv(out / "adoption_refused.csv").empty
   onedir = figure[
     (figure["arm"] == "vine-folds10-onedir") & (figure["metric"] == "kl")
@@ -208,8 +212,26 @@ def test_s1_reads_one_vine_across_d_from_the_readme_command(
   assert len(manifest["superseded"]) == 4
 
 
+def _s2_densities(runs: Path) -> None:
+  """The vine densities' pass on S2: the added arms alone, replicates 0-2."""
+  densities = {
+    **_arms("vine-folds10-onedir", value=0.3),
+    **_arms("vine-folds10-orders", value=0.25),
+  }
+  del densities[("independence", "none")]
+  for rep in (0, 1, 2):
+    folder = "s2-8192-folds10-rerun" if rep == 2 else "s2-8192"
+    write_cell(
+      runs / "s2-onedir-8d71897" / folder,
+      densities,
+      rep=rep,
+      setting="unconditional",
+    )
+
+
 def _s2_constant(runs: Path) -> None:
-  """S2's cells, replicate 2 rerun, and the constant pass's copies."""
+  """S2's cells, replicate 2 rerun, and its two later passes."""
+  _s2_densities(runs)
   for rep in (0, 1, 2):
     base = {
       **_arms("chain", value=0.5),
@@ -300,6 +322,11 @@ def test_s1_reads_the_constant_copulas_beside_the_same_card_rebuild(
   assert s1d.loc["onedir", "mean"] == pytest.approx(0.35 - 0.3)
   assert s1d.loc["chain", "units"] == 5
   assert (out / "table_s1d_s2.csv").exists()
+  # S2 holds the vine S1 reads, so the chain less it has its control too.
+  assert (out / "table_s1b_s2.csv").exists()
+  chain_vine = pd.read_csv(s2 / "chain_vine.csv")
+  assert set(chain_vine["vine"]) == {"vine-folds10-onedir"}
+  assert set(chain_vine["units"]) == {3}
   overlays = pd.read_csv(out / "constant_overlays.csv")
   assert set(overlays["status"]) == {"read"}
   assert len(overlays) == 5
@@ -362,6 +389,7 @@ def test_s2_reads_the_ten_fold_vine_and_keeps_the_tll_reference(
       rep=rep,
       setting="unconditional",
     )
+  _s2_densities(runs)
   out = tmp_path / "s2-constant"
   assert cli.main(_command("s2", runs, out, constant=True)) == 0
   table = pd.read_csv(out / "table_s2.csv")
@@ -420,10 +448,10 @@ def test_s4_reads_each_ablation_with_its_own_training(tmp_path: Path) -> None:
   vine, chain = s4a.loc["vine"], s4a.loc["chain"]
   assert vine.loc["insample-folds10", "mean"] == pytest.approx(0.25)
   assert vine.loc["insample-folds5", "mean"] == pytest.approx(0.15)
-  assert vine.loc["folds10-folds5", "mean"] == pytest.approx(-0.1)
+  assert vine.loc["folds5-folds10", "mean"] == pytest.approx(0.1)
   assert chain.loc["insample-folds10", "mean"] == pytest.approx(0.2)
   assert chain.loc["insample-folds5", "mean"] == pytest.approx(0.2)
-  assert chain.loc["folds10-folds5", "mean"] == pytest.approx(0.0)
+  assert chain.loc["folds5-folds10", "mean"] == pytest.approx(0.0)
   levels = pd.read_csv(out / "table_s4a_trainings.csv")
   assert set(levels["training"]) == {"insample", "folds10", "folds5"}
   assert set(levels["decomposition"]) == {"vine", "chain"}

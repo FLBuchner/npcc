@@ -240,6 +240,7 @@ def write_runs(root: Path) -> dict[str, list[str]]:
       *asked,
       "--arm",
       "constant",
+      "--include-incomplete-d",
     ],
     "s2": [
       "s2",

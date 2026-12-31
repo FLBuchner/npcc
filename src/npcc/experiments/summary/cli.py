@@ -19,6 +19,24 @@ or ``orders``: every table that reads the paper's vine reads that one,
 under the same file name, and ``paper_vine.csv`` lists those tables with
 the vine each read, so a reader tells the two versions apart without a
 column in the tables themselves. The other vines stay arms of their own.
+In S1, S2 and S3 ``chain_vine.csv`` is the chain less that vine, its label
+in the column ``vine``; the tables of the chain less the averaged vine the
+runs stored have ``stored_vine`` in their names.
+
+S1 holds back a ``d`` whose cells are not all in: a ``d`` some cell of
+the design (its ``--config``, after ``--reps``) lacks, or holds with an
+arm pending, is left out of every result table, which are built from the
+other ``d`` alone, so no table pooled over ``d`` reads it either. The
+progress and process tables, ``mass_reporting`` among them, still list
+it, ``held_d.csv`` gives each ``d``'s cells expected and done, and
+``--include-incomplete-d`` writes it anyway, recorded in
+``manifest.json``. S1 without ``--config`` is refused unless
+``--include-incomplete-d`` says every ``d`` is to be written unchecked.
+
+``--cpu-rule-cells`` and ``--cpu-rule-limit`` name S1's cells whose vine was
+fitted with another number of CPUs and a limit: ``table_s1_cpu_rule.csv``
+sets each comparison ``clear`` judges on such a vine beside the same with
+the vine moved by the limit, up and down.
 """
 
 from __future__ import annotations
@@ -56,7 +74,11 @@ from npcc.experiments.summary.simulation import (
   FALLBACK_TABLES,
   PAPER_VINE,
   PAPER_VINES,
+  CpuRule,
   cell_costs,
+  paper_suffix,
+  s1_mass_reporting,
+  s1_masses,
   s1_tables,
   s2_tables,
   s3_tables,
@@ -66,7 +88,14 @@ from npcc.experiments.summary.simulation import (
   s5_tables,
 )
 
-__all__ = ["BUILDERS", "S2_CONTROL_TABLES", "main", "progress"]
+__all__ = [
+  "BUILDERS",
+  "HOLDING_STUDIES",
+  "S2_CONTROL_TABLES",
+  "completeness",
+  "main",
+  "progress",
+]
 
 logger = logging.getLogger("npcc.experiments")
 
@@ -74,20 +103,26 @@ logger = logging.getLogger("npcc.experiments")
 #: listed in ``paper_vine.csv`` where written.
 PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
   "s1": (
-    "table_s1b_onedir",
-    "table_s1b_onedir_vine",
-    "table_s1_onedir_cv",
-    "table_s1_onedir_cv_pooled",
+    "chain_vine",
+    "table_s1b_s2",
+    "table_s1b_paper_vine",
+    "table_s1b_paper_vine_averaged",
+    "table_s1_paper_vine_averaged_cv",
+    "table_s1_paper_vine_averaged_cv_pooled",
     "table_s1c",
     "table_s1c_n",
     "table_s1d",
     "table_s1d_s2",
     "table_s1_unclipped",
+    "table_s1_cpu_rule",
+    "table_s1_test_points",
+    "table_s1_test_points_entries",
     "table_s1_vines",
     "table_s4b_s1",
     "paper_vine_missing",
   ),
   "s2": (
+    "chain_vine",
     "table_s2",
     "table_s2_constant",
     "table_s2_unclipped",
@@ -95,6 +130,7 @@ PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
     "paper_vine_missing",
   ),
   "s3": (
+    "chain_vine",
     "table_s3a",
     "table_s3a_constant",
     "table_s3a_constant_pooled",
@@ -107,6 +143,7 @@ PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
   "s4": (
     "paper_vine_fallback",
     "table_s4a",
+    "table_s4a_unclipped",
     "table_s4a_trainings",
     "table_s4a_units",
     "figure_s4b",
@@ -130,10 +167,27 @@ PAPER_VINE_TABLES: Mapping[str, tuple[str, ...]] = {
   ),
 }
 
+#: Tables written with their builder's columns alone, without the
+#: ``vine_training`` of the others: their ``vine`` names the training.
+OWN_COLUMNS: frozenset[str] = frozenset({"chain_vine_densities"})
+
 #: Tables whose rows follow the order the cells were read in, sorted by
 #: their key columns (every column not of floats) before they are written,
 #: so two runs on the same cells write the same file.
 UNORDERED_TABLES: tuple[str, ...] = ("check_units", "s4b_agreement")
+
+#: The studies whose result tables leave out a ``d`` whose cells are not all
+#: in (``--include-incomplete-d`` to write it). S5's and the others' tables
+#: keep every ``d`` they read.
+HOLDING_STUDIES: frozenset[str] = frozenset({"s1"})
+
+#: The sanity checks' tables that hold scores, held back with the study's
+#: own tables; ``check_costs`` and ``check_flags`` are process tables.
+CHECK_RESULTS: tuple[str, ...] = ("check_table", "check_units")
+
+#: The tables a holding study's builder writes that count cells and units
+#: and hold no score: they list a held ``d`` too.
+BUILT_PROCESS: tuple[str, ...] = ("mass_reporting",)
 
 #: Each study's table builder.
 BUILDERS: dict[str, Callable[[Collected], dict[str, pd.DataFrame]]] = {
@@ -205,6 +259,37 @@ def progress(
   return table.reset_index()
 
 
+def completeness(table: pd.DataFrame) -> pd.DataFrame:
+  """Whether each ``d`` holds every cell its design asks for, done.
+
+  Parameters
+  ----------
+  table : pandas.DataFrame
+      :func:`progress`'s table: ``d``, ``expected``, ``done`` and
+      ``partial`` per cell of the checks' axes.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per ``d``: the cells ``expected`` and ``done``, ``partial``,
+      those done that hold an arm pending, and ``complete``, true where
+      the design asks for a cell there, every one it asks for is done and
+      none holds an arm pending. A ``d`` whose cells the design does not
+      ask for at all is never complete.
+  """
+  columns = ["d", "expected", "done", "partial", "complete"]
+  if table.empty:
+    return pd.DataFrame(columns=columns)
+  missing = (table["expected"] - table["done"]).clip(lower=0)
+  frame = table.assign(missing=missing)
+  by_d = frame.groupby("d")[["expected", "done", "partial", "missing"]].sum()
+  complete = (
+    (by_d["expected"] > 0) & (by_d["missing"] == 0) & (by_d["partial"] == 0)
+  )
+  out = by_d.drop(columns="missing").assign(complete=complete)
+  return cast("pd.DataFrame", out.reset_index()[columns])
+
+
 def _kept(
   reps: Mapping[int | None, Sequence[int]] | None, d: int, rep: int
 ) -> bool:
@@ -249,6 +334,61 @@ def _merged_reps(
         raise ValueError(f"--reps must name {where} once; got it twice")
       merged[at] = kept
   return merged
+
+
+def _with_held_masses(
+  tables: dict[str, pd.DataFrame], collected: Collected, held: Sequence[int]
+) -> dict[str, pd.DataFrame]:
+  """S1's ``tables`` with ``mass_reporting`` listing the ``d`` held too.
+
+  The masses of the held ``d``'s cells are worked out from those cells
+  alone and set beside the masses the tables were built from, so the
+  bookkeeping reads every ``d`` as if none were held.
+  """
+  cells = collected.tables.get("cells", pd.DataFrame())
+  only = collected
+  if not cells.empty:
+    for d in set(pd.to_numeric(cells["d"]).astype(int)) - set(held):
+      only = only.restrict((), d)
+  frames = [tables.get("mass", pd.DataFrame()), s1_masses(only)]
+  frames = [frame for frame in frames if not frame.empty]
+  if not frames:
+    return tables
+  mass = pd.concat(frames, ignore_index=True)
+  return {**tables, "mass_reporting": s1_mass_reporting(mass)}
+
+
+def _on_scored(
+  rule: CpuRule | None, collected: Collected, held: Sequence[int]
+) -> CpuRule | None:
+  """``rule`` without its cells at the ``d`` held, ``None`` if none is left.
+
+  Their comparisons are in no table yet. A listed cell that was not read at
+  all stays, for :func:`s1_tables` to refuse.
+  """
+  cells = collected.tables.get("cells", pd.DataFrame())
+  if rule is None or not held or cells.empty:
+    return rule
+  d = pd.to_numeric(cells["d"]).astype(int)
+  waiting = set(cells.loc[d.isin(list(held)), "cell"].astype(str))
+  kept = tuple(cell for cell in rule.cells if cell not in waiting)
+  if len(kept) < len(rule.cells):
+    logger.warning(
+      "%d of the %d cells of --cpu-rule-cells are at a d held; "
+      "table_s1_cpu_rule reads the others",
+      len(rule.cells) - len(kept),
+      len(rule.cells),
+    )
+  return CpuRule(kept, rule.limit) if kept else None
+
+
+def _without_d(frame: pd.DataFrame, held: Sequence[int]) -> pd.DataFrame:
+  """``frame`` without its rows at the ``d`` held; as is without ``d``."""
+  if "d" not in frame.columns or frame.empty:
+    return frame
+  d = pd.to_numeric(frame["d"], errors="coerce")
+  kept = frame[~d.isin(list(held))]
+  return cast("pd.DataFrame", kept.reset_index(drop=True))
 
 
 def _fallback(text: str) -> tuple[str, str]:
@@ -321,12 +461,38 @@ def _projections(path: Path | None) -> pd.DataFrame | None:
   return pd.read_csv(path, sep="\t" if path.suffix == ".tsv" else ",")
 
 
-#: The tables of S2's summary that S1's control reads.
-S2_CONTROL_TABLES: tuple[str, ...] = ("table_s2_constant", "table_s2_unclipped")
+def _cpu_rule(path: Path | None, limit: float | None) -> CpuRule | None:
+  """``--cpu-rule-cells`` and ``--cpu-rule-limit``, both given or neither.
+
+  The file is a CSV whose ``cell`` column holds the keys; its other columns
+  are for its reader.
+  """
+  if path is None and limit is None:
+    return None
+  if path is None or limit is None:
+    raise ValueError(
+      "--cpu-rule-cells and --cpu-rule-limit must be given together; got "
+      f"{path} and {limit}"
+    )
+  listed = pd.read_csv(path)
+  if "cell" not in listed.columns:
+    raise ValueError(
+      "--cpu-rule-cells must name a CSV with a cell column; got "
+      f"{path} with {', '.join(map(str, listed.columns))}"
+    )
+  return CpuRule(tuple(listed["cell"].astype(str)), limit)
+
+
+#: The tables of S2's summary that S1's controls read.
+S2_CONTROL_TABLES: tuple[str, ...] = (
+  "table_s2_constant",
+  "chain_vine_densities",
+  "table_s2_unclipped",
+)
 
 
 def _s2_summary(folder: Path) -> dict[str, pd.DataFrame]:
-  """The tables of S2's summary folder that S1's control reads, by name."""
+  """The tables of S2's summary folder that S1's controls read, by name."""
   return {
     name: pd.read_csv(folder / f"{name}.csv")
     for name in S2_CONTROL_TABLES
@@ -335,14 +501,38 @@ def _s2_summary(folder: Path) -> dict[str, pd.DataFrame]:
 
 
 def _s2_manifest(folder: Path) -> dict[str, object]:
-  """Where S1's control came from: S2's folder and its summary's commit."""
+  """Where S1's controls came from: S2's folder, commit and paper's vine."""
   path = folder / "manifest.json"
   written = json.loads(path.read_text()) if path.exists() else {}
   return {
     "dir": str(folder.resolve()),
     "npcc_commit": written.get("npcc_commit"),
     "written": written.get("written"),
+    "paper_vine": written.get("paper_vine", {}).get("named"),
   }
+
+
+def _refuse_other_vine(
+  folder: Path, s2: Mapping[str, pd.DataFrame], paper_vine: str
+) -> None:
+  """Refuse a summary of S2 whose paper's vine is not ``paper_vine``.
+
+  The vine it was written for is the one its manifest names, and its
+  ``chain_vine_densities`` must hold it. A folder without either was
+  written when S2's only vine was the averaged one.
+  """
+  named = _s2_manifest(folder)["paper_vine"]
+  densities = s2.get("chain_vine_densities", pd.DataFrame(columns=["vine"]))
+  held = sorted(set(densities["vine"].astype(str)))
+  suffix = paper_suffix(paper_vine)
+  if named == paper_vine and any(vine.endswith(suffix) for vine in held):
+    return
+  raise ValueError(
+    "--s2-summary must name a summary of S2 on the vine S1 reads, written "
+    f"with --paper-vine {paper_vine} and the --arm ending in {suffix}; got "
+    f"{folder}, whose manifest names {named or 'no vine'} and whose "
+    f"chain_vine_densities.csv holds {', '.join(held) or 'none'}"
+  )
 
 
 def _commit_groups(commits: pd.DataFrame) -> list[dict[str, object]]:
@@ -502,7 +692,20 @@ def main(argv: list[str] | None = None) -> int:
       "replicates chose one of its settings is scored on the others. "
       "D= restricts that d alone, every arm alike, such as 20=5-9; repeat "
       "or comma-separate for several d (20=5-9,10=0-4). Restricts "
-      "progress.csv the same way. Not for a1."
+      "progress.csv the same way; s1 shows chain less vine only where an "
+      "entry holds exactly these, 0-9 where a d has none named. Not for a1."
+    ),
+  )
+  parser.add_argument(
+    "--include-incomplete-d",
+    action="store_true",
+    help=(
+      "s1 only: write every d into the result tables, those whose cells "
+      "are not all in too. By default a d some cell of the design "
+      "(--config, after --reps) lacks or holds with an arm pending is "
+      "left out of them, the progress and process tables still listing "
+      "it; held_d.csv and the manifest say which d were held or, with "
+      "this flag, written anyway. s1 without --config needs this flag."
     ),
   )
   parser.add_argument(
@@ -512,8 +715,10 @@ def main(argv: list[str] | None = None) -> int:
     help=(
       "The vine the paper reads: onedir, the one-direction vine (the "
       "default), or orders, the order mixture. Every table that reads the "
-      "paper's vine reads this one, under the same file name; "
-      "paper_vine.csv lists them. Ask for the arms with --arm."
+      "paper's vine reads this one, under the same file name, "
+      "chain_vine.csv of s1, s2 and s3 among them; paper_vine.csv lists "
+      "them. "
+      "Ask for the arms with --arm."
     ),
   )
   parser.add_argument(
@@ -575,9 +780,36 @@ def main(argv: list[str] | None = None) -> int:
     metavar="DIR",
     help=(
       "s1 only: S2's summary folder (npcc-summary s2 --out), whose "
-      "table_s2_constant.csv is the control of Table S1-d: "
-      "table_s1d_s2.csv sets S1's differences beside S2's at d = 5, "
-      "and the check without the clipped points repeats it."
+      "table_s2_constant.csv is the control of Table S1-d and whose "
+      "chain_vine_densities.csv is chain_vine.csv's: table_s1d_s2.csv and "
+      "table_s1b_s2.csv set S1's differences beside S2's at d = 5, and "
+      "the check without the clipped points repeats them. Refused where "
+      "S1 reads the paper's vine and S2's summary was written for "
+      "another --paper-vine or does not hold it."
+    ),
+  )
+  parser.add_argument(
+    "--cpu-rule-cells",
+    type=Path,
+    default=None,
+    metavar="FILE",
+    help=(
+      "s1 only, with --cpu-rule-limit: a CSV whose cell column lists the "
+      "cells whose vine was fitted with another number of CPUs than the "
+      "others. table_s1_cpu_rule.csv sets every comparison that clear "
+      "judges and that reads one of those vines beside the same with the "
+      "vines moved by the limit, up and down, at every combination of "
+      "signs. Left out while the cells' d is held."
+    ),
+  )
+  parser.add_argument(
+    "--cpu-rule-limit",
+    type=float,
+    default=None,
+    metavar="L",
+    help=(
+      "s1 only, with --cpu-rule-cells: how far each listed cell's vine is "
+      "moved, in its joint and in its copula divergence."
     ),
   )
   parser.add_argument(
@@ -641,6 +873,28 @@ def main(argv: list[str] | None = None) -> int:
     parser.error("--accept-refit must be left out for a1, which has no rebuild")
   if args.pseudo_obs and (application or not args.configs):
     parser.error("--pseudo-obs needs a simulation study and its --config")
+  if args.s2_summary is not None and args.study != "s1":
+    parser.error("--s2-summary is for s1 alone")
+  s2 = None if args.s2_summary is None else _s2_summary(args.s2_summary)
+  if s2 is not None and "table_s2_constant" not in s2:
+    parser.error(
+      "--s2-summary must name a folder holding table_s2_constant.csv, "
+      "written by npcc-summary s2 --arm constant; got "
+      f"{args.s2_summary}"
+    )
+  try:
+    cpu_rule = _cpu_rule(args.cpu_rule_cells, args.cpu_rule_limit)
+  except ValueError as error:
+    parser.error(str(error))
+  if cpu_rule is not None and args.study != "s1":
+    parser.error("--cpu-rule-cells is for s1 alone")
+  # Without the arm asked for, S1's tables read no paper's vine to compare.
+  asked = any(a.endswith(paper_suffix(args.paper_vine)) for a in args.arms)
+  if s2 is not None and asked:
+    try:
+      _refuse_other_vine(args.s2_summary, s2, args.paper_vine)
+    except ValueError as error:
+      parser.error(str(error))
   if args.pseudo_obs:
     tables_read = SELECTION_TABLES
   else:
@@ -695,15 +949,42 @@ def main(argv: list[str] | None = None) -> int:
     return 0
   if args.allow_partial_s1 and args.study not in ("s4", "s4d"):
     parser.error("--allow-partial-s1 is for s4 and s4d alone")
-  if args.s2_summary is not None and args.study != "s1":
-    parser.error("--s2-summary is for s1 alone")
-  s2 = None if args.s2_summary is None else _s2_summary(args.s2_summary)
-  if s2 is not None and "table_s2_constant" not in s2:
+  holding = args.study in HOLDING_STUDIES
+  if args.include_incomplete_d and not holding:
+    parser.error("--include-incomplete-d is for s1 alone")
+  if holding and not args.configs and not args.include_incomplete_d:
     parser.error(
-      "--s2-summary must name a folder holding table_s2_constant.csv, "
-      "written by npcc-summary s2 --arm constant; got "
-      f"{args.s2_summary}"
+      f"{args.study} must be given its design with --config, so that a d "
+      "whose cells are not all in is held out of the result tables, or "
+      "--include-incomplete-d, to write every d unchecked; got neither"
     )
+  progressed = (
+    progress(collected, args.configs, reps)
+    if args.configs and not application
+    else None
+  )
+  dims = None if progressed is None else completeness(progressed)
+  held: list[int] = []
+  if holding and dims is not None:
+    dims = dims.assign(
+      held=~dims["complete"].astype(bool) & (not args.include_incomplete_d)
+    )
+    held = [int(d) for d in dims.loc[dims["held"], "d"]]
+    incomplete = [int(d) for d in dims.loc[~dims["complete"], "d"]]
+    if held:
+      logger.warning(
+        "d = %s: cells not all in, left out of the result tables (listed "
+        "in held_d.csv); --include-incomplete-d writes them",
+        ", ".join(map(str, held)),
+      )
+    elif incomplete:
+      logger.warning(
+        "d = %s: cells not all in, written by --include-incomplete-d",
+        ", ".join(map(str, incomplete)),
+      )
+  scored = collected
+  for d in held:
+    scored = scored.restrict((), d)
   fallback = dict(args.fallbacks)
   if len(fallback) != len(args.fallbacks):
     parser.error("--paper-vine-fallback must name each table once")
@@ -743,7 +1024,13 @@ def main(argv: list[str] | None = None) -> int:
         paper_vine=args.paper_vine,
       )
     elif args.study == "s1":
-      tables = s1_tables(collected, s2=s2, paper_vine=args.paper_vine)
+      tables = s1_tables(
+        scored,
+        s2=s2,
+        paper_vine=args.paper_vine,
+        reps=reps,
+        cpu_rule=_on_scored(cpu_rule, collected, held),
+      )
     elif args.study == "s2":
       tables = s2_tables(collected, paper_vine=args.paper_vine)
     elif args.study == "s3":
@@ -752,6 +1039,9 @@ def main(argv: list[str] | None = None) -> int:
       tables = BUILDERS[args.study](collected)
   except ValueError as error:
     parser.error(str(error))
+  if held:
+    tables = _with_held_masses(tables, collected, held)
+  built = [n for n in tables if n not in BUILT_PROCESS]
   if not application:
     projections = _projections(args.projections)
     checks: dict[str, list[pd.DataFrame]] = {}
@@ -765,6 +1055,9 @@ def main(argv: list[str] | None = None) -> int:
         for name, frames in checks.items()
       }
     )
+    if held:
+      results = [*built, *(n for n in CHECK_RESULTS if n in tables)]
+      tables.update({name: _without_d(tables[name], held) for name in results})
     tables["cells"] = cell_costs(collected)
     tables["cell_commits"] = cell_commits(collected)
     waiting = pending_arms(collected)
@@ -775,10 +1068,14 @@ def main(argv: list[str] | None = None) -> int:
         waiting["cell"].nunique(),
       )
       tables["pending_arms"] = waiting
-    if args.configs:
-      tables["progress"] = progress(collected, args.configs, reps)
+    if progressed is not None:
+      tables["progress"] = progressed
+    if holding and dims is not None:
+      tables["held_d"] = dims
   if collected.adopt:
     for name, frame in tables.items():
+      if name in OWN_COLUMNS:
+        continue
       if "d" in frame.columns and not frame.empty:
         d = pd.to_numeric(frame["d"], errors="coerce")
         trained = [
@@ -847,6 +1144,29 @@ def main(argv: list[str] | None = None) -> int:
     else [{"d": at, "reps": list(kept)} for at, kept in reps.items()],
     "added": collected.added.to_dict(orient="records"),
     "dropped": collected.dropped.to_dict(orient="records"),
+    **(
+      {
+        "held_d": {
+          "checked": dims is not None,
+          "include_incomplete_d": args.include_incomplete_d,
+          "held": held,
+          "by_d": [] if dims is None else dims.to_dict(orient="records"),
+        }
+      }
+      if holding
+      else {}
+    ),
+    **(
+      {
+        "cpu_rule": {
+          "file": str(args.cpu_rule_cells.resolve()),
+          "cells": list(cpu_rule.cells),
+          "limit": cpu_rule.limit,
+        }
+      }
+      if cpu_rule is not None
+      else {}
+    ),
     **(
       {"s2_summary": _s2_manifest(args.s2_summary)}
       if args.s2_summary is not None

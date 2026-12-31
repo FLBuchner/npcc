@@ -7,7 +7,9 @@ Hermetic: every cell is synthetic, written by
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -26,6 +28,9 @@ from npcc.experiments.summary.collect import (
   pointwise_pairs,
 )
 from tests.experiments._study_cells import Ratios, write_cell
+
+if TYPE_CHECKING:
+  from collections.abc import Sequence
 
 M = 8
 TABPFN = "tabpfn-quantiles"
@@ -111,7 +116,8 @@ def test_a_cell_in_two_directories_is_refused_unless_one_supersedes(
     collect([old, new], labels=["s1", "k"], supersede=[(old, new)])
   with pytest.raises(ValueError, match="two input directories"):
     collect([old], supersede=[(old, new)])
-  argv = ["s1", "--in", str(old), "--in", str(new), "--out"]
+  argv = ["s1", "--in", str(old), "--in", str(new), "--include-incomplete-d"]
+  argv.append("--out")
   with pytest.raises(SystemExit):
     cli.main([*argv, str(tmp_path / "refused")])
   out = tmp_path / "summary"
@@ -149,7 +155,7 @@ def test_chain_less_vine_is_paired_within_a_replicate(tmp_path: Path) -> None:
   within one; an unpaired error would bury a constant difference."""
   for rep in range(4):
     write_cell(tmp_path, _arms(1.1 + rep, 1.0 + rep, 3.0 + rep), rep=rep)
-  table = simulation.s1_tables(collect([tmp_path]))["table_s1b"]
+  table = simulation.s1_tables(collect([tmp_path]))["table_s1b_stored_vine"]
   row = table[table["metric"] == "kl"].iloc[0]
   assert row["units"] == 4
   assert row["mean"] == pytest.approx(0.1)
@@ -758,7 +764,8 @@ def test_the_recal_rows_pair_each_series_and_pool_its_two_lengths(
   ``L``; unpaired, their errors would carry the spread between series,
   which here is fifty times the paired spread. Pooled, a series averages its
   two ``L`` and one with a single ``L`` stays out, as it would otherwise
-  weigh that length twice.
+  weigh that length twice. ``vine - recal`` reads the stored vine whatever
+  vine the paper reads, so its rows must name it, and no other row a vine.
   """
   rng = np.random.default_rng(5)
   levels = rng.normal(0.8, 0.1, 5)
@@ -784,6 +791,12 @@ def test_the_recal_rows_pair_each_series_and_pool_its_two_lengths(
   per_length = tables["table_s3a_recal"]
   pooled = tables["table_s3a_recal_pooled"]
   assert set(per_length["d"]) == set(pooled["d"]) == {3}
+  assert per_length.groupby("quantity")["vine"].agg(set).to_dict() == {
+    _RECAL: {""},
+    "chain - recal": {""},
+    "vine - recal": {"vine"},
+    "recal - independence": {""},
+  }
   kl = per_length[per_length["metric"] == "kl"].set_index(
     ["context_length", "quantity"]
   )
@@ -1371,10 +1384,11 @@ def test_the_command_writes_its_tables_and_progress_outside_the_inputs(
   )
   out = tmp_path / "summary"
   argv = ["s1", "--in", str(runs), "--out", str(out), "--config", str(config)]
-  assert cli.main(argv) == 0
+  # The d is half done, so its partial tables are written on request.
+  assert cli.main([*argv, "--include-incomplete-d"]) == 0
   progress = pd.read_csv(out / "progress.csv")
   assert progress[["expected", "done"]].to_numpy().tolist() == [[2, 1]]
-  assert (out / "table_s1b.csv").exists()
+  assert (out / "table_s1b_stored_vine.csv").exists()
   assert (out / "check_flags.csv").exists()
   with pytest.raises(SystemExit):
     cli.main(["s1", "--in", str(runs), "--out", str(runs / "summary")])
@@ -1433,9 +1447,9 @@ def test_a_mass_corrects_the_divergence_and_needs_its_ess(
   tables = simulation.s1_tables(collect([tmp_path]))
   mass = tables["mass"].set_index(["arm", "member"])
   assert mass.loc[("vine", "mixture"), "mean"] == pytest.approx(np.exp(-0.25))
-  corrected = tables["table_s1b_mass_corrected"].set_index("metric")
+  corrected = tables["table_s1b_stored_vine_mass_corrected"].set_index("metric")
   assert corrected.loc["copula_kl", "mean"] == pytest.approx(0.0, abs=1e-12)
-  raw = tables["table_s1b"].set_index("metric")
+  raw = tables["table_s1b_stored_vine"].set_index("metric")
   assert raw.loc["copula_kl", "mean"] == pytest.approx(-0.25)
   figure = tables["figure_s1a"].set_index(["arm", "metric"])
   assert "plain_mean" not in figure.columns
@@ -1704,6 +1718,14 @@ def test_s4_recal_pairs_s1s_replicates_on_the_adopted_vine(
   assert set(table["d"]) == {5}
   assert "2 of its 3 cells" in caplog.text
   rows = table[table["metric"] == "kl"].set_index("quantity")
+  # The vine is the stored one whatever the paper reads, so its rows must
+  # name it, and no other row a vine it does not read.
+  assert rows["vine"].to_dict() == {
+    "recal": "",
+    "recal - independence": "",
+    "chain - recal": "",
+    "vine - recal": "vine-folds10",
+  }
   recal, chain, vine, indep = np.array([values[r] for r in range(3)]).T
   for quantity, diff in (
     ("recal", recal),
@@ -1782,19 +1804,18 @@ def test_s4a_pairs_each_comparison_on_the_units_both_trainings_hold(
   assert tab.loc["insample-folds10", "units"] == 3
   assert tab.loc["insample-folds10", "mean"] == pytest.approx(0.25)
   assert tab.loc["insample-folds10", "missing"] == 0
-  for comparison in ("insample-folds5", "folds10-folds5"):
+  assert tab.loc["insample-folds10", "right_mean"] == pytest.approx(0.3)
+  shown = ["mean", "se", "left_mean", "right_mean"]
+  for comparison in ("insample-folds5", "folds5-folds10"):
     assert tab.loc[comparison, "units"] == 2
     assert tab.loc[comparison, "missing"] == 1
     assert tab.loc[comparison, "not_run"] == 0
-  assert tab.loc["insample-folds5", "mean"] == pytest.approx(0.2)
-  assert tab.loc["folds10-folds5", "mean"] == pytest.approx(-0.05)
-  # Both levels beside a difference are over its own units: replicates 0, 1.
-  assert tab.loc["folds10-folds5", "left_mean"] == pytest.approx(0.25)
-  assert tab.loc["insample-folds10", "right_mean"] == pytest.approx(0.3)
+    assert tab.loc[comparison, "status"] == "incomplete"
+    assert tab.loc[comparison, shown].isna().all()
   nor = s4a.loc[nori]
   assert nor.loc["insample-folds10", "units"] == 3
   assert nor.loc["insample-folds10", "mean"] == pytest.approx(0.2)
-  for comparison in ("insample-folds5", "folds10-folds5"):
+  for comparison in ("insample-folds5", "folds5-folds10"):
     assert nor.loc[comparison, "units"] == 0
     assert nor.loc[comparison, "not_run"] == 3
     assert nor.loc[comparison, "missing"] == 0
@@ -1805,9 +1826,8 @@ def test_s4a_pairs_each_comparison_on_the_units_both_trainings_hold(
   ]
   assert set(levels["backend"]) == {TABPFN}
   assert set(levels["units"]) == {2}
-  assert levels.set_index("training").loc["folds10", "mean"] == pytest.approx(
-    0.25
-  )
+  assert set(levels["status"]) == {"incomplete"}
+  assert levels[["mean", "se"]].isna().all(axis=None)
   units = tables["table_s4a_units"]
   units = units[units["decomposition"] == "vine"].set_index(["backend", "rep"])
   assert units.loc[(TABPFN, 2), "folds5"] == "missing"
@@ -1818,6 +1838,24 @@ def test_s4a_pairs_each_comparison_on_the_units_both_trainings_hold(
   assert len(agreement) == 2
   assert agreement["cell"].is_unique
   assert agreement["max_abs_log_ratio"].max() == pytest.approx(0.0)
+  # With replicate 2's 5-fold cell in, its entries show their results.
+  write_cell(pit5, vine(0.45, TABPFN), rep=2)
+  collected = collect(
+    dirs, labels=labels, arms=["vine-folds10"], supersede=[(old, rerun)]
+  )
+  tables = simulation.s4_tables(collected, partial_s1=True)
+  s4a = tables["table_s4a"]
+  tab = s4a[
+    (s4a["metric"] == "kl")
+    & (s4a["decomposition"] == "vine")
+    & (s4a["backend"] == TABPFN)
+  ].set_index("comparison")
+  assert set(tab["units"]) == {3}
+  assert set(tab["status"]) == {""}
+  assert tab.loc["insample-folds5", "mean"] == pytest.approx(0.2)
+  assert tab.loc["folds5-folds10", "mean"] == pytest.approx(0.05)
+  assert tab.loc["folds5-folds10", "left_mean"] == pytest.approx(0.35)
+  assert tab.loc["folds5-folds10", "right_mean"] == pytest.approx(0.3)
 
 
 def test_s4a_sets_the_chain_beside_the_vine_at_one_member(
@@ -1878,23 +1916,159 @@ def test_s4a_sets_the_chain_beside_the_vine_at_one_member(
   assert vine.loc["insample-folds5", "mean"] == pytest.approx(0.2)
   assert chain.loc["insample-folds10", "units"] == 3
   assert chain.loc["insample-folds10", "mean"] == pytest.approx(0.2)
-  for comparison in ("insample-folds5", "folds10-folds5"):
+  for comparison in ("insample-folds5", "folds5-folds10"):
     assert chain.loc[comparison, "units"] == 2
     assert chain.loc[comparison, "missing"] == 1
-  assert chain.loc["insample-folds5", "mean"] == pytest.approx(0.3)
-  assert chain.loc["folds10-folds5", "mean"] == pytest.approx(0.1)
-  assert chain.loc["folds10-folds5", "left_mean"] == pytest.approx(0.55)
+    assert math.isnan(chain.loc[comparison, "mean"])
+  assert vine.loc["folds5-folds10", "mean"] == pytest.approx(-0.05)
   levels = tables["table_s4a_trainings"]
   levels = levels[levels["metric"] == "kl"].set_index(
     ["decomposition", "training"]
   )
   assert levels.loc[("vine", "folds10"), "units"] == 3
   assert levels.loc[("chain", "folds10"), "units"] == 2
-  assert levels.loc[("chain", "insample"), "mean"] == pytest.approx(0.75)
+  assert levels.loc[("vine", "insample"), "mean"] == pytest.approx(0.55)
+  assert math.isnan(levels.loc[("chain", "insample"), "mean"])
   units = tables["table_s4a_units"]
   assert units[["decomposition", "rep", "folds5"]].values.tolist() == [
     ["chain", 2, "missing"]
   ]
+
+
+def _s4a_vines(
+  root: Path, folds10: Sequence[float], insample: Sequence[float]
+) -> list[Path]:
+  """S1's and the in-sample run's directories, one vine cell per replicate."""
+  s1, pit = root / "s1", root / "pit"
+  for rep, (mine, theirs) in enumerate(zip(folds10, insample, strict=True)):
+    write_cell(
+      s1,
+      {("vine-folds10", TABPFN): (_const(mine, k=5), _const(0.1, k=5))},
+      rep=rep,
+    )
+    write_cell(
+      pit,
+      {("vine", TABPFN): (_const(theirs), _const(0.1))},
+      rep=rep,
+      pit_folds=1,
+    )
+  return [s1, pit]
+
+
+def test_s4a_calls_a_difference_clear_by_its_t_interval(
+  tmp_path: Path,
+) -> None:
+  """With few replicates a mean can be beyond two standard errors while its
+  95% t interval holds zero, so a reader of the errors alone would call an
+  effect the paper's rule does not; at three units the interval is 4.3
+  errors wide on each side. An entry with no result must be neither."""
+  dirs = _s4a_vines(tmp_path, (0.0, 0.0, 0.0), (0.1, 0.2, 0.3))
+  collected = collect(dirs, labels=["s1", "pit"], arms=["vine-folds10"])
+  table = simulation.s4_tables(collected)["table_s4a"]
+  table = table[table["metric"] == "kl"].set_index("comparison")
+  row = table.loc["insample-folds10"]
+  assert row["mean"] / row["se"] == pytest.approx(3.4641, abs=1e-4)
+  assert (row["beyond_2se"], row["clear"]) == (True, False)
+  lacking = table.loc["folds5-folds10"]
+  assert (lacking["units"], lacking["missing"]) == (0, 3)
+  assert (lacking["beyond_2se"], lacking["clear"]) == (False, False)
+
+
+def test_s4a_drops_the_points_either_cell_clipped_from_both(
+  tmp_path: Path,
+) -> None:
+  """The two cells of an S4-a comparison fit their own margins and clip test
+  points of their own. Each dropping its own alone, the two sides would be
+  read on different points, and their difference would hold the points'
+  spread. S1's cell holds five members and S4-a compares single vines, so
+  the first member must be read, not the mixture that the other studies'
+  tables without the clipped points read."""
+  rng = np.random.default_rng(17)
+  s1, pit = tmp_path / "s1", tmp_path / "pit"
+
+  def noisy(value: float, k: int) -> np.ndarray:
+    return -(value + 0.5 * rng.standard_normal((k, M)))
+
+  def points(clipped: int) -> dict[str, np.ndarray]:
+    u = np.full((M, 3), 0.5)
+    u[clipped, 1] = 1e-8
+    return {f"u_{j}": u[:, j] for j in range(3)}
+
+  expected, levels = [], []
+  for rep in range(3):
+    folds10, insample = noisy(0.2, 5), noisy(0.4, 1)
+    write_cell(
+      s1,
+      {("vine-folds10", TABPFN): (folds10, noisy(0.1, 5))},
+      rep=rep,
+      points=points(rep),
+    )
+    write_cell(
+      pit,
+      {("vine", TABPFN): (insample, noisy(0.1, 1))},
+      rep=rep,
+      pit_folds=1,
+      points=points(rep + 2),
+    )
+    keep = np.ones(M, dtype=bool)
+    keep[[rep, rep + 2]] = False
+    left, right = -insample[0][keep].mean(), -folds10[0][keep].mean()
+    expected.append(left - right)
+    levels.append((left, right))
+  collected = collect([s1, pit], labels=["s1", "pit"], arms=["vine-folds10"])
+  tables = simulation.s4_tables(collected)
+  table = tables["table_s4a_unclipped"].set_index("comparison")
+  assert set(table["metric"]) == {"kl"}
+  assert set(table["points"]) == {"unclipped"}
+  assert set(table["table"]) == {"table_s4a"}
+  row = table.loc["insample-folds10"]
+  assert row["mean"] == pytest.approx(np.mean(expected))
+  assert row["se"] == pytest.approx(np.std(expected, ddof=1) / np.sqrt(3))
+  assert (row["left_mean"], row["right_mean"]) == pytest.approx(
+    tuple(np.mean(levels, axis=0))
+  )
+  assert (row["units"], row["n_test"], row["n_kept"]) == (3, M, M - 2)
+  assert table.loc["insample-folds5", "status"] == "incomplete"
+  full = tables["table_s4a"].set_index(["comparison", "metric"])
+  assert full.loc[("insample-folds10", "kl"), "mean"] != pytest.approx(
+    row["mean"]
+  )
+
+
+def test_s4a_without_clipped_points_withholds_a_unit_without_transforms(
+  tmp_path: Path,
+) -> None:
+  """A cell written without its margins' transforms can't say which points
+  were clipped. Its unit leaves the table without the clipped points, and
+  the entry would then rest on fewer replicates than the main table's, so
+  it must be withheld; where no cell holds them there is no table."""
+  s1, pit = _s4a_vines(tmp_path, (0.2, 0.3), (0.4, 0.5))
+  labels = ["s1", "pit"]
+  collected = collect([s1, pit], labels=labels, arms=["vine-folds10"])
+  assert simulation.s4_tables(collected)["table_s4a_unclipped"].empty
+  held = {f"u_{j}": np.full(M, 0.5) for j in range(3)}
+  write_cell(
+    s1,
+    {("vine-folds10", TABPFN): (_const(0.2, k=5), _const(0.1, k=5))},
+    rep=0,
+    points=held,
+  )
+  write_cell(
+    pit,
+    {("vine", TABPFN): (_const(0.4), _const(0.1))},
+    rep=0,
+    pit_folds=1,
+    points=held,
+  )
+  collected = collect([s1, pit], labels=labels, arms=["vine-folds10"])
+  tables = simulation.s4_tables(collected)
+  row = tables["table_s4a_unclipped"].set_index("comparison")
+  row = row.loc["insample-folds10"]
+  assert (row["units"], row["missing"]) == (1, 1)
+  assert row["status"] == "incomplete"
+  assert math.isnan(row["mean"])
+  full = tables["table_s4a"].set_index(["comparison", "metric"])
+  assert full.loc[("insample-folds10", "kl"), "units"] == 2
 
 
 def test_s4a_reads_the_five_fold_runs_design_from_its_config() -> None:
@@ -2035,7 +2209,7 @@ def test_the_command_marks_the_adopted_training_by_d(tmp_path: Path) -> None:
   runs = tmp_path / "runs"
   lacking = _adopting_cells(runs)
   out = tmp_path / "summary"
-  argv = ["s1", "--in", str(runs), "--out", str(out)]
+  argv = ["s1", "--in", str(runs), "--out", str(out), "--include-incomplete-d"]
   adopt = ["--adopt", "vine-folds10", "--adopt", "20=vine-folds20"]
   assert cli.main([*argv, *adopt]) == 0
   figure = pd.read_csv(out / "figure_s1a.csv")
@@ -2187,11 +2361,11 @@ def test_s3_reads_the_vine_on_its_renormalized_density(tmp_path: Path) -> None:
       out.setdefault("independence - vine", []).append(indep - vine)
     return out
 
-  per_length = tables["table_s3a_vine_mass"]
+  per_length = tables["table_s3a_stored_vine_mass"]
   per_length = per_length[per_length["metric"] == "kl"].set_index(
     ["backend", "context_length", "quantity", "version"]
   )
-  pooled = tables["table_s3a_vine_mass_pooled"]
+  pooled = tables["table_s3a_stored_vine_mass_pooled"]
   pooled = pooled[pooled["metric"] == "kl"].set_index(
     ["backend", "quantity", "version"]
   )
@@ -2232,8 +2406,8 @@ def test_s3_reads_the_vine_on_its_renormalized_density(tmp_path: Path) -> None:
     np.mean(expected("timesfm", (730,), "cv")["vine"])
   )
   for name, version in (
-    ("chain_vine_mass_cv_corrected", "cv"),
-    ("chain_vine_mass_corrected", "plain"),
+    ("chain_stored_vine_mass_cv_corrected", "cv"),
+    ("chain_stored_vine_mass_corrected", "plain"),
   ):
     chain_vine = tables[name].set_index(["backend", "context_length", "metric"])
     entry = chain_vine.loc[("timesfm", 365, "kl")]
@@ -2351,10 +2525,10 @@ def test_one_direction_and_refit_vines_are_arms_of_their_own(
   }
   assert kl.loc["vine", "mean"] == pytest.approx(0.2)
   assert kl.loc["vine-folds10-onedir", "cv_mean"] == pytest.approx(0.3)
-  versus = tables["table_s1b_onedir_vine"]
+  versus = tables["table_s1b_paper_vine_averaged"]
   cv = versus[(versus["metric"] == "kl") & (versus["version"] == "cv")]
   assert cv["mean"].tolist() == pytest.approx([0.3 - (0.25 - 0.15)])
-  s1b = tables["table_s1b"]
+  s1b = tables["table_s1b_stored_vine"]
   s1b = s1b[s1b["metric"] == "kl"]
   assert s1b["units"].tolist() == [2]
   assert s1b["mean"].tolist() == pytest.approx([0.3])
@@ -2399,12 +2573,12 @@ def test_refit_vines_are_no_row_of_a_per_arm_table(tmp_path: Path) -> None:
   for name in per_arm:
     frame = with_refit[name]
     assert not frame["arm"].astype(str).str.endswith("-refit").any(), name
-    if name.startswith(("table_s1b_onedir", "table_s1_onedir_cv")):
+    if name.startswith(("table_s1b_paper_vine", "table_s1_paper_vine")):
       continue
     if name == "table_s1_unclipped":
-      frame = frame[~frame["table"].str.startswith("table_s1b_onedir")]
+      frame = frame[~frame["table"].str.startswith("table_s1b_paper_vine")]
       other = without[name]
-      other = other[~other["table"].str.startswith("table_s1b_onedir")]
+      other = other[~other["table"].str.startswith("table_s1b_paper_vine")]
     else:
       other = without[name]
     pd.testing.assert_frame_equal(
@@ -2465,7 +2639,7 @@ def test_chain_less_onedir_is_shown_only_on_every_replicate(
     [tmp_path], arms=(ONEDIR,), adopt=[Adopted("vine-folds10")]
   )
   tables = simulation.s1_tables(collected)
-  table = tables["table_s1b_onedir"]
+  table = tables["table_s1b_paper_vine"]
   rows = table[table["metric"] == "kl"].set_index("n")
   assert set(rows["arm"]) == {ONEDIR}
   assert rows.loc[500, "units"] == 10
@@ -2478,6 +2652,41 @@ def test_chain_less_onedir_is_shown_only_on_every_replicate(
   assert np.isnan(rows.loc[2000, "mean"])
   copula = table[table["metric"] == "copula_kl"].set_index("n")
   assert copula.loc[500, "mean"] == pytest.approx(0.0 - 0.2)
+
+
+def test_an_entry_is_complete_on_exactly_the_replicates_asked_for(
+  tmp_path: Path,
+) -> None:
+  """An entry on more replicates than asked for is another comparison than
+  the one asked for, as one on fewer is, so neither may show a mean; a d
+  that ``--reps`` does not name keeps S1's 0-9. The check without the
+  clipped points repeats these tables and must follow the same rule."""
+  arms = _onedir_arms(chain=0.5, vine_folds10=0.2, vine_folds10_onedir=0.3)
+  for d, reps in ((5, range(10)), (20, range(5, 10))):
+    for rep in reps:
+      write_cell(tmp_path, arms, d=d, rep=rep, points=_clip_points(1))
+  collected = collect(
+    [tmp_path], arms=(ONEDIR,), adopt=[Adopted("vine-folds10")]
+  )
+  late = range(5, 10)
+  cases: tuple[tuple[dict[int | None, range] | None, set[int]], ...] = (
+    (None, {5}),
+    ({20: late}, {5, 20}),
+    ({None: range(10), 20: late}, {5, 20}),
+    ({20: range(5, 9)}, {5}),
+    ({20: range(4, 10)}, {5}),
+    ({None: late}, {20}),
+  )
+  for asked, whole in cases:
+    tables = simulation.s1_tables(collected, reps=asked)
+    unclipped = tables["table_s1_unclipped"]
+    for name in ("table_s1b_paper_vine", "chain_vine", "chain_vine_densities"):
+      for table in (tables[name], unclipped[unclipped["table"] == name]):
+        assert set(table["d"]) == {5, 20}
+        complete = table["complete"].astype(bool)
+        assert set(table.loc[complete, "d"]) == whole, (name, asked)
+        assert table.loc[complete, "mean"].notna().all()
+        assert table.loc[~complete, ["mean", "se"]].isna().all(axis=None)
 
 
 def test_onedir_reads_against_the_rebuilds_averaged_vine(
@@ -2511,11 +2720,11 @@ def test_onedir_reads_against_the_rebuilds_averaged_vine(
   with caplog.at_level("WARNING"):
     tables = simulation.s1_tables(collected)
   assert "failed their rebuild check" in caplog.text
-  onedir = tables["table_s1b_onedir"]
+  onedir = tables["table_s1b_paper_vine"]
   onedir = onedir[onedir["metric"] == "kl"].iloc[0]
   assert onedir["units"] == 2
   assert onedir["refit_failed"] == 1
-  table = tables["table_s1b_onedir_vine"]
+  table = tables["table_s1b_paper_vine_averaged"]
   rows = table[table["metric"] == "kl"].set_index("version")
   raw = rows.loc["raw"]
   assert raw["units"] == 2
@@ -2574,7 +2783,7 @@ def test_onedir_less_corrected_vine_pools_the_passing_entries(
     [tmp_path], arms=(ONEDIR,), adopt=[Adopted("vine-folds10")]
   )
   tables = simulation.s1_tables(collected)
-  entries = tables["table_s1_onedir_cv"]
+  entries = tables["table_s1_paper_vine_averaged_cv"]
   entries = entries[entries["metric"] == "kl"].set_index(["dgp", "n"])
   assert entries.loc[("vine", 2000), "units"] == 4
   assert entries.loc[("vine", 2000), "all_units"] == 5
@@ -2583,7 +2792,7 @@ def test_onedir_less_corrected_vine_pools_the_passing_entries(
   assert entries.loc[("mixture", 500), "units"] == 3
   assert not bool(entries.loc[("mixture", 500), "passes"])
   assert np.isnan(entries.loc[("mixture", 500), "mean"])
-  pooled = tables["table_s1_onedir_cv_pooled"]
+  pooled = tables["table_s1_paper_vine_averaged_cv_pooled"]
   kl = pooled[pooled["metric"] == "kl"].set_index("dgp")
   assert set(kl.index) == {"vine", "nsvine", "all"}
   vine = np.array([0.21, 0.22, 0.23, 0.24, 0.24])
@@ -2639,12 +2848,12 @@ def test_a_failed_refit_leaves_chain_less_onedir_incomplete(
     [tmp_path], arms=(ONEDIR, REFIT), adopt=[Adopted("vine-folds10")]
   )
   tables = simulation.s1_tables(collected)
-  for name in ("table_s1b_onedir", "table_s1b_onedir_vine"):
+  for name in ("table_s1b_paper_vine", "table_s1b_paper_vine_averaged"):
     table = tables[name]
     row = table[table["metric"] == "kl"].iloc[0]
     assert row["units"] == 9
     assert row["refit_failed"] == 1
-  onedir = tables["table_s1b_onedir"]
+  onedir = tables["table_s1b_paper_vine"]
   row = onedir[onedir["metric"] == "kl"].iloc[0]
   assert row["reps"] == "0-3,5-9"
   assert not bool(row["complete"])
@@ -2667,6 +2876,7 @@ def test_an_accepted_refit_enters_both_tables_and_the_manifest(
     str(runs),
     "--out",
     str(out),
+    "--include-incomplete-d",
     "--adopt",
     "vine-folds10",
     "--arm",
@@ -2675,13 +2885,13 @@ def test_an_accepted_refit_enters_both_tables_and_the_manifest(
     REFIT,
   ]
   assert cli.main([*argv, "--accept-refit", failed]) == 0
-  onedir = pd.read_csv(out / "table_s1b_onedir.csv")
+  onedir = pd.read_csv(out / "table_s1b_paper_vine.csv")
   row = onedir[onedir["metric"] == "kl"].iloc[0]
   assert row["units"] == 10
   assert bool(row["complete"])
   assert row["refit_failed"] == 0
   assert row["mean"] == pytest.approx(0.5 - 0.3)
-  versus = pd.read_csv(out / "table_s1b_onedir_vine.csv")
+  versus = pd.read_csv(out / "table_s1b_paper_vine_averaged.csv")
   raw = versus[(versus["metric"] == "kl") & (versus["version"] == "raw")]
   assert raw["units"].tolist() == [10]
   manifest = json.loads((out / "manifest.json").read_text())
@@ -2689,7 +2899,7 @@ def test_an_accepted_refit_enters_both_tables_and_the_manifest(
   other = tmp_path / "other"
   argv[argv.index(str(out))] = str(other)
   assert cli.main([*argv, "--accept-refit", "no-such-cell"]) == 0
-  onedir = pd.read_csv(other / "table_s1b_onedir.csv")
+  onedir = pd.read_csv(other / "table_s1b_paper_vine.csv")
   assert onedir.loc[onedir["metric"] == "kl", "units"].tolist() == [9]
   with pytest.raises(SystemExit):
     cli.main(
@@ -2746,7 +2956,8 @@ def test_the_manifest_lists_the_commits_behind_each_backend_d_and_n(
       key = write_cell(runs, arms, backend="tabicl", d=10, n=n, rep=rep)
       _commit_arms(runs, key, commit, {"recal": "e419b68"} if rep else None)
   out = tmp_path / "summary"
-  assert cli.main(["s1", "--in", str(runs), "--out", str(out)]) == 0
+  argv = ["s1", "--in", str(runs), "--out", str(out), "--include-incomplete-d"]
+  assert cli.main(argv) == 0
   table = pd.read_csv(out / "cell_commits.csv")
   rows = table.set_index(["n", "source", "commit"])["cells"]
   assert rows.to_dict() == {
@@ -2879,11 +3090,11 @@ def test_s1_repeats_every_joint_comparison_without_the_clipped_points(
       ("onedir", ("vine-onedir", TABPFN)),
     )
   }
-  s1b = unclipped[unclipped["table"] == "table_s1b"]
+  s1b = unclipped[unclipped["table"] == "table_s1b_stored_vine"]
   assert s1b["mean"].iloc[0] == pytest.approx(
     expected["chain"] - expected["vine"]
   )
-  main = tables["table_s1b"].set_index("metric")
+  main = tables["table_s1b_stored_vine"].set_index("metric")
   every = np.ones(M, dtype=bool)
   full = np.mean(
     [
@@ -2903,7 +3114,7 @@ def test_s1_repeats_every_joint_comparison_without_the_clipped_points(
     expected["constant"] - expected["onedir"]
   )
   onedir = unclipped[
-    (unclipped["table"] == "table_s1b_onedir_vine")
+    (unclipped["table"] == "table_s1b_paper_vine_averaged")
     & (unclipped["version"] == "raw")
   ]
   assert onedir["mean"].iloc[0] == pytest.approx(
@@ -2920,7 +3131,9 @@ def test_s1_repeats_every_joint_comparison_without_the_clipped_points(
       for c in cells
     ]
   )
-  corrected = unclipped[unclipped["table"] == "table_s1b_mass_corrected"]
+  corrected = unclipped[
+    unclipped["table"] == "table_s1b_stored_vine_mass_corrected"
+  ]
   assert corrected["mean"].iloc[0] == pytest.approx(
     expected["chain"] - expected["vine"] + log_gap
   )
@@ -2930,6 +3143,64 @@ def test_s1_repeats_every_joint_comparison_without_the_clipped_points(
   assert share["share_fitted"] == pytest.approx(1 / M)
   assert (share["true_cells"], share["clipped_true"]) == (1, 3)
   assert share["share_true"] == pytest.approx(3 / M)
+
+
+def test_s1_pools_the_vines_differences_without_the_clipped_points(
+  tmp_path: Path,
+) -> None:
+  """Each version less the paper's vine must be paired in a cell on the
+  points kept, averaged over a replicate's processes, and judged on the
+  replicates: read with the clamped points, or judged on the cells as if
+  they were units, it would support another verdict than the one cited. An
+  entry without the paper's vine must stay blank and say so, not be read
+  against another vine."""
+  rng = np.random.default_rng(3)
+  reps, dgps = range(3), ("vine", "mixture")
+  cells = {
+    (rep, dgp): _clipped_cell(tmp_path, rep, rng, clipped=rep + 2, dgp=dgp)
+    for rep in reps
+    for dgp in dgps
+  }
+  rest = {
+    label: ratios
+    for label, ratios in cells[0, "vine"][1].items()
+    if label[0] in ("chain", "vine")
+  }
+  write_cell(tmp_path, rest, d=10, points=_clip_points(1))
+  tables = simulation.s1_tables(
+    collect([tmp_path], arms=["vine-onedir", "constant"])
+  )
+  unclipped = tables["table_s1_unclipped"]
+  rows = unclipped[unclipped["table"] == "table_s1_vines"]
+  assert set(rows["metric"]) == {"kl"}
+  assert "onedir" not in set(rows["vine_version"])
+  held = rows[rows["d"] != 10].set_index("vine_version")
+  for version, arm in (("chain", "chain"), ("averaged", "vine")):
+    gaps = [
+      np.mean(
+        [
+          _trimmed(arms[arm, TABPFN][0], kept)
+          - _trimmed(arms["vine-onedir", TABPFN][0], kept)
+          for _, arms, kept in (cells[rep, dgp] for dgp in dgps)
+        ]
+      )
+      for rep in reps
+    ]
+    row = held.loc[version]
+    se = np.std(gaps, ddof=1) / np.sqrt(3)
+    assert (row["units"], row["cells"]) == (3, 6)
+    assert (row["mean"], row["se"]) == pytest.approx((np.mean(gaps), se))
+    # The 0.975 quantile of Student's t on two degrees of freedom.
+    assert row["clear"] == (abs(np.mean(gaps)) > 4.302652729911275 * se)
+  main = tables["table_s1_vines"]
+  main = main[(main["d"] != 10) & (main["metric"] == "kl")]
+  every = main.set_index("vine_version").loc["chain", "diff_mean"]
+  assert every != pytest.approx(held.loc["chain", "mean"])
+  ten = rows[rows["d"] == 10].set_index("vine_version")
+  assert ten.loc["chain", "note"] == simulation.NO_PAPER_VINE
+  assert ten["mean"].isna().all()
+  assert (ten["units"] == 0).all()
+  assert not ten["clear"].any()
 
 
 def test_s2_repeats_its_comparisons_without_the_clipped_points(
@@ -2966,7 +3237,7 @@ def test_s2_repeats_its_comparisons_without_the_clipped_points(
     ]
   )
   assert rows["diff_mean"].iloc[0] == pytest.approx(expected)
-  assert "chain_vine" in set(unclipped["table"])
+  assert "chain_stored_vine" in set(unclipped["table"])
   assert tables["s2_clip_share"]["clipped_fitted"].tolist() == [2]
   bare = tmp_path / "bare"
   write_cell(bare, cells[0][1], dgp="gauss")
@@ -3009,7 +3280,8 @@ def test_a_constant_copula_is_a_density_and_no_mass_is_estimated(
   assert "constant-vine" not in set(tables["mass"]["arm"])
   unclipped = tables["table_s1_unclipped"]
   s1b = unclipped[
-    (unclipped["table"] == "table_s1b") & (unclipped["metric"] == "kl")
+    (unclipped["table"] == "table_s1b_stored_vine")
+    & (unclipped["metric"] == "kl")
   ]
   # Point 0 is dropped by the flags, so the chain's outlier there is too.
   assert s1b["mean"].iloc[0] == pytest.approx(0.3 - 0.2)
@@ -3182,6 +3454,98 @@ def test_s1d_sets_s1_beside_s2_with_combined_errors(tmp_path: Path) -> None:
   )
 
 
+def test_the_vine_control_is_repeated_without_the_clipped_points(
+  tmp_path: Path,
+) -> None:
+  """The check without the clipped points repeats every control. S2's
+  committed summary of 2026-12-28 has rows under ``chain_vine`` that read
+  the stored averaged vine; taken for the paper's, they would set two
+  vines against each other. The control must read the rows that name their
+  vine, and have none where S2's summary has none of them."""
+  arms = {
+    ("vine", TABPFN): (_const(0.9), _const(0.9)),
+    ("vine-onedir", TABPFN): (_const(0.25), _const(0.08)),
+    ("constant", "vine"): (_const(0.4), _const(0.2)),
+  }
+  tables = {}
+  for study, setting, chain in (("s2", "unconditional", 0.3), ("s1", "iid", 1)):
+    for rep in range(2):
+      write_cell(
+        tmp_path / study,
+        {**arms, ("chain", TABPFN): (_spiked(chain, 1), _const(0.1))},
+        setting=setting,
+        d=5,
+        rep=rep,
+        points=_clip_points(1),
+      )
+    read = collect([tmp_path / study], arms=["vine-onedir", "constant"])
+    if study == "s2":
+      tables["s2"] = simulation.s2_tables(read)
+      continue
+    s2 = tables["s2"]
+    reps = {None: (0, 1)}
+    tables["s1"] = simulation.s1_tables(read, s2=s2, reps=reps)
+    old = s2["table_s2_unclipped"]
+    old = old[~old["table"].str.startswith("chain_vine")]
+    tables["old"] = simulation.s1_tables(
+      read, s2={**s2, "table_s2_unclipped": old}, reps=reps
+    )
+  unclipped = tables["s1"]["table_s1_unclipped"]
+  rows = unclipped[unclipped["table"] == "table_s1b_s2"]
+  assert rows["vine"].tolist() == ["vine-onedir"]
+  assert rows["s1_mean"].tolist() == pytest.approx([1 - 0.25])
+  assert rows["s2_mean"].tolist() == pytest.approx([0.3 - 0.25])
+  assert rows["mean"].tolist() == pytest.approx([0.7])
+  # The main table keeps the spiked point.
+  main = tables["s1"]["table_s1b_s2"].set_index("metric")
+  assert main.loc["kl", "s1_mean"] != pytest.approx(1 - 0.25)
+  assert "table_s1b_s2" not in set(tables["old"]["table_s1_unclipped"]["table"])
+
+
+def test_clear_is_the_t_interval_and_beyond_2se_stays_two_se(
+  tmp_path: Path,
+) -> None:
+  """Two standard errors are a 95% interval for many replicates only: at ten
+  the t quantile is 2.26, so a mean at 2.1 standard errors is beyond two
+  and its interval holds zero. Read off ``beyond_2se`` alone, it would
+  count as clear; ``beyond_2se`` itself must keep the two-error rule the
+  committed tables were written with. An entry of one replicate has no
+  error, so neither may say it is away from zero."""
+  sign = [1.0, -1.0] * 5
+  for rep, z in enumerate(sign):
+    # The error is a tenth over three, so 0.07 is 2.1 of them, 0.08 is 2.4.
+    arms = {
+      ("chain", TABPFN): (_const(0.3), _const(0.1)),
+      ("constant", "vine"): (_const(0.37 + 0.1 * z), _const(0.2)),
+      ("constant", "gaussian"): (_const(0.38 + 0.1 * z), _const(0.2)),
+      ("independence", "none"): (_const(0.36 + 0.1 * z), _const(0.4)),
+    }
+    write_cell(tmp_path, arms, setting="unconditional", d=5, rep=rep)
+    if rep == 0:
+      write_cell(tmp_path, arms, setting="unconditional", d=5, n=2000, rep=0)
+  read = collect([tmp_path], arms=["constant"])
+  table = simulation.s2_tables(read)["table_s2_constant"]
+  chain = table[(table["metric"] == "kl") & (table["versus"] == "chain")]
+  ten = chain[chain["units"] == 10].set_index("arm")
+  ratio = ten["mean"] / ten["se"]
+  assert ratio["constant-vine"] == pytest.approx(2.1)
+  assert ratio["constant-gaussian"] == pytest.approx(2.4)
+  assert ratio["independence"] == pytest.approx(1.8)
+  assert ten["beyond_2se"].to_dict() == {
+    "constant-vine": True,
+    "constant-gaussian": True,
+    "independence": False,
+  }
+  assert ten["clear"].to_dict() == {
+    "constant-vine": False,
+    "constant-gaussian": True,
+    "independence": False,
+  }
+  one = chain[chain["units"] == 1]
+  assert len(one) == 3
+  assert not one[["beyond_2se", "clear"]].to_numpy(dtype=bool).any()
+
+
 def test_constant_copulas_are_read_beside_the_cell_never_in_its_place(
   tmp_path: Path,
 ) -> None:
@@ -3297,13 +3661,13 @@ def test_s3_repeats_its_comparisons_without_the_clipped_points(
       )
   tables = simulation.s3_tables(collect([tmp_path]))
   every = np.ones(M, dtype=bool)
-  main = tables["table_s3a_chain_vine"]
+  main = tables["table_s3a_chain_stored_vine"]
   main = main[main["metric"] == "kl"]
   assert main["mean"].tolist() == pytest.approx(
     [_trimmed(_spiked(0.3, 3), every) - 0.2] * 2
   )
   unclipped = tables["table_s3_unclipped"]
-  trimmed = unclipped[unclipped["table"] == "table_s3a_chain_vine"]
+  trimmed = unclipped[unclipped["table"] == "table_s3a_chain_stored_vine"]
   assert trimmed["mean"].tolist() == pytest.approx([0.3 - 0.2] * 2)
   gain = unclipped[
     (unclipped["table"] == "table_s3a") & (unclipped["arm"] == "chain")

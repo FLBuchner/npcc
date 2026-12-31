@@ -73,7 +73,8 @@ plain mean is skewed low on a design of 2^13 points (a few points carry
 much of it), and its test-point SE understates the spread over designs, so
 no plain test-point SE is reported; `mass_side.csv` sets each cell's chain
 mass, whose true value is one, beside the vine's plain and control-variate
-masses and the independence copula's, also exactly one. Every chain - vine table comes raw and mass-corrected,
+masses and the independence copula's, also exactly one. Every table of the
+chain less the averaged vine comes raw and mass-corrected,
 KL + log(mass) within each replicate before averaging, with either estimate
 (`*_mass_corrected.csv`, `*_mass_cv_corrected.csv`). The plain version
 corrects both arms by their own plain masses, on the replicates where both
@@ -82,7 +83,9 @@ cancels in the difference, so plain is given for chain - vine alone. The
 control-variate version uses the chain's mean, so a replicate enters it
 only where the chain passes the ESS rule, and the vine only where it passes
 too; it leaves the chain, recal and the independence copula as scored,
-their mass being one. `mass_reporting.csv` gives both counts per arm
+their mass being one. The one-direction vine and the order mixture are
+densities too, so the chain less the paper's vine (`chain_vine.csv`) has no
+corrected version. `mass_reporting.csv` gives both counts per arm
 (`<arm>_estimable`, `<arm>_cv_estimable`: for the vine, the replicates
 where the chain and the vine pass) and whether each is reported. The
 per-arm tables (`figure_s1a.csv`, `table_s3a.csv`) carry each arm's
@@ -102,7 +105,12 @@ control-variate-corrected KL beside its raw one (`cv_units`, `cv_mean`,
 | `manifest.json` | inputs, configs, cell count, npcc commit of the summary, and `commits`: `cell_commits.csv` per part x backend x d x n |
 | `paper_vine.csv` | the tables that read the paper's vine, with the vine named (`paper_vine`) and the vine read (`vine`); see *The paper's vine* |
 | `table_<study>_vines.csv` | the averaged vine (raw and CV-corrected), both vine densities and the chain side by side, pooled over processes and n, by learner and d |
+| `chain_vine.csv` (S1, S2, S3) | the chain less the paper's vine, by process, d, n, learner and metric (S3: by d, L, native levels, learner and metric), `vine` naming the vine; see *The paper's vine* |
+| `chain_vine_densities.csv` (S1, S2, S3) | the same for each vine density the cells hold, one row per `vine` |
+| `table_s1b_stored_vine*.csv` (S1), `chain_stored_vine*.csv` (S2, S3), `table_s3a_chain_stored_vine.csv` (S3) | the chain less the averaged vine the runs stored, raw and mass-corrected |
 | `paper_vine_missing.csv` | cells holding a vine density but not the paper's vine, left out of its tables (written only when some cell is) |
+| `table_s1_cpu_rule.csv` (S1) | with `--cpu-rule-cells`: each comparison `clear` judges and that reads a listed cell's vine, as stored and with that vine moved; see S1 |
+| `table_s1_test_points.csv`, `table_s1_test_points_entries.csv` (S1) | how many verdicts on the chain, the paper's vine and the constant copulas change on the first test points of the design, and the entries behind the counts; see S1 |
 | `dropped_arms.csv` | the arms of a failed rebuild left out of every table: `part`, `cell`, `arm`, `reason` |
 | `added_arms.csv` | each cell's copy read from an `--added` root, with its `status` (with `--added`) |
 
@@ -113,10 +121,11 @@ Every `npcc-summary` command takes `--paper-vine onedir|orders`, default
 (`*-onedir`) or the order mixture (`*-orders`), the mean of the
 one-direction densities over every order, read off the same fit. Every
 table that read the one-direction vine as the paper's reads the named one
-instead, under the same file name: S1-b's one-direction tables, S1-c's
-reference (`reference = orders`), S1-d's role (`versus = orders`) and
-its S2 control, S2's and S3's tables, S4-a to S4-c (where the paper's vine
-is asked for), S4-d, A1-a and the paired A1 tables. The vine's arms must
+instead, under the same file name: `chain_vine.csv` (S1, S2, S3), S1-b's
+`paper_vine` tables, S1-c's reference (`reference = orders`), S1-d's role
+(`versus = orders`), the S2 controls of S1-b and S1-d, S2's and S3's
+tables, S4-a to S4-c (where the paper's vine is asked for), S4-d, A1-a and
+the paired A1 tables. The vine's arms must
 be asked for (`--arm vine-folds10-orders`, `--arm vine-orders` in S3). The
 other vines stay arms of their own, so `table_<study>_vines.csv` sets the
 averaged vine, `onedir`, `orders` and the chain side by side; a version
@@ -128,6 +137,38 @@ A cell holding the other density but not the paper's vine (a pass run at
 some n alone) is left out of every table of the paper's vine and listed in
 `paper_vine_missing.csv`; its entries show the units they lost, and the
 other density is never read in its place.
+
+**Chain less vine.** In S1, S2 and S3, `chain_vine.csv` is the chain's
+divergence less the paper's vine's, paired within a replicate, so a negative
+value says the chain is the closer to the truth: `units`, `mean`, `se`,
+`beyond_2se` and `clear` (see Table S1-d) by DGP x d x n x backend and
+metric (S3: d x L x native levels x backend and metric), with the vine's
+label in `vine` (such as `vine-folds10-orders`). It is written only where the
+cells hold that vine, and never reads another. `chain_vine_densities.csv`
+has its rows and those of the other density the cells hold.
+S1's two files end with `reps`, the replicates an entry holds, and
+`complete`: whether they are exactly those `--reps` asks for at that d, 0-9
+where it names none. An entry that is not complete shows no `mean` or `se`,
+and its `beyond_2se` and `clear` are false.
+Both vines `--paper-vine` can name are densities, as the chain is, so it has
+no mass-corrected version. The tables of the chain less the averaged vine
+the runs stored, which is not a density, have `stored_vine` in their names,
+do not depend on the option, and come raw and with each mass correction.
+S4 writes no such table: S4-d names both arms in `comparison`.
+
+The summaries committed up to `s2_2026-12-28` were written before these
+names. There, the stored averaged vine is the one of `chain_vine.csv`,
+`chain_vine_mass*.csv`, `table_s1b.csv`, `table_s1b_mass*.csv`,
+`table_s3a_chain_vine.csv` and `table_s3a_vine_mass*.csv`, and the paper's
+vine is in files named for the one-direction vine, whichever `paper_vine.csv`
+says it is:
+
+| before | now |
+|---|---|
+| `table_s1b_onedir.csv` | `table_s1b_paper_vine.csv` |
+| `table_s1b_onedir_vine.csv` | `table_s1b_paper_vine_averaged.csv` |
+| `table_s1_onedir_cv.csv` | `table_s1_paper_vine_averaged_cv.csv` |
+| `table_s1_onedir_cv_pooled.csv` | `table_s1_paper_vine_averaged_cv_pooled.csv` |
 
 Options shared by the simulation studies (s1, s2, s3, s4, s4d):
 
@@ -143,6 +184,17 @@ Options shared by the simulation studies (s1, s2, s3, s4, s4d):
   `--reps 20=5-9` restricts d = 20 alone, every arm alike (repeat, or
   comma-separate, `20=5-9,10=0-4`, for several d). A cell is dropped
   whole, so every row reads the same replicates; `units` says how many.
+- **Incomplete d held (s1).** A d some cell of the design lacks, or
+  holds with an arm pending, is left out of every result table, which are
+  built from the other d alone; the design is the configurations'
+  (`--config`) after `--reps`, so `--reps 20=5-9` asks for those
+  replicates alone at d = 20. The progress and process tables (`progress`,
+  `cells`, `check_costs`, `check_flags`, `cell_commits`,
+  `adoption_refused`, `mass_reporting` and the like) still list it,
+  `held_d.csv` gives each d's cells `expected` and `done` and whether it
+  was `held`, and `manifest.json` repeats it. `--include-incomplete-d`
+  writes such a d anyway, and says so in both; s1 without `--config` is
+  refused unless it is given. S5 and the other studies keep every d.
 - **Added arms.** `--added [LABEL=]DIR` reads a root arms were added into
   (`npcc-study --add-arm ... --into DIR`): its rows of the added arms are
   read beside the cell the `--in` folders give, in place of the cell's
@@ -183,7 +235,7 @@ is read in its place, never beside it. So the same-card rebuild's
 one-direction and refit-averaged vines are the ones read for its cells,
 never the A100's failed ones; its Nori copy holds neither until its
 rebuild (job 15424454) has run, and its rep 5 is then missing from the
-one-direction tables rather than counted as `refit_failed`. vm2's two directories reach Baobab
+`paper_vine` tables rather than counted as `refit_failed`. vm2's two directories reach Baobab
 through the hub, which can pull from vm2 and push to Baobab (an upload to
 vm2 stalls, so nothing is sent there), once vm2's last add (the
 one-direction vine, `s1-vm2-onedir`) and its reruns have finished:
@@ -282,10 +334,23 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   2 SE. Its `copula_kl` rows are the supplement's copula version, and the
   whole file is the supplement's full table (every DGP x d x n x backend x
   arm, mean and SE).
-- **Table S1-b** (chain - vine, paired): `table_s1b.csv`, and
-  `table_s1b_mass_corrected.csv` and `table_s1b_mass_cv_corrected.csv`;
-  the main text takes `n = 1000`, the supplement the other n; `copula_kl`
-  rows for the supplement. A replicate's mass counts only where its
+- **Table S1-b** (chain - vine, paired): `table_s1b_paper_vine.csv`
+  (below), the chain less the paper's vine; the main text takes `n = 1000`,
+  the supplement the other n; `copula_kl` rows for the supplement.
+  `chain_vine.csv` holds the same differences, and
+  `chain_vine_densities.csv` those of both vine densities (see *The paper's
+  vine*).
+  `table_s1b_s2.csv` (with `--s2-summary`): at S2's d = 5 and n = 500 and
+  2000, `chain_vine.csv` less the same difference in S2
+  (`chain_vine_densities.csv`), by DGP, backend, metric and `vine`, the one
+  both studies read: each study's `*_units`, `*_mean` and `*_se`, then
+  `mean` (S1 - S2), `se` and `beyond_2se` as in `table_s1d_s2.csv`. S1 is
+  refused an S2 summary written for another `--paper-vine`, or one that
+  does not hold the vine.
+- **The stored averaged vine**: `table_s1b_stored_vine.csv`, the chain less
+  it, and `table_s1b_stored_vine_mass_corrected.csv` and
+  `table_s1b_stored_vine_mass_cv_corrected.csv`. A replicate's mass counts
+  only where its
   importance ratios' ESS is at least a tenth of the test points, and an
   entry's mass and corrected divergences are given where 80% of its
   replicates pass; `mass_reporting.csv` gives, per DGP x d x n x backend
@@ -314,10 +379,12 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   control-variate mass, on the replicates where that mass is estimable
   with its control. Columns: `units`, `mean`, `se`, `all_units` (the
   replicates holding both arms as scored; an `averaged_cv` entry is
-  withheld below 80% of them), and `beyond_2se`, whether the mean is more
-  than 2 SE from zero. Positive means the conditional arm is the closer to
-  the truth. The constant copulas are densities, read as scored. The main
-  text takes n = 1000.
+  withheld below 80% of them), `beyond_2se`, whether the mean is more
+  than 2 SE from zero, and `clear`, whether its 95% t interval (`units - 1`
+  degrees of freedom: 2.26 SE at ten units, 2.78 at five) leaves zero out.
+  Positive means the conditional arm is the closer to the truth. The
+  constant copulas are densities, read as scored. The main text takes
+  n = 1000.
   `table_s1d_s2.csv` (with `--s2-summary`): at S2's d = 5 and n = 500 and
   2000, S1's difference less S2's (`table_s2_constant.csv`), by DGP,
   backend, metric and constant copula, each role against the same role in
@@ -352,47 +419,101 @@ npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
   one-direction vine is a density, so it is never corrected for mass; the
   refit, a vine, is corrected by its own. A cell holding a one-direction
   vine but not its adopted vine is refused, as any other training is.
-  `table_s1b_onedir.csv`: chain - one-direction vine, paired, by DGP x d x
-  n x backend and metric, with `reps` and `complete`; the mean and SE are
-  given only where all ten replicates hold it. This is S1-b's main
-  comparison. `table_s1b_onedir_vine.csv`: one-direction - averaged vine,
+  `table_s1b_paper_vine.csv`: chain - the paper's vine, the one
+  `--paper-vine` names (`arm`), paired, by DGP x d x n x backend and metric.
+  This is S1-b's main comparison. The mean and SE are given only where the
+  entry holds exactly the replicates `--reps` asks for at that d (0-9 where
+  it names none): `reps` lists those it holds and `complete` says whether
+  they are, so `--reps 20=5-9` shows d = 20 on replicates 5-9.
+  `table_s1b_paper_vine_averaged.csv`: the paper's vine - averaged vine,
   raw and with the averaged vine CV-corrected (`version`), withheld as in
   the other corrected tables. In a rebuilt cell both sides come from the
   rebuild: the averaged side is `vine-folds10-refit`, never the stored
   `vine-folds10` (`rebuilt` counts those units). A cell whose refit has
   `rebuild_check = fail` in the `arms` table loses the rebuild's three
   arms in every table (see *The paper's vine*), with a warning, and is
-  counted in both tables as `refit_failed`; its chain - one-direction
-  entry then falls short of ten replicates and shows no mean.
+  counted in both tables as `refit_failed`; its chain - vine entry then
+  falls short of the replicates asked for and shows no mean.
   `--accept-refit KEY` (repeatable, never a default) reads the named
   cell's rebuild all the same, and `manifest.json` records each accepted
   key under `accept_refit`. The own-sampler mass
   (`sampler_mass`) enters no table.
-- **Which vine is the estimator** (first S1 read): the one-direction vine
-  less the averaged vine CV-corrected, paired within a replicate; positive
-  means averaging the two directions helps. The corrected KL is an upper
-  bound, which favors the one-direction vine. `table_s1_onedir_cv.csv`,
-  per DGP x d x n x backend and metric: `units`, the replicates that pass
+- **Which vine is the estimator** (first S1 read, on the one-direction
+  vine): the paper's vine less the averaged vine CV-corrected, paired within
+  a replicate; positive means the averaged vine is the closer to the truth.
+  The corrected KL is an upper bound, which favors the paper's vine.
+  `table_s1_paper_vine_averaged_cv.csv`, per DGP x d x n x backend and metric: `units`, the replicates that pass
   the mass rule, `all_units`, `passes` (at least 80% of them), and `mean`
-  and `se` where it passes. `table_s1_onedir_cv_pooled.csv`, per backend,
+  and `se` where it passes.
+  `table_s1_paper_vine_averaged_cv_pooled.csv`, per backend,
   d and metric: within a DGP, each replicate's mean over the n that pass
   (`ns`), then its mean and SE over the replicates (`reps`), one row per
   DGP; then `dgp = all`, the mean over those DGPs with their SEs combined
   as independent, `dgps` naming them and `dgps_left_out` the DGPs with no
   entry that passes. `metric = kl` is the joint KL, `copula_kl` the same
   at the true PITs.
+- **Vines fitted with another number of CPUs** (`--cpu-rule-cells FILE
+  --cpu-rule-limit L`): another number of CPUs can move a TabPFN fit slightly.
+  `FILE` is a CSV whose `cell` column lists the cells whose vine was fitted
+  with another number than the others, and `table_s1_cpu_rule.csv` sets each
+  comparison that `clear` judges and that reads one of those vines beside the
+  same with the vines moved: their divergence up or down by `L`, joint and
+  copula, at every combination of signs. The comparisons are the chain less
+  each vine density (`chain_vine_densities.csv`, whose rows of the paper's
+  vine are `chain_vine.csv`'s) and each constant copula or the independence
+  copula less the paper's vine or the renormalized averaged vine
+  (`table_s1d.csv`), on every test point and, as in
+  `table_s1_unclipped.csv`, without the clipped ones (`points`: `all`,
+  `unclipped`). One row per comparison, entry, metric and combination:
+  `table` and `comparison`; `vine`, its label; `affected`, how many listed
+  cells it reads, and `cells`, their keys; `limit`; `signs`, which way each of
+  those cells' vine moves, in their order; `units`, `mean`, `se` and `clear` as
+  the tables have them; `moved_mean`, `moved_se` and `moved_clear`; and
+  `clear_changes`, whether `clear` differs in any combination. One fit gives a
+  cell's three vines, so they move together, and a difference between two of
+  them does not change and has no row. A listed cell that no table reads, or
+  whose vine was refitted since, is refused.
+- **Fewer test points** (`table_s1_test_points.csv`): whether the verdicts
+  depend on the number of test points. Each cell is scored on its 2^13 points
+  and on the first 2^11 and 2^12 of them (`test_prefixes`): one Sobol sequence,
+  its first points being the smaller design itself, so the three designs are
+  nested. The comparisons are the chain less the paper's vine
+  (`chain_vine.csv`) and each constant copula less the chain and less the
+  paper's vine (`table_s1d.csv`), in both scores. All are densities, read as
+  scored; the renormalized averaged vine is left out, since the masses are
+  stored for the full design alone. One row per `arm` less `versus`, `metric`,
+  `n_test` and `d` (`all`: every d), `arm = constant` taking the constant
+  copulas together: `entries`, the entries (process, d, n, learner) counted;
+  `left_out`, those not counted, for want of a replicate `--reps` asks for;
+  `full_clear`, how many 95% t intervals leave zero out on the full design;
+  `changes`, how many entries have another verdict on the fewer points, a
+  verdict being clear and positive, clear and negative, or not clear; its three
+  parts, `lost` (clear on the full design alone), `gained` (clear on the fewer
+  points alone) and `flipped` (clear on both, with opposite signs); and
+  `largest_shift_se`, the largest absolute change of an entry's mean in
+  standard errors of the full design's, with the entry it is of
+  (`largest_arm`, `largest_dgp`, `largest_d`, `largest_n`,
+  `largest_backend`). `table_s1_test_points_entries.csv` has the entries: the
+  mean, error and `verdict` on the fewer points, the full design's as `full_*`,
+  `shift_se`, `counted` and `changes`. The full design's side must equal
+  `chain_vine.csv` and `table_s1d.csv` to the last digit, or the summary stops.
 - **Without the clipped points** (supplement; the check was fixed on
   December 25, before the first S1 read): `table_s1_unclipped.csv`
-  repeats every paired comparison of the joint KL above (`table_s1b`, its
-  two mass-corrected versions, the one-direction tables, `table_s1c`,
-  `table_s1c_gain`, `table_s1d` and, with `--s2-summary`, `table_s1d_s2`
-  from both studies' points kept), and names the table each row repeats
+  repeats every paired comparison of the joint KL above (`chain_vine`,
+  `chain_vine_densities`, `table_s1b_stored_vine`, its two mass-corrected
+  versions, the `paper_vine` tables, `table_s1c`, `table_s1c_gain`, `table_s1d` and, with
+  `--s2-summary`, `table_s1d_s2` and `table_s1b_s2` from both studies'
+  points kept, the second where S2's check has rows under
+  `chain_vine_densities`), and names the table each row repeats
   in `table`. It leaves out each cell's test points
   that have a fitted PIT outside [1e-6, 1 − 1e-6] in any coordinate,
   where every copula clamps its arguments. Every arm of the cell (chain,
   averaged and one-direction vine, constant copulas, independence) drops
-  the same points. A corrected row keeps each density's mass, which
-  depends on no test point. The fitted PITs are the `points` tables'
+  the same points. Its rows under `table_s1_vines` are that table's
+  differences from the paper's vine, pooled over processes and n:
+  `vine_version` less the paper's vine by learner and d, with `clear`; a
+  blank one has its reason in `note`. A corrected row keeps each density's
+  mass, which depends on no test point. The fitted PITs are the `points` tables'
   `u_<j>`; a cell without them has no row. The main tables keep every
   point. `s1_clip_share.csv`, per d and learner: the share of test points
   outside the interval, at the fitted PITs (`share_fitted`) and at the
@@ -419,15 +540,24 @@ S2's reference is the constant copulas' TLL vine, `constant-tll-vine`, so
 every study shares one implementation. Its arms come from the constant
 pass's folder, `$R/constant-20261226/s2` (job 15430970, from 102ec49),
 read beside the cells as in S1 (`--constant`); the table is read with them, and without them its
-differences are blank. Run it before S1's command with the constant
-copulas, which reads its `table_s2_constant.csv` and
-`table_s2_unclipped.csv` (`--s2-summary`):
+differences are blank. The vine densities come from the pass that refitted
+every stored vine, `$R/s2-onedir-8d71897` (180 of 180 cells), which holds
+the added arms alone (`--added`); the 16 cells whose refit its own check
+marked are read with one `--accept-refit KEY` each, as
+`summaries/s2_2026-12-28/COMMIT` lists them. Run it before S1's command
+with the constant copulas, which reads its `table_s2_constant.csv`,
+`chain_vine_densities.csv` and `table_s2_unclipped.csv` (`--s2-summary`).
+Both commands name the same vine: for the order mixture, add `--paper-vine
+orders` to each, and to S1's the `--arm` of the mixture at each d:
 
 ```bash
 npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
   --constant $R/constant-20261226/s2 \
   --supersede $R/s2-8192=$R/s2-8192-folds10-rerun \
-  --adopt vine-folds10 --arm constant --out summaries/s2 \
+  --added $R/s2-onedir-8d71897/s2-8192 \
+  --added $R/s2-onedir-8d71897/s2-8192-folds10-rerun \
+  --adopt vine-folds10 --arm constant --arm vine-folds10-orders \
+  --arm vine-folds10-onedir --out summaries/s2 \
   --config configs/study_s2_tabicl.toml --config configs/study_s2_tabpfn_nori.toml
 ```
 
@@ -435,15 +565,23 @@ npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
   per backend, `vine-tll`, the runner's own TLL vine on each backend's
   transforms, the constant copulas, independence) by DGP x n, with
   `diff_mean` and `diff_se`: the arm less `constant-tll-vine` on the same
-  backend's transforms, paired. `chain_vine*.csv` and `mass.csv` as above.
+  backend's transforms, paired. `mass.csv` as in S1.
+- **The chain less the vine**: `chain_vine.csv`, the paper's vine, and
+  `chain_vine_densities.csv`, the one-direction vine and the order mixture,
+  a row for each (see *The paper's vine*). The paper's table of this setting
+  (`scripts/paper/tables.py unconditional`) reads the second, whose columns
+  are `dgp`, `d`, `n`, `backend`, `metric`, `vine`, `units`, `mean`, `se`,
+  `beyond_2se` and `clear`, without the `vine_training` of the others.
+  `chain_stored_vine.csv`, `chain_stored_vine_mass_corrected.csv` and
+  `chain_stored_vine_mass_cv_corrected.csv`: the stored averaged vine.
 - **The constant copulas against the chain and the vine** (Table S1-d's
   control at d = 5): `table_s2_constant.csv`, as `table_s1d.csv` (see
-  S1), with `versus` `chain` and `averaged_cv`, the runs holding no
-  one-direction vine; read with `--arm vine-folds10-onedir`, a pass that
-  adds it gives the `onedir` rows too.
+  S1), with `versus` `chain`, `averaged_cv` and the paper's vine (`onedir`
+  or `orders`), read with its `--arm`.
 - **Without the clipped points**: `table_s2_unclipped.csv` and
   `s2_clip_share.csv`, as in S1. The comparisons are Table S2's paired
-  columns, the chain less vine tables and `table_s2_constant`.
+  columns, the chain less vine tables, of the densities and of the stored
+  vine, and `table_s2_constant`.
 
 ## Pseudo-observations for the constant copulas (S1, S2)
 
@@ -645,15 +783,21 @@ run read-only on Baobab (`shared-cpu`, job 15414834) from 4866842; its
 
 - **Table S3-a**: `table_s3a.csv` (KL by backend x arm and d x L, with the
   gain over independence, `gain_*`, and the difference from TimesFM's
-  one-direction vine at L = 730, `ref_*`) and `table_s3a_chain_vine.csv`, with its
-  mass-corrected versions `chain_vine_mass_corrected.csv` and
-  `chain_vine_mass_cv_corrected.csv`. The recalibrated independence copula
+  one-direction vine at L = 730, `ref_*`), `chain_vine.csv`, the chain less
+  the paper's vine, and `chain_vine_densities.csv`, that for each vine
+  density (see *The paper's vine*; the same numbers as the `chain -` rows of
+  `table_s3a_constant.csv`). The chain less the averaged vine the runs
+  stored is in `table_s3a_chain_stored_vine.csv` and `chain_stored_vine.csv`,
+  with its mass-corrected versions `chain_stored_vine_mass_corrected.csv` and
+  `chain_stored_vine_mass_cv_corrected.csv`. The recalibrated independence copula
   (`recal`, added to the d = 3 cells with `--add-arm recal
   --refit-margins` and to the d = 5 cells with `--add-arm recal`) has its
   row in `table_s3a.csv` like every arm, and `table_s3a_recal.csv` gives,
   at each d, its KL and the gains over it (`quantity`: `recal`, `chain -
   recal`, `vine - recal`, `recal - independence`), paired within a series,
-  by backend x L and metric (`kl`, `copula_kl`);
+  by backend x L and metric (`kl`, `copula_kl`), the vine being the averaged
+  one the runs stored, whatever `--paper-vine` says: `vine` names it in its
+  rows and is blank in the others;
   `table_s3a_recal_pooled.csv` is the same with each series averaging its
   two L. A d enters where every one of its cells holds recal; where only
   some do, as while the add runs, that d is left out of both tables with a
@@ -717,15 +861,15 @@ run read-only on Baobab (`shared-cpu`, job 15414834) from 4866842; its
   comparison with itself.
 - **The vine renormalized** (from the d = 5 folder on): `table_s3a.csv`'s
   `cv_*` columns (see Mass, above), and
-  `table_s3a_vine_mass.csv`: by d x L x backend and metric, `vine`, `vine -
-  recal` (at each d the recal tables keep), `chain - vine` and
-  `independence - vine` (the vine's gain over independence), paired within
-  a series, raw and renormalized by the control-variate mass (`version`:
-  `raw`, `cv`), and chain - vine also with both arms corrected by their
-  plain masses (`plain`); `all_units` is the raw entry's series, and a
-  corrected entry is withheld below 80% of them.
-  `table_s3a_vine_mass_pooled.csv` is the same with each series averaging
-  its two L, over the series that have both.
+  `table_s3a_stored_vine_mass.csv`, on the averaged vine the runs stored:
+  by d x L x backend and metric, `vine`, `vine - recal` (at each d the recal
+  tables keep), `chain - vine` and `independence - vine` (the vine's gain
+  over independence), paired within a series, raw and renormalized by the
+  control-variate mass (`version`: `raw`, `cv`), and chain - vine also with
+  both arms corrected by their plain masses (`plain`); `all_units` is the
+  raw entry's series, and a corrected entry is withheld below 80% of them.
+  `table_s3a_stored_vine_mass_pooled.csv` is the same with each series
+  averaging its two L, over the series that have both.
 - **The context length's effect** (from the d = 5 folder on):
   `table_s3_length.csv`, L = 730 less L = 365 (`long_length`,
   `short_length`), paired within a series, by d x backend: the joint KL of
@@ -836,17 +980,29 @@ it, once S1 is complete.
   is 5 for both (`folds5`, the `pit5` cells' vine or chain). The chain
   reads the margins' transforms alone, which the 10-fold training leaves
   at 5 folds, so its `folds10` is S1's own chain (first order) and its
-  `folds10-folds5` sets two fits of one training side by side. Arms are
+  `folds5-folds10` sets two fits of one training side by side. Arms are
   picked by label and pit_folds, and each decomposition is paired on its
   own units, under the same columns.
   `table_s4a.csv`: each `comparison` (`insample-folds10`,
-  `insample-folds5`, `folds10-folds5`) paired over the units both its
+  `insample-folds5`, `folds5-folds10`) paired over the units both its
   trainings hold, with `units` per row and both levels (`left_mean`,
-  `right_mean`) on those same units; `not_run` counts the group's units
-  without one of the two by design (Nori at d = 10 has no 5-fold run,
-  `status = not run`), `missing` those lacking a cell that should exist.
+  `right_mean`) on those same units; `beyond_2se` and `clear` as in S1's
+  tables (`clear`: the 95% t interval leaves zero out). `not_run` counts
+  the group's units without one of the two by design (Nori at d = 10 has
+  no 5-fold run, `status = not run`), `missing` those lacking a cell that
+  should exist, or the paper's vine in one. An entry with any `missing`
+  unit shows no result: its means and errors are blank and its `status`
+  is `incomplete`, `units` still counting the pairs held. With
+  `--paper-vine orders` these are Nori's vine: at d = 10, where it has no
+  order mixture, and at d = 5 until S1 holds it for all ten replicates.
+  `table_s4a_unclipped.csv`: the same comparisons of the joint divergence
+  without the clipped test points. The two cells of a pair fit their own
+  margins and clip points of their own, so both sides drop the points
+  that either clips; `n_kept` and `n_test` are the points kept and in all,
+  averaged over the units, and `table` the main table, as in S1's.
   `table_s4a_trainings.csv`: the three levels on the units all three hold,
-  which leaves Nori at d = 10 out of all three. `table_s4a_units.csv`:
+  blank where one is `missing`; Nori at d = 10, without a 5-fold run by
+  design, has no row. `table_s4a_units.csv`:
   every unit some training lacks, `held` / `missing` / `not run` in each.
   `table_s4a_pit_sd.csv`: the spread of each margin's training transforms
   by pit_folds (uniform: 0.289).
@@ -873,7 +1029,9 @@ it, once S1 is complete.
 - **Recalibrated independence in S1** (supplement): `table_s4_recal.csv`,
   from S1's cells, by DGP, d, n, backend and metric: recal's KL and,
   paired by replicate, `recal - independence`, `chain - recal` and `vine -
-  recal` (`quantity`), the vine being the adopted `vine-folds10`. A group
+  recal` (`quantity`), the vine being the averaged one the runs stored,
+  whatever `--paper-vine` says; `vine` names it in those rows (the adopted
+  `vine-folds10`) and is blank in the others. A group
   enters where every one of its cells holds recal; where only some do, it
   is left out with a warning. Recal was added to S1's TabPFN cells at n =
   1000, d = 5 and 10, all three DGPs, replicates 0-9 (60 cells), in place,
@@ -1007,8 +1165,10 @@ npcc-summary s4d --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
   is `s4d` and `s1`, the comparison paired within a replicate in each
   study, and `s1 - s4d`, its difference across the two paired by
   replicate. `beyond_2se` says whether the mean is more than two SE from
-  zero: on `s1 - s4d` rows of a constant copula less a conditional arm,
-  the plan's condition for putting S1's gain down to the covariates.
+  zero, `clear` whether its 95% t interval leaves zero out (see S1-d):
+  `beyond_2se` is, on `s1 - s4d` rows of a constant copula less a
+  conditional arm, the plan's condition for putting S1's gain down to the
+  covariates.
   `table_s4d_arms.csv`: each arm's divergence in each study on the units
   both hold. The averaged vine is read raw, with no mass correction.
 - `s4d_reps.csv` gives S4-d's replicates, those S1 lacks (the summary

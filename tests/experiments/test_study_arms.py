@@ -662,13 +662,22 @@ def test_the_summaries_report_a_pending_vine_and_no_difference_with_it(
   collected = collect([out], fmt="csv")
   waiting = pending_arms(collected)
   assert list(waiting["rep"]) == [1]
-  s1b = s1_tables(collected)["table_s1b"]
+  s1b = s1_tables(collected)["table_s1b_stored_vine"]
   assert set(s1b["units"]) == {1}
 
   written = tmp_path / "summary"
   assert (
     summary_cli.main(
-      ["s1", "--in", str(out), "--out", str(written), "--format", "csv"]
+      [
+        "s1",
+        "--in",
+        str(out),
+        "--out",
+        str(written),
+        "--format",
+        "csv",
+        "--include-incomplete-d",
+      ]
     )
     == 0
   )
