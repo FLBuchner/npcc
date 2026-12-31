@@ -135,11 +135,11 @@ job 15489380 are unchanged but for the four empty cells at their end (md5 of its
     npcc-summary s1 writes these rows itself from that commit on.
   - Checks, all passed: the cells' values give the 162 entries of the chain less each of
     the three vines that job 15489380 had written in this file, and with every test point
-    table_s1_vines.csv, to 1e-15; pooled without npcc, the 23 rows that have a mean are the
+    table_s1_vines.csv, to 1e-15; pooled without npcc, the 21 rows that have a mean are the
     same to 1e-15, with the same `clear`.
   - Scripts, the cells' values and the list of files read: $R/s1-vines-unclipped-e8c90ad.
     Slurm job 15489971 there, a first try with npcc alone, ran out of time and wrote nothing.
-  One verdict of the 23 differs from the one on every test point: Nori at d = 5, the chain
+  One verdict of the 21 differs from the one on every test point: Nori at d = 5, the chain
   less the vine averaged over its orders, -0.0053 (0.0020), clear, against -0.0039 (0.0020),
   not clear.
 

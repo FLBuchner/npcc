@@ -258,7 +258,7 @@ reads is `vine-folds10-orders` at d = 5 and 10 and `vine-folds20-orders` at d = 
 - **The versions of the vine, pooled over processes and n** (`table_s1_vines.csv`), are
   also compared without the clipped points, in the joint score: the rows of
   `table_s1_unclipped.csv` under `table_s1_vines`, each a `vine_version` less the
-  paper's vine, computed apart from the rest (see `COMMIT`). One verdict of 23 changes:
+  paper's vine, computed apart from the rest (see `COMMIT`). One verdict of 21 changes:
   Nori at d = 5, the chain less the paper's vine, is -0.0053 (0.0020) and clear, against
   -0.0039 (0.0020) and not clear on every test point.
 - **File names.** With `--paper-vine orders` the code names each file for the vine it
