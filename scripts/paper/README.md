@@ -1548,6 +1548,211 @@ The A1 run stores its cells' tables as CSV, hence `--format csv`.
   s043 below three, one of them at one), the chain's orders where they
   vary, and each RH < 100 difference beside its value on every test day.
 
+## The paper's data figures
+
+`scripts/paper/figures.py` draws them from the committed summary tables, one
+command per figure, at the paper's text width (6.4 inches) and with one
+color, line and marker per estimator, the same as in the figure of Kendall's
+tau below. It reads a table and fits nothing.
+
+- **Divergence against n** (main text, TabPFN-3; the other learners and
+  `--metric copula_kl` in the supplement): `figures.py kl --log --vine orders --table
+  <S1>/figure_s1a.csv --out <pdf>`, one panel per process and dimension, with
+  the chain rule, the vine, both constant copulas and independence, and bars of
+  two standard errors. `--dims 5 10` draws these dimensions alone, as long as
+  d = 20 is not complete.
+- **Divergence against the number of members** (supplement): `figures.py
+  members --table <S4>/figure_s4b.csv --out <pdf>`, at d = 10 and n = 1000.
+- **Gain per weather station** (main text): `figures.py stations --table
+  <A1>/a1_station_scores.csv --out <pdf>`, at L = 730: each station's gain in
+  log score over independence on corrected margins, the chain rule's against
+  the constant vine's and the vine's. The first version's table,
+  `a1_added_after_l365_station_nll.csv`, works too: its reference is
+  recalibrated independence and its vine the one-direction vine.
+- **Observed against predicted tau** (main text): `figures.py reliability
+  --table <TAU>/fifths.csv --out <pdf>`, for temperature and humidity at
+  L = 730: the tau of the observations in each fifth of a station's days
+  against the one predicted for these days, a panel for the chain rule and one
+  for the vine. The dashed line is the constant vine's tau, from `spread.csv`
+  beside the table.
+- **Tau by month** (supplement): `figures.py months --table
+  <A1>/tau/L730/panel_c.csv --out <pdf>`, for temperature and humidity: the
+  monthly means of the predicted tau, both constant copulas' and the observed
+  one.
+
+- **Kendall's tau against the covariates in the simulations** (main text):
+  `figures.py dependence --table <S3TAU>/panel_a.csv --out <pdf>`, which also
+  reads `panel_b.csv` from the same folder: one pair of variables, on the left
+  along a path of covariate values in an i.i.d. sample, on the right over the
+  test year of a series, with the truth, the truth given the covariates, the
+  chain rule, the vine and both constant copulas. `<S3TAU>` is
+  `summaries/s3_corrected_2026-12-27/tau`, written by
+  `scripts/paper/tau_figure/`.
+
+The vine is the one averaged over its orders (`orders`) or the one-direction
+vine (`onedir`), whichever the table has; `--vine` picks one from a table with
+both, and `stations` and `reliability` take `orders` unless told otherwise.
+
+**Predicted and observed tau, day by day.** `<TAU>` is the output of
+
+```bash
+python scripts/paper/tau_reliability.py --cells <A1 run>/cells --out <TAU>
+```
+
+which reads the draws and the corrected PITs that the corrected application
+stored (`$R/a1-corrected-20261227` on Baobab) and fits nothing; it takes
+seconds on a few CPUs (`--workers`). The script's docstring defines the
+comparison. `--n-boot`, `--seed` and `--block` set the bootstrap of every
+interval; by default 10,000 replicates, seed 2026 and blocks of
+`round(n_dates ** (1 / 3))` dates, those of the application's scores. The
+seed is also that of the simulated checks. `--every 7` keeps only every
+seventh scored day of a station, counted from its first, so that cells drawn
+on every day give the days of a run drawn on every seventh. `--between START
+END` keeps only the scored days of that window first, so that `--every` counts
+from a station's first day in it. A day from
+2022-01-01 on is refused unless `NPCC_A1_2022_GO=reading-plan-committed`. It was added on 2026-12-27, after panel (c) of the figure of
+Kendall's tau had shown that the monthly means of the predicted tau vary
+little: it asks the same question for single days.
+
+The paper's `<TAU>` is `summaries/a1_tau_reliability_b10000_2026-12-27/`, with
+these defaults. `summaries/a1_tau_reliability_2026-12-27/` is the same
+comparison with 500 replicates and is superseded: with so few, the seed
+decided on which side of zero some intervals end. Everything but the intervals
+is equal in both. `boot_seeds.csv` lists the comparisons whose interval lies
+above zero, below zero or around it depending on the seed (2026, 1 or 2, 10,000
+replicates each); the paper calls them not clear.
+`scripts/paper/boot_seeds.py` writes it, from one run per `--seed`.
+
+## The paper's tables
+
+`scripts/paper/tables.py` writes them from the committed summary tables, one
+LaTeX `tabular` per file, for the paper to `\input` inside a `table` that has
+the caption (LaTeX refuses booktabs' rules around a file of rows alone). It
+fits nothing and computes no standard error. Every difference is an
+estimator's score less the chain rule's, so that a positive one favors the
+chain rule (between learners, it is a learner's less TabPFN-3's; between
+versions, a version's less the first chain rule's), and is checked against the
+two levels it comes from where the summary holds them. A row that the summary
+lacks, an entry over other than ten repetitions (`--units 10 20=5` for five at
+d = 20) and a folder that differs from its last commit stop the script. A vine
+that was not fitted by design is a dash in `iid-all`, `learners` and
+`pseudo-observations` where
+`--left-out` names it (`nori:10`, or `nori:10:500` for one n), and only if the
+summary lacks it. A vine whose repetitions are not all in is a dash where
+`--pending` names it (`nori:5`), with a TODO comment in the file, and only until
+the summary has them all. Each file starts with its folders, their commits and the
+command, and the application's with its number of stations, which nothing
+checks. All take `--summary <folder> --out <dir>`; `covariates`, `corrected`
+and `versions` take several folders:
+
+- **I.i.d.** (main text): `tables.py iid`, for TabPFN-3 at n = 1000
+  (`--learner`, `--n`), process by dimension: the chain rule's divergence and
+  the paired differences of the vine, both constant copulas and independence.
+  `--metric copula_kl` is the version at the true PITs. With
+  d = 20: `--d 5 10 20 --units 10 20=5 --vine-arm vine-folds10-orders
+  vine-folds20-orders`. The vine's rows are in `table_s1b_paper_vine.csv`; in
+  the summary of 2026-12-27, whose vine is the one-direction one, they are in
+  another file: `--vine-table table_s1b_onedir.csv --vine-arm
+  vine-folds10-onedir`.
+- **I.i.d., every learner and n** (supplement): `tables.py iid-all`, the same
+  columns and the nonparametric vine. Its 54 rows are too tall for a page at
+  `\footnotesize`; `--learner tabicl nori --left-out nori:10`
+  leaves TabPFN-3 for a table of its own, with the options for d = 20 above.
+- **Learners** (main text): `tables.py learners`, Table S1-c pooled over the
+  processes and n: TabPFN-3's level, and TabICLv2 and Nori less TabPFN-3 with
+  the same decomposition. `--n 1000` reads one n from `table_s1c_n.csv`.
+- **Versions of the vine** (supplement): `tables.py vines --d 5 10 20 --units 10
+  20=5 --left-out tabicl:20 nori:10 nori:20`,
+  from `table_s1_vines.csv`: the paper's vine, and less it the chain rule, the
+  pair-averaged vine, the same normalized by the estimate of its integral, and the
+  one-direction vine, for both divergences, over the processes and n. Nori has
+  the paper's vine at d = 5 alone.
+- **Worth of the covariates** (supplement): `tables.py covariates --summary
+  summaries/s1_chain_noz`, from `chain_noz.csv`: the chain rule without
+  covariates less the one with them, process by dimension, by n, for both
+  divergences. S4-d's folder beside it adds the rows of the design with
+  constant dependence, which has n = 1000 only.
+- **Pseudo-observations** (supplement): `tables.py pseudo-observations
+  --summary <S4-a> --left-out nori:10`, from `table_s4a.csv`:
+  the divergence with in-sample pseudo-observations less that with those of the
+  main design, for one order of the chain rule and one structure of the vine,
+  and, for the vine, five folds less ten, learner by dimension and n, for both
+  divergences. The vine is the one that `table_s4_vines.csv` marks as the
+  paper's.
+- **Unconditional setting** (supplement): `tables.py unconditional --summary
+  <S2>`, process by n, one block per learner: the chain rule's divergence and
+  the paired differences of the vine, its one-direction version, both constant
+  copulas and the nonparametric vine. It reads the vines from
+  `chain_vine_densities.csv`, since `chain_vine.csv` has an earlier vine.
+  `--metric copula_kl` is the version at the true PITs.
+- **Forecasting** (main text): `tables.py corrected --summary <S3>/d3
+  <S3>/d5`, on the tables of the run on corrected PITs: the chain rule's
+  divergence and every other estimator's difference from it, by dimension and
+  learner of the margins, first the joint divergence, then the copula's at the
+  true PITs. It takes each series' mean over its context lengths; for the
+  supplement, `--context-length 365` or `730` takes one of them. `--noz` adds
+  the chain rule without covariates, in the paper's three tables.
+- **Application** (main text): `tables.py application --context-length 730
+  --noz`, on the folder of A1's run on corrected PITs, estimator by score, with
+  95% intervals: the log score, and the scores of the draws times 100 at two
+  decimals, since the copulas differ by less than one percent of them. For the
+  supplement, `--members` adds the one-direction vine, a single order and a
+  single structure, and `--from-vine` takes the differences from the vine
+  (`a1_paired.csv`).
+- **Application, change of tau** (supplement): `tables.py tau-change --summary
+  <TAU>`, the predicted and the observed change between the fifths of the days
+  with the lowest and the highest predicted tau, for the three pairs and both
+  context lengths. `tables.py tau-checks`, from `checks.csv` in the same folder,
+  has that change for temperature and humidity under four checks: the days
+  ordered within their months, the PITs under the estimator's own margins, and
+  observations simulated from a constant copula or from the estimator.
+- **Application, same margins** (supplement): `tables.py same-margins`, from
+  `a1_same_margins.csv`: the estimators' differences in the scores of the draws
+  when all of them share the draws of each variable, for one context length.
+- **Application, confirmation on 2022** (supplement): three tables with January
+  to September 2021 beside the same months of 2022, `--summary <A1 of 2021>
+  <A1 of 2022>` in this order. `tables.py confirmation` has the log score's
+  comparisons, as the improvement of the first estimator over the second, with
+  the interval that decides and the one from blocks of 28 days. An asterisk
+  marks a difference that is not clear: its interval contains zero with one of
+  the seeds 2026, 1 and 2. `--readings <csv>` writes what every comparison says
+  with each seed, Kendall's tau included, and prints whether each of the five
+  claims holds; a claim needs all of its comparisons above zero. The log
+  scores without the days at 100% humidity are in that file too, with one seed.
+  `tables.py confirmation-tau` has the change of tau, from every day of 2022
+  and from every seventh one of both years, with its checks. `tables.py
+  confirmation-draws` has the scores of the draws, on every seventh day of both
+  years, and with `--margins same` those on the same draws of each variable;
+  their tables have one seed, so nothing is marked in them.
+- **Versions of the copula step** (supplement): `tables.py versions --summary
+  <pilot>/d3 <pilot>/d5`, on the tables of the pilot of S3's copula step. A
+  version that was not run at a dimension is a dash where `--left-out` names
+  it: `--left-out d-tabpfn-raw:3 e-tabpfn-raw:3`.
+- **First version of the forecasting estimator** (supplement): `tables.py
+  forecasting --d 3` and `--d 5`, on S3's summary of 2026-12-27, learner by
+  context length, and `tables.py application` on the folder `a1` of A1's. The
+  file names of `application` are those of the run on corrected PITs, so the two
+  need folders of their own.
+
+`covariates`, `pseudo-observations`, `corrected` and `versions` have six columns
+of differences, and their standard errors are below them, because `corrected` and `versions` are
+wider than the paper's text with both on one line, even at `\footnotesize`. All
+tables fit the width of the text at `\small` with a `\tabcolsep` of 4 pt, except
+`forecasting --metric kl`, which needs `\footnotesize` and 3 pt.
+
+The vine is the one-direction vine in the i.i.d. tables and the first version,
+and the vine averaged over its orders (`vine-orders`) on corrected PITs.
+`--vine-arm` takes another one, and its name in the paper follows from the
+label; a label without a name needs `--vine-name`. If the vine is not in
+`table_s1b_onedir.csv`, `--vine-table` names the table of the chain rule less
+this vine.
+
+The summary of 2026-12-27 lacks two sets of standard errors: of independence
+less the chain rule (`table_s1d.csv` has the constant copulas only), and of the
+learners' differences with the chain rule (the one reference of
+`table_s1c.csv` is the vine). Until a summary holds them, `--allow-missing`
+takes the difference of the levels and writes `\se{TODO}`.
+
 ## Figure: Kendall's tau against Z (main text)
 
 The plan's "Figure: Kendall's tau against Z": for the truth, the chain, the
