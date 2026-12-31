@@ -1656,24 +1656,24 @@ and `versions` take several folders:
   vine-folds10-onedir`.
 - **I.i.d., every learner and n** (supplement): `tables.py iid-all`, the same
   columns and the nonparametric vine. Its 54 rows are too tall for a page at
-  `\footnotesize`; `--learner tabicl nori --left-out nori:10 --pending nori:5`
+  `\footnotesize`; `--learner tabicl nori --left-out nori:10`
   leaves TabPFN-3 for a table of its own, with the options for d = 20 above.
 - **Learners** (main text): `tables.py learners`, Table S1-c pooled over the
   processes and n: TabPFN-3's level, and TabICLv2 and Nori less TabPFN-3 with
   the same decomposition. `--n 1000` reads one n from `table_s1c_n.csv`.
-- **Versions of the vine** (supplement): `tables.py vines --learner
-  tabpfn-quantiles tabicl --d 5 10 20 --units 10 20=5 --left-out tabicl:20`,
+- **Versions of the vine** (supplement): `tables.py vines --d 5 10 20 --units 10
+  20=5 --left-out tabicl:20 nori:10 nori:20`,
   from `table_s1_vines.csv`: the paper's vine, and less it the chain rule, the
   pair-averaged vine, the same normalized by the estimate of its integral, and the
-  one-direction vine, for both divergences, over the processes and n. Nori joins
-  once its vine is complete at d = 5.
+  one-direction vine, for both divergences, over the processes and n. Nori has
+  the paper's vine at d = 5 alone.
 - **Worth of the covariates** (supplement): `tables.py covariates --summary
   summaries/s1_chain_noz`, from `chain_noz.csv`: the chain rule without
   covariates less the one with them, process by dimension, by n, for both
   divergences. S4-d's folder beside it adds the rows of the design with
   constant dependence, which has n = 1000 only.
 - **Pseudo-observations** (supplement): `tables.py pseudo-observations
-  --summary <S4-a> --left-out nori:10 --pending nori:5`, from `table_s4a.csv`:
+  --summary <S4-a> --left-out nori:10`, from `table_s4a.csv`:
   the divergence with in-sample pseudo-observations less that with those of the
   main design, for one order of the chain rule and one structure of the vine,
   and, for the vine, five folds less ten, learner by dimension and n, for both

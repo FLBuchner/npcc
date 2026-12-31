@@ -737,13 +737,14 @@ def vines(args: argparse.Namespace) -> Tabular:
     for learner in args.learner:
       for d in args.d:
         key = {"backend": learner, "d": d, "metric": metric}
+        own = {**key, "vine_version": "orders"}
         if f"{learner}:{d}" in args.left_out:
-          if table.has(**key):
+          # The other versions may be there: all of them are compared with it.
+          if table.has(**own) and pd.notna(table.entry(**own)["mean"]):
             raise SystemExit(
-              f"the summary holds what --left-out names: {spell(key)}"
+              f"the summary holds what --left-out names: {spell(own)}"
             )
           continue
-        own = {**key, "vine_version": "orders"}
         paper = level(args, table, "mean", **own)
         whole = table.entry(**own)["cells"]
         cells = [LEARNERS[learner], f"${d}$", number(paper)]

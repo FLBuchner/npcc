@@ -512,6 +512,13 @@ def test_the_versions_of_the_vine_are_set_against_the_papers(
   with pytest.raises(SystemExit, match="holds what --left-out names"):
     _run(main, "vines", folder, tmp_path, *options, "-x", f"{TABPFN}:10")
 
+  # Without the paper's vine, the other versions have nothing to be compared with.
+  absent = (table["d"] == 10) & (table["vine_version"] == "orders")
+  tables = {"table_s1_vines": table.assign(mean=table["mean"].mask(absent))}
+  folder = _write(tmp_path / "absent", tables)
+  text = _run(main, "vines", folder, tmp_path, *options, "-x", f"{TABPFN}:10")
+  assert text.count("$0.300$") == 2
+
   short = table["diff_units"].mask(table["vine_version"] == "onedir", 5)
   tables = {"table_s1_vines": table.assign(diff_units=short)}
   folder = _write(tmp_path / "short", tables)
