@@ -1,0 +1,75 @@
+A1, rolling weather forecasts, both context lengths with the one-direction pass
+(Baobab, 2026-12-27). S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
+Copied byte for byte (md5 checked on both sides) from $R/a1-final-20261227:
+a1/ (the summary's 25 tables and manifest.json), check.txt, and the constant
+stage's tables in constant/. Left out as intermediates: collect/ (the collected
+cells and its summary_* files, which a1/ passes through), stage/ (links only),
+and the constant stage's two per-issue score files, which the summary reads for
+Table A1-a's intervals:
+  constant/constant_log_scores.csv   22,408,592 bytes, md5 e8403b310ee6d015bb5e784070ca5207
+  constant/constant_draw_scores.csv  42,704,260 bytes, md5 6c95a4d88395c921dee757996e33ad2d
+
+Code: npcc 5e742cef3b60f0344a689374eb174ff4ca557ebc (icl-framing after PR #151),
+frozen at $R/a1-final-src-5e742ce (git archive; its 289 files match the commit by
+sha256); venv $S/npcc-prepared-gpu-venv-a763113, PYTHONPATH=<source>/src,
+HF_HUB_OFFLINE=1, CUDA hidden. Slurm job 15440657 (shared-cpu, cpu333, 3919 s),
+<source>/scripts/paper/a1_additions/job.sbatch, submitted by
+$R/a1-final-package/submit-final.sh --go (package README.txt), log
+$R/a1-final-package/logs/a1-additions-15440657.out:
+
+  job.sbatch <source> $R/a1-final-20261227 5e742cef3b60f0344a689374eb174ff4ca557ebc \
+    $R/a1-onedir-8582a78/L730
+
+which runs, with --config $R/a1-prepared/application_a1.toml (md5
+5919fe236a6d41d8539292580451862e) --backend timesfm --format csv
+--run $R/a1-timesfm-20261224 on every npcc-application step:
+  constant --check-only   both L, 131 of 131 cells each pass the read-out checks
+  ready                   262 cells finished, each holding recal
+  collect --require-complete --onedir ONEDIR                 -> collect/
+  constant --require-complete --knots 0.1 ... 0.9            -> constant/
+  npcc-summary a1 --in stage --format csv --onedir ONEDIR   -> a1/
+  scripts/paper/a1_additions/check.py a1                     -> check.txt
+
+Input: $R/a1-timesfm-20261224, 262 cells (131 stations at L = 365 and at
+L = 730), read only; its manifest.json's signature
+30e5115c8268d95bb4c8ae5e0835343147e42221e27aef7f864faad3c2ef07c0 (checked by
+ready and by --onedir). One-direction pass: $R/a1-onedir-8582a78/L730, 131 of
+131 cells DONE.
+
+post-run.sh ($R/a1-final-package/post-run-a1-final-20261227.txt): the run's
+cells unchanged between submission and completion; the L = 365 constant tables
+equal to the test's ($R/a1-constant-L365-test-20261226b): constant_log_scores
+and constant_pairs identical, constant_draw_scores within 1.07e-14, text the
+same.
+
+Check: Experiments' independent check agreed, 2026-12-27 (job 15440985: no
+failure at either L; the 1,732 distinct parametric constant-vine pairs exact).
+
+Added: a1/a1_added_after_l365_station_nll.csv (1,703 rows, md5
+1084ae18259d058bd73ea41d69865815), every arm's station mean joint log score,
+written by scripts/paper/a1_additions/station_nll.py at npcc
+2df2900d8878b71d1273cf724c1e5e9de5cbfc29 (archive $R/a1-station-nll-src-2df2900),
+venv npcc-prepared-gpu-venv-a763113, CPU, on the login node, 2026-12-27, from
+$R/a1-final-20261227/collect/log_scores.csv and constant/constant_log_scores.csv,
+into $R/a1-station-nll-20261227 (log $R/a1-station-nll-20261227.log). Its checks
+passed: a1_station_recal.csv reproduced within 1.89e-15 and the constant station
+scores' joint_nll within 2.66e-15 (tolerance 1e-12).
+
+Replaced: a1/a1_added_after_l365_constant_paired.csv (md5
+befb9c99a255213f608799771961c014), a1/a1_added_after_l365_logscore_rh_lt100.csv
+(23d29d9df1443e4da4961ed95d628618) and a1/manifest.json
+(079cd9c6be849a1baa8d8eaae0bc99d1), copied byte for byte from
+$R/a1-paired-onedir-20261227/a1, which adds the constant copulas less the
+one-direction vine to both paired tables. Producing source: PR #161, npcc
+e48397bb22c4658681efd0fcc2acb0d97c064151, frozen at $R/a1paired-src-e48397b (its
+293 files match the commit by sha256); venv npcc-prepared-gpu-venv-a763113, CPU.
+Slurm job 15441267 (shared-cpu, cpu264, 00:01:04),
+$R/a1-paired-onedir-20261227/job.sbatch: the A1 summary stage alone,
+npcc-summary a1 --in $R/a1-final-20261227/stage --format csv
+--onedir $R/a1-onedir-8582a78/L730, on the final job's staged inputs read in
+place. Its other 23 tables equal the final job's byte for byte; only these two
+and the manifest differ. check.txt is still the final job's, on its own a1/.
+Experiments recomputed both tables from the raw log scores and matched all 29
+constant-paired rows (log score, own margins) and all 32 rh_lt100 rows within
+1e-16, the new ones included, 2026-12-27; this checks the pairs and the cases,
+not the interval function itself.

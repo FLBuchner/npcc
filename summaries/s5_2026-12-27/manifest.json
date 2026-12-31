@@ -1,0 +1,268 @@
+{
+  "study": "s5",
+  "written": "2026-12-27T10:57:24+01:00",
+  "inputs": [
+    {
+      "label": "",
+      "dir": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/s5-6e1ffd2"
+    }
+  ],
+  "configs": [
+    "configs/study_s5.toml"
+  ],
+  "cells": 22,
+  "supersede": [],
+  "superseded": [],
+  "constant": [],
+  "constant_overlays": {},
+  "hidden": [],
+  "adopt": [
+    {
+      "label": "vine-folds10",
+      "d": null,
+      "part": null
+    },
+    {
+      "label": "vine-folds20",
+      "d": 20,
+      "part": null
+    }
+  ],
+  "refused": [],
+  "commits": [
+    {
+      "part": "",
+      "backend": "nori",
+      "d": 5,
+      "n": 500,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "nori",
+      "d": 5,
+      "n": 1000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "nori",
+      "d": 5,
+      "n": 2000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "nori",
+      "d": 10,
+      "n": 500,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "nori",
+      "d": 10,
+      "n": 1000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "nori",
+      "d": 10,
+      "n": 2000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "nori",
+      "d": 20,
+      "n": 1000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabicl",
+      "d": 5,
+      "n": 500,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabicl",
+      "d": 5,
+      "n": 1000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabicl",
+      "d": 5,
+      "n": 2000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabicl",
+      "d": 10,
+      "n": 500,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabicl",
+      "d": 10,
+      "n": 1000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabicl",
+      "d": 10,
+      "n": 2000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabicl",
+      "d": 20,
+      "n": 1000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabpfn-quantiles",
+      "d": 5,
+      "n": 500,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabpfn-quantiles",
+      "d": 5,
+      "n": 1000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabpfn-quantiles",
+      "d": 5,
+      "n": 2000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabpfn-quantiles",
+      "d": 10,
+      "n": 500,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabpfn-quantiles",
+      "d": 10,
+      "n": 1000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabpfn-quantiles",
+      "d": 10,
+      "n": 2000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabpfn-quantiles",
+      "d": 20,
+      "n": 1000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    },
+    {
+      "part": "",
+      "backend": "tabpfn-quantiles",
+      "d": 50,
+      "n": 1000,
+      "cell": {
+        "6e1ffd27ecd35a65baacdafe8b487ff5c82a9894": 1
+      },
+      "added": {}
+    }
+  ],
+  "tables": [
+    "adoption_refused",
+    "cell_commits",
+    "cells",
+    "check_costs",
+    "check_flags",
+    "check_table",
+    "check_units",
+    "figure_s5",
+    "hidden_arms",
+    "progress"
+  ],
+  "npcc_commit": "61299f416a77714bae8fa08ed1ee42aa237bfae3",
+  "uncommitted": null
+}

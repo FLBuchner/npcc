@@ -1,0 +1,33 @@
+dgp,d,n,backend,pit_folds,metric,quantity,units,mean,se,vine_training
+mixture,10,1000,tabpfn-quantiles,5,copula_kl,chain - recal,10,-2.276320452953412,0.2273104943443008,folds10
+mixture,10,1000,tabpfn-quantiles,5,copula_kl,recal,10,2.7385657782073127,0.24397626066171038,folds10
+mixture,10,1000,tabpfn-quantiles,5,copula_kl,recal - independence,10,0.013774930671169305,0.0007643333580618901,folds10
+mixture,10,1000,tabpfn-quantiles,5,copula_kl,vine - recal,10,-2.1647171880436065,0.2235269560802902,folds10
+mixture,10,1000,tabpfn-quantiles,5,kl,chain - recal,10,-2.3223822473058817,0.23260962523823805,folds10
+mixture,10,1000,tabpfn-quantiles,5,kl,recal,10,2.8498620835826314,0.24446016852854516,folds10
+mixture,10,1000,tabpfn-quantiles,5,kl,recal - independence,10,-0.03110938828208214,0.001091479331053373,folds10
+mixture,10,1000,tabpfn-quantiles,5,kl,vine - recal,10,-2.278220153672376,0.22999187951351774,folds10
+nsvine,5,1000,tabpfn-quantiles,5,copula_kl,chain - recal,10,-1.1565914823535315,0.0716187252538081,folds10
+nsvine,5,1000,tabpfn-quantiles,5,copula_kl,recal,10,1.3197981796058187,0.07447428159032948,folds10
+nsvine,5,1000,tabpfn-quantiles,5,copula_kl,recal - independence,10,0.006785317444502348,0.0004540545567926245,folds10
+nsvine,5,1000,tabpfn-quantiles,5,copula_kl,vine - recal,10,-1.147568167223557,0.0732970484989832,folds10
+nsvine,5,1000,tabpfn-quantiles,5,kl,chain - recal,10,-1.1928799734521167,0.07506184771915396,folds10
+nsvine,5,1000,tabpfn-quantiles,5,kl,recal,10,1.378333902977606,0.07472742097185092,folds10
+nsvine,5,1000,tabpfn-quantiles,5,kl,recal - independence,10,-0.016351384654778922,0.001044737740513333,folds10
+nsvine,5,1000,tabpfn-quantiles,5,kl,vine - recal,10,-1.1948400802319958,0.07608777251185479,folds10
+nsvine,10,1000,tabpfn-quantiles,5,copula_kl,chain - recal,10,-2.975519291389087,0.07807333753849315,folds10
+nsvine,10,1000,tabpfn-quantiles,5,copula_kl,recal,10,3.5420190470160584,0.08784311101222277,folds10
+nsvine,10,1000,tabpfn-quantiles,5,copula_kl,recal - independence,10,0.013936936012932133,0.0008174355680309665,folds10
+nsvine,10,1000,tabpfn-quantiles,5,copula_kl,vine - recal,10,-2.9083478176811552,0.08130822948720853,folds10
+nsvine,10,1000,tabpfn-quantiles,5,kl,chain - recal,10,-3.050744529883846,0.07749228986944118,folds10
+nsvine,10,1000,tabpfn-quantiles,5,kl,recal,10,3.648172049536341,0.0874215405773245,folds10
+nsvine,10,1000,tabpfn-quantiles,5,kl,recal - independence,10,-0.030247004541540744,0.0014925493411020701,folds10
+nsvine,10,1000,tabpfn-quantiles,5,kl,vine - recal,10,-3.0266573038839075,0.08170223287991635,folds10
+vine,10,1000,tabpfn-quantiles,5,copula_kl,chain - recal,10,-2.9797123220021886,0.10491804438828294,folds10
+vine,10,1000,tabpfn-quantiles,5,copula_kl,recal,10,3.5940472318012695,0.11667389714861225,folds10
+vine,10,1000,tabpfn-quantiles,5,copula_kl,recal - independence,10,0.014701817386222648,0.0003908629185597834,folds10
+vine,10,1000,tabpfn-quantiles,5,copula_kl,vine - recal,10,-2.877339379980325,0.10591944432541657,folds10
+vine,10,1000,tabpfn-quantiles,5,kl,chain - recal,10,-3.047104121193635,0.10728168205557552,folds10
+vine,10,1000,tabpfn-quantiles,5,kl,recal,10,3.7032774177430605,0.11698056494045564,folds10
+vine,10,1000,tabpfn-quantiles,5,kl,recal - independence,10,-0.028539598265145915,0.001100467301673011,folds10
+vine,10,1000,tabpfn-quantiles,5,kl,vine - recal,10,-2.997664849159942,0.10929896292974954,folds10

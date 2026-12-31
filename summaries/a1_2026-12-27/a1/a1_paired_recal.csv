@@ -1,0 +1,13 @@
+context_length,minuend,subtrahend,n_cases,mean,low,high,source
+365,chain,recal,47471,-0.2076086476369197,-0.2406407386838504,-0.1764544099376225,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+365,chain-mixture,recal,47471,-0.2836591971889518,-0.3183760080468853,-0.2501843379130237,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+365,recal,independence,47471,0.0133834276128608,-0.033621765153778,0.0595214981892844,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+365,vine-averaged,recal,47471,-0.2420917408374349,-0.2803907700566497,-0.2072786205027216,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+365,vine-mixture-averaged,recal,47471,-0.2875131231723529,-0.3241968649718705,-0.25533318303747,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,chain,recal,47471,-0.2095389265910331,-0.240489328329865,-0.179673496386698,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,chain-mixture,recal,47471,-0.2718672498702204,-0.3017866736684911,-0.2422112701434736,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,recal,independence,47471,-0.0175218367729229,-0.0608126313283683,0.0228290061330914,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,vine,recal,47471,-0.154253695645318,-0.188274096689433,-0.1204242531658922,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,vine-averaged,recal,47471,-0.2360858078171746,-0.2688425943616122,-0.2034722121062345,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,vine-mixture,recal,47471,-0.1808158530879316,-0.2137964022809195,-0.1507162774740942,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,vine-mixture-averaged,recal,47471,-0.2794547608926785,-0.3111124330727324,-0.2490275239713811,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage

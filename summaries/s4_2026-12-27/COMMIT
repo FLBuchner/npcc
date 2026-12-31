@@ -1,0 +1,53 @@
+S4, ablations (Baobab, 2026-12-27), as the program wrote it.
+S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
+Copied byte for byte (md5 checked on both sides) from $R/summaries-5e742ce-20261227/s4:
+19 of its 20 tables and manifest.json. Left out, and kept there: check_units.csv
+(808,725 bytes, md5 d05e04a1a307ecb5f5e4a8ccd58a03ad), the per-unit rows behind
+check_table.
+
+WHAT IS FINAL AND WHAT IS NOT:
+  The chain rule's part (S4-a, S4-b) and the recalibration arm
+  (table_s4_recal.csv) are final, apart from a pending recal fill of about
+  15 minutes.
+  Every vine row is the averaged vine (the mixture). They will be replaced after
+  vm2's one-direction and all-orders pass (driver ~/s4onedir on
+  text-analytics-vm2, armed, ending about January 1-3).
+  The later S4 summary supersedes this folder: the commit that adds it removes
+  this one (git rm), so S4 has one folder again at the end.
+
+Summary code: npcc 5e742cef3b60f0344a689374eb174ff4ca557ebc, frozen at
+$R/summaries-src-5e742ce (git archive; its 289 files match the commit by sha256);
+venv $S/npcc-prepared-gpu-venv-a763113, PYTHONPATH=<source>/src, HF_HUB_OFFLINE=1,
+CPU. Slurm job 15441215 (shared-cpu, cpu351, 00:10:00), script
+$R/summaries-5e742ce-20261227/s4.sbatch with OUT = $R/summaries-5e742ce-20261227/s4,
+log $R/summaries-5e742ce-20261227/logs/sum-s4-15441215.out, from the source's
+root, read-only on every input, without --allow-partial-s1:
+
+  npcc-summary s4 --in s1=$R/s1 --in s1=$R/s1-folds10-rerun \
+    --in s1=$R/s1-vm2 --in s1=$R/s1-vm2moved-nori-d10 \
+    --in s1=$R/s1-vm2-folds10-rerun --supersede $R/s1=$R/s1-folds10-rerun \
+    --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+    --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun --in k=$R/s4-k \
+    --in svine=$R/s4-svine --in pit=$R/s4-pit --in pit5=$R/s4-pit5 \
+    --adopt s1:vine-folds10 --adopt s1:20=vine-folds20 \
+    --adopt k:vine-folds10 --adopt svine:svine-folds10 --out <this folder>
+
+(the script runs python -m npcc.experiments.summary.cli with these arguments.)
+
+Inputs (manifest.json's signature of each output directory), cells in each:
+  s1=$R/s1                      450  6b130971bc80d91057f25b11ec49deb6e68d5af8e66aad5afc25c52385a8085a
+  s1=$R/s1-folds10-rerun         25  the same; supersedes $R/s1
+  s1=$R/s1-vm2                  135  the same
+  s1=$R/s1-vm2moved-nori-d10     45  the same; supersedes $R/s1-vm2
+  s1=$R/s1-vm2-folds10-rerun      7  the same; supersedes $R/s1-vm2
+  k=$R/s4-k                      30  3481ddafff24f362dbf6fc8a24327dacfecae00bf5b299f904ef4b681d0e9719
+  svine=$R/s4-svine              20  b6ec688281499267f4e3cd395035605d361f6ffafcb6831aa9acb3b5390563c9
+  pit=$R/s4-pit                 120  f1202c0498083530e6f19bc6ad010fe9474c3e132e04a1e9d0c980c2b1fa702f
+  pit5=$R/s4-pit5               100  the same as pit
+847 cells read, 32 of them from a declared rerun in place of the copy it
+supersedes; 53 cells (S1's at d = 20 without the adopted vine-folds20) refused,
+in adoption_refused.csv. s4_reps.csv: every part's entry holds replicates 0-9,
+none lacking in S1.
+
+Check: Experiments has read this summary, and the coordinator checked the chain
+rule's rows, 2026-12-27.

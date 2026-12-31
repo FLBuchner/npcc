@@ -1,0 +1,3 @@
+rule,where,detail,part
+5,iid__vine-b30df83c.f3d27692__d5__n1000__tabicl__pf5__r6,155 s against 67 s projected on NVIDIA A100 80GB PCIe (83 cells on NVIDIA A100 80GB PCIe),s1
+5,iid__nsvine-37f2eb8c.51b35809__d10__n1000__tabpfn-quantiles__pf5__r5,78 s against 31 s projected on NVIDIA RTX A6000 (6 cells on NVIDIA RTX A6000),svine

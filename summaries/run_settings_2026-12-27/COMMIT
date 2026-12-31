@@ -1,0 +1,148 @@
+CPUs, launcher and offline flag of the runs, and a test of the CPU count
+(2026-12-27). S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
+
+settings.csv: one row per run part and setting, for the jobs submitted up to
+2026-12-27 20:43 and the pins of orders wave 1, submitted 20:52-21:14; the rows
+of S1's last d = 20 vines and of S2's one-direction and all-orders pass were
+completed on 2026-12-29, once both had finished. Written
+by hand from sacct (allocated CPUs, cards, tasks), the job and driver scripts
+(launcher, thread variables, HF_HUB_OFFLINE), the runs' logs and
+provenance.jsonl (source); counts and cards checked against sacct by job id.
+Slurm stored no batch scripts. "unset" and "none" are what the script
+sets: a variable in the submitting shell is not excluded, and only the Nori
+cells' hub requests show a run online. A setting that could not be established
+is "unknown".
+
+cpu_test.csv: $R/orch-samecard-diag-20261227/compare2.csv, byte for byte. The
+averaged vine-folds10 of one S1 cell,
+  iid__nsvine-37f2eb8c.407622f1__d5__n500__tabpfn-quantiles__pf5__r9,
+stored in $R/s1 by ae70f98 with 2 CPUs on an RTX 3090, and seven refits on an
+RTX 3090 (gpu017), venv $S/npcc-prepared-gpu-venv-a763113; each row sets two of
+them against each other on the log ratios of 40,960 member rows (mean = second
+less first).
+  job 15443805 (3 CPUs allocated):
+    new2     5499f38, 2 CPUs by taskset, uv run npcc-study
+    ws       5499f38, 3 CPUs, python -m, HF_HUB_OFFLINE=1
+  job 15443916 (4 CPUs allocated), all 5499f38:
+    offline  2 CPUs, uv run npcc-study, HF_HUB_OFFLINE=1
+    cpu3     3 CPUs, uv run npcc-study
+    pym      2 CPUs, python -m
+    cpu4     4 CPUs, uv run npcc-study
+    cpu1     1 CPU, uv run npcc-study
+
+cpu_test_d10.csv: cpu_test_d10.py $R, run read-only on Baobab on 2026-12-28 with
+the venv above. The averaged and the one-direction vine of the S1 cell
+  iid__vine-b30df83c.31588dac__d10__n1000__tabpfn-quantiles__pf5__r9,
+stored in $R/s1 by 15415194_24 (ae70f98, 2 CPUs, RTX 3090), against the refit of
+15443539 (5499f38, 3 CPUs, RTX 3090) in $R/ws-orders-samecard-20261227/into-s1.
+That job also ran python -m and HF_HUB_OFFLINE=1 where the stored one ran
+uv run npcc-study with the flag unset, which made no difference in the d = 5
+test. 15443546 (9a035e5, 3 CPUs, same launcher and flag, RTX 3090) gives the
+same averaged and all-orders vines as 15443539 on all 40,960 rows and both
+scores; it did not refit the one-direction vine.
+
+d20_vine_cpus.csv: the 45 S1 vine cells at d = 20, repetitions 5-9, all done by
+2026-12-29 14:29: 13 with 2 CPUs (15415217_0 to _11, 15415218_0), 10 with 3
+(15441414_12 to _19, 15441415_1 and _2) and 22 with 2 (15441414_20 to _29,
+15441415_3 to _14), changed from 3 in place on 2026-12-28 at 01:10 before any of
+them had started. Job: the cell named in the job's log, and
+$R/folds20-d20-orders/submitted.txt; CPUs, card and state: sacct; the card also
+checked against the cell's arms.parquet. orders_job, orders_cpus and orders_card:
+the fit the all-orders vine was read from. It is the same fit in 32 cells; in the
+13 cells of 15415217 and 15415218, stored without that vine, it is wave 1's refit
+(15443993, 15444009-15444013), with 2 CPUs and on the stored card type.
+
+d20_cells_3cpus.csv: the ten rows of d20_vine_cpus.csv with cpus = 3, the cells
+the rule in scripts/paper/README.md ("CPUs per run, and exact refits") reads at
++L and -L.
+
+TabICL's pair, cited in scripts/paper/README.md: cell
+iid__vine-b30df83c.e91cc737__d5__n2000__tabicl__pf5__r1, stored by 15415193_59
+with 3 CPUs on an A100-PCIE-40GB; refits at 5499f38 on gpu022, 15443995 (2 CPUs,
+check 15444090) and 15444138 (3 CPUs, check 15444140), in $R/orders-wave1.
+
+The pins of orders wave 1 (cells tied to the card type of their stored vine):
+$R/orders-wave1/README.txt (edited 2026-12-28 00:54), submitted.txt,
+stored_cpus.tsv and the verdicts in pins/ and pins2/, checked against sacct and
+the cells' pointwise tables, 40,960 rows per vine. Until 21:59 on 2026-12-27 a
+pin passed within 1e-6 at every point, or, for TabICL, with a mean absolute
+difference of at most 1e-4 per vine. 15444139 failed that at 21:52 (15444141);
+from 21:59 a pin passes when the cell's mean shift is at most 2e-4 in both
+scores, for each vine. 15443996 (ended 22:58), 15444096 (00:27) and 15443993
+(00:52) ended after that. 15443996's one-direction vine is over the new limit;
+from 23:02 a vine stored from another card type is reported but does not decide.
+
+Other refits of wave 1 on the stored card type with the stored CPU count (2),
+finished by 2026-12-28 00:55, both vines exact at every row and both scores:
+  TabPFN  15443997_0, _1, _4, _5, _8, _9; 15443998_0, _1; 15443999_4, _7
+  Nori    15444030_0 (d=5, nsvine n=500 rep 8, RTX A6000; stored by 15415195_66)
+
+Seven earlier TabICL refits of S1 vines: stored by 15414741_0 to _6 with 8 CPUs
+on an A100 80GB, refitted by 15415224_0 to _6 with 3, _0 on an RTX 3090 and the
+others on an A100 80GB; differences from the rebuild_* columns of the
+vine-folds10-refit rows in $R/s1/cells/*/arms.parquet, on the density averaged
+over the members.
+
+The seven S1 vines fitted with 8 CPUs and rebuilt with 2 on the same card type
+(max difference 0): 15414742_0, _1, _2, _3, _4, _5 and 15414752_3, rebuilt by
+15415244_2, 15415244_3, 15423643_0, 15424454_0, 15415244_4, 15415244_5 and
+15415245_3.
+
+insample_refits.csv: insample_refits.py STORED REFITS, run on vm2 on 2026-12-28.
+STORED is $R/s4-pit (vm2's copy, ~/rx/npcc/results/s4-pit): chains by 24982f4
+(15411329, TabICL 15411330; 8 CPUs), vines by a763113 (15414744, 2 CPUs; TabICL
+15414745, 8), checked against sacct. REFITS is ~/noripf1-20261228 on vm2, with
+the Baobab outputs of $R/noripf1-20261228 copied in; sources are git archives of
+the commits, venvs $S/npcc-prepared-gpu-venv-a763113 and vm2's npcc-vm2next.
+  15448686 (RTX 3090, 4 CPUs allocated, 2 by taskset where refit_cpus is 2):
+    replicate 1's vine and the chains at d=5, n=2000 and d=10, n=500
+  15449077 (RTX 3090, 2 CPUs): the ten vines at d=5, n=500, each as stored and
+    once with its transforms changed
+  vm2's virtual A100 (GRID A100D-20C), gpu1.sh and gpu2.sh: the chain at d=10,
+    n=2000 and the other rows of that card, except the two vines on 8,192
+    points, which are ~/vm2next/noricheck-20261228 (linked into REFITS)
+  vm2's CPU (refit_card none), 2 threads: run1.sh, run3.sh, run4.sh
+The replicate of the three chains from scratch, 0, was fixed before any of them
+ran: the lowest of each condition. Refits on fewer than 8,192 points read the
+test points in other batches than the stored run, which changes last digits.
+
+hash_column_test.csv: hash_column_test.py SRC ROWS, vm2's CPU, 2 threads,
+2026-12-28; SRC is 5499f38, ROWS ~/noripf1-20261228/out. The two .npz files hold
+the vines' training rows as refitted on vm2's card; the first tree's are the
+cell's stored transforms. The notices Nori prints were removed from the table;
+the script has since kept them out itself. The columns: synthefy_nori 0.12.0,
+inference/preprocess.py, FingerprintFeatureEncoder (line 1222); tabpfn 9.2.0,
+preprocessing/steps/add_fingerprint_features_step.py, AddFingerprintFeaturesStep
+(line 34), on by default (inference_config.py, line 195).
+
+Not in a table, 15449552 (RTX 3090, column_cpus_v2.py): member 0 of the averaged
+vine of cpu_test.csv's cell, first 1,024 points, 3 CPUs against 2, joint score.
+With TabPFN's hash column the median absolute difference is 0.0131 and the mean
+shift +0.0045; without it 1.5e-4 and +1.7e-5. The refit with the column and 2
+CPUs is not the stored member (median 0.026): it read 1,024 points, not 8,192,
+and fitted one member; which of the two matters was not checked. The stored
+files give 0.0140 and +0.0052 for the same member and points.
+
+md5:
+  c46bb721f32bb7d0067668b73c23c34b  settings.csv
+  7db449500f8494b8dd0678d1a1f8c695  cpu_test.csv (= compare2.csv)
+  1c49dc9e850d8c267feb9c92ba8a5d72  cpu_test_d10.csv
+  680683408d43b6465634ea5c18d74f17  cpu_test_d10.py
+  10219e27663ae00514ffb1216017c976  d20_vine_cpus.csv
+  79542c40901b49b7ae68cb1a579aed78  d20_cells_3cpus.csv
+  7da85750baab34c1105b58e23d25d2a4  insample_refits.csv
+  84e3e4e4466eacd8ab2579359c70c616  insample_refits.py
+  bc993fe80d7190d9ea0f245477800e26  hash_column_test.csv
+  b4024b4faad485d6dfaac4a098a2cbef  hash_column_test.py
+  127a370edb16d13fb7f1cf562475f1a1  compare2.py (as run)
+  de5d053516c62f21a3261db190b2c7a9  job.sbatch (15443805)
+  a4691ab04a74ac0c5265e05c5930d4ea  diag2.sbatch (15443916)
+  49491cb25361a1adf4fa464d2dd015ac  orders-wave1/wave1.sbatch
+  e939aa07a1c09cefb75d993d2404d81c  orders-wave1/stored_cpus.tsv
+  0d73e1eed3c3527568c05dbb76f3149e  orders-wave1/pincheck.py (first rule)
+  b29b276df23ed2f9ff83c94d56f15634  orders-wave1/pincheck2.py (mean shift)
+  bb33bd5ec69dd224e68c958b37f8bc13  noripf1-20261228/job2.sbatch (15448686)
+  0bd3a15513f6814f5fa98a19ffd4a1b8  noripf1-20261228/job3.sbatch (15449077)
+  bf726f2cedd8bf96b5f72b8595eeca25  noripf1-20261228/probe_v3.py
+  74e105aa9483d4c0da4634b1a5cfca4d  noripf1-20261228/many.py
+  111b249da644c83e31abb20076a8a896  noripf1-20261228/run_study.py

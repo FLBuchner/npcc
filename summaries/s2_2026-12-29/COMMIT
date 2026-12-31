@@ -1,0 +1,85 @@
+S2, unconditional: the cells of summaries/s2_2026-12-28 summarized again by the
+code whose chain_vine tables read the paper's vine (Baobab, 2026-12-29).
+S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs,
+P=$R/s2-onedir-8d71897, D=$R/summaries-2d3c188-20261229.
+Copied byte for byte (md5 checked on both sides): from $D/s2, 25 of npcc-summary's
+27 tables and its manifest.json; from $D/orders-tables, the two refit_shifts_*.csv.
+Left out, and kept in $D/s2: check_units.csv (584,727 bytes, md5
+95c4aa5e68f71d58eaa45ba6ab46ff05) and mass_units.csv (1,234,854 bytes, md5
+ef96ecb6e79d17eada9134a31c3033df), the per-unit rows behind check_table and mass,
+the same files as those of s2_2026-12-28.
+
+THE VINE THE PAPER READS is vine-folds10-orders (paper_vine.csv).
+
+Relation to summaries/s2_2026-12-28: the same 180 cells, arms, options and numbers.
+What differs is which file holds what:
+  - chain_vine.csv is the chain less vine-folds10-orders, its label in the column
+    vine (there: the chain less the STORED averaged vine).
+  - chain_stored_vine.csv, chain_stored_vine_mass_corrected.csv and
+    chain_stored_vine_mass_cv_corrected.csv are that folder's chain_vine.csv,
+    chain_vine_mass_corrected.csv and chain_vine_mass_cv_corrected.csv.
+  - chain_vine_densities.csv, the chain less vine-folds10-orders and less
+    vine-folds10-onedir, is written by npcc-summary (there: by orders_tables.py).
+  - table_s2_unclipped.csv, the check without the clipped points, has the rows of
+    chain_vine.csv and chain_vine_densities.csv too, so npcc-summary s1
+    --s2-summary can repeat table_s1b_s2.csv in S1's check.
+
+Summary code: npcc 2d3c1886b133411f856c0e391e3840b6eaa2a042 (#169), frozen at
+$R/summaries-src-2d3c188 (git archive; its 408 files match the commit by sha256);
+venv $S/npcc-prepared-gpu-venv-a763113, PYTHONPATH=<source>/src, HF_HUB_OFFLINE=1,
+CPU. Slurm job 15455275 (shared-cpu, cpu202, 4 CPUs, 00:20:06), script $D/s2.sbatch
+(md5 e7ba98bdf181b8e0999d98073a0cab6a), log $D/logs/sum-s2cv-15455275.out, from the
+source's root, read-only on every input:
+
+  npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
+    --constant $R/constant-20261226/s2 \
+    --supersede $R/s2-8192=$R/s2-8192-folds10-rerun \
+    --added $P/s2-8192 --added $P/s2-8192-folds10-rerun \
+    --adopt vine-folds10 --arm constant \
+    --arm vine-folds10-orders --arm vine-folds10-onedir \
+    --paper-vine orders --accept-refit KEY [16 times] --out $D/s2 \
+    --config configs/study_s2_tabicl.toml --config configs/study_s2_tabpfn_nori.toml
+
+(the script runs python -m npcc.experiments.summary.cli with these arguments.)
+KEY: the 16 cells of $P/rebuild_failed.csv, also in manifest.json (accept_refit),
+as for s2_2026-12-28.
+
+refit_shifts_cells.csv and refit_shifts_entries.csv: orders_tables.py of
+summaries/s2_2026-12-28 (md5 36c146e3585ab623f1178e6b44dac3ae), run again on the
+runs by job 15455324 (shared-cpu, cpu202, 2 CPUs, 00:00:05; $D/refit.sbatch, md5
+24364b8b953fd1b4179dcce1de40a32f):
+
+  python orders_tables.py $R $D/orders-tables
+
+Its three files are byte-identical to those of s2_2026-12-28. Its
+chain_vine_densities.csv is not copied here, npcc-summary's being in its place.
+
+Inputs (manifest.json's signature of each output directory; every one holds
+1f31aebbee233ff1ba88691089345783302d9aa9f3a81b59aba3db9c8348de64), cells in each:
+  $R/s2-8192                 180
+  $R/s2-8192-folds10-rerun     8, superseding their copies in $R/s2-8192
+  $P/s2-8192                 172, the added arms alone
+  $P/s2-8192-folds10-rerun     8, the added arms alone
+Constant copulas: $R/constant-20261226/s2, 180 read (constant_overlays.csv).
+The commits of the cells and arms are in cell_commits.csv and added_arms.csv; the
+cards, CPUs and threads of the fits are in s2_2026-12-28/COMMIT.
+
+Checks, 2026-12-29, against every CSV file of summaries/s2_2026-12-28 (the three
+renamed ones matched to their old names), field by field on the written digits:
+  - 23 of its 26 files byte-identical here, the three renamed ones and both
+    refit_shifts among them; the other three follow.
+  - chain_vine_densities.csv: 72 rows; 34 of the 72 se differ in the last digit,
+    every other field is equal. LARGEST DIFFERENCE OF ALL SHARED NUMBERS: 8.7e-19
+    (2.1e-16 relative), the se of mixture, n = 500, Nori, joint, less
+    vine-folds10-onedir (0.0040737921591251355 here, 0.004073792159125136 there).
+    Largest relative difference: 2.2e-16.
+  - paper_vine.csv: its 4 rows equal, and one more, chain_vine.
+  - table_s2_unclipped.csv: its 414 rows equal under the new names of the tables,
+    54 more rows (chain_vine 18, chain_vine_densities 36) and the column vine.
+  - chain_vine.csv: 36 rows, equal to chain_vine_densities.csv's of
+    vine-folds10-orders in every shared column.
+  - manifest.json: npcc_commit, written and tables differ, nothing else.
+  - scripts/paper/tables.py unconditional (paper-figures, 77db03e) writes the same
+    table from both folders, for kl and copula_kl; npcc-summary s1 (2d3c188)
+    accepts this folder as --s2-summary with --paper-vine orders and refuses it
+    with onedir.

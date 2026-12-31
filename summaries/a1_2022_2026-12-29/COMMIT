@@ -1,0 +1,47 @@
+A1's confirmation run: the forecasting application on January to September 2022
+(TimesFM, L = 730, 131 stations). Committed on 2026-12-29, before anyone had read a
+score or a table; copied by checksum only.
+P=/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-2022-prep-20261227 (Baobab).
+
+Fits: npcc 08a7667aecc5a65a5b7978d7f0a2132ab272340e (#173), config $P/confirm_2022.toml
+(md5 03700a3441ddb4a8f72f55b8cc3831c8).
+  Margins: Slurm arrays 15458499 (22 tasks) and 15458500 (12).
+  Copulas: 15458501 (3 tasks), 15458502 (11) and 15458503 (2).
+  All 50 tasks completed, none was rerun. Each station ran on the card type and with the
+  CPU count of its stored 2021 run. Cells: $P/run/margins/cells, $P/run/corrected/cells.
+Tables: npcc 3e7bbbb49343857e6f3f04f9bca205ab1ed188e0 (#173), 10,000 bootstrap
+replicates, seed 2026; seeds 1 and 2 in a1_paired_seeds.csv; blocks of 28 days beside
+those of 7 in the *blocks28 files.
+Kendall's tau (tau/seed<seed>-every<1 or 7>): npcc 7580947b4cac5f975809a10a0ada995bd9ac0082.
+Both from Slurm job 15458504 (gpu053, CPU only, 8 CPUs, 00:38:26), script
+$P/collect_2022.sbatch (md5 d620552a111c5522cbb48bde8b375355), which first holds every
+cell to the stored fits (training days, validation split, structures, folds; finite log
+scores; round trip below 1e-6) and writes nothing if one differs: 131 of 131 pass.
+
+md5-summary-3e7bbbb.txt lists all 46 tables of $P/run/summary-3e7bbbb. 43 are here, byte
+for byte. Left out for their size, and kept there:
+  draw_scores.csv (129,184,444 bytes), log_scores.csv (37,019,150), members.csv
+  (60,735,846): the scores per station and day.
+
+Two planned differences from the 2021 tables:
+- vine-onedir has log scores but no draws, so the tables built on draws lack its rows.
+- Draws are on every test day here and on every seventh day in 2021. Draw scores of the
+  two years compare on the *every7* files only.
+
+ORDER. The tables above were committed unread (e15943b). Experiments then compared both
+periods with its own computation, blind: 13,799 numbers for 2022 and 15,513 for 2021, none
+beyond the tolerance. First read on 2026-12-29 at 20:29:42.
+
+ADDED AFTER THAT: the bootstrap seeds 1 and 2 for every table, from the same stored
+scores, with no forecast, fit or draw.
+  Collect at 3e7bbbb with --seed 1 and --seed 2, Slurm jobs 15461706_0 and _1,
+  script $P/seeds-20261229.sbatch (md5 6e327eb338de4641e1646731930cfa58), folders
+  $P/run/seeds-20261229/2022-seed1 and -seed2. Kendall's tau had its three seeds already.
+  a1_draw_scores_seeds.csv (md5 77129ced6475638b08800774cdbad613): the comparisons of the draw
+  scores with their three intervals, as a1_paired_seeds.csv has them for the log score; by
+  $P/run/seeds-20261229/draw_scores_seeds.py (md5 bfe84d1a8aa27ee52eb3c15181ea753d).
+  boot_seeds.csv (md5 e394beffee5a14743341e2d052f585fa): the comparisons that read
+  differently under the seeds, by scripts/paper/boot_seeds.py at 3e7bbbb. None of the
+  815 intervals.
+  Checked: nothing but the intervals differs between the seeds, and the log score's
+  intervals under seeds 1 and 2 are those of a1_paired_seeds.csv.

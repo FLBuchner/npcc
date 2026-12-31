@@ -1,0 +1,106 @@
+S2, unconditional, with the vine averaged over its orders, the one-direction
+vine and the constant copulas (Baobab, 2026-12-28).
+S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs,
+P=$R/s2-onedir-8d71897, D=$R/summaries-5415dab-20261228.
+Copied byte for byte (md5 checked on both sides) from $D/s2: 23 of
+npcc-summary's 25 tables, its manifest.json and the three tables of
+orders_tables.py. Left out, and kept there: check_units.csv (584,727 bytes, md5
+95c4aa5e68f71d58eaa45ba6ab46ff05) and mass_units.csv (1,234,854 bytes, md5
+ef96ecb6e79d17eada9134a31c3033df), the per-unit rows behind check_table and mass.
+
+THE VINE THE PAPER READS is vine-folds10-orders (paper_vine.csv).
+chain_vine.csv and its two mass-corrected versions are chain less the STORED
+averaged vine whatever the option says, byte-identical to summaries/s2_2026-12-27;
+the chain less vine-folds10-orders and less vine-folds10-onedir, per entry, is
+chain_vine_densities.csv.
+
+Summary code: npcc 5415dab24b84b7c3402cb284ded69493896dd9a4 (#169), frozen at
+$R/summaries-src-5415dab (git archive; its 408 files match the commit by sha256);
+venv $S/npcc-prepared-gpu-venv-a763113, PYTHONPATH=<source>/src, HF_HUB_OFFLINE=1,
+CPU. Slurm job 15455190 (shared-cpu, cpu264, 4 CPUs, 00:27:53, of which the
+summary about 25 minutes and the rest the two scripts below), script $D/s2.sbatch
+(md5 68c901e49631337ec4814f783007c26f), log $D/logs/sum-s2o-15455190.out, from the
+source's root, read-only on every input:
+
+  npcc-summary s2 --in $R/s2-8192 --in $R/s2-8192-folds10-rerun \
+    --constant $R/constant-20261226/s2 \
+    --supersede $R/s2-8192=$R/s2-8192-folds10-rerun \
+    --added $P/s2-8192 --added $P/s2-8192-folds10-rerun \
+    --adopt vine-folds10 --arm constant \
+    --arm vine-folds10-orders --arm vine-folds10-onedir \
+    --paper-vine orders --accept-refit KEY [16 times] --out <this folder> \
+    --config configs/study_s2_tabicl.toml --config configs/study_s2_tabpfn_nori.toml
+  python orders_tables.py $R <this folder>
+
+(the script runs python -m npcc.experiments.summary.cli with these arguments.)
+KEY: the 16 cells of $P/rebuild_failed.csv, also in manifest.json (accept_refit):
+12 TabPFN and 4 Nori refits whose mean moved by more than the pass's 0.001, a
+limit dropped since. Without the option their orders and one-direction vines
+would be left out. dropped_arms.csv, which lists what is left out, has no row.
+The orders_tables.py here (md5 36c146e3585ab623f1178e6b44dac3ae) is the job's with
+one line of its docstring corrected and two lines wrapped; run again from
+$D/orders_tables_final.py, it gave the job's three files byte for byte.
+
+Inputs (manifest.json's signature of each output directory; every one holds
+1f31aebbee233ff1ba88691089345783302d9aa9f3a81b59aba3db9c8348de64), cells in each:
+  $R/s2-8192                 180
+  $R/s2-8192-folds10-rerun     8, superseding their copies in $R/s2-8192
+  $P/s2-8192                 172, the added arms alone
+  $P/s2-8192-folds10-rerun     8, the added arms alone
+180 cells read, chain and references from the first two: 172 from 24982f4 and 8
+from a763113, the stored vine-folds10 added at a763113 in all of them. The added
+arms (vine-folds10-refit, -onedir, -orders, one fit per cell) are from 5499f38 in
+all 180 (added_arms.csv, cell_commits.csv). $P is named after 8d71897, the source
+first planned for the pass; every cell and all 573 lines of provenance.jsonl name
+5499f38. It was copied from text-analytics-vm2 (~/rx/npcc/results).
+Constant copulas: $R/constant-20261226/s2 (job 15430970, from 102ec49), 180 read
+(constant_overlays.csv).
+
+Cards, from each cell's arms.parquet (cells):
+  chain   TabPFN  RTX 3090 31, A5500 13, A100 40GB 11, RTX 5000 Ada 4, A5000 1
+          Nori    RTX 3090 24, A100 40GB 16, A5500 13, RTX 5000 Ada 4, A5000 2,
+                  RTX 4090 1
+          TabICL  A100 80GB 52; the 8 reruns: A100 40GB 2, RTX 3090 2, A5000 2,
+                  A6000 2
+  vine    TabPFN  RTX 3090 35, A100 40GB 14, A6000 6, A5500 3, A5000 2
+          Nori    RTX 3090 33, A100 40GB 14, A5000 5, A5500 4, A6000 4
+          TabICL  RTX 3090 33, A100 40GB 10, A5000 10, RTX 5000 Ada 5, A6000 2
+  refit   all 180 GRID A100D-20C (text-analytics-vm2)
+No refit ran on its stored card type.
+
+CPUs and threads. No cell records either.
+  Stored fits: CPUs allocated by Slurm (sacct); the job scripts set no thread
+  variable, and the threads used are not recorded.
+    margins and chain, 172 cells   8  (15411331, 15411332, 15412160, 15412863,
+                                      15413125)
+    margins and chain, 8 reruns    3  (15414753, which also fitted their vine)
+    vine, TabICL                   3  (15414748, 15414753)
+    vine, TabPFN and Nori          2  (15414749)
+  Refits: the worker script sets OMP, MKL, OPENBLAS and TORCH_NUM_THREADS to 4
+  (vm2, 16 shared cores; ~/vm2next/s2-onedir-worker-impl.sh, md5
+  1cea159c3921afb8ca986a97ea142584, which every worker's log names); the threads
+  used are not recorded. 63 cells (all 60 of Nori, 2 of TabPFN, 1 of TabICL) ran
+  up to three at a time until 2026-12-28 08:43, the other 117 one at a time.
+
+Refit shifts, refit less stored averaged vine (refit_shifts_*.csv): largest entry
+0.00062 (Nori, nsvine, n = 500, copula; TabPFN 0.00044, TabICL 0.00005); largest
+cell 0.0045 (TabPFN, mixture, n = 500, replicate 0, joint). 5 of 36 entries are
+beyond two SE, none is flagged (beyond two SE and above 0.002).
+
+Checks, 2026-12-28, by $D/check_s2.py (md5 c6693798fc711c50493858982974f500; pandas
+and numpy, no npcc), which computes every divergence from the cells' pointwise
+tables; its output ends the job's log:
+  - 180 of 180 cells hold the orders arm, five members on 8,192 points each, and
+    every orders entry of the tables rests on ten units.
+  - No fallback: the orders arm differs from the stored vine, the refit and the
+    one-direction vine at every point of every cell (mean absolute difference of
+    the log densities at least 0.050 in each cell), and table_s2.csv's orders,
+    one-direction, chain and stored-vine rows equal the divergences computed from
+    those arms, to 2e-16.
+  - chain_vine_densities.csv: 72 entries, largest difference 1e-16 in mean and
+    SE, both rules equal. table_s2_vines.csv's chain less orders: 8e-17.
+    table_s2_constant.csv, constants less orders and less chain: 1e-16.
+  - Against summaries/s2_2026-12-27: every row of every table there is here, with
+    a largest difference of 0 in the numeric columns. Among them are the chain and
+    constant rows of table_s2.csv (144) and the constants less chain of
+    table_s2_constant.csv (108).

@@ -1,0 +1,150 @@
+KEPT IN PART. summaries/s1_2026-12-31 replaces this folder. One of its tables stays,
+because no newer folder holds it and the paper cites it:
+  table_s1_cpu_rule.csv   the 144 readings (360 rows) of the rule for the d = 20 vines
+                          fitted with 3 CPUs, before the two refits that it asked for
+Its other tables were removed on 2026-12-31. They stay in $R/summaries-3d26161-20261229/s1.
+What follows is the note of 2026-12-29; the md5 list at its end names the table kept. Its list
+of the cells read holds for summaries/s1_2026-12-31 too.
+
+S1, conditional i.i.d., with the vine averaged over its orders, d = 20, the constant
+copulas and S2's control (Baobab, 2026-12-29).
+S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs,
+W=$R/orders-wave1, E=$R/ws-orders-eval-20261227, C=$R/constant-20261226,
+D=$R/summaries-3d26161-20261229.
+Copied byte for byte (md5 checked on both sides) from $D/s1: 41 of its 43 tables and
+manifest.json; the md5s are at the end. Left out, and kept there: check_units.csv
+(1,642,811 bytes, md5 484ab3de362c03cbe3fb7220fb1e9748) and mass_units.csv
+(3,091,251 bytes, md5 890048ce210e5ff93fb7f625d27f8d05), the per-unit rows behind
+check_table and mass.
+
+THE VINE THE PAPER READS is the one averaged over its orders, vine-folds10-orders at
+d = 5 and 10 and vine-folds20-orders at d = 20 (paper_vine.csv).
+
+NORI. Missing for now: this vine at d = 5 in replicates 0-4, 45 cells
+(text-analytics-vm2, about January 1). Replicates 5-9 are in, so Nori's d = 5 rows of
+that vine hold 5 units and will change. Not computed, by decision, because of its
+cost: this vine at d = 10, all 90 cells; no row shows it there, and none will.
+paper_vine_missing.csv lists the 135 cells. Nori's one-direction and stored averaged
+vines are in at d = 5 and 10, 90 cells each. scripts/paper/README.md (S1) names the
+files and rows that change.
+
+d = 20 holds replicates 5-9 (--reps 20=5-9), TabPFN alone: 45 cells, 5 per entry.
+
+Summary code: npcc 3d2616154b4aa558de59b1dfb3be4878ff17239c (#169), frozen at
+$R/summaries-src-3d26161 (git archive; its 409 files match the commit, git's blob
+hashes); venv $S/npcc-prepared-gpu-venv-a763113, PYTHONPATH=<source>/src,
+HF_HUB_OFFLINE=1, CPU. Slurm job 15459942 (shared-cpu, cpu306, 4 CPUs, 01:08:08),
+script $D/s1.sbatch (md5 dea7edaf733a97c9d9358e604665e379), log
+$D/logs/sum-s1o-15459942.out, from the source's root, read-only on every input:
+
+  npcc-summary s1 --in $R/s1 --in $R/s1-folds10-rerun --in $R/s1-vm2 \
+    --in $R/s1-vm2moved-nori-d10 --in $R/s1-vm2-folds10-rerun \
+    --in $R/s1-rebuild-samecard --in $R/s1-recal-fill-20261227 \
+    --supersede $R/s1=$R/s1-folds10-rerun \
+    --supersede $R/s1=$R/s1-rebuild-samecard \
+    --supersede $R/s1-vm2=$R/s1-vm2moved-nori-d10 \
+    --supersede $R/s1-vm2=$R/s1-vm2-folds10-rerun \
+    --supersede $R/s1-folds10-rerun=$R/s1-recal-fill-20261227 \
+    --supersede $R/s1-vm2-folds10-rerun=$R/s1-recal-fill-20261227 \
+    --added $W/into-s1 --added $W/into-s1-folds10-rerun \
+    --added $W/into-s1-vm2 --added $W/into-s1-vm2-folds10-rerun \
+    --added $E/into-s1 --added $E/into-s1-folds10-rerun \
+    --added $E/into-s1-rebuild-samecard \
+    --constant $C/s1 --constant $C-s1vm2 --constant $C-s1vm2-b \
+    --constant $R/constant-samecard-20261226-tabpfn/s1 \
+    --constant $R/constant-samecard-20261227-nori/s1 \
+    --constant $R/constant-20261227-d20/s1 \
+    --supersede $C/s1=$R/constant-samecard-20261226-tabpfn/s1 \
+    --supersede $C/s1=$R/constant-samecard-20261227-nori/s1 \
+    --adopt vine-folds10 --adopt 20=vine-folds20 \
+    --arm vine-folds10-orders --arm vine-folds20-orders \
+    --arm vine-folds10-onedir --arm vine-folds20-onedir \
+    --arm vine-folds10-refit --arm vine-folds20-refit --arm constant \
+    --paper-vine orders --reps 20=5-9 --accept-refit KEY [75 times] \
+    --cpu-rule-cells $D/d20_cells_3cpus.csv --cpu-rule-limit 0.02 \
+    --s2-summary $D/s2_2026-12-29 --out <this folder> \
+    --config configs/study_s1_tabicl.toml --config configs/study_s1_d20.toml \
+    --config configs/study_s1_tabpfn_nori.toml
+
+(the script runs python -m npcc.experiments.summary.cli with these arguments.)
+KEY: the 75 cells, all of TabPFN, whose refitted vine moved the mean by more than the
+runner's own 0.001, a mark that decides nothing here: 64 of
+$W/check-20261229/accept_refit.txt and 11 of accept_refit_eval30.txt, also in
+manifest.json (accept_refit). The rule that would leave a refit out, a mean shift of
+an entry beyond two SE and above 0.002, flags no entry
+(summaries/orders_refit_check_2026-12-29). dropped_arms.csv has no row.
+d20_cells_3cpus.csv: summaries/run_settings_2026-12-27/d20_cells_3cpus.csv (md5
+79542c40901b49b7ae68cb1a579aed78). $D/s2_2026-12-29: a copy of summaries/s2_2026-12-29.
+
+Inputs (manifest.json's signature of each output directory; every one holds
+6b130971bc80d91057f25b11ec49deb6e68d5af8e66aad5afc25c52385a8085a). Cells read:
+  $R/s1                     381
+  $R/s1-folds10-rerun        20, superseding $R/s1
+  $R/s1-vm2                 128
+  $R/s1-vm2moved-nori-d10    45, superseding $R/s1-vm2
+  $R/s1-vm2-folds10-rerun     6, superseding $R/s1-vm2
+  $R/s1-rebuild-samecard      2, superseding $R/s1 (TabPFN's and Nori's same-card
+                             rebuilds, as for summaries/s1_2026-12-27)
+  $R/s1-recal-fill-20261227   3, superseding the two reruns: TabPFN, d = 5, n = 1000,
+                             mixture replicates 0 and 5 and vine replicate 5, the
+                             rerun's cells with the recalibration arm added (jobs
+                             15441274-15441276; check-20261227.txt there: the other
+                             rows are unchanged)
+585 cells, every cell of the design at d = 5 and 10 (270 each) and at d = 20 in
+replicates 5-9 (45); held_d.csv holds no d back. The 12 cells of adoption_refused.csv
+are d = 20 cells of replicates 0-4 without the 20-fold vine; --reps leaves those
+replicates out.
+Added arms alone (added_arms.csv), the refitted averaged vine (-refit), its
+one-direction and its all-orders density, one fit per cell, from 5499f38:
+  $W/into-s1                    278 (265 at d = 5 and 10, 13 at d = 20)
+  $W/into-s1-folds10-rerun       20
+  $W/into-s1-vm2                 86
+  $W/into-s1-vm2-folds10-rerun    4
+  $E/into-s1                     27  (TabPFN, n = 1000, d = 5 and 10, replicates
+  $E/into-s1-folds10-rerun        2   5-9: the 30 cells of the all-orders test, 3
+  $E/into-s1-rebuild-samecard     1   threads per fit)
+418 cells, all read (added_arms.csv).
+In a cell of these roots the one-direction vine is the refit's, not the stored one's,
+and table_s1b_paper_vine_averaged.csv sets both sides from the refit. The other 32
+cells of d = 20 hold all three vines from one fit in $R/s1.
+Constant copulas (constant_overlays.csv), from 102ec49:
+  $C/s1                                  403
+  $C-s1vm2                                55
+  $C-s1vm2-b                              80
+  $R/constant-20261227-d20/s1             78, d = 20 (job 15441423, on the
+                                          pseudo-observations of 15441422), 45 of
+                                          them in replicates 5-9
+  $R/constant-samecard-20261226-tabpfn/s1  1, superseding $C/s1
+  $R/constant-samecard-20261227-nori/s1    1, superseding $C/s1
+Cards, CPUs and threads of the fits: summaries/run_settings_2026-12-27 and
+$W/README.txt.
+
+Checks, 2026-12-29 (scripts and outputs in $D/checks and $D/own):
+  - From the cells, without npcc: own2.py (md5 0067ced972c8456770b860be4bc2001a; jobs
+    15459943 and 15459944) computes every arm's divergence from the pointwise tables,
+    and own_entries.py (md5 6752f376e29037e2b99bc81ab524a32b) the entries. The chain
+    less each vine (chain_vine.csv, 108 rows, chain_vine_densities.csv, 234 rows) and
+    the constant and independence copulas less the chain and less the paper's vine
+    (table_s1d.csv, 936 rows): units equal, largest difference 3.6e-15 in a mean and
+    5.6e-16 in an SE, and no clear verdict differs. The 18 rows without a mean are
+    Nori's at d = 5.
+  - table_s1_cpu_rule.csv, 360 rows: the 240 on every test point computed again, the
+    stored and the moved side, largest difference 3.6e-15, every verdict and cell list
+    equal; for all 360, the moved mean, the sum of squares of the moved units and both
+    t intervals agree with the stored columns, and each entry has all its 2 or 4
+    combinations.
+  - d = 20: every entry with a mean has 5 units, in every table.
+  - Against summaries/s1_2026-12-27 at d = 5 and 10, matched row by row under the new
+    file names (against_old.py, md5 b3be48c904f058b2ce519a52f0ceffb0): every number is
+    equal to 4.4e-16 but those that read the vine averaged over the orders; the
+    one-direction vine, now the refit's; the recalibration arm of TabPFN at d = 5,
+    n = 1000, mixture and vine (10 units, there 8 and 9); Table S1-c's reference, now
+    TabPFN's vine averaged over the orders; the refit arm, no longer a row of the
+    per-arm tables; and the seconds of the added arms, with the projected times that
+    include them.
+  - Nori (nori.py, md5 943e56f805b34c9ab28fcb61e20f91e0): no table has a row of the vine
+    averaged over the orders for Nori at d = 10, but table_s1_vines.csv's, which has 0
+    units and says "no cell holds it"; and none shows another vine under its label.
+
+md5:
+f89f3452ca4cfa227adb741926263398  table_s1_cpu_rule.csv

@@ -58,6 +58,7 @@ __all__ = [
   "a1_with_onedir",
   "check_same_pits",
   "onedir_as_vine",
+  "station_means",
   "stored_pits_digest",
 ]
 
@@ -88,8 +89,25 @@ DRAW_SCORES: tuple[str, ...] = (
 )
 
 
-def _long(frame: pd.DataFrame, scores: Sequence[str]) -> pd.DataFrame:
-  """Station means of each score, one row per station, ``L``, arm, score."""
+def station_means(frame: pd.DataFrame, scores: Sequence[str]) -> pd.DataFrame:
+  """Each score averaged over a station's test issues, in the long layout.
+
+  Parameters
+  ----------
+  frame : pandas.DataFrame
+      One row per case and arm, with ``station``, ``context_length``,
+      ``arm`` and the scores.
+  scores : sequence of str
+      The score columns to average; those ``frame`` lacks are skipped.
+
+  Returns
+  -------
+  pandas.DataFrame
+      One row per station, ``L``, arm and score: ``station``,
+      ``context_length``, ``arm``, ``score`` and ``value``, the mean over
+      the station's rows. Empty, with those columns, when ``frame`` is
+      empty or holds none of ``scores``.
+  """
   present = [s for s in scores if s in frame.columns]
   if frame.empty or not present:
     return pd.DataFrame(
@@ -384,8 +402,8 @@ def a1_tables(
   added = _added_station_scores(passed, _ADDED_STATION_SCORES)
   constant = _added_station_scores(passed, _CONSTANT_STATION_SCORES)
   parts = [
-    _long(logs, ["joint_nll"]),
-    _long(draws, [*DRAW_SCORES, *crps]),
+    station_means(logs, ["joint_nll"]),
+    station_means(draws, [*DRAW_SCORES, *crps]),
     constant,
   ]
   station = pd.concat(

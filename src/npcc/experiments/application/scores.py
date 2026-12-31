@@ -19,6 +19,8 @@ both tails) and their PITs.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from functools import lru_cache
 from typing import cast
 
 import numpy as np
@@ -164,8 +166,31 @@ def uniformity(pit: np.ndarray) -> dict[str, float]:
   }
 
 
+@dataclass(frozen=True)
+class Bootstrap:
+  """The settings of a date-block interval (:func:`date_block_interval`).
+
+  Attributes
+  ----------
+  n_boot : int, default=10_000
+      Replicates.
+  seed : int, default=2026
+      Seed of the resampling.
+  block : int, optional
+      The block length; ``None`` takes ``round(n_dates ** (1 / 3))``.
+  """
+
+  n_boot: int = 10_000
+  seed: int = 2026
+  block: int | None = None
+
+
 def date_block_counts(
-  n_dates: int, *, n_boot: int, rng: np.random.Generator
+  n_dates: int,
+  *,
+  n_boot: int,
+  rng: np.random.Generator,
+  block: int | None = None,
 ) -> np.ndarray:
   """How often each date is drawn, per replicate of a circular block bootstrap.
 
@@ -183,6 +208,8 @@ def date_block_counts(
       Replicates.
   rng : numpy.random.Generator
       The source of the block starts.
+  block : int, optional
+      The block length ``b``; ``None`` takes ``round(n_dates ** (1 / 3))``.
 
   Returns
   -------
@@ -193,7 +220,10 @@ def date_block_counts(
     raise ValueError(
       f"n_dates and n_boot must be positive; got {n_dates} and {n_boot}"
     )
-  block = max(1, round(n_dates ** (1.0 / 3.0)))
+  if block is None:
+    block = max(1, round(n_dates ** (1.0 / 3.0)))
+  elif block < 1:
+    raise ValueError(f"block must be positive; got {block}")
   n_blocks = -(-n_dates // block)
   starts = rng.integers(n_dates, size=(n_boot, n_blocks))
   drawn = (starts[..., None] + np.arange(block)) % n_dates
@@ -203,15 +233,35 @@ def date_block_counts(
   return counts
 
 
-def date_block_interval(
+@lru_cache(maxsize=4)
+def _resamples(
+  n_dates: int, n_stations: int, n_boot: int, seed: int, block: int | None
+) -> tuple[np.ndarray, np.ndarray]:
+  """How often each replicate draws each date, then each station.
+
+  They depend on the sizes and the settings alone, so every comparison of a
+  table on the same stations and dates reads one read-only pair.
+  """
+  rng = np.random.default_rng(seed)
+  counts = date_block_counts(n_dates, n_boot=n_boot, rng=rng, block=block)
+  picks = rng.integers(n_stations, size=(n_boot, n_stations))
+  weight = np.zeros((n_boot, n_stations))
+  np.add.at(weight, (np.arange(n_boot)[:, None], picks), 1.0)
+  counts.setflags(write=False)
+  weight.setflags(write=False)
+  return counts, weight
+
+
+def date_block_summary(
   stations: np.ndarray,
   dates: np.ndarray,
   values: np.ndarray,
   *,
   seed: int = 2026,
-  n_boot: int = 500,
-) -> tuple[float, float, float]:
-  """The equal-station mean and a 95% block bootstrap interval over dates.
+  n_boot: int = 10_000,
+  block: int | None = None,
+) -> tuple[float, float, float, float]:
+  """The equal-station mean, a 95% block bootstrap interval and its SE.
 
   Stations share the weather on a date, so the dates are resampled once per
   replicate, for every station at once: circular blocks over the sorted
@@ -235,14 +285,17 @@ def date_block_interval(
       One value per station and date, such as a paired score difference.
   seed : int, default=2026
       Seed of the resampling: the dates, then the stations.
-  n_boot : int, default=500
+  n_boot : int, default=10_000
       Replicates.
+  block : int, optional
+      The block length, as :func:`date_block_counts` takes it.
 
   Returns
   -------
-  mean, low, high : float
-      ``mean`` is the mean over stations of each station's mean; ``nan``
-      throughout for an empty input or a non-finite value.
+  mean, low, high, se : float
+      ``mean`` is the mean over stations of each station's mean, ``low``
+      and ``high`` the interval, ``se`` the replicates' standard deviation;
+      ``nan`` throughout for an empty input or a non-finite value.
 
   Raises
   ------
@@ -264,7 +317,7 @@ def date_block_interval(
     )
   nan = float("nan")
   if not len(values) or not np.isfinite(values).all():
-    return nan, nan, nan
+    return nan, nan, nan, nan
   station_ids, station = np.unique(stations, return_inverse=True)
   date_ids, date = np.unique(dates, return_inverse=True)
   n_stations, n_dates = len(station_ids), len(date_ids)
@@ -278,17 +331,13 @@ def date_block_interval(
   table = np.zeros((n_stations, n_dates))
   table[station, date] = values
   mean = float((table.sum(axis=1) / present.sum(axis=1)).mean())
-  rng = np.random.default_rng(seed)
-  counts = date_block_counts(n_dates, n_boot=n_boot, rng=rng)
+  counts, picked = _resamples(n_dates, n_stations, n_boot, seed, block)
   drawn = counts @ present.T
   totals = counts @ table.T
   station_means = np.divide(
     totals, drawn, out=np.zeros_like(totals), where=drawn > 0.0
   )
-  picks = rng.integers(n_stations, size=(n_boot, n_stations))
-  weight = np.zeros((n_boot, n_stations))
-  np.add.at(weight, (np.arange(n_boot)[:, None], picks), 1.0)
-  weight *= drawn > 0.0
+  weight = picked * (drawn > 0.0)
   kept = weight.sum(axis=1)
   replicates = np.divide(
     (weight * station_means).sum(axis=1),
@@ -297,6 +346,41 @@ def date_block_interval(
     where=kept > 0.0,
   )
   low, high = np.nanquantile(replicates, [0.025, 0.975])
+  return mean, float(low), float(high), float(np.nanstd(replicates, ddof=1))
+
+
+def date_block_interval(
+  stations: np.ndarray,
+  dates: np.ndarray,
+  values: np.ndarray,
+  *,
+  seed: int = 2026,
+  n_boot: int = 10_000,
+  block: int | None = None,
+) -> tuple[float, float, float]:
+  """The equal-station mean and a 95% block bootstrap interval over dates.
+
+  The interval of :func:`date_block_summary`, without its standard error.
+
+  Parameters
+  ----------
+  stations, dates, values : numpy.ndarray, shape (n,)
+      As :func:`date_block_summary` takes them.
+  seed : int, default=2026
+      Seed of the resampling.
+  n_boot : int, default=10_000
+      Replicates.
+  block : int, optional
+      The block length, as :func:`date_block_counts` takes it.
+
+  Returns
+  -------
+  mean, low, high : float
+      As :func:`date_block_summary` gives them.
+  """
+  mean, low, high, _ = date_block_summary(
+    stations, dates, values, seed=seed, n_boot=n_boot, block=block
+  )
   return mean, float(low), float(high)
 
 

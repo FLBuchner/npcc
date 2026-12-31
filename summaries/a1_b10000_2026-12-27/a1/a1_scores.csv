@@ -1,0 +1,15 @@
+context_length,arm,joint_nll,energy,variogram,energy_all,variogram_all,crps_dew_point_temperature,crps_water_vapor_mixing_ratio,violation_td_above_t,violation_rh_outside_0_100,violation_w_negative,violation_p_not_above_e,violation_any,variogram_centered,added_after_l365_scores,source
+365,chain,6.515437829052384,,,,,,,,,,,,,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+365,chain-mixture,6.439387279500352,0.4770142413619382,0.0636552786797308,0.5526672916184218,0.2099600497203591,1.1661104803566822,0.3859747919904716,0.0,0.0,0.0,0.0,0.0,0.2686625474941173,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+365,independence,6.709663049076442,0.4755917220824952,0.0615797566389203,0.5557631857788983,0.2030342784627637,1.2089517667498382,0.4050336387127994,0.0,0.0,0.0,0.0,0.0,0.2648728272430692,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+365,recal,6.723046476689303,,,,,,,,,,,,,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+365,vine-averaged,6.480954735851868,,,,,,,,,,,,,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+365,vine-mixture-averaged,6.43553335351695,,,,,,,,,,,,,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,chain,6.344935009796564,,,,,,,,,,,,,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,chain-mixture,6.282606686517377,0.4614551344769256,0.0599915879189566,0.5338689753534197,0.198161161390184,1.1227361960344,0.371604640094974,0.0,0.0,0.0,0.0,0.0,0.2594417052896162,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,independence,6.571995773160519,0.4635935797808712,0.0589660528494014,0.5419991587484011,0.1951125636982622,1.18170809852948,0.396865873937578,0.0,0.0,0.0,0.0,0.0,0.2579578993001029,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,recal,6.554473936387597,,,,,,,,,,,,,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,vine,6.400220240742278,,,,,,,,,,,,,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,vine-averaged,6.318388128570422,,,,,,,,,,,,,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,vine-mixture,6.373658083299665,0.4700157293226347,0.0634824287005501,0.5438682433977141,0.2088894037520937,1.1523082012993158,0.3810509710054288,0.0,0.0,0.0,0.0,0.0,0.2664646569269565,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage
+730,vine-mixture-averaged,6.275019175494918,,,,,,,,,,,,,variogram_centered,/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage

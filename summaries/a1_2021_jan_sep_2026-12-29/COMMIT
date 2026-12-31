@@ -1,0 +1,44 @@
+January to September 2021 beside summaries/a1_2022_2026-12-29: the same tables from the
+stored A1 cells (TimesFM, L = 730, 131 stations) on those days of 2021. Nothing was
+fitted or drawn anew. Copied by checksum only, on 2026-12-29.
+P=/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-2022-prep-20261227 (Baobab).
+
+Cells: $R/a1-corrected-20261227/cells/*_L730, R=/srv/beegfs/scratch/users/v/vattert/npcc-runs.
+Tables: npcc dc98ce249abe01fcaf21df0121d394f2cfbb6af6 (#173), --between 2021-01-01
+2021-09-30, 10,000 bootstrap replicates, seeds 2026, 1 and 2, Slurm job 15444466, script
+$P/collect_2021_jan_sep.sbatch. Its state is FAILED: it wrote every table and stopped at
+its last step, Kendall's tau, which looked for cells at L = 365. The script there was
+edited after the job (2026-12-28 00:24) and now names L = 730; the text the job ran is not
+kept.
+Kendall's tau (tau/seed<seed>): npcc 7580947b4cac5f975809a10a0ada995bd9ac0082, Slurm job
+15445114 (completed), script $P/tau_2021_jan_sep.sbatch (md5
+326f5695e74a44661b89bc833920efc6).
+pit_spread.csv and corrected_pits.csv: npcc 3e7bbbb49343857e6f3f04f9bca205ab1ed188e0,
+script $P/pit_spread_window.py (md5 5b092a868b29df159dee63ace0772f1c), from
+$P/run/pit-spread-2021-jan-sep-3e7bbbb. The first job's two files of the same names cover
+all of 2021 and are not here.
+
+md5-summary-2021-jan-sep-dc98ce2.txt lists the 34 tables of
+$P/run/summary-2021-jan-sep-dc98ce2, md5-pit-spread-2021-jan-sep-3e7bbbb.txt the two
+others. 31 tables are here, byte for byte: 29 of the first list (not pit_spread.csv and
+corrected_pits.csv) and the two of the second. Left out for their size, and kept there:
+  draw_scores.csv (21,073,570 bytes), log_scores.csv (37,050,939), members.csv
+  (60,771,824): the scores per station and day.
+
+ORDER. The tables above were committed unread (e15943b). Experiments then compared both
+periods with its own computation, blind: 13,799 numbers for 2022 and 15,513 for 2021, none
+beyond the tolerance. First read on 2026-12-29 at 20:29:42.
+
+ADDED AFTER THAT: the bootstrap seeds 1 and 2 for every table, from the same stored
+scores, with no forecast, fit or draw.
+  Collect at dc98ce2 with --seed 1 and --seed 2, Slurm jobs 15461733_2 and _3,
+  script $P/seeds-20261229b.sbatch (md5 29eb40b982412ccd5d9f74823dcd3dec), folders
+  $P/run/seeds-20261229/2021-jan-sep-seed1 and -seed2. Kendall's tau had its three seeds already.
+  a1_draw_scores_seeds.csv (md5 80c3d1bdee1d25dc951be63b3e6e1d75): the comparisons of the draw
+  scores with their three intervals, as a1_paired_seeds.csv has them for the log score; by
+  $P/run/seeds-20261229/draw_scores_seeds.py (md5 bfe84d1a8aa27ee52eb3c15181ea753d).
+  boot_seeds.csv (md5 a27f9b935553fc12e0a58ae0eec675dd): the comparisons that read
+  differently under the seeds, by scripts/paper/boot_seeds.py at 3e7bbbb. 8 of the
+  1,030 intervals, which are three comparisons, some in several tables.
+  Checked: nothing but the intervals differs between the seeds, and the log score's
+  intervals under seeds 1 and 2 are those of a1_paired_seeds.csv.

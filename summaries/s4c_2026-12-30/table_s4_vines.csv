@@ -1,0 +1,11 @@
+part,backend,d,metric,vine_version,arms,units,mean,se,cells,diff_units,diff_mean,diff_se,diff_cells,paper,paper_vine,note,vine_training
+svine,tabpfn-quantiles,10,copula_kl,averaged,svine,10,0.7890998627252347,0.01530435862770852,20,10.0,-0.03020895474830817,0.0013083712714739627,20.0,False,orders,,folds10
+svine,tabpfn-quantiles,10,copula_kl,averaged_cv,,0,,,0,,,,,False,orders,no cell holds it,folds10
+svine,tabpfn-quantiles,10,copula_kl,onedir,svine-folds10-onedir,10,0.8258708528625288,0.014551554216312702,20,10.0,0.006562035388985971,0.0018104520211386786,20.0,False,orders,,folds10
+svine,tabpfn-quantiles,10,copula_kl,orders,svine-folds10-orders,10,0.8193088174735429,0.015401544107988527,20,10.0,0.0,0.0,20.0,True,orders,,folds10
+svine,tabpfn-quantiles,10,copula_kl,chain,,0,,,0,,,,,False,orders,no cell holds it,folds10
+svine,tabpfn-quantiles,10,kl,averaged,svine,10,0.7835752474828012,0.01277057688448291,20,10.0,-0.04191019936685988,0.0015794968978020206,20.0,False,orders,,folds10
+svine,tabpfn-quantiles,10,kl,averaged_cv,,0,,,0,,,,,False,orders,no cell holds it,folds10
+svine,tabpfn-quantiles,10,kl,onedir,svine-folds10-onedir,10,0.8336869380796879,0.01241686676220396,20,10.0,0.008201491230026798,0.0013613377313444705,20.0,False,orders,,folds10
+svine,tabpfn-quantiles,10,kl,orders,svine-folds10-orders,10,0.8254854468496611,0.012642841703734527,20,10.0,0.0,0.0,20.0,True,orders,,folds10
+svine,tabpfn-quantiles,10,kl,chain,,0,,,0,,,,,False,orders,no cell holds it,folds10

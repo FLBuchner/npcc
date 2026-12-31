@@ -1,0 +1,32 @@
+S5, cost (Baobab, 2026-12-27). S=/srv/beegfs/scratch/users/v/vattert, R=$S/npcc-runs.
+
+Summary code: npcc 61299f416a77714bae8fa08ed1ee42aa237bfae3 (branch s5-repeat, PR
+#130), frozen at $R/s5-summary-src-61299f4 (git archive; its 293 files match the
+commit by sha256); venv $S/npcc-prepared-gpu-venv-a763113, PYTHONPATH=<source>/src,
+HF_HUB_OFFLINE=1, CPU. Slurm job 15440916 (shared-cpu, cpu290, 42 s), script
+$R/s5-summary-20261227.sbatch, log $R/s5-summary-20261227.log, from the source's
+root, read-only on the input:
+
+  npcc-summary s5 --in $R/s5-6e1ffd2 --out <this folder> \
+    --config configs/study_s5.toml --adopt vine-folds10 --adopt 20=vine-folds20
+
+(the script calls npcc.experiments.summary.cli.main with these arguments.)
+
+Input (manifest.json's signature of the output directory):
+  $R/s5-6e1ffd2  22 cells, config configs/study_s5.toml at 6e1ffd2
+                 (md5 bebbdf2dc88c3e571d45445d284c40d7, unchanged at 61299f4), signature
+                 3bcd282850776dfee4191ed209f625e758adf0413866354adb5e49883f36c214
+
+Cell source: all 22 cells from 6e1ffd27ecd35a65baacdafe8b487ff5c82a9894, prepared in
+$R/s5-prepared-6e1ffd2/, Slurm jobs 15427779-15427784 (one array task per shard,
+provenance.jsonl: one process per cell, none uncommitted). Each cell ran once from
+its start: no requeue (sacct Restarts 0) and no resubmission, so nothing is
+superseded.
+Card: NVIDIA GeForce RTX 3090 in every cell (sacct AllocTRES, scontrol gres of the
+nodes, and each cell's device_name), on gpu017 (17 cells), gpu021 (4) and gpu026 (1).
+
+Repeat: summaries/s5_repeat, 3 cells (d = 5, n = 1000) run again in
+$R/s5-6e1ffd2-repeat on gpu021, against their first runs on gpu017.
+
+Check: Experiments' independent comparison agreed, 2026-12-27: figure_s5.csv
+(252 entries) and the repeat table (30 rows) at most 1e-13 from its values.

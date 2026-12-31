@@ -1,0 +1,11 @@
+cell,job,cpus,card
+iid__nsvine-37f2eb8c.0e47a1d3__d20__n2000__tabpfn-quantiles__pf5__r5,15441415_2,3,A100 80GB
+iid__vine-b30df83c.02029421__d20__n2000__tabpfn-quantiles__pf5__r5,15441415_1,3,A100 80GB
+iid__mixture-4db11428.d67a0fa2__d20__n500__tabpfn-quantiles__pf5__r7,15441414_12,3,A100 80GB
+iid__mixture-4db11428.d67a0fa2__d20__n1000__tabpfn-quantiles__pf5__r7,15441414_13,3,A100 80GB
+iid__nsvine-37f2eb8c.e17ff1e2__d20__n500__tabpfn-quantiles__pf5__r7,15441414_16,3,A100 80GB
+iid__nsvine-37f2eb8c.e17ff1e2__d20__n1000__tabpfn-quantiles__pf5__r7,15441414_17,3,A100 80GB
+iid__vine-b30df83c.56509b47__d20__n500__tabpfn-quantiles__pf5__r7,15441414_14,3,A100 80GB
+iid__vine-b30df83c.56509b47__d20__n1000__tabpfn-quantiles__pf5__r7,15441414_15,3,A100 80GB
+iid__mixture-4db11428.fc4e0e5e__d20__n500__tabpfn-quantiles__pf5__r8,15441414_18,3,A100 80GB
+iid__mixture-4db11428.fc4e0e5e__d20__n1000__tabpfn-quantiles__pf5__r8,15441414_19,3,A100 80GB

@@ -1,0 +1,49 @@
+{
+  "study": "a1",
+  "written": "2026-12-27T12:12:06+01:00",
+  "inputs": [
+    {
+      "label": "",
+      "dir": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-final-20261227/stage"
+    }
+  ],
+  "configs": [],
+  "cells": 262,
+  "supersede": [],
+  "superseded": [],
+  "constant": [],
+  "constant_overlays": {},
+  "hidden": [],
+  "adopt": [],
+  "refused": [],
+  "onedir": "/srv/beegfs/scratch/users/v/vattert/npcc-runs/a1-onedir-8582a78/L730",
+  "tables": [
+    "a1_added_after_l365_checks",
+    "a1_added_after_l365_constant_checks",
+    "a1_added_after_l365_constant_paired",
+    "a1_added_after_l365_constant_station_scores",
+    "a1_added_after_l365_crps_margins",
+    "a1_added_after_l365_logscore_rh_lt100",
+    "a1_added_after_l365_members",
+    "a1_added_after_l365_same_margins",
+    "a1_added_after_l365_saturated_days",
+    "a1_added_after_l365_station_scores",
+    "a1_added_after_l365_variogram_pairs",
+    "a1_added_after_l365_variogram_shares",
+    "a1_case_counts",
+    "a1_margins",
+    "a1_margins_application",
+    "a1_paired",
+    "a1_paired_recal",
+    "a1_scores",
+    "a1_station_recal",
+    "a1_timing",
+    "a1_violations",
+    "figure_a1b",
+    "table_a1a",
+    "table_a1a_rh_lt100",
+    "table_a1a_supplement"
+  ],
+  "npcc_commit": "e48397bb22c4658681efd0fcc2acb0d97c064151",
+  "uncommitted": null
+}

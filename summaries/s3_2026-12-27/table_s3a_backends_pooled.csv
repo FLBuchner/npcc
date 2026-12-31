@@ -1,0 +1,193 @@
+d,native_levels,backend,metric,quantity,units,mean,se,reference
+3,native,timestral,copula_kl,chain,10,-0.15491201772389443,0.020656565822326525,timesfm
+3,native,timestral,copula_kl,chain - recal,10,0.12599772677542775,0.022763345332503536,timesfm
+3,native,timestral,copula_kl,chain - vine-onedir,10,-0.006569213014661182,0.018135110166151658,timesfm
+3,native,timestral,copula_kl,constant-gaussian,10,-0.018610437597897884,0.004034260858530107,timesfm
+3,native,timestral,copula_kl,constant-gaussian - chain,10,0.13630158012599652,0.02027785810392414,timesfm
+3,native,timestral,copula_kl,constant-gaussian - vine-onedir,10,0.12973236711133534,0.02532099350519401,timesfm
+3,native,timestral,copula_kl,constant-recal-gaussian,10,-0.3847048163793657,0.02548138458128193,timesfm
+3,native,timestral,copula_kl,constant-recal-gaussian - chain,10,-0.22979279865547125,0.017123663529259037,timesfm
+3,native,timestral,copula_kl,constant-recal-gaussian - vine-onedir,10,-0.23636201167013246,0.024756458630837284,timesfm
+3,native,timestral,copula_kl,constant-recal-vine,10,-0.4055671367066659,0.027368353827501534,timesfm
+3,native,timestral,copula_kl,constant-recal-vine - chain,10,-0.2506551189827715,0.016696634829135654,timesfm
+3,native,timestral,copula_kl,constant-recal-vine - vine-onedir,10,-0.25722433199743266,0.02504977893093247,timesfm
+3,native,timestral,copula_kl,constant-tll-vine,10,-0.029239736802671785,0.008092850337862171,timesfm
+3,native,timestral,copula_kl,constant-tll-vine - chain,10,0.12567228092122265,0.018544721817493545,timesfm
+3,native,timestral,copula_kl,constant-tll-vine - vine-onedir,10,0.11910306790656144,0.0258161335297018,timesfm
+3,native,timestral,copula_kl,constant-vine,10,-0.04248129263336347,0.008375608195333447,timesfm
+3,native,timestral,copula_kl,constant-vine - chain,10,0.11243072509053094,0.019110943653534614,timesfm
+3,native,timestral,copula_kl,constant-vine - vine-onedir,10,0.10586151207586976,0.025702816225580297,timesfm
+3,native,timestral,copula_kl,independence,10,0.0,0.0,timesfm
+3,native,timestral,copula_kl,recal,10,-0.28090974449932216,0.019036438472365972,timesfm
+3,native,timestral,copula_kl,recal - independence,10,-0.28090974449932216,0.01903643847236597,timesfm
+3,native,timestral,copula_kl,vine,10,-0.0994333388079909,0.01955787938656415,timesfm
+3,native,timestral,copula_kl,vine - recal,10,0.18147640569133125,0.024043873457026934,timesfm
+3,native,timestral,copula_kl,vine-onedir,10,-0.14834280470923325,0.023807061983899005,timesfm
+3,native,timestral,kl,chain,10,-0.2541827191917856,0.015369965917028194,timesfm
+3,native,timestral,kl,chain - recal,10,-0.08901853640460959,0.011842512499395223,timesfm
+3,native,timestral,kl,chain - vine-onedir,10,0.03938728264069894,0.00771762682045166,timesfm
+3,native,timestral,kl,constant-gaussian,10,-0.3112002839393186,0.015025735489011613,timesfm
+3,native,timestral,kl,constant-gaussian - chain,10,-0.05701756474753299,0.010211844039706229,timesfm
+3,native,timestral,kl,constant-gaussian - vine-onedir,10,-0.01763028210683406,0.01215428089866362,timesfm
+3,native,timestral,kl,constant-recal-gaussian,10,-0.21199596276229543,0.00990975362080969,timesfm
+3,native,timestral,kl,constant-recal-gaussian - chain,10,0.04218675642949017,0.010680530350617308,timesfm
+3,native,timestral,kl,constant-recal-gaussian - vine-onedir,10,0.0815740390701891,0.013178744546675808,timesfm
+3,native,timestral,kl,constant-recal-vine,10,-0.2246675513705645,0.012631565675762636,timesfm
+3,native,timestral,kl,constant-recal-vine - chain,10,0.02951516782122112,0.010812722522902187,timesfm
+3,native,timestral,kl,constant-recal-vine - vine-onedir,10,0.06890245046192006,0.011290398477092336,timesfm
+3,native,timestral,kl,constant-tll-vine,10,-0.33260662979406674,0.017451653289832215,timesfm
+3,native,timestral,kl,constant-tll-vine - chain,10,-0.07842391060228122,0.013206325440983742,timesfm
+3,native,timestral,kl,constant-tll-vine - vine-onedir,10,-0.03903662796158228,0.016042945402154687,timesfm
+3,native,timestral,kl,constant-vine,10,-0.32826594854541624,0.015367308472723903,timesfm
+3,native,timestral,kl,constant-vine - chain,10,-0.07408322935363068,0.011340522874466899,timesfm
+3,native,timestral,kl,constant-vine - vine-onedir,10,-0.03469594671293175,0.013131012377632537,timesfm
+3,native,timestral,kl,independence,10,-0.2573638503744843,0.01115708841368507,timesfm
+3,native,timestral,kl,recal,10,-0.16516418278717598,0.010479310008265881,timesfm
+3,native,timestral,kl,recal - independence,10,0.0921996675873083,0.01077921269302365,timesfm
+3,native,timestral,kl,vine,10,-0.1929584048987976,0.017878247989311712,timesfm
+3,native,timestral,kl,vine - recal,10,-0.027794222111621598,0.012677188819103595,timesfm
+3,native,timestral,kl,vine-onedir,10,-0.29357000183248455,0.01883344168164543,timesfm
+3,native,tsicl,copula_kl,chain,10,0.08380849777051211,0.012354812194790428,timesfm
+3,native,tsicl,copula_kl,chain - recal,10,0.012886155904093205,0.010096030175626174,timesfm
+3,native,tsicl,copula_kl,chain - vine-onedir,10,-0.07061535891326946,0.012495259250717788,timesfm
+3,native,tsicl,copula_kl,constant-gaussian,10,0.008288159059770369,0.006494278595051237,timesfm
+3,native,tsicl,copula_kl,constant-gaussian - chain,10,-0.07552033871074175,0.011790750016317405,timesfm
+3,native,tsicl,copula_kl,constant-gaussian - vine-onedir,10,-0.1461356976240112,0.01685611214712555,timesfm
+3,native,tsicl,copula_kl,constant-recal-gaussian,10,0.10075436573896412,0.008144957945650781,timesfm
+3,native,tsicl,copula_kl,constant-recal-gaussian - chain,10,0.016945867968451985,0.009946706486998611,timesfm
+3,native,tsicl,copula_kl,constant-recal-gaussian - vine-onedir,10,-0.053669490944817475,0.013324112991535214,timesfm
+3,native,tsicl,copula_kl,constant-recal-vine,10,0.10106296106294528,0.008214407974525594,timesfm
+3,native,tsicl,copula_kl,constant-recal-vine - chain,10,0.017254463292433173,0.010169347198071636,timesfm
+3,native,tsicl,copula_kl,constant-recal-vine - vine-onedir,10,-0.05336089562083629,0.013097584442931944,timesfm
+3,native,tsicl,copula_kl,constant-tll-vine,10,0.020837846947006335,0.008294047307687005,timesfm
+3,native,tsicl,copula_kl,constant-tll-vine - chain,10,-0.06297065082350578,0.013049895580746785,timesfm
+3,native,tsicl,copula_kl,constant-tll-vine - vine-onedir,10,-0.13358600973677526,0.020160417702086496,timesfm
+3,native,tsicl,copula_kl,constant-vine,10,0.01502290520225379,0.007484035352527856,timesfm
+3,native,tsicl,copula_kl,constant-vine - chain,10,-0.06878559256825834,0.012310514428822271,timesfm
+3,native,tsicl,copula_kl,constant-vine - vine-onedir,10,-0.1394009514815278,0.01660519996353833,timesfm
+3,native,tsicl,copula_kl,independence,10,0.0,0.0,timesfm
+3,native,tsicl,copula_kl,recal,10,0.07092234186641892,0.008184238901109971,timesfm
+3,native,tsicl,copula_kl,recal - independence,10,0.07092234186641891,0.008184238901109968,timesfm
+3,native,tsicl,copula_kl,vine,10,0.10934890374726854,0.013072819426556236,timesfm
+3,native,tsicl,copula_kl,vine - recal,10,0.038426561880849655,0.01023037577706899,timesfm
+3,native,tsicl,copula_kl,vine-onedir,10,0.15442385668378159,0.020063590654087436,timesfm
+3,native,tsicl,kl,chain,10,-0.10371652281832992,0.016394142506534454,timesfm
+3,native,tsicl,kl,chain - recal,10,-0.006774067217282439,0.008956864872417987,timesfm
+3,native,tsicl,kl,chain - vine-onedir,10,-0.006596445952991378,0.010059330354196226,timesfm
+3,native,tsicl,kl,constant-gaussian,10,0.020443711011266342,0.01970444803776142,timesfm
+3,native,tsicl,kl,constant-gaussian - chain,10,0.12416023382959625,0.016913147803465207,timesfm
+3,native,tsicl,kl,constant-gaussian - vine-onedir,10,0.11756378787660486,0.02070871674483204,timesfm
+3,native,tsicl,kl,constant-recal-gaussian,10,-0.13859578430047417,0.015807736064106813,timesfm
+3,native,tsicl,kl,constant-recal-gaussian - chain,10,-0.034879261482144264,0.008394988202881266,timesfm
+3,native,tsicl,kl,constant-recal-gaussian - vine-onedir,10,-0.041475707435135636,0.012208330323626927,timesfm
+3,native,tsicl,kl,constant-recal-vine,10,-0.15031872775101215,0.015351718375127816,timesfm
+3,native,tsicl,kl,constant-recal-vine - chain,10,-0.04660220493268226,0.008721370452505577,timesfm
+3,native,tsicl,kl,constant-recal-vine - vine-onedir,10,-0.05319865088567364,0.012598763929753383,timesfm
+3,native,tsicl,kl,constant-tll-vine,10,0.002601342198587475,0.02280105376345059,timesfm
+3,native,tsicl,kl,constant-tll-vine - chain,10,0.10631786501691738,0.017317621517158533,timesfm
+3,native,tsicl,kl,constant-tll-vine - vine-onedir,10,0.099721419063926,0.01974333128687639,timesfm
+3,native,tsicl,kl,constant-vine,10,0.013853724681343516,0.022224648786737758,timesfm
+3,native,tsicl,kl,constant-vine - chain,10,0.11757024749967342,0.018390145459470677,timesfm
+3,native,tsicl,kl,constant-vine - vine-onedir,10,0.11097380154668204,0.022849380304157958,timesfm
+3,native,tsicl,kl,independence,10,0.024165697668537257,0.01888061261889621,timesfm
+3,native,tsicl,kl,recal,10,-0.09694245560104747,0.013721594821022646,timesfm
+3,native,tsicl,kl,recal - independence,10,-0.12110815326958471,0.017528227255009906,timesfm
+3,native,tsicl,kl,vine,10,-0.12411532578061749,0.015226037347622661,timesfm
+3,native,tsicl,kl,vine - recal,10,-0.02717287017957002,0.008428454576588758,timesfm
+3,native,tsicl,kl,vine-onedir,10,-0.09712007686533854,0.020648906707764633,timesfm
+5,native,timestral,copula_kl,chain,10,-0.19958189650413322,0.03056539309406138,timesfm
+5,native,timestral,copula_kl,chain - recal,10,0.07867400443366052,0.020419326246534034,timesfm
+5,native,timestral,copula_kl,chain - vine-onedir,10,-0.13665239403313217,0.02155879716182656,timesfm
+5,native,timestral,copula_kl,constant-gaussian,10,-0.020553162994843204,0.004898579860118298,timesfm
+5,native,timestral,copula_kl,constant-gaussian - chain,10,0.17902873350929,0.02906433156365636,timesfm
+5,native,timestral,copula_kl,constant-gaussian - vine-onedir,10,0.04237633947615779,0.0417366161242148,timesfm
+5,native,timestral,copula_kl,constant-recal-gaussian,10,-0.3740580675551695,0.039475240703214114,timesfm
+5,native,timestral,copula_kl,constant-recal-gaussian - chain,10,-0.17447617105103627,0.026052825430041025,timesfm
+5,native,timestral,copula_kl,constant-recal-gaussian - vine-onedir,10,-0.3111285650841685,0.04056069847354073,timesfm
+5,native,timestral,copula_kl,constant-recal-vine,10,-0.42651007698696725,0.03947903759745187,timesfm
+5,native,timestral,copula_kl,constant-recal-vine - chain,10,-0.22692818048283403,0.024743456556131704,timesfm
+5,native,timestral,copula_kl,constant-recal-vine - vine-onedir,10,-0.36358057451596626,0.03811947864382053,timesfm
+5,native,timestral,copula_kl,constant-tll-vine,10,-0.04344831721005955,0.012449638893677535,timesfm
+5,native,timestral,copula_kl,constant-tll-vine - chain,10,0.15613357929407373,0.03663696914448209,timesfm
+5,native,timestral,copula_kl,constant-tll-vine - vine-onedir,10,0.019481185260941523,0.04908582794540519,timesfm
+5,native,timestral,copula_kl,constant-vine,10,-0.046854346425988264,0.012664214358996352,timesfm
+5,native,timestral,copula_kl,constant-vine - chain,10,0.152727550078145,0.02555965346747403,timesfm
+5,native,timestral,copula_kl,constant-vine - vine-onedir,10,0.01607515604501278,0.03675270970877284,timesfm
+5,native,timestral,copula_kl,independence,10,0.0,0.0,timesfm
+5,native,timestral,copula_kl,recal,10,-0.27825590093779373,0.02526074336645464,timesfm
+5,native,timestral,copula_kl,recal - independence,10,-0.27825590093779373,0.02526074336645463,timesfm
+5,native,timestral,copula_kl,vine,10,0.0028724382007333515,0.034302728596099646,timesfm
+5,native,timestral,copula_kl,vine - recal,10,0.2811283391385271,0.02625578438564674,timesfm
+5,native,timestral,copula_kl,vine-onedir,10,-0.062929502471001,0.043083448022499374,timesfm
+5,native,timestral,kl,chain,10,-0.6016886796361728,0.021431492990948,timesfm
+5,native,timestral,kl,chain - recal,10,-0.29115548243275335,0.023192140909442042,timesfm
+5,native,timestral,kl,chain - vine-onedir,10,-0.054092855265868975,0.016589987762081582,timesfm
+5,native,timestral,kl,constant-gaussian,10,-0.5268310559596675,0.029171857226057366,timesfm
+5,native,timestral,kl,constant-gaussian - chain,10,0.07485762367650524,0.023382436960158477,timesfm
+5,native,timestral,kl,constant-gaussian - vine-onedir,10,0.020764768410636257,0.02580162640980258,timesfm
+5,native,timestral,kl,constant-recal-gaussian,10,-0.4701934870628673,0.01913811750561701,timesfm
+5,native,timestral,kl,constant-recal-gaussian - chain,10,0.13149519257330555,0.016136352859203496,timesfm
+5,native,timestral,kl,constant-recal-gaussian - vine-onedir,10,0.07740233730743658,0.02242587004214086,timesfm
+5,native,timestral,kl,constant-recal-vine,10,-0.5286500294468331,0.02139111944157669,timesfm
+5,native,timestral,kl,constant-recal-vine - chain,10,0.07303865018933955,0.01834770665474176,timesfm
+5,native,timestral,kl,constant-recal-vine - vine-onedir,10,0.018945794923470576,0.022515737102580737,timesfm
+5,native,timestral,kl,constant-tll-vine,10,-0.5990105440442995,0.036568547350427506,timesfm
+5,native,timestral,kl,constant-tll-vine - chain,10,0.002678135591873193,0.026834091827269795,timesfm
+5,native,timestral,kl,constant-tll-vine - vine-onedir,10,-0.05141471967399578,0.024577692181975596,timesfm
+5,native,timestral,kl,constant-vine,10,-0.56998055375495,0.03292549539130246,timesfm
+5,native,timestral,kl,constant-vine - chain,10,0.031708125881222786,0.025189259614084095,timesfm
+5,native,timestral,kl,constant-vine - vine-onedir,10,-0.022384729384646185,0.025189961155702698,timesfm
+5,native,timestral,kl,independence,10,-0.36125776297021084,0.02780129327738161,timesfm
+5,native,timestral,kl,recal,10,-0.3105331972034194,0.0184793266092212,timesfm
+5,native,timestral,kl,recal - independence,10,0.050724565766791366,0.024354067187693777,timesfm
+5,native,timestral,kl,vine,10,-0.4469565318851383,0.016709959794795354,timesfm
+5,native,timestral,kl,vine - recal,10,-0.1364233346817189,0.018513622482200818,timesfm
+5,native,timestral,kl,vine-onedir,10,-0.5475958243703039,0.027707701758032974,timesfm
+5,native,tsicl,copula_kl,chain,10,0.23619634327355138,0.029744141884401047,timesfm
+5,native,tsicl,copula_kl,chain - recal,10,0.07965980544112192,0.014967857841456432,timesfm
+5,native,tsicl,copula_kl,chain - vine-onedir,10,-0.14429946530739182,0.02814028098559022,timesfm
+5,native,tsicl,copula_kl,constant-gaussian,10,0.04029087743995478,0.006841938304260299,timesfm
+5,native,tsicl,copula_kl,constant-gaussian - chain,10,-0.1959054658335966,0.025074461345336658,timesfm
+5,native,tsicl,copula_kl,constant-gaussian - vine-onedir,10,-0.34020493114098843,0.04300868026368488,timesfm
+5,native,tsicl,copula_kl,constant-recal-gaussian,10,0.22178150369323318,0.03401378950889009,timesfm
+5,native,tsicl,copula_kl,constant-recal-gaussian - chain,10,-0.014414839580318223,0.013151383598885078,timesfm
+5,native,tsicl,copula_kl,constant-recal-gaussian - vine-onedir,10,-0.15871430488771004,0.03157384712357934,timesfm
+5,native,tsicl,copula_kl,constant-recal-vine,10,0.24216640696005962,0.03970234767073142,timesfm
+5,native,tsicl,copula_kl,constant-recal-vine - chain,10,0.005970063686508265,0.01620611934763355,timesfm
+5,native,tsicl,copula_kl,constant-recal-vine - vine-onedir,10,-0.13832940162088356,0.028516418540085874,timesfm
+5,native,tsicl,copula_kl,constant-tll-vine,10,0.05702381552339444,0.023028240908946507,timesfm
+5,native,tsicl,copula_kl,constant-tll-vine - chain,10,-0.17917252775015693,0.030126520810372582,timesfm
+5,native,tsicl,copula_kl,constant-tll-vine - vine-onedir,10,-0.32347199305754876,0.049347307884377606,timesfm
+5,native,tsicl,copula_kl,constant-vine,10,0.0486143473980836,0.014900080530708865,timesfm
+5,native,tsicl,copula_kl,constant-vine - chain,10,-0.18758199587546773,0.01760597534338983,timesfm
+5,native,tsicl,copula_kl,constant-vine - vine-onedir,10,-0.3318814611828596,0.0356668353722092,timesfm
+5,native,tsicl,copula_kl,independence,10,0.0,0.0,timesfm
+5,native,tsicl,copula_kl,recal,10,0.15653653783242943,0.024725240064767093,timesfm
+5,native,tsicl,copula_kl,recal - independence,10,0.15653653783242946,0.024725240064767107,timesfm
+5,native,tsicl,copula_kl,vine,10,0.3201435548403412,0.03933833974056139,timesfm
+5,native,tsicl,copula_kl,vine - recal,10,0.1636070170079117,0.02401900572050041,timesfm
+5,native,tsicl,copula_kl,vine-onedir,10,0.38049580858094323,0.048447511804350266,timesfm
+5,native,tsicl,kl,chain,10,-0.19044605232826475,0.014995937489260735,timesfm
+5,native,tsicl,kl,chain - recal,10,-0.04660578216038043,0.017008954474493944,timesfm
+5,native,tsicl,kl,chain - vine-onedir,10,-0.02482830579077457,0.014244502653798856,timesfm
+5,native,tsicl,kl,constant-gaussian,10,0.02560813377251612,0.025266103250927388,timesfm
+5,native,tsicl,kl,constant-gaussian - chain,10,0.2160541861007809,0.020891499519365496,timesfm
+5,native,tsicl,kl,constant-gaussian - vine-onedir,10,0.1912258803100063,0.02066317520533786,timesfm
+5,native,tsicl,kl,constant-recal-gaussian,10,-0.2518670890573089,0.0159259835958059,timesfm
+5,native,tsicl,kl,constant-recal-gaussian - chain,10,-0.06142103672904416,0.011014239588161176,timesfm
+5,native,tsicl,kl,constant-recal-gaussian - vine-onedir,10,-0.08624934251981872,0.0138669801006299,timesfm
+5,native,tsicl,kl,constant-recal-vine,10,-0.29485521339670795,0.019610263465128987,timesfm
+5,native,tsicl,kl,constant-recal-vine - chain,10,-0.1044091610684432,0.014702625381888287,timesfm
+5,native,tsicl,kl,constant-recal-vine - vine-onedir,10,-0.12923746685921778,0.01707300370281876,timesfm
+5,native,tsicl,kl,constant-tll-vine,10,-0.04115886853414739,0.031631364007012344,timesfm
+5,native,tsicl,kl,constant-tll-vine - chain,10,0.1492871837941174,0.024570235916417306,timesfm
+5,native,tsicl,kl,constant-tll-vine - vine-onedir,10,0.12445887800334283,0.025030891287753924,timesfm
+5,native,tsicl,kl,constant-vine,10,-0.003566560469178315,0.028828722374661123,timesfm
+5,native,tsicl,kl,constant-vine - chain,10,0.1868794918590865,0.024072892571848713,timesfm
+5,native,tsicl,kl,constant-vine - vine-onedir,10,0.16205118606831193,0.02311032040065666,timesfm
+5,native,tsicl,kl,independence,10,0.07130090877710386,0.02667838495844391,timesfm
+5,native,tsicl,kl,recal,10,-0.1438402701678844,0.017112465115164045,timesfm
+5,native,tsicl,kl,recal - independence,10,-0.21514117894498824,0.01684417538506867,timesfm
+5,native,tsicl,kl,vine,10,-0.22942403994214092,0.014224758069171796,timesfm
+5,native,tsicl,kl,vine - recal,10,-0.08558376977425651,0.012519644825962005,timesfm
+5,native,tsicl,kl,vine-onedir,10,-0.1656177465374903,0.016696047674112667,timesfm
